@@ -729,7 +729,9 @@ def _finish_batch_rows(
     xp, cap, seg_count, scratch, midpoint, batches, out_bufs, nseg, total, to_host, rows=None
 ):
     """Compact dense scratch into retained device batches or host output."""
-    if isinstance(rows, int):  # the serial CPU core's dense prefix of m * cap rows (#2013)
+    # The serial CPU core's dense prefix of m * cap rows (#2013). With
+    # NUMBA_DISABLE_JIT the count arrives as a NumPy integer, not ``int``.
+    if isinstance(rows, (int, np.integer)) and not isinstance(rows, bool):
         if rows != total:
             raise RuntimeError(f"dense transport rows {rows} != segment count {total}")
         cap, seg_count = seg_count.size * cap, np.full(1, total, dtype=np.int64)
