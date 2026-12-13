@@ -229,3 +229,64 @@ def test_upper_branch_kernel_panels(symbol, plasma, length, device):
                 np.testing.assert_allclose(
                     cuda_rows[i], [moments[0], moments[1], sampled], rtol=3e-7, atol=0
                 )
+
+
+def test_mixed_layer_cascade_kernel_switch_and_element_selection():
+    from pyrite._seltzer_berger_table import SeltzerBergerTable
+    from pyrite.montecarlo.transport._jit_radiative import (
+        _sample_hard_photon,
+        radiative_layer_moments_scalar,
+    )
+    from pyrite.validation.high_energy_radiative import prepare_electron_layer
+
+    composition = [("Si", 0.04), ("W", 0.015)]
+    arrays = synthetic_bremslib_arrays(np.array([1.0, 10.0, 100.0]))
+    anchors = {
+        symbol: prepare_bremslib_table(arrays, atomic_number=z)
+        for symbol, z in [("Si", 14), ("W", 74)]
+    }
+    chi = np.ones((74, 3, 2))
+    chi[73] *= np.array([1.0, 1.5, 2.0])[:, None]
+    source = SeltzerBergerTable(np.array([100.0, 1000.0]), np.array([0.0, 0.25, 1.0]), chi)
+    # Synthetic material with specified X0, for element selection and units.
+    length = 1e8
+    layer = prepare_electron_layer(composition, anchors, source, 1e6, [1e8, 3e8, 1e9], length)
+    for energy in (np.nextafter(1e8, 0), 1e8, np.nextafter(1e8, np.inf), 3e8, 1e9):
+        bank = layer.bank(energy, projectile="electron")
+        cutoff = 1e4
+        rates = np.empty(2)
+        soft, rate = radiative_layer_moments_scalar(*bank[:-1], 0, energy, cutoff, rates, bank[-1])
+        expected_soft = 0.0
+        for i, (symbol, density) in enumerate(composition):
+            direct = build_radiative_partition(
+                anchors[symbol],
+                energy,
+                cutoff,
+                seltzer_berger=source,
+                plasma_energy_eV=bank[-1][0],
+                radiation_length_ang=length if energy > 1e8 else None,
+            )
+            expected_soft += direct.soft_stopping_cs_eV_cm2 * density * 1e16
+            np.testing.assert_allclose(
+                rates[i], direct.hard_rate_cs_cm2 * density * 1e16, rtol=0.005, atol=0
+            )
+            target = rates[:i].sum() + rates[i] / 2
+            k, z = _sample_hard_photon(
+                target, 0.5, 0, *bank[:3], *bank[4:8], energy, cutoff, rates, bank[-1]
+            )
+            assert z == anchors[symbol].atomic_number
+            np.testing.assert_allclose(k, direct.sample_photon_energy(0.5), rtol=0.005, atol=0)
+        np.testing.assert_allclose(soft, expected_soft, rtol=0.005, atol=0)
+        assert rate == pytest.approx(rates.sum(), abs=0)
+    with pytest.raises(ValueError, match="outside"):
+        layer.bank(np.nextafter(1e9, np.inf), projectile="electron")
+    with pytest.raises(ValueError, match="requires an electron"):
+        layer.bank(3e8, projectile="positron")
+
+
+def test_candidate_panels_require_bulk_radiation_length(tables):
+    from pyrite.validation.high_energy_radiative import upper_branch_panels
+
+    low, sb = tables
+    with pytest.raises(ValueError, match="radiation length"):
+        upper_branch_panels(low, sb, [1e8, 1e9], 31.05, None)
