@@ -154,14 +154,33 @@ def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None,
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values)
 
 
+def _score_difference(archived, actual):
+    if archived.dtype != actual.dtype or archived.shape != actual.shape:
+        return f"expected {archived.dtype} {archived.shape}, got {actual.dtype} {actual.shape}"
+    changed = support = 0
+    max_abs = 0.0
+    # Bound temporary storage even for large primary-by-bin archives.
+    for start in range(0, actual.size, 65536):
+        block = slice(start, start + 65536)
+        left, right = archived.flat[block], actual.flat[block]
+        changed += np.count_nonzero(left != right)
+        support += np.count_nonzero((left == 0) != (right == 0))
+        max_abs = max(max_abs, np.abs(left - right).max())
+    return f"changed={changed}, support_changes={support}, max_abs={max_abs:.9g}"
+
+
 def _check_reference_scores(reference_scores, arrays):
+    differences = []
     with np.load(reference_scores, allow_pickle=False) as reference:
         if set(reference.files) != set(arrays):
             raise ValueError("archived spectral score fields differ from the replay")
         for name, array in arrays.items():
             archived = reference[name]
             if archived.dtype != array.dtype or not np.array_equal(archived, array):
-                raise ValueError(f"archived spectral scores differ for {name}")
+                differences.append(f"{name}: {_score_difference(archived, array)}")
+            del archived
+    if differences:
+        raise ValueError("archived spectral scores differ for " + "; ".join(differences))
 
 
 def _reference_scores(path, result, settings):

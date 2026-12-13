@@ -1225,16 +1225,27 @@ The [W D pilot rule](forward-spectral-w300-d-pilot-rule.json) pins the
 quadrature and tiles used in the #1665 saturation ladder. It is bound to
 this request digest and records the source replay checksum.
 
-Stage `17663-tracks/`, `17663-D.json` and `17663-D.npz` from QLMC job
-`17768`. Set `held_capture` to the track directory and `archived_replay` to
-`17663-D.json`. The rule's `source_replay_sha256` identifies job
+The sender should verify both original QLMC inventories before copying
+the six files in the [transfer manifest](forward-spectral-w300-held.sha256).
+Preserve the `17768/` and `17793/` directories under a single `held/` directory.
+The saved tracks carry the [original request](forward-spectral-w300-d-ss-v1.json).
+The 2BS amendment changes the Geant4 angular setting and the contract and
+request digests. All PyRITE request fields are unchanged. Use these tracks
+only to check the PyRITE scorer. Keep the original digest intact and use
+the 2BS request for every fresh workflow population.
+The rule's `source_replay_sha256` identifies job
 `17793`'s `candidate.json`. Its rule matches `17663-D.json`, and the two
 score NPZs have identical SHA-256 digests. Use the `17768` replay JSON with
-the `17768` tracks so the capture digests match. Verify both archive
-inventories before staging. On one allocated A100 with the staged CUDA
-interpreter and pinned catalog, run:
+the `17768` tracks so the capture digests match. Verify the transferred
+files against the reviewed manifest before replay. Use an absolute path
+for `held`. On one allocated A100 with the staged CUDA interpreter and
+pinned catalog, run:
 
 ```bash
+manifest="$PWD/$bench/forward-spectral-w300-held.sha256"
+(cd "${held:?set the staged held directory}" && sha256sum -c "$manifest") || exit 1
+held_capture="$held/17768/17663-tracks"
+archived_replay="$held/17768/17663-D.json"
 rule="$PWD/$bench/forward-spectral-w300-d-pilot-rule.json"
 jq '.spectral_rule.bin_edges_eV' "$rule" > "$run_root/w300-edges.json"
 export PYRITE_MC_BACKEND=cuda PYRITE_FP64=1
@@ -1251,7 +1262,8 @@ against the archived result at every replay. Exact scores preserve zero
 support and variance on these tracks. A mismatch leaves parity open.
 Archive the parity JSON, score NPZ, runtime and device receipts. Apply the
 same check on the staged CPU profile if using archived scorer evidence for
-the CPU arm.
+the CPU arm. Switch to `PYRITE_MC_BACKEND=cpu` and use a distinct output
+such as `w300-cpu-parity.json`. Keep CPU and GPU parity decisions separate.
 
 After setting the account variables and staging paths, preview the commands
 with `sbatch --test-only` in place of `sbatch`. The wrapper runs the deployment
@@ -1291,8 +1303,20 @@ sbatch "${gpu[@]}" --output="$run_root/pyrite-cuda-%j.log" "$script" \
 ```
 
 Inspect the actual CPU affinity and visible GPU/HBM against the allocation.
-Verify each attempt with `sha256sum -c SHA256SUMS` from inside its directory
-and [assemble the frozen population](#forward-spectral-inference-1665).
+After all three jobs succeed, use the staged CPU interpreter to verify and
+assemble the three workflow checks. For a retry, substitute its selected
+attempt directory for the corresponding `-check` directory.
+
+```bash
+for variant in geant4 pyrite-cpu pyrite-cuda; do
+    attempt="$run_root/$variant-check"
+    (cd "$attempt" && sha256sum -c SHA256SUMS) || exit 1
+    "$PYRITE_PILOT_PYTHON" "$bench/precision_plan.py" --assemble-spectral \
+        "$run_root/$variant.json" "$attempt/run.json" \
+        --output "$run_root/$variant-evidence.json" || exit 1
+done
+```
+
 On a recoverable failure, use a new attempt directory with the original
 population and shard ID. Use one verified attempt per shard in assembly.
 Keep the exact request, rule, population JSON, completed job IDs, receipts,

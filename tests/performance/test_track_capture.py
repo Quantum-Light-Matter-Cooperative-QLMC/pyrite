@@ -16,6 +16,22 @@ HERE = Path(__file__).resolve().parents[2] / "checks/geant4_performance"
 REPLAY = runpy.run_path(str(HERE / "replay_cone.py"))
 
 
+def test_replay_reports_roundoff_and_support_changes_without_accepting_either(tmp_path):
+    path = tmp_path / "scores.npz"
+    scores = np.array([[1.0, 0.0]])
+    np.savez(path, escape_photons=scores, escape_energy_eV=scores)
+    with pytest.raises(ValueError, match="archived spectral scores differ") as exc:
+        REPLAY["_check_reference_scores"](
+            path,
+            dict(
+                escape_photons=np.array([[np.nextafter(1.0, 2.0), 0.0]]),
+                escape_energy_eV=np.array([[1.0, 0.5]]),
+            ),
+        )
+    assert "escape_photons: changed=1, support_changes=0" in str(exc.value)
+    assert "escape_energy_eV: changed=1, support_changes=1, max_abs=0.5" in str(exc.value)
+
+
 def tracks(n=3, ids=(0, 2)):
     rows = len(ids)
     return dict(
