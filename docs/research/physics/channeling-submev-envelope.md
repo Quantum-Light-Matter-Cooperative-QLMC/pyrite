@@ -296,6 +296,69 @@ signal contrast or bound interference. Radiation outside the measured
 band remains unknown. No thickness or aperture is admitted for escaped
 channeling spectra.
 
+### Occupation and coherence through the diamond film
+
+At 500 keV and 100 nm, allowing the bound population and coherence to
+evolve reduces the calculated film response by **9.6% at 50 mrad** and
+**8.0% at 250 mrad** on the finest Bloch grid tested. These percentages
+compare two models for the same transverse source. They do not measure
+the fraction of photons absorbed or the change in an absolute yield.
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_current`
+to reproduce `docs/validation/check-records/channeling-submev/diamond-current.json`.
+The incident angular distribution is Gaussian with 2 mrad rms divergence
+and zero mean tilt relative to the planes. This is a diagnostic beam
+choice. The divergence sets the entry density only. The optical calculation
+keeps the nominal trajectory normal to the film.
+
+The solver uses the 293.15 K bonding-charge profile, 12 plane-wave orders
+on each side, thermal and electronic scattering, and constant kinetic
+energy. Setting the margin to zero discards states above the barrier
+at entry and as they leave the bound space. There is no return, capture
+or rescaling of the surviving population. This isolates the bound 1→0
+contribution without applying the MeV escape calibration. It does not
+validate an absorbing boundary at the barrier.
+
+The [two-depth calculation](../../validation/channeling/cr-submev-current-correlation.md)
+starts the radiating coherence at the earlier depth with the local upper
+population in each block. It propagates that coherence to the later depth
+with the full 1→0 group generator, including transfer between blocks.
+The intensity depends on this correlation across the film. The upper
+population at the exit alone cannot determine it.
+
+Both ratios use the same energy and solid-angle averages as the finite-film
+screen. **Film / vacuum** changes only the optical environment and keeps
+the same evolving source. **Evolving / frozen** keeps the film optics and
+compares against a mixture of coherent sources at their entry populations,
+weighted by squared transverse velocity. The optical inputs use the central
+measured values. The two numbers in each cell correspond to 50 and 250 mrad,
+respectively. Upper populations are fractions of all incident electrons.
+
+| Thickness (nm) | Bloch blocks | Blocks with pair | Upper population, entry → exit | Film / vacuum | Evolving / frozen |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 16 | 9 | 0.1409 → 0.1405 | 0.9863 / 0.9799 | 0.9901 / 0.9901 |
+| 50 | 16 | 9 | 0.1409 → 0.1346 | 0.7461 / 0.6827 | 0.9482 / 0.9503 |
+| 100 | 16 | 9 | 0.1409 → 0.1300 | 0.5566 / 0.4246 | 0.9114 / 0.9273 |
+| 100 | 32 | 17 | 0.1351 → 0.1235 | 0.5449 / 0.4147 | 0.9062 / 0.9226 |
+| 100 | 64 | 33 | 0.1321 → 0.1202 | 0.5391 / 0.4098 | 0.9036 / 0.9203 |
+
+**Numerical limits.** The table uses 256 depth cells, two density steps
+per cell, six angular nodes and the original optical knots. At 16 blocks,
+doubling depth cells from 128 at fixed density step changes the two ratios
+by less than 0.04% relative. Halving the density step at 128 cells changes
+them by less than 5e-7 relative. At 100 nm and 16 blocks, doubling angular
+order and bisecting optical intervals changes them by less than 0.002%.
+All sampled correlation matrices were positive semidefinite within numerical
+tolerance. The largest absolute population balance defect was below 1.1e-6.
+
+The Bloch grid matters more. At 100 nm and 250 mrad the film / vacuum
+ratio falls by 2.3% from 16 to 32 blocks and another 1.2% from 32 to 64.
+The upper band is bound over only part of the zone. These differences
+give a sensitivity estimate, not a convergence bound. The scattering
+kernels remain extrapolations. No longitudinal transition current,
+interference with other sources or absolute photon normalization is
+included. All configurations remain diagnostic.
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

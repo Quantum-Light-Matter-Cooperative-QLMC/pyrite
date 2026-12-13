@@ -263,6 +263,7 @@ the same catalog, precision and GPU.
 | `channeling_submev_screen.py` | Static sub-MeV planar screen (#585): Si/diamond low-index bound bands over the half zone, bound→bound vacuum forward line ranges with velocity-form dipoles, aligned-entry bound populations, and harmonic/k-sampling refinement. JSON only; no support verdict or ledger evidence record. |
 | `channeling_submev_width.py` | Si and diamond (111) bound 1→0 scattering widths and forward dispersive phase matches with optical uncertainty probes (#585). Compare grids and bonding charge. |
 | `channeling_submev_slab.py` | Finite-film response for a prescribed transverse current and a separate straight-charge transition radiation calculation in 500 keV diamond(111) (#585). |
+| `channeling_submev_current.py` | Depth-dependent transverse current versus frozen entry in diamond(111) at 500 keV (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |
 | `physics_adapter_overhead.py` | Bounded default-physics CPU phase benchmark across matched source revisions; separate startup/warm timings, source keys, output hashes and RSS. No transport-validity claim; see [overhead evidence](../docs/repo-design/compute/physics-adapter-overhead.md). |
 | `cxr_reduction_benchmark.py` | Remote-GPU CUDA CXR reducer launch benchmark (#200): captures one production batch, then times the unchanged reducers with hashes, RSS and device details. Performance evidence only; no physics-validation verdict or ledger records. |
@@ -646,6 +647,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `channeling_overflow.py` | Remote CPU solver; 27.45 s (one sample, defaults) | Writable `--out` path | Diagnostic: exit 1 reports an unclosed material tail (defaults: T = 32/64 unresolved 0.033/0.0096), which the anchored claim disclaims |
 | `channeling_submev_width.py` | Local CPU, ~13 s single thread | Bundled profiles and checks/fixtures/submev | JSON diagnostic only, no spectral admission |
 | `channeling_submev_slab.py` | Local CPU, single thread | Diamond optical fixture and planar-width.json, run as a module | JSON diagnostic only, no absolute channeling yield |
+| `channeling_submev_current.py` | Local CPU, single thread | Diamond optical fixture and bundled scattering inputs, run as a module | JSON relative response only |
 | `coherent_flat_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Review |
 | `coherent_physical_population_remote.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Review |
 | `coherent_transverse_coherence.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |

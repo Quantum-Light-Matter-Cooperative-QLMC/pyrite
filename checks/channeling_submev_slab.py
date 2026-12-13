@@ -66,11 +66,17 @@ def overlap(energy_eV, eps, mu, beta: float, gap_eV, thickness_nm: float):
     reflected = np.exp(1j * q) * _mean_phase(q + s)
     round_trip = np.exp(2j * q)
     power = 0.0
+    for factor, r in reciprocal_factors(eps, mu, normal, round_trip):
+        power = power + abs(factor * (direct + r * reflected)) ** 2
+    return 0.5 * power
+
+
+def reciprocal_factors(eps, mu, normal, round_trip):
+    """Tangential entry and reflection factors from cr-submev-slab-overlap."""
     for vacuum, film, projection in ((mu, normal, 1.0), (1 / mu, eps / normal, mu)):
         r = (film - vacuum) / (film + vacuum)
         transmitted = (1 - r) / (1 - r**2 * round_trip)
-        power = power + abs(projection * transmitted * (direct + r * reflected)) ** 2
-    return 0.5 * power
+        yield projection * transmitted, r
 
 
 def integrate(optics, gaps, beta, thickness_nm, half_angle_rad, subdivisions, angles):

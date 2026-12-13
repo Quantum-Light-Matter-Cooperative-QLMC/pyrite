@@ -18,6 +18,7 @@ cr-initial-occupation
 cr-doppler-line-energy
 cr-submev-phase-matching
 cr-submev-slab-overlap
+cr-submev-current-correlation
 cr-recoil-line-energy
 cr-mean-inner-potential
 cr-plane-incidence
