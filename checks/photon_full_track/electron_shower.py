@@ -1,4 +1,7 @@
-"""Capture the production photon aperture for the #2048 electron-source pilot."""
+"""Capture the production photon aperture for the #2048 electron-source benchmark.
+
+Validation: photon-coupled-shower-benchmark
+"""
 
 import argparse
 import gzip

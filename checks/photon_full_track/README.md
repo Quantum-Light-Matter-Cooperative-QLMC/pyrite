@@ -447,7 +447,7 @@ The reduced PyRITE arm stores 100 independent history blocks per shard,
 including blocks with zero hits, and the terminal energy ledger in eV. Direct
 hits are uncollided incident photons. All descendants enter the redistributed
 category, including photons returned by the charged stage. The 504–520 keV
-interval is an inclusive spectral diagnostic for the annihilation region.
+interval includes its lower edge and excludes its upper edge.
 It can contain a scattered continuum, so a separate creator-resolved tally is
 required before it can be interpreted as an annihilation yield.
 
@@ -515,8 +515,8 @@ the annihilation-origin yields were 0.007170 versus 0.007628 in reflection
 and 0.006990 versus 0.007408 in transmission, in photons per incident photon.
 PyRITE and Geant4 differ by 1.61 and 1.49 combined standard errors,
 respectively. The creator yields are a separate diagnostic beside the
-preregistered total-window gates. The electron-driven and named-filter
-comparisons and fresh-context adjudication remain open.
+preregistered total-window gates. The held-out electron comparison is
+reported below.
 
 ### Creator-resolved and electron-driven follow-up
 
@@ -627,6 +627,7 @@ The collected records in `coupled-electron-contiguous-results/` retain
 each independent PyRITE shard and all Geant4 history blocks. The
 provenance records the input and output hashes, seed ranges and resource
 use. The regression replays the four arms and checks the frozen decisions.
-The named W filter has sizing evidence only. Its qualification requires an
-observable that isolates filter-born feedback and a separate held-out run.
-Independent adjudication of the ledger claim is pending.
+The independent replay anchored the two contiguous cases. See the
+[benchmark evidence](../../docs/validation/radiation-physics/photon-coupled-shower-benchmark.md).
+The named W filter has sizing evidence only. Its separate qualification
+is tracked in [#2063](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2063).

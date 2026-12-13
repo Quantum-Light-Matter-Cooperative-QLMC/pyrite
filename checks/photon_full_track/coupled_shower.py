@@ -1,4 +1,7 @@
-"""Contiguous tungsten incident-photon feedback pilot for issue #2048."""
+"""Contiguous tungsten incident-photon feedback benchmark for issue #2048.
+
+Validation: photon-coupled-shower-benchmark
+"""
 
 import argparse
 import gzip

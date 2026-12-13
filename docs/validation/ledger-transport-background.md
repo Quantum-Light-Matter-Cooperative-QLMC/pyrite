@@ -634,6 +634,19 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
   - The first submission (jobs 12909/12910) failed before running because of a host-expanded path; see `provenance.json`.
   - Only a human may mark this row `signed-off` (#277).
 
+## `photon-coupled-shower-benchmark`
+
+- **Claim:** The CPU coupled photon–charged shower reproduces the predeclared Geant4 aperture yields and detects photon-born charged feedback for contiguous 4 mm W with 4 MeV incident-photon and incident-electron pencils.
+- **Code:** measurement only — `checks/photon_full_track/coupled_shower.py`, `checks/photon_full_track/electron_shower.py` against `montecarlo/transport/photon_coupling.py::track_coupled_histories` and `montecarlo/runner/photon_aperture.py::score_photon_aperture`
+- **Source:** Geant4 11.4.2 TestEm5 `empenelope` with pinned shower lineage, aperture and energy-accounting patches. The PyRITE datasets, tested revisions and reference build hashes are identified in the retained reduction metadata.
+- **Equation:** Sum photon weights in the aperture window per incident primary. Compare engines at the larger of the relative tolerance and three combined standard errors. Estimate the PyRITE on/off increment from paired blocks and the Geant4 increment from independent arms. See the [benchmark criteria](radiation-physics/photon-coupled-shower-benchmark.md#estimator-and-decisions).
+- **Assumptions:** CPU, contiguous W, normal incidence, ideal square apertures, 1 keV photon scoring floor, matched feedback on/off arms and complete reference relaxation. In the electron case the reference selects primary bremsstrahlung lineages and PyRITE scores its weighted source.
+- **Limiting cases:** An uncollided 4 MeV incident photon on axis has unit transmission-aperture acceptance and zero direct reflection. Identical on/off responses give zero feedback increment. Keep zero-score exposures and within-history covariance.
+- **Status:** anchored
+- **Checks:** Array 22995 passes all five photon gates at 100,000/1,000,000 primaries per engine per arm. Creator replay 23065 and the charged production-cut arm supply diagnostics. Held-out array 23151 passes all three electron gates at 768/2,400,000 primaries per engine per arm, with at least five standard errors of feedback sensitivity in both engines.
+- **Anchor:** `tests/montecarlo/transport/test_photon_full_track.py::{test_coupled_contiguous_comparison_retains_all_five_gates,test_held_out_contiguous_electron_replays_frozen_gates}`. Compact blocks and provenance under `checks/photon_full_track/coupled-contiguous-results/` and `checks/photon_full_track/coupled-electron-contiguous-results/`.
+- **Notes:** Issue #2048. Fresh-context verification rederived the estimator and reproduced all eight gate decisions. The 504–520 keV window includes continuum. Creator-resolved yield and energy accounting are diagnostics. The production-cut sensitivity test covers the photon case at fixed tracking cutoff. Named-filter re-entry has separate acceptance (#2063). [Comparison evidence](radiation-physics/photon-coupled-shower-benchmark.md).
+
 ## `mev-full-track-transport`
 
 - **Claim:** the production electron transport stack (ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib radiative loss at $k_c$ = 1 keV with Ter-Mikaelian suppression and the SB85 e–e term, Kawrakow atomic-electron deflection, midpoint energy, no straggling) reproduces Geant4 11.4.2 TestEm5 (`empenelope`, Goudsmit–Saunderson multiple scattering, PenBrem) for a primary electron in 100 µm W and 1 mm Si at 3, 10, 30, 50 and 100 MeV within $\max(5\,\%,3\sigma)$ on the transmitted fraction, continuous deposit, transmitted energy loss, mean and rms exit angle, primary bremsstrahlung energy above 10 and 100 keV, and primary photon count above 100 keV, except θ_rms for W at 50 and 100 MeV (Geant4 point-nucleus Mott correction; see Notes)
