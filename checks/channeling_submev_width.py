@@ -184,10 +184,20 @@ def diamond_sensitivity(optics: OpticalResponse, row: dict, kinetic_keV: int) ->
     """
     if row["line"] is None:
         return {}
-    data = np.loadtxt(Path(__file__).parent / "fixtures/submev/diamond.txt")
-    energy, _, n, n_up, n_down, k, k_up, k_down = data.T
     phases = row["line"]["phase_diagnostics"]
     _, beta = longitudinal_kinematics(kinetic_keV * 1000.0)
+    scenarios = {}
+    for label, variant in diamond_variants(optics).items():
+        scenarios[label] = [phase_matches(variant, block["gap_eV"], beta) for block in phases]
+    return scenarios
+
+
+def diamond_variants(optics: OpticalResponse) -> dict[str, OpticalResponse]:
+    """Shift one measured index component to each side of its error bars."""
+    if optics.medium != "diamond":
+        raise ValueError("diamond measurement required")
+    data = np.loadtxt(Path(__file__).parent / "fixtures/submev/diamond.txt")
+    energy, _, n, n_up, n_down, k, k_up, k_down = data.T
     scenarios = {}
     for label, index in (
         ("n_up", n + n_up + 1j * k),
@@ -195,10 +205,9 @@ def diamond_sensitivity(optics: OpticalResponse, row: dict, kinetic_keV: int) ->
         ("k_up", n + 1j * (k + k_up)),
         ("k_down", n + 1j * (k - k_down)),
     ):
-        variant = replace(
+        scenarios[label] = replace(
             optics, segments=((energy, index**2),), dataset_id=f"{optics.dataset_id}-{label}"
         )
-        scenarios[label] = [phase_matches(variant, block["gap_eV"], beta) for block in phases]
     return scenarios
 
 

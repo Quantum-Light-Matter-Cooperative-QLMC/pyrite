@@ -229,14 +229,72 @@ number of resolvable peaks. The large k values in Si at 30–100 keV also
 make a phase-only interpretation particularly limited. No conclusion
 about out-of-band solutions, photon rates or detectability follows.
 
-No thickness or aperture is admitted for escaped spectra. An emission calculation
-needs to handle overlapping branches, including
-turning points. It must track
-absorption and uncertainty across each line profile, propagate to the slab
-surfaces and integrate the transmitted field over the aperture. Check the
-vacuum and transparent limits before comparing against transition radiation
-and Cherenkov backgrounds. A missing data interval cannot establish zero
-emission. The screen neither extrapolates the tables nor clips the spectrum.
+
+### Diamond(111) at 500 keV through a finite film
+
+**The optical response depends on both thickness and collection angle.**
+In a 10 nm film the central response differs from vacuum by at most 2.4%
+for the two cones below. In a 100 nm film with a 250 mrad cone the response
+falls to 30–72% of vacuum, depending on the transverse gap. A single
+attenuation factor would miss this spread.
+
+Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_slab`.
+The record `docs/validation/check-records/channeling-submev/diamond-slab.json`
+takes the nine 1→0 gaps from blocks 4–12 of the 16-block bonding-charge
+calculation. Each gap drives a separate prescribed transverse current
+of constant magnitude and fixed phase evolution through the film. No
+incident population or relative weight is assigned to the blocks.
+
+The [reciprocal field calculation](../../validation/channeling/cr-submev-slab-overlap.md)
+includes both vacuum interfaces, multiple reflection, refraction and
+absorption. Integrating the complex amplitude over the path retains
+finite formation effects even when the bulk phase condition has no root.
+The electron enters normally. The slab has infinite lateral extent, with
+the (111) planes parallel to the trajectory and the current normal to those
+planes. The aperture is a circular cone in the exit vacuum.
+
+For each block, divide the mean squared mode overlap in the film by the
+same quantity in vacuum. Both means are uniform in solid angle and photon
+energy over the full 29.861337–122.2586 eV measurement band. This ratio
+compares prescribed sources. Interference and field transmission can make
+it exceed one, so it cannot serve as an escape probability. The sensitivity
+column spans all nine blocks and the four optical perturbations defined
+above. It gives no confidence level.
+
+| Film (nm) | Half-angle (mrad) | Film / vacuum | Sensitivity range | TR photons per electron |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 50 | 0.983–0.993 | 0.945–1.044 | 6.41e-9 |
+| 10 | 250 | 0.976–0.987 | 0.939–1.038 | 2.91e-6 |
+| 50 | 50 | 0.686–0.890 | 0.635–1.021 | 1.57e-8 |
+| 50 | 250 | 0.623–0.815 | 0.575–0.941 | 5.41e-6 |
+| 100 | 50 | 0.414–0.955 | 0.377–1.129 | 1.60e-8 |
+| 100 | 250 | 0.301–0.723 | 0.270–0.877 | 6.14e-6 |
+
+The last column integrates the separate [planar transition radiation
+calculation](../../validation/radiation-physics/optical-planar-tr.md)
+for one straight, constant-speed electron over the same band and cone,
+using the central permittivity. Across the central and perturbed inputs
+the largest real index at the knots is below one. Even combining the
+largest real and imaginary parts of permittivity independently gives
+a real index below 1.047, so the product with the electron speed in
+units of c (0.863) stays below one throughout the interpolated band.
+No bulk Cherenkov phase match occurs there.
+
+The central calculations use 12 Gauss–Legendre nodes in direction cosine
+and four equal trapezoids per optical interval. Doubling the angular order
+from six at two subdivisions changes both the ratios and TR by less than
+2e-13 relative. Doubling the energy subdivisions from two to four at the
+final angular order changes the ratios by less than 4e-6 and TR by less
+than 8e-6 relative. These checks concern quadrature only.
+
+**Support decision.** Keep all six configurations diagnostic. The assumed
+current remains coherent across the film. A photon prediction requires
+the depth-dependent transition current correlation, including occupation,
+scattering and the longitudinal contribution. Without its normalization
+and coherence relative to other sources, the TR column cannot determine
+signal contrast or bound interference. Radiation outside the measured
+band remains unknown. No thickness or aperture is admitted for escaped
+channeling spectra.
 
 ## Axial screen
 

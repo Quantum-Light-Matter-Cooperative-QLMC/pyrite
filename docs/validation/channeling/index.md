@@ -17,6 +17,7 @@ cr-dipole-matrix-element
 cr-initial-occupation
 cr-doppler-line-energy
 cr-submev-phase-matching
+cr-submev-slab-overlap
 cr-recoil-line-energy
 cr-mean-inner-potential
 cr-plane-incidence
