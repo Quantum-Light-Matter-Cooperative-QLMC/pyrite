@@ -1327,6 +1327,16 @@ bound threads per core, grouped by NUMA domain and socket. Equivalent
 bindings can use different CPU IDs. For simultaneous shards, retain elapsed
 group time and allocation use alongside the sum of the warm request intervals.
 
+GPU runs of `pyrite_bench.py` sample the device the process uses (NVML by
+PCI bus ID, or AMD SMI) every `--gpu-telemetry-interval` seconds (default
+0.2; `0` disables) into `run.gpu.ndjson` beside `run.json`. The record's
+`gpu_telemetry.windows.cold_request` and `.warm_request` hold the sample
+count, min/mean/max utilization, power, clocks, temperature and device
+memory, plus integrated energy in joules. Driver utilization is a coarse
+busy fraction, not occupancy. When the warm request is scoring-bound, add a
+warmed-window Nsight capture (`pyrite-dev performance capture`) on a
+separate allocation. Keep it out of the timing populations.
+
 Before planning confirmation, calibrate Geant4 MT versus independent shards
 on the site's CPU cores, and PyRITE block, row tile and pool sizes on the
 selected A100. Use separate plans for Geant4 versus PyRITE CPU and Geant4
