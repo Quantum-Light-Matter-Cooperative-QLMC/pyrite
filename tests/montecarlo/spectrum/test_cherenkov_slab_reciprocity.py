@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.special import j1
 
 from pyrite._planar_geometry import PlanarPose
 from pyrite.materials.crystal import HC_EV_ANG
@@ -325,3 +326,175 @@ def test_near_critical_cone_and_totally_internally_reflected_limit():
     field = np.trapezoid(complete[:, 1] * 2 * np.pi * np.sin(theta), theta)
     assert _slab_local_annulus(**(params | {"beta": 0.96})) == 0
     assert field == pytest.approx(0.0135583, rel=3e-5)
+
+
+def _piecewise_direct_amplitude(nx, ny, *, index, energy_eV, steps):
+    """Coherent direct field of a continuous path of (beta, tilt, dz_mm) legs.
+
+    Integrate each constant-velocity current back from its endpoint against
+    the same reciprocal transmitted wave as in _slab_photon_density. Keep
+    absolute time and position through each bend or speed change.
+    """
+    rho = np.hypot(nx, ny)
+    vacuum_z = np.sqrt((1 - rho) * (1 + rho))
+    film_z = np.sqrt(index**2 - rho**2 + 0j)
+    hx = np.divide(nx, rho, out=np.ones_like(rho), where=rho != 0)
+    hy = np.divide(ny, rho, out=np.zeros_like(rho), where=rho != 0)
+    y0 = np.stack((vacuum_z, 1 / vacuum_z), axis=-1)
+    y1 = np.stack((film_z, index**2 / film_z), axis=-1)
+    enter = 2 * y0 / (y0 + y1)
+    incident_e = np.stack((np.ones_like(rho), vacuum_z), axis=-1)
+    k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
+    thickness = sum(dz for _, _, dz in steps)
+    amplitude = np.zeros((*rho.shape, 2), dtype=complex)
+    x, z, ct = 0.0, 0.0, 0.0
+    for beta, tilt, dz in steps:
+        ux, uz = np.sin(tilt), np.cos(tilt)
+        length = dz / uz
+        x += ux * length
+        z += dz
+        ct += length / beta
+        phase = k * ((ct - nx * x) + film_z * (thickness - z))
+        mismatch = k * (nx * ux + film_z * uz - 1 / beta)
+        overlap = np.exp(1j * phase) * _integrated_wave(mismatch * length, length)
+        projection = np.stack((-ux * hy, ux * hx - uz * rho / film_z), axis=-1)
+        amplitude += projection * overlap[..., None]
+    scale = _ALPHA * k**2 / (4 * np.pi**2 * energy_eV)
+    return np.sqrt(scale) * incident_e * enter * amplitude
+
+
+def test_piecewise_reciprocal_field_matches_straight_reference_with_absorption():
+    nx = np.array([-0.77, -0.2, 0.0, 0.13, 0.61])
+    ny = np.array([0.07, -0.4, 0.0, 0.12, 0.05])
+    params = dict(index=1.46 + 2e-5j, energy_eV=2.0)
+    direct, _ = _slab_photon_density(nx, ny, beta=0.8, tilt=0.2, thickness_mm=0.4, **params)
+    steps = [(0.8, 0.2, 0.11), (0.8, 0.2, 0.29)]
+    split = np.abs(_piecewise_direct_amplitude(nx, ny, steps=steps, **params)) ** 2
+    np.testing.assert_allclose(split, direct, rtol=2e-11, atol=2e-17)
+
+
+@pytest.mark.parametrize("thickness_mm", [0.02, 0.5])
+def test_local_cones_against_piecewise_velocity_field(thickness_mm, record_property):
+    # A hard energy loss between equal vertical legs. The two phase-matched
+    # cones and their interference are resolved in the same far-field annulus.
+    index, energy_eV = 1.46, 2.0
+    betas = (0.8, 0.78)
+    peaks = np.arcsin(np.sqrt(index**2 - np.asarray(betas) ** -2))
+    lo, hi = peaks[1] - 0.03, peaks[0] + 0.03
+    steps = [(beta, 0.0, thickness_mm / 2) for beta in betas]
+    field = []
+    for nodes in (4097, 8193):
+        theta = np.linspace(lo, hi, nodes)
+        amplitude = _piecewise_direct_amplitude(
+            np.sin(theta), np.zeros_like(theta), index=index, energy_eV=energy_eV, steps=steps
+        )
+        density = np.abs(amplitude) ** 2
+        np.testing.assert_array_equal(density[:, 0], 0.0)
+        field.append(np.trapezoid(2 * np.pi * np.sin(theta) * density[:, 1], theta))
+    np.testing.assert_allclose(*field, rtol=2e-6)
+    local = sum(
+        _slab_local_annulus(index=complex(index), beta=beta, energy_eV=energy_eV, thickness_mm=dz)
+        for beta, _, dz in steps
+    )
+    excess = local / field[-1] - 1
+    record_property("local_cone_excess", excess)
+    if thickness_mm == 0.02:
+        assert excess > 0.05
+    else:
+        assert abs(excess) < 0.02
+
+
+def _normal_direct_plane_annulus(inner_mm, outer_mm, distance_mm, *, steps, nodes):
+    """Propagate the direct p field to a plane and integrate its normal flux.
+
+    Use outgoing propagating vacuum modes only. With p=sin(theta), the
+    normalized angular spectrum is A(theta)/cos(theta) for far-field
+    density |A|^2 per sr. The radial E and azimuthal H azimuth integrals
+    both give J1; E's radial projection supplies one factor cos(theta).
+    """
+    energy_eV = 2.0
+    k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
+    theta = np.linspace(0.0, np.pi / 2, nodes, endpoint=False) + np.pi / (4 * nodes)
+    p, q = np.sin(theta), np.cos(theta)
+    amplitude = _piecewise_direct_amplitude(
+        p, np.zeros_like(p), index=1.46, energy_eV=energy_eV, steps=steps
+    )[:, 1]
+    wave = p * amplitude * np.exp(1j * k * distance_mm * q)
+    r = np.linspace(inner_mm, outer_mm, nodes // 8 + 1)
+    hankel = j1(k * r[:, None] * p) * (np.pi / (2 * nodes))
+    radial_e = hankel @ (q * wave)
+    azimuthal_h = hankel @ wave
+    return 2 * np.pi * k**2 * np.trapezoid(r * (radial_e * azimuthal_h.conj()).real, r)
+
+
+@pytest.mark.parametrize("distance_mm", [0.012, 0.07])
+def test_local_rays_against_finite_distance_direct_field(distance_mm, record_property):
+    index, beta, thickness_mm = 1.46, 0.8, 0.02
+    cone = np.arccos(1 / (beta * index))
+    refracted = np.arcsin(index * np.sin(cone))
+    # Uniform emission along the track fills this finite ring geometrically.
+    # An additional 1 micron margin lies outside each geometric edge.
+    inner_mm = distance_mm * np.tan(refracted) - 0.001
+    outer_mm = distance_mm * np.tan(refracted) + thickness_mm * np.tan(cone) + 0.001
+    field = [
+        _normal_direct_plane_annulus(
+            inner_mm, outer_mm, distance_mm, steps=[(beta, 0.0, thickness_mm)], nodes=nodes
+        )
+        for nodes in (1024, 2048)
+    ]
+    np.testing.assert_allclose(*field, rtol=2e-4)
+    local = _slab_local_annulus(
+        index=complex(index), beta=beta, energy_eV=2.0, thickness_mm=thickness_mm
+    )
+    excess = local / field[-1] - 1
+    record_property("local_cone_excess", excess)
+    assert excess > 0.05
+
+
+def test_local_cones_against_bent_track_in_far_field_rectangle(record_property):
+    index, beta, energy_eV, thickness_mm = 1.46, 0.8, 2.0, 0.02
+    tilts = (-0.025, 0.025)
+    steps = [(beta, tilt, thickness_mm / 2) for tilt in tilts]
+    xlo, xhi, ylo, yhi = (0.95, 1.4, -0.1, 0.1)
+    field = []
+    for nodes in (513, 1025):
+        x = np.linspace(xlo, xhi, nodes)[:, None]
+        y = np.linspace(ylo, yhi, nodes // 4 + 1)[None, :]
+        length = np.sqrt(1 + x**2 + y**2)
+        amplitude = _piecewise_direct_amplitude(
+            x / length, y / length, index=index, energy_eV=energy_eV, steps=steps
+        )
+        density = np.abs(amplitude) ** 2 / length[..., None] ** 3
+        field.append(np.trapezoid(np.trapezoid(density, y.ravel(), axis=1), x.ravel(), axis=0))
+    np.testing.assert_allclose(*field, rtol=2e-4)
+
+    local = []
+    for n_azimuth in (2**15, 2**17):
+        total = 0.0
+        for _, tilt, dz in steps:
+            rays = _trace(
+                n=index,
+                beta=beta,
+                energy_eV=energy_eV,
+                size_mm=(10.0, 10.0, thickness_mm),
+                point_mm=np.array([0.0, 0.0, thickness_mm]),
+                velocity_direction=np.array([np.sin(tilt), 0.0, np.cos(tilt)]),
+                azimuth_rad=(np.arange(n_azimuth) + 0.5) * (2 * np.pi / n_azimuth),
+            )
+            hits = _downstream_rectangle_hits(
+                rays,
+                PlanarPose(((xlo + xhi) / 2, (ylo + yhi) / 2, thickness_mm + 1)),
+                (xhi - xlo, yhi - ylo),
+                exit_z_mm=thickness_mm,
+            )
+            bulk = frank_tamm_yield(
+                ChargedPassage(beta, path_length_m=dz * 1e-3 / np.cos(tilt)),
+                np.array([energy_eV]),
+                _medium(index).response,
+            ).photons_per_eV()[0]
+            total += bulk * np.mean(rays.escaped * hits)
+        local.append(total)
+    np.testing.assert_allclose(*local, rtol=2e-3)
+    excess = local[-1] / field[-1].sum() - 1
+    record_property("local_cone_excess", excess)
+    assert excess > 0.05

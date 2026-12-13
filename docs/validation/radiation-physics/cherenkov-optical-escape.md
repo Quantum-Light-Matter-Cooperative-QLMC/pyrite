@@ -198,7 +198,62 @@ the p-term diagnostic and leaves the published total and s coefficient
 unresolved. In the wider phase strip, cavity fringes require more angular
 resolution than the direct term.
 
-These are far-field straight-passage comparisons. Finite detector distance,
-changes in track velocity over the formation region, and quantitative
-bounds on when the ray approximation is valid for transport histories
-remain open.
+### Changes in velocity
+
+For a continuous piecewise straight path, the direct term is the coherent
+sum of the leg overlaps. At a leg endpoint $(x_j,z_j,t_j)$ the reciprocal
+phase, with the downstream interface as origin of the transmitted wave,
+is $k_0(ct_j-n_x x_j+gamma(L-z_j))$. Along the leg measured backward
+from that endpoint, it changes at rate
+$k_0(n_x u_{x,j}+gamma u_{z,j}-1/\beta_j)$. Each overlap thus has a
+closed exponential integral over the leg length. Carrying position and
+time through every joint reproduces the unsplit complex field up to a
+common phase for straight, constant-speed motion. The comparison checks
+intensity in both polarizations for an absorbing slab.
+
+All cases below have real index 1.46 and photon energy 2 eV. The direct
+field includes interference between interior legs. The local model adds
+each leg's Frank–Tamm yield times its first-pass escape and accepted
+fraction. For the speed change, the polar annulus extends 30 mrad beyond
+the lower and upper refracted cone openings. For the bend, the far-field
+aperture is $x/z\in[0.95,1.4]$, $y/z\in[-0.1,0.1]$. Each leg spans
+half the slab's depth.
+
+| Two-leg passage | Thickness | Local yield excess over direct field |
+| --- | ---: | ---: |
+| Normal, $\beta$ falls from 0.80 to 0.78 at the joint | 20 µm | 29.9% |
+| Same speed change | 500 µm | 0.83% |
+| Constant $\beta=0.80$, tilt changes from −25 to +25 mrad | 20 µm | 23.6% |
+
+### Finite-distance planar acceptance
+
+For the normal track, let $A(\theta)$ be the direct p amplitude normalized
+so that $|A|^2$ is the far-field photon density per eV per sr. The
+propagating angular spectrum is $A(\theta)/\cos\theta$ in transverse
+direction-cosine coordinates. Normal flux through the entire transverse
+plane then integrates to the far-field photon count by Parseval. Propagate
+each mode by $\exp(ik_0D\cos\theta)$, following the vacuum angular-spectrum
+method in [Konijnenberg, Adam and Urbach, §6.3](https://interactivetextbooks.tudelft.nl/interactive-optics/content/Chap6_Diffraction/DiffractiveOptics_2022_01Clean.html).
+The azimuth integral for radial electric and azimuthal magnetic fields
+gives $J_1(k_0r\sin\theta)$. The radial electric projection has an extra
+$\cos\theta$. With that normalization the plane integral uses
+$2\pi k_0^2 r\,dr$ times the real product of the two Hankel integrals
+with the magnetic one conjugated. This reference covers the propagating
+direct interior field. Evanescent modes, later reflections, both exterior
+charge legs, and detector calibration are outside this comparison.
+
+A normal $\beta=0.80$ track in a 20 µm slab at 2 eV and $n=1.46$
+fills a geometric annulus between radii $D\tan\theta_{\mathrm{vac}}$
+and $D\tan\theta_{\mathrm{vac}}+L\tan\theta_{\mathrm{film}}$.
+The physical aperture includes that ring with a 1 µm margin at each
+edge. The ray count exceeds the direct wave count in this aperture
+by 9.9% at $D=12$ µm and by 31.2% at $D=70$ µm. Doubling the angular
+and radial quadrature resolution changes the integrated flux by less
+than 0.02%. The farther aperture has a smaller angular margin even
+though its absolute margin is the same.
+
+These comparisons rule out a local-source gate based on slab thickness
+or detector distance alone. An applicability envelope still needs a
+declared error tolerance, angular and spatial acceptance, velocity
+variation within the formation region, and comparison on actual
+transport histories. The optical-escape claim remains unverified.
