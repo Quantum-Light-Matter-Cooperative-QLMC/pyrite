@@ -35,3 +35,61 @@ def test_moments_square_after_grouping_photons_by_primary():
         "nonzero_primaries": [1, 1],
         "primaries": 5,
     }
+
+
+_SPLIT = runpy.run_path(str(_HARNESS / "forward_split.py"))
+
+
+def test_isotropic_cone_score_and_exact_uncollided_transmission():
+    minimum = 0.94
+    grid = np.array([0.0, np.pi / 3, np.pi])
+    draws = np.array([[[0.0, 0.0], [0.5, 0.25], [0.9, 0.75]]])
+    rays = _SPLIT["_cone_directions"](draws, minimum)
+    direction = np.array([[1.0, 0.0, 0.0]])
+    weight = _SPLIT["_cone_weights"](
+        rays, direction, minimum, grid, np.full((1, 3), 3.0), np.array([12.0 * np.pi])
+    )
+    np.testing.assert_allclose(np.linalg.norm(rays, axis=2), 1.0, rtol=0, atol=2e-16)
+    np.testing.assert_allclose(weight, (1.0 - minimum) / 2.0, rtol=2e-15, atol=0)
+    origin = np.array([[0.0, 0.0, 3.0]])
+    layers = [(0.0, 9.0, [])]
+    survival = _SPLIT["_survival"](origin, rays, layers, 100.0, np.array([[0.2]]))
+    np.testing.assert_allclose(survival, np.exp(-1.2 / rays[..., 2]), rtol=2e-15, atol=0)
+    # A ray emitted on the exit face sees zero material path.
+    vacuum = _SPLIT["_survival"](np.array([[0.0, 0.0, 9.0]]), rays, layers, 100.0, np.ones((1, 1)))
+    np.testing.assert_array_equal(vacuum, np.ones_like(vacuum))
+
+
+def test_weighted_moments_group_all_events_before_squaring():
+    moments = _SCORER["Moments"](1)
+    moments.add(
+        np.array([3, 3, 4]),
+        np.zeros(3, dtype=int),
+        np.array([10.0, 14.0, 10.0]),
+        np.array([0.25, 0.5, 0.25]),
+    )
+    record = moments.record(8)
+    assert record["count_sum"] == [1.0]
+    assert record["count_sumsq"] == [0.625]
+    assert record["energy_keV_sumsq"] == [96.5]
+
+
+def test_linear_polar_ddcs_matches_analytic_cone_probability():
+    half_angle = 0.35
+    grid = np.array([0.0, np.pi / 3, np.pi])
+    minimum = np.cos(half_angle)
+    intercept, slope = 2.0, 3.0
+    density = intercept + slope * grid[None, :]
+    total = 2.0 * np.pi * (2.0 * intercept + np.pi * slope)
+    draws = np.zeros((1, 4096, 2))
+    draws[0, :, 0] = (np.arange(4096) + 0.5) / 4096
+    weights = _SPLIT["_cone_weights"](
+        _SPLIT["_cone_directions"](draws, minimum),
+        np.array([[0.0, 0.0, 1.0]]),
+        minimum,
+        grid,
+        density,
+        np.array([total]),
+    )
+    integral = intercept * (1.0 - minimum) + slope * (np.sin(half_angle) - half_angle * minimum)
+    np.testing.assert_allclose(weights.mean(), 2.0 * np.pi * integral / total, rtol=1e-6)

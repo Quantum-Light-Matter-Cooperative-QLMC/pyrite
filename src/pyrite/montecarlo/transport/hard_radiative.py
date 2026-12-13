@@ -476,7 +476,8 @@ def _complete_hard_radiative_chunk(
     return photon_direction, target_momentum
 
 
-def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+def _bremslib_angular_grid(staged, incident, energy, theta):
+    """Tabulated DDCS and exact solid-angle masses for its linear polar cells."""
     n = energy.size
     # A row of the BremsLib evaluator represents one emission angle.
     # Flatten photon-major, preserving each scalar call's theta order. Unlike
@@ -500,6 +501,13 @@ def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
             + np.diff(ddcs, axis=1) / widths * (np.sin(b) - np.sin(a) - widths * np.cos(b))
         )
     )
+    return ddcs, cell_mass
+
+
+def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+    n = energy.size
+    ddcs, cell_mass = _bremslib_angular_grid(staged, incident, energy, theta)
+    widths = np.diff(theta)
     cumulative = np.cumsum(cell_mass, axis=1)
     if np.any(~np.isfinite(cumulative[:, -1]) | (cumulative[:, -1] <= 0.0)):
         raise ValueError("BremsLib DDCS has no positive angular integral")
@@ -512,7 +520,7 @@ def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
     target -= np.where(cell > 0, cumulative[row, np.maximum(cell - 1, 0)], 0.0)
     low, high = theta[cell].copy(), theta[cell + 1].copy()
     left, right = ddcs[row, cell], ddcs[row, cell + 1]
-    left_theta, width = a[cell], widths[cell]
+    left_theta, width = theta[cell], widths[cell]
     for _ in range(52):
         mid = 0.5 * (low + high)
         partial = (

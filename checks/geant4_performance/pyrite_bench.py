@@ -1213,6 +1213,12 @@ def main():
         help="additional cone half-angle in degrees, scored on the same primaries",
     )
     parser.add_argument(
+        "--discrete-split-draws",
+        type=int,
+        default=0,
+        help="uniform-in-cone directions per sampled photon and cone (0: analog)",
+    )
+    parser.add_argument(
         "--discrete-retain-all",
         action="store_true",
         help="keep the full electron rows for a sparse-retention timing or parity control",
@@ -1379,13 +1385,14 @@ def main():
             or args.population is not None
             or args.spectrum_step_ev
             or args.spectrum_geometric_nodes
+            or args.discrete_split_draws < 0
             or any(not 0 < angle <= 90 for angle in args.discrete_add_angle)
         ):
             parser.error(
                 "--forward-discrete requires a D request and ordinary discrete CUDA transport"
             )
         args.device_segments = "on"
-    elif args.discrete_add_angle or args.discrete_retain_all:
+    elif args.discrete_add_angle or args.discrete_retain_all or args.discrete_split_draws:
         parser.error("discrete angle and retention controls need --forward-discrete")
     forward_request = None
     if args.forward_request is not None:
@@ -1567,7 +1574,13 @@ def main():
     if args.forward_discrete:
         from discrete_forward import DiscreteForward
 
-        discrete = DiscreteForward(forward_request, args.discrete_add_angle, comp, brem)
+        discrete = DiscreteForward(
+            forward_request,
+            args.discrete_add_angle,
+            comp,
+            brem,
+            args.discrete_split_draws,
+        )
 
     entries = select_elastic_tables(entries, args.elsepa_level, args.elsepa_table)
     stopping = select_stopping_table(stopping, args.sbethe_table)
@@ -2150,7 +2163,7 @@ def main():
             raise RuntimeError("discrete score population did not match the transport")
         record.update(
             schema="pyrite.forward-discrete.d.v2",
-            estimator="forward-discrete",
+            estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
             row_retention="photon-and-terminal" if sparse else "all",
             purpose="profiling",
             discrete_forward=discrete.record(),
