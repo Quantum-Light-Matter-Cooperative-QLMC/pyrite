@@ -353,7 +353,7 @@ def _(beam, energy_edges_eV, plt, result):
     _axis.set_ylim(bottom=0)
     _axis.grid(alpha=0.25)
     _axis.legend()
-    _figure
+    _figure  # noqa: B018 - marimo renders the final expression
     return
 
 
