@@ -413,6 +413,29 @@ def compare(pyrite_on, pyrite_off, geant4_on, geant4_off):
     )
 
 
+def compare_annihilation_creators(pyrite, geant4):
+    """Compare creator-tagged aperture yields in the frozen 504–520 keV window."""
+    pyrite, pn = _arm(pyrite, "pyrite-cpu", True)
+    geant4, gn = _arm(geant4, "geant4-testem5-empenelope", True)
+    index = EDGES_EV.index(504_000)
+    report = {}
+    for aperture in ("T", "R"):
+        p = _window(pyrite, aperture, "annihilation_creator", index)
+        g = _window(geant4, aperture, "annihilation_creator", index)
+        p_mean, p_se = _mean_se(p, pn)
+        g_mean, g_se = _mean_se(g, gn)
+        sigma = float(np.hypot(p_se, g_se))
+        report[aperture] = dict(
+            pyrite=(p_mean, p_se),
+            geant4=(g_mean, g_se),
+            pyrite_counts=int(p.sum()),
+            geant4_counts=int(g.sum()),
+            combined_se=sigma,
+            difference_in_combined_se=(p_mean - g_mean) / sigma if sigma else None,
+        )
+    return dict(edges_eV=[EDGES_EV[index], EDGES_EV[index + 1]], apertures=report)
+
+
 def main():
     import sys
 

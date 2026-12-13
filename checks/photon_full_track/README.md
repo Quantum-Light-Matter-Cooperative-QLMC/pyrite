@@ -509,9 +509,14 @@ term and Geant4's charged kinetic plus escaping positron rest terms were
 are diagnostics.
 
 `coupled-contiguous-results/` retains the reduced blocks, checksums and gate
-report. This evidence covers the contiguous incident-photon case.
-Creator-resolved PyRITE annihilation yield, the electron-driven production
-selector, named-filter re-entry and fresh-context adjudication remain open.
+report. This evidence covers the contiguous incident-photon case. Creator replay 23065 reproduced all 20 original
+PyRITE shards exactly before adding the creator columns. In 504–520 keV,
+the annihilation-origin yields were 0.007170 versus 0.007628 in reflection
+and 0.006990 versus 0.007408 in transmission, in photons per incident photon.
+PyRITE and Geant4 differ by 1.61 and 1.49 combined standard errors,
+respectively. The creator yields are a separate diagnostic beside the
+preregistered total-window gates. The electron-driven and named-filter
+comparisons and fresh-context adjudication remain open.
 
 ### Creator-resolved and electron-driven follow-up
 

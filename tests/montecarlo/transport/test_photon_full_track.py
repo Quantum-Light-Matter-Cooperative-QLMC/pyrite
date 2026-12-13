@@ -978,3 +978,38 @@ def test_electron_feedback_difference_uses_paired_blocks(electron_shower):
     off[0]["source_identity"] = "wrong"
     with pytest.raises(ValueError, match="source identity"):
         compare(on, off, geant_on, geant_off, filtered=False)
+
+
+def test_contiguous_creator_replay_preserves_history_coverage(coupled_shower):
+    root = BENCH / "coupled-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    tagged_path = root / "pyrite-annihilation-creators.json.gz"
+    raw = tagged_path.read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest() == provenance["committed_record_sha256"][tagged_path.name]
+    )
+
+    def arm(name):
+        return json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))
+
+    tagged = json.loads(gzip.decompress(raw))
+    original = arm("pyrite-feedback")
+    assert len(tagged) == len(original) == 20
+    for replay, previous in zip(tagged, original, strict=True):
+        for key in ("seed", "first_history", "events"):
+            assert replay[key] == previous[key]
+        for name in ("R", "T"):
+            creators = np.asarray(replay["apertures"][name]["annihilation_creator"])
+            redist = np.asarray(previous["apertures"][name]["redist"])
+            assert creators.shape == redist.shape
+            assert np.all(creators <= redist)
+
+    report = coupled_shower["compare_annihilation_creators"](tagged, arm("geant4-on"))
+    expected = json.loads((root / "annihilation-creator-report.json").read_text())
+    assert report["edges_eV"] == expected["edges_eV"]
+    for name in ("R", "T"):
+        result, saved = report["apertures"][name], expected["apertures"][name]
+        for key in ("pyrite_counts", "geant4_counts"):
+            assert result[key] == saved[key]
+        for key in ("pyrite", "geant4", "combined_se"):
+            assert result[key] == pytest.approx(saved[key], rel=1e-13)

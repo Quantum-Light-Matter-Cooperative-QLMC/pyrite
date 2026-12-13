@@ -1,12 +1,103 @@
 {
   "committed_record_sha256": {
+    "annihilation-creator-report.json": "fa02fda3207e9de4ba134fa5f0a715cbb4e9eadf2969b90a777e6b07c29c142d",
     "diagnostics.json": "3dfc2dee409233827e626ebcd20d89c84c19fd3f975f5df39696e85917933d6f",
     "geant4-cut300.json.gz": "62f630887a4b785caa1170b6ebf685e414ada7c4ad0524676257a82c1156bdcb",
     "geant4-off.json.gz": "f7f752bc19ab2fcc2ae291a58e6d14ec4e1bb41fca958469245b584dbc7baaec",
     "geant4-on.json.gz": "820c522657b11e4f6954de8e9e574a46ed803fd6ca7a0c1703664c60681110e2",
+    "pyrite-annihilation-creators.json.gz": "5e0e6d27eea14301e1c64b9cf07f312b3bf21fab7476669b987d2782371de6a7",
     "pyrite-feedback.json.gz": "d3048319bebaf99c378ed0046bf9a8828a3d9d790faf6bf361295c2826aa6b65",
     "pyrite-no-feedback.json.gz": "f6902e05599ab7a487fad640bb1a4e54435add455209e1bc6677650684779c7e",
     "report.json": "483f1567350687ca77afeee10b8ef3914e04977104a5b998f50ead13e71c061b"
+  },
+  "creator_replay": {
+    "array_job": 23065,
+    "completed_shards": 20,
+    "exact_original_record_matches": 20,
+    "raw_remote_dir": "~/runs/2048/23065",
+    "shard_sha256": {
+      "shard-00": {
+        "pyrite-feedback.json.gz": "347b4ed90be7f1c8e60692b314c0c10a690c3d1cc31eb89b0df2c312641fd4c4",
+        "pyrite.resources": "558de516054e2d00d1dab55b81d21c1dd5bc35e233aace872f8ccd3cdf087fcd"
+      },
+      "shard-01": {
+        "pyrite-feedback.json.gz": "59cfedc13488cbe49aaf7e21d428078911c59def060a3e339c7ef009832436a9",
+        "pyrite.resources": "6afa1e0ef5486dcf945fdb3709af0c53a6b1964788f8b5c01608b8cdc936b0f4"
+      },
+      "shard-02": {
+        "pyrite-feedback.json.gz": "9fb90360ee5d7b702694b433d9bda7cd31bc66ab3782a5548952760b38d69928",
+        "pyrite.resources": "4233427d21ecdbd3d83d0373d9c524987c0e43176c32521ca6b7dfdd5efb5abf"
+      },
+      "shard-03": {
+        "pyrite-feedback.json.gz": "904c41797d211a7f88ffe40713f8358e3d1931e8af5363ad47afc95c866a128c",
+        "pyrite.resources": "920908b6d76927c1ae39cf1925de5aa44052d5bb7d604acd82e6a4a228b01c9b"
+      },
+      "shard-04": {
+        "pyrite-feedback.json.gz": "c9591dd18734d267569aebb57daae6bc7a6820d9c856dbedf79feec253123cb5",
+        "pyrite.resources": "a70af6f473b1c7062c34314e502c31d769f3aef191b2a1f8fc5ce0fecf9a067e"
+      },
+      "shard-05": {
+        "pyrite-feedback.json.gz": "614e7623585df7939fd5685e711e59c51f4d5036f55838e738f8bba2bddd63c9",
+        "pyrite.resources": "57a7756343868a13f294f1ae3a5aedca46742e3592bfb32ba9196c76f68335f7"
+      },
+      "shard-06": {
+        "pyrite-feedback.json.gz": "1ab99d180a9b6a1d2162732cef1a7cf14e4384530a858a0e64ef13e0709b8e1a",
+        "pyrite.resources": "bbf8bb18c9610560f963a13f056ef00b3c5165ea75fc71762ff038fed8389339"
+      },
+      "shard-07": {
+        "pyrite-feedback.json.gz": "3884f80743dc36fca1f59d763bb2ac9fb758ee8151ebf2c7392ae3c5dea8e4f6",
+        "pyrite.resources": "c9fcd6930307e77b293ce85b2f324656e5172be7b46b7aeb4d258f9f75828a1d"
+      },
+      "shard-08": {
+        "pyrite-feedback.json.gz": "abfece6ef7edf1612edc20b2dcfbc3b49e24bd0bd78a11e5139e164c7a5b2585",
+        "pyrite.resources": "bd0d38189798255c54f24dda9f2ccd4b6ee0e459fed4e3c6d559de3fa3f865a0"
+      },
+      "shard-09": {
+        "pyrite-feedback.json.gz": "184264a6aa2cf28c6f8ae591271b444fe764522d0b7b1fc5d2711176e4b408f9",
+        "pyrite.resources": "7ed0fbbd08071d884e5bfa11ebe1d594ad0cb976b4f5c09bb86a78b1c6648324"
+      },
+      "shard-10": {
+        "pyrite-feedback.json.gz": "b74cfa59c431797cd07dc701386b74a40cef60f0b32773735f70c008cc8d15e4",
+        "pyrite.resources": "0ac72669b8abb870bdf52d3545457d17bd17b33274e82172f302230efabe8923"
+      },
+      "shard-11": {
+        "pyrite-feedback.json.gz": "ee4c0d79d1875191db77f8035219e2a4e5662257859d339944357218139b3ea4",
+        "pyrite.resources": "6d729e112c70fa220e6fee4fd1633daea4d776653e64aeb2f1390a0f513df28f"
+      },
+      "shard-12": {
+        "pyrite-feedback.json.gz": "7bd49fc2cf90bfeb73173df8cf7310f60a1d3f3303beeb928fa7d03b172a6dbd",
+        "pyrite.resources": "0cdd55d2d9749fb1a2863346b9641870e858d5bb5e74636e4eab4637b610814f"
+      },
+      "shard-13": {
+        "pyrite-feedback.json.gz": "35ef39771613d3b45b263a90bdc22c8423dabcab41871c6ef68699d7c57b0113",
+        "pyrite.resources": "c3e124dafb1c9badbecd076363f5490974b9194048b1eec46ecd03712e1496f4"
+      },
+      "shard-14": {
+        "pyrite-feedback.json.gz": "a880ade5029418cb07b5ec7da4784458b4e3b6b898a98bb36505d7e057b97726",
+        "pyrite.resources": "d5399c352e01120724ddbe2f91cc60b929e444995d60578ec1bed1f49a1ea4e9"
+      },
+      "shard-15": {
+        "pyrite-feedback.json.gz": "ee4359d57cb316813c4571dd778be50628f20532c0f237101ddecdd060f65679",
+        "pyrite.resources": "e9027d050ec0dfd7794fdff8fe90244e480e496c67ea90973b43b51af8183a57"
+      },
+      "shard-16": {
+        "pyrite-feedback.json.gz": "42ee225db4355d2aa59187da4b2c1d95d1b539be16749815d06b0fe771a358f1",
+        "pyrite.resources": "c84c169f04d2fdd94487f637f0fbef5206fa540df869ce3ebb7c8115390eca73"
+      },
+      "shard-17": {
+        "pyrite-feedback.json.gz": "9360890fb8e616e9e98169f2939ff082506abfe4e484825b17a9b30c0a8b28f4",
+        "pyrite.resources": "88d02b30840b737dfc243b4e924825d6c9465728a8d0ba04f094152c114e71f2"
+      },
+      "shard-18": {
+        "pyrite-feedback.json.gz": "b410d36b89708cc9ee0509287f2af224ddae59e96cbb97c5c7f7280c232a2ce1",
+        "pyrite.resources": "83ea19e4364725905c6f2f9206723d750d6a9a7bd1ce7f79ce00e61a8e3a722e"
+      },
+      "shard-19": {
+        "pyrite-feedback.json.gz": "fbfb371d3a68b0dbd41682b6211fb5ac9303eed25f571bdb3c5f44f6d912b91c",
+        "pyrite.resources": "597b5883e9b35120821cdfd966c2173cc1a2e3eb91eff2eac39a62a6abcc11c7"
+      }
+    },
+    "tested_commit": "5004a6f6c588e61aa2c28cc7f3d502bc91578bfd"
   },
   "geant4_executable_sha256": "d58b8024708add5b51b9ca90abfbf890d4e27e853f56fa47ac67e3b9c7843596",
   "geant4_source_commit": "8cc04f65977807f1848da7b958c421cd5e162f26",
