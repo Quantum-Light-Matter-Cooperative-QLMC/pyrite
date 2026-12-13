@@ -1381,6 +1381,43 @@ with their disposition. Expand the scene set only after the first anchor
 has a defensible outcome, including an unresolved or over-budget outcome
 where applicable.
 
+### EGSnrc CPU companion pilot (#1897)
+
+The first W 300 keV D/SS workflow uses the PyRITE and Geant4 pair. The
+EGSnrc companion uses the exact Si and W 100 keV A/B requests at 0.10 CSDA
+range from the sealed 2BS reference campaign. Compare its NIST
+cross-section arm with their matching records. Retain the original BH
+pilot under its own runtime identity. At 30,000 primaries per setting,
+the NIST tungsten count and photon energy totals were within 1.1 combined
+standard errors of both baselines. Silicon B was sparse.
+
+- After CPU account and offline-runtime preflight, stage EGSnrc v2026
+  and the standalone scorer using the [pinned build and commands](../equal_precision/README.md#egsnrc-arm).
+  Inventory the source pin, compiler and options, scorer binary, runtime
+  libraries, NIST data, catalog and lock. Run one bound CPU workflow smoke
+  with 200 W primaries for A and 200 for B at ESTEPE 0.05. Verify the NIST
+  flag, request digests, CPU binding, seed readback, zero CH steps, first
+  exit or stop accounting, and checksummed readback. A 200-primary B
+  smoke can have no accepted photons and still verify record admission.
+- After smoke admission, prepare an owner-reviewable CPU manifest for
+  Si/W × A/B × ESTEPE 0.05/0.025 with three fresh 10,000-primary
+  batches per cell (24 native batches, 240,000 primaries). Start with
+  one bound worker. Freeze the RANMAR seed pairs and audit for collisions
+  across cells and previously used streams. Reserve warm-up and held-out
+  namespaces separately. Use receipts and measured site capacity to set
+  wall, memory, concurrency and archive limits and estimate charged CPU
+  node-hours. Preserve completed shard identities on retry and verify
+  the copied artifacts against the archive inventory before scratch expiry.
+- Report terminal fractions and transmitted energy for A. For B publish
+  count and energy spectra on the frozen bins, with primary and independent
+  batch uncertainty, numerical sensitivity, and unresolved comparisons.
+  Track silicon precision and tungsten transport attribution in #1666.
+  The serial EGSnrc adapter measures cold process wall time. Time-to-precision
+  requires a matched warm boundary, qualified numeric controls and spectra,
+  and fresh held-out repeats. Workload D needs its own EGSnrc scoring and
+  admission work after A/B. The EGSnrc CPU allocation is independent of the
+  A100 allocation for the initial pair.
+
 ## Forward spectral inference (#1665)
 
 The sampling unit is an incident primary. Each adapter accumulates its
