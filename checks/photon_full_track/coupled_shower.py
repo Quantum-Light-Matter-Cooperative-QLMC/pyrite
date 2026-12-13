@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 
 import numpy as np
-from annihilation_escape import _write
+from annihilation_escape import _load, _write
 from cases import LATERAL_MM, MM, apertures, hits
-from compare import _parse
+from compare import _gate, _mean_se, _parse
 from pyrite_bench import _transport_kwargs
 
 from pyrite._util.hashing import file_sha256
@@ -20,6 +20,14 @@ CHARGED_CUTOFF_EV = 10_000.0
 BLOCKS = 100
 EDGES_EV = (1_000, 10_000, 100_000, 504_000, 520_000, 1_000_000, 4_100_000)
 SOURCE_MM = -1e-6
+MIN_REFERENCE_COUNTS = 1_000
+GATES = (
+    ("direct-transmission", "T", "direct", 5, 0.02),
+    ("mid-continuum-transmission", "T", "redist", 2, 0.10),
+    ("upper-continuum-transmission", "T", "redist", 4, 0.10),
+    ("annihilation-window-transmission", "T", "redist", 3, 0.10),
+    ("annihilation-window-reflection", "R", "redist", 3, 0.10),
+)
 
 
 def macro(events: int, seed: int, feedback: bool, production_cut_nm: int) -> str:
@@ -72,6 +80,22 @@ def tally(history, energy, position, direction, direct, events):
     return dict(events=events, edges_eV=EDGES_EV, apertures=detectors)
 
 
+def _reference_energy(text):
+    """Read TestEm5's reported per-event means at the precision of its summary."""
+    fields = {
+        "mean_deposited_eV": r"Total energy deposit in absorber per event\s*=",
+        "mean_deposited_plus_leaked_eV": r"Energy balance\s*:\s+edep \+ eleak\s*=",
+    }
+    scale = {"eV": 1, "keV": 1e3, "MeV": 1e6}
+    values = {}
+    for name, field in fields.items():
+        match = re.search(field + r"\s*([\d.eE+-]+)\s+(eV|keV|MeV)\b", text)
+        if match is None:
+            raise ValueError(f"missing TestEm5 energy summary field {name}")
+        values[name] = float(match[1]) * scale[match[2]]
+    return values
+
+
 def reduce_geant4(log: Path, events: int, seed: int, feedback: bool, production_cut_nm: int):
     """Reduce a completed patched TestEm5 shard, retaining the reference lineage tag."""
     with gzip.open(log, "rt") as stream:
@@ -103,6 +127,7 @@ def reduce_geant4(log: Path, events: int, seed: int, feedback: bool, production_
         seed=seed,
         production_cut_nm=production_cut_nm,
         log_sha256=file_sha256(log),
+        energy_summary=_reference_energy(text),
     )
 
 
@@ -199,7 +224,104 @@ def run_pyrite(events: int, seed: int, first_history: int, feedback: bool) -> di
     )
 
 
+def _arm(records, engine, feedback):
+    """Check sorted shard identities and assemble block exposure for one arm."""
+    if not records:
+        raise ValueError(f"missing {engine} feedback={feedback} arm")
+    records = sorted(records, key=lambda row: (row["seed"], row.get("first_history", 0)))
+    sizes = []
+    last_stop = {}
+    reference = engine == "geant4-testem5-empenelope"
+    for row in records:
+        events = row["events"]
+        seed = row["seed"]
+        first = row.get("first_history", 0)
+        if (
+            row["engine"] != engine
+            or row["feedback"] is not feedback
+            or tuple(row["edges_eV"]) != EDGES_EV
+            or events < BLOCKS
+            or events % BLOCKS
+            or (reference and (row["production_cut_nm"] != 1 or seed in last_stop))
+            or first < last_stop.get(seed, 0)
+        ):
+            raise ValueError(f"incompatible or overlapping {engine} shard")
+        last_stop[seed] = first + events
+        sizes.extend([events // BLOCKS] * BLOCKS)
+    return records, np.array(sizes)
+
+
+def _window(records, aperture, category, index):
+    counts = [np.asarray(row["apertures"][aperture][category]) for row in records]
+    if any(
+        block.shape != (BLOCKS, len(EDGES_EV) - 1)
+        or not np.issubdtype(block.dtype, np.integer)
+        or np.any(block < 0)
+        for block in counts
+    ):
+        raise ValueError("expected nonnegative integer counts for all history blocks")
+    return np.concatenate([block[:, index] for block in counts])
+
+
+def compare(pyrite_on, pyrite_off, geant4_on, geant4_off):
+    """Apply the frozen aperture pilot gates to complete matched arm records."""
+    p_on, pn = _arm(pyrite_on, "pyrite-cpu", True)
+    p_off, _ = _arm(pyrite_off, "pyrite-cpu", False)
+    g_on, gn = _arm(geant4_on, "geant4-testem5-empenelope", True)
+    g_off, g0n = _arm(geant4_off, "geant4-testem5-empenelope", False)
+
+    def p_ids(rows):
+        return [(r["seed"], r["first_history"], r["events"]) for r in rows]
+
+    if p_ids(p_on) != p_ids(p_off):
+        raise ValueError("PyRITE feedback arms must use the same incident histories")
+    if {r["seed"] for r in g_on} & {r["seed"] for r in g_off}:
+        raise ValueError("Geant4 feedback arms must have independent seeds")
+
+    gates = {}
+    for name, aperture, category, index, tolerance in GATES:
+        p = _window(p_on, aperture, category, index)
+        g = _window(g_on, aperture, category, index)
+        enough = int(g.sum()) >= MIN_REFERENCE_COUNTS
+        gate = _gate(_mean_se(p, pn), _mean_se(g, gn), tolerance, gated=enough)
+        gates[name] = dict(gate, reference_counts=int(g.sum()), qualified=enough)
+
+    sensitivity = {}
+    for aperture in ("T", "R"):
+        window = (aperture, "redist", 3)
+        pd, pse = _mean_se(_window(p_on, *window) - _window(p_off, *window), pn)
+        ga, gase = _mean_se(_window(g_on, *window), gn)
+        gb, gbse = _mean_se(_window(g_off, *window), g0n)
+        gd, gse = ga - gb, float(np.hypot(gase, gbse))
+        sensitivity[aperture] = dict(
+            pyrite=(pd, pse), geant4=(gd, gse), pass_=bool(pd > 5 * pse and gd > 5 * gse)
+        )
+    passed = all(g["qualified"] and g["pass_"] for g in gates.values())
+    return dict(
+        gates=gates,
+        sensitivity=sensitivity,
+        pass_=passed and any(r["pass_"] for r in sensitivity.values()),
+    )
+
+
 def main():
+    import sys
+
+    if sys.argv[1:2] == ["compare"]:
+        parser = argparse.ArgumentParser(description=compare.__doc__)
+        parser.add_argument("output", type=Path)
+        for arm in ("pyrite-on", "pyrite-off", "geant4-on", "geant4-off"):
+            parser.add_argument(f"--{arm}", type=Path, nargs="+", required=True)
+        args = parser.parse_args(sys.argv[2:])
+        report = compare(
+            *[
+                [_load(path) for path in paths]
+                for paths in (args.pyrite_on, args.pyrite_off, args.geant4_on, args.geant4_off)
+            ]
+        )
+        _write(args.output, report)
+        return 0 if report["pass_"] else 1
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=("macro", "pyrite", "reduce-geant4"))
     parser.add_argument("output", type=Path)
@@ -227,7 +349,8 @@ def main():
         )
     else:
         _write(args.output, run_pyrite(args.events, args.seed, args.first_history, args.feedback))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

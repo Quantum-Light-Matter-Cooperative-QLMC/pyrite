@@ -733,6 +733,8 @@ def test_coupled_reference_requires_matching_summary_and_tags_annihilation(
     path = tmp_path / "reference.log.gz"
     text = (
         "The run was 100 gamma of 4 MeV through 4 mm of Tungsten\n"
+        "Total energy deposit in absorber per event = 500 keV +- 15 keV\n"
+        "Energy balance :  edep + eleak = 4 MeV\n"
         "GAM 0 4000000 5 0 0 1 0 0 primary 1\n"
         "GAM 99 511000 -5 0 0 -1 0 0 annihil 1\n"
     )
@@ -741,7 +743,42 @@ def test_coupled_reference_requires_matching_summary_and_tags_annihilation(
     record = reduce(path, 100, 204801, True, 1)
     assert record["apertures"]["R"]["annihilation_creator"][-1][3] == 1
     assert record["apertures"]["R"]["direct"][-1][3] == 0
+    assert record["energy_summary"]["mean_deposited_plus_leaked_eV"] == 4e6
     with pytest.raises(ValueError, match="stacking-off"):
         reduce(path, 100, 204801, False, 1)
     with pytest.raises(ValueError, match="run summary"):
         reduce(path, 200, 204801, True, 1)
+
+
+def test_coupled_gates_require_coverage_and_feedback_sensitivity(coupled_shower):
+    compare = coupled_shower["compare"]
+    edges = coupled_shower["EDGES_EV"]
+
+    def arm(reference, feedback, n):
+        direct = np.zeros((100, len(edges) - 1), dtype=int)
+        direct[:, -1] = n
+        redist = np.full_like(direct, n)
+        redist[:, 3] = n if feedback else 0
+        return {
+            "engine": "geant4-testem5-empenelope" if reference else "pyrite-cpu",
+            "seed": 204801 + int(feedback) if reference else 204803,
+            "production_cut_nm": 1,
+            "first_history": 0,
+            "events": 10_000,
+            "edges_eV": edges,
+            "feedback": feedback,
+            "apertures": {
+                aperture: {"direct": direct.tolist(), "redist": redist.tolist()}
+                for aperture in ("T", "R")
+            },
+        }
+
+    p, p0 = arm(False, True, 10), arm(False, False, 10)
+    g, g0 = arm(True, True, 10), arm(True, False, 10)
+    assert compare([p], [p0], [g], [g0])["pass_"]
+
+    g_sparse = arm(True, True, 9)
+    assert not compare([p], [p0], [g_sparse], [g0])["pass_"]
+    assert not compare([p], [dict(p, feedback=False)], [g], [g0])["pass_"]
+    with pytest.raises(ValueError, match="overlapping"):
+        compare([p, p], [p0], [g], [g0])

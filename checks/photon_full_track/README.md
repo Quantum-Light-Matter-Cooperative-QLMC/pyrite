@@ -435,7 +435,7 @@ interval is an inclusive spectral diagnostic for the annihilation region.
 It can contain a scattered continuum, so a separate creator-resolved tally is
 required before it can be interpreted as an annihilation yield.
 
-The first external gates will use direct transmission, redistributed
+The aperture comparison gates use direct transmission, redistributed
 transmission in 100–504 keV and 520–1000 keV, and the 504–520 keV window for
 both apertures. Require at least 1,000 reference hits per gate and
 `abs(P − G) <= max(relative tolerance × G, 3 × combined standard error)`.
@@ -443,12 +443,22 @@ Use 2% for direct transmission and 10% for the redistributed windows. A gate
 with insufficient counts stays unqualified. Require the annihilation-region
 on/off difference to exceed five combined standard errors in both engines
 for at least one common aperture. Use independent reference random streams
-across arms. If the PyRITE arms reuse the incident-history random streams,
-estimate the on/off uncertainty from paired block differences. The raw
+across arms. The comparator requires the PyRITE arms to reuse the incident
+histories and estimates their on/off uncertainty from paired block differences. The raw
 energy ledger must close in each supported history. Before turning energy
 partitions or creator-resolved yields into cross-code gates, define how
 escaping positron rest energy, local deposition and terminal binding map to
 the reference scorer.
+
+`compare` accepts one or more reduced shards per arm and returns a nonzero
+status for missing coverage, disagreements, or lack of feedback sensitivity.
+
+```bash
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  compare /tmp/w-report.json \
+  --pyrite-on pyrite-on.json.gz --pyrite-off pyrite-off.json.gz \
+  --geant4-on reference-on.json.gz --geant4-off reference-off.json.gz
+```
 
 This pilot has no coupled anchor or retained cross-code evidence. The
 electron-driven production case and named-filter case follow the contiguous
