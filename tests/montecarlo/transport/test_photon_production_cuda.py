@@ -19,6 +19,8 @@ import pytest
 import pyrite as pr
 from pyrite import api, beams, detectors, geometry
 from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
+from pyrite.instrument import Acquisition
+from pyrite.instrument.acquisition import electron_count
 from pyrite.montecarlo import runner
 from pyrite.results.aperture import aperture_from_payload
 
@@ -80,12 +82,26 @@ def _scene(component="brem", feedback=False):
     )
 
 
+def _timed_pixel_scene(scene):
+    selection = replace(scene.physics.photon_transport, time_edges_s=(0.0, 8e-12, 1e-9))
+    return replace(
+        scene,
+        physics=replace(scene.physics, photon_transport=selection),
+        detector=detectors.PlanarDetector(
+            scene.detector.pose,
+            pixels=detectors.PixelGrid((2, 2), (1.0, 1.0)),
+            response=detectors.IdealPhotonCounter(),
+        ),
+        acquisition=Acquisition(exposure_s=1, measured_edges_eV=(1000.0, 3000.0, 20000.0)),
+    )
+
+
 @pytest.mark.parametrize("component", ["brem", "characteristic", "annihilation"])
 @pytest.mark.parametrize("feedback", [False, True])
 def test_public_cuda_selector_uses_one_primary_pass_and_returns_aperture(
     cuda, monkeypatch, component, feedback
 ):
-    scene = _scene(component, feedback)
+    scene = _timed_pixel_scene(_scene(component, feedback))
     calls = []
     original = runner._transport_case
 
@@ -95,7 +111,12 @@ def test_public_cuda_selector_uses_one_primary_pass_and_returns_aperture(
 
     monkeypatch.setattr(runner, "_transport_case", capture)
     result = api.simulate(
-        scene.beam, scene.target, scene.detector, physics=scene.physics, numerics=scene.numerics
+        scene.beam,
+        scene.target,
+        scene.detector,
+        physics=scene.physics,
+        numerics=scene.numerics,
+        acquisition=scene.acquisition,
     )
     assert calls == [1]
     tally = result.aperture
@@ -110,9 +131,31 @@ def test_public_cuda_selector_uses_one_primary_pass_and_returns_aperture(
     assert np.isfinite(tally.total_per_primary_eV).all()
     assert np.all(tally.total_per_primary_eV >= 0)
     assert result.aperture_dataframe().height == 3
+    assert tally.pixels is not None and tally.arrival is not None
+    arrival = tally.arrival.counts_per_primary
+    np.testing.assert_allclose(
+        arrival.sum(axis=(0, 2))[:-1],
+        tally.total_per_primary_eV * np.diff(tally.edges_eV),
+        rtol=1e-12,
+    )
+    np.testing.assert_allclose(tally.pixels.counts_per_primary.sum(), tally.detected_per_primary)
+    acquired = tally.pixels.acquire([[0, 0], [0, 1], [1, 0], [1, 1]])
+    scale = electron_count(
+        scene.acquisition,
+        rep_rate_hz=scene.beam.rep_rate_hz,
+        bunch_charge_pc=scene.beam.bunch_charge_pc,
+    )
+    assert scale > 0
+    np.testing.assert_allclose(
+        acquired.expected.sum()
+        + acquired.underflow_expected.sum()
+        + acquired.overflow_expected.sum(),
+        tally.detected_per_primary * scale,
+    )
     if component == "brem":
         assert tally.n_proposals == 32
         assert tally.detected_per_primary > 0
+        assert arrival[0].sum() > 0
     elif component == "annihilation":
         # The primary 40 keV beam cannot create pairs: the physical zero-source
         # limit must remain an empty, correctly normalized aperture observation.
@@ -127,7 +170,7 @@ def test_cuda_aperture_replay_checkpoint_cas_and_cpu_portability(cuda, monkeypat
     from pyrite.montecarlo.trajectories import TrajectoryCapture, read_trajectory_artifact
     from pyrite.results.store import store_result
 
-    scene = _scene()
+    scene = _timed_pixel_scene(_scene())
     case = api.build_case(scene)
     capture = TrajectoryCapture(str(tmp_path))
     output = runner.run_case(case, transport_core="cuda", trajectory_capture=capture)
@@ -141,6 +184,17 @@ def test_cuda_aperture_replay_checkpoint_cas_and_cpu_portability(cuda, monkeypat
     other = aperture_from_payload(replay["photon_aperture"])
     np.testing.assert_array_equal(other.total_per_primary_eV, tally.total_per_primary_eV)
     assert other.observation_identity_digest == tally.observation_identity_digest
+    for name in (
+        "pixel_index",
+        "pixel_counts_per_primary",
+        "pixel_acquisition_index",
+        "pixel_acquisition_per_primary",
+        "arrival_time_edges_s",
+        "arrival_counts_per_primary",
+    ):
+        np.testing.assert_array_equal(
+            output["photon_aperture"]["arrays"][name], replay["photon_aperture"]["arrays"][name]
+        )
     records = {}
     store_result(records, case, output)
     store.save("silicon", tmp_path, records)
@@ -164,6 +218,8 @@ with np.load(sys.argv[1]) as archive:
     value = aperture_from_payload(dict(metadata=json.loads(str(archive['metadata'])),
         arrays={k:archive[k] for k in archive.files if k != 'metadata'}))
 assert value.provenance['execution']['backend'] == 'cuda'
+assert value.arrival.counts_per_primary[0].sum() > 0
+assert value.pixels.acquire([[0, 0], [0, 1], [1, 0], [1, 1]]).expected.sum() > 0
 print(value.observation_identity_digest)
 """
     child = subprocess.run(

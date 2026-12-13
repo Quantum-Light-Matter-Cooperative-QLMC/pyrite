@@ -20,6 +20,7 @@ from ..._planar_geometry import PlanarPose
 from ...materials import CATALOG, MediumSpec
 from ...materials._composition import resolve_composition
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV, _atomic_number
+from ...photon_arrival import advance_photon_clock
 from ..eadl_relaxation import EADLRelaxation, load_eadl_relaxation
 from .pair_production import PAIR_THRESHOLD_EV, _mix, sample_pair
 from .photoelectric import sample_photoelectric
@@ -220,6 +221,7 @@ class _Photon(NamedTuple):
     key: np.uint64
     kind: int
     generation: int
+    time_ang: float = 0.0
 
 
 @dataclass(slots=True)
@@ -229,6 +231,7 @@ class _Queue:
     histories: np.ndarray
     photon_cutoff_eV: float
     electron_cutoff_eV: float
+    timed: bool = False
     pending: list[_Photon] = field(default_factory=list)
     exits: list[tuple] = field(default_factory=list)
     charged: list[tuple] = field(default_factory=list)
@@ -265,7 +268,8 @@ class _Queue:
         self.book("charged_kinetic_eV", parent.row, energy)
         self.charged.append(
             (species, channel, position, direction, kinetic_eV, parent.weight, parent.row,
-             daughter_stream_key(parent.key, ordinal), parent.kind, parent.generation + 1)
+             daughter_stream_key(parent.key, ordinal), parent.kind, parent.generation + 1,
+             parent.time_ang)
         )  # fmt: skip
 
 
@@ -487,7 +491,8 @@ def _flight(
         queue.book("detected_eV" if detected[i] else "escaped_eV", p.row, p.weight * p.energy)
         queue.exits.append(
             (p.position, p.direction, p.energy, p.weight, p.row, p.key, p.kind, p.generation,
-             detected[i], local[i])
+             detected[i], local[i],
+             advance_photon_clock(p.time_ang, hit_distance[i]) if queue.timed else p.time_ang)
         )  # fmt: skip
     step = np.where(collided, flight["distance_ang"], 0.0)
     return flight, collided, origins + step[:, None] * directions
@@ -538,6 +543,10 @@ def _collisions(
     )
     for i in np.flatnonzero(collided):
         parent = active[i]
+        if queue.timed:
+            parent = parent._replace(
+                time_ang=advance_photon_clock(parent.time_ang, flight["distance_ang"][i])
+            )
         layer, element_index = int(flight["layer"][i]), int(flight["element"][i])
         element = compositions[layer][element_index][0]
         channel = int(flight["channel"][i])
@@ -552,6 +561,15 @@ def _collisions(
             if relaxes and element not in cache:
                 cache[element] = relaxation(element)
             _interact(queue, parent, channel, element, cache.get(element), rngs[i], points[i])
+
+
+def _source_clock(energy, source_time_ang):
+    if source_time_ang is None:
+        return np.zeros_like(energy)
+    time = np.asarray(source_time_ang, dtype=float)
+    if time.shape != energy.shape or not np.isfinite(time).all():
+        raise ValueError("source clocks must match the photon energy vector and be finite")
+    return time
 
 
 def track_photon_histories(
@@ -574,6 +592,7 @@ def track_photon_histories(
     max_generations: int = 1000,
     relaxation: Callable[[str], EADLRelaxation] = load_eadl_relaxation,
     stream_key=None,
+    source_time_ang=None,
     backend="cpu",
     cuda_batch_size=65536,
 ) -> PhotonHistories:
@@ -607,7 +626,9 @@ def track_photon_histories(
     do not change any history: draws depend only on (seed, history, event,
     daughter ordinals). ``stream_key`` (uint64, unique) instead supplies the
     source keys of photons returned by a charged stage; ids then only label
-    histories. Source photons need ``photon_cutoff_eV < E <= 100 GeV``.
+    histories. With ``source_time_ang``, the exit and charged tables retain
+    absolute clocks in Å/c (escape to infinity is represented by infinity).
+    Source photons need ``photon_cutoff_eV < E <= 100 GeV``.
     History and event labels must be nonnegative integers fitting int64.
     ``backend="cuda"`` explicitly selects device flights and all conditional
     samplers, with host-controlled lineage/Philox waves and fsum ledgers. No
@@ -631,11 +652,17 @@ def track_photon_histories(
     validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
     compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
     histories, rows = np.unique(history, return_inverse=True)
-    queue = _Queue(histories, float(photon_cutoff_eV), float(electron_cutoff_eV))
+    time = _source_clock(energy, source_time_ang)
+    queue = _Queue(
+        histories,
+        float(photon_cutoff_eV),
+        float(electron_cutoff_eV),
+        timed=source_time_ang is not None,
+    )
     keys = _root_keys(seed, history, event, stream_key)
     queue.pending = [
         _Photon(position[i], direction[i], float(energy[i]), int(rows[i]), float(weight[i]),
-                keys[i], int(kinds[i]), 0)
+                keys[i], int(kinds[i]), 0, float(time[i]))
         for i in range(energy.size)
     ]  # fmt: skip
     cache: dict[str, EADLRelaxation] = {}
@@ -680,13 +707,13 @@ def _assemble(queue: _Queue, rows, incident) -> PhotonHistories:
     exits = _columns(
         queue.exits,
         ("position_ang", "direction", "energy_eV", "weight", "row", "key", "source_kind",
-         "generation", "detected", "local_ang"),
+         "generation", "detected", "local_ang", "time_ang"),
         vector,
     )  # fmt: skip
     charged = _columns(
         queue.charged,
         ("species", "channel", "position_ang", "direction", "kinetic_eV", "weight", "row",
-         "key", "source_kind", "generation"),
+         "key", "source_kind", "generation", "time_ang"),
         vector,
     )  # fmt: skip
     interactions = _columns(
@@ -694,6 +721,9 @@ def _assemble(queue: _Queue, rows, incident) -> PhotonHistories:
         ("position_ang", "energy_eV", "row", "key", "generation", "layer", "element", "channel"),
         vector,
     )
+    if not queue.timed:
+        exits.pop("time_ang")
+        charged.pop("time_ang")
     for table in (exits, charged, interactions):
         table["history_id"] = queue.histories[table.pop("row").astype(np.int64)]
         table["key"] = table["key"].astype(np.uint64)

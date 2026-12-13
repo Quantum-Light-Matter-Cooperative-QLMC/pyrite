@@ -18,7 +18,7 @@ _RELAXATION_SALT = 0x341EADE1
 _SEGMENT_KEYS = ("L_ang", "r_mid", "v_hat", "elec_id", "E_repr_keV", "E_keV", "layer")
 
 
-def _sample_segments(segments, n_primaries: int) -> dict:
+def _sample_segments(segments, n_primaries: int, *, timed=False) -> dict:
     """Keep only continuum primary electron rows, preserving their global IDs.
 
     Transport may share one population between the line and brem scorers:
@@ -34,7 +34,8 @@ def _sample_segments(segments, n_primaries: int) -> dict:
         raise ValueError("transport electron ids must be nonnegative")
     mask = owners < n_primaries
     result = {}
-    for key in _SEGMENT_KEYS:
+    keys = (*_SEGMENT_KEYS, "t_start_ang", "t_end_ang", "t0_ang") if timed else _SEGMENT_KEYS
+    for key in keys:
         value = segments.get(key)
         if value is not None:
             array = _host(value)
@@ -204,7 +205,7 @@ def _feedback_table_markers(stage):
     return identity_markers(records)
 
 
-def _event_sources(segments, source, n_primaries, stage, seed, low):
+def _event_sources(segments, source, n_primaries, stage, seed, low, *, timed=False):
     """Adapt exactly one retained emission component, with no continuum sum."""
     from .montecarlo.transport.photon_event_sources import (
         emission_sources,
@@ -213,15 +214,16 @@ def _event_sources(segments, source, n_primaries, stage, seed, low):
     )
     from .montecarlo.transport.secondaries import secondary_stream_keys
 
+    clock_option = {"timed": True} if timed else {}
     if source == "annihilation":
-        return primary_annihilation_sources(segments, photon_cutoff_eV=low), None
+        return primary_annihilation_sources(segments, photon_cutoff_eV=low, **clock_option), None
     keys = secondary_stream_keys(
         seed,
         np.arange(n_primaries),
         np.zeros(n_primaries, dtype=np.int64),
         salt=_RELAXATION_SALT,
     )
-    relaxation = primary_relaxation_sources(segments, keys, stage, seed=seed)
+    relaxation = primary_relaxation_sources(segments, keys, stage, seed=seed, **clock_option)
     sources = emission_sources(
         relaxation.photons, np.arange(n_primaries), photon_cutoff_eV=low, source_kind=1
     )

@@ -10,6 +10,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pyrite.photon_arrival import PhotonArrivalTally as PhotonArrivalTally
     from pyrite.photon_event_observation import PhotonEventTally as PhotonEventTally
     from pyrite.photon_event_observation import PhotonRelaxationBudget as PhotonRelaxationBudget
     from pyrite.photon_event_observation import load_photon_events as load_photon_events
@@ -21,8 +22,11 @@ if TYPE_CHECKING:
     from pyrite.photon_observation import save_photon_continuum as save_photon_continuum
     from pyrite.photon_transport import PhotonContinuumObservation as PhotonContinuumObservation
     from pyrite.photon_transport import simulate_photon_continuum as simulate_photon_continuum
+    from pyrite.results.photon_pixels import PhotonPixelTally as PhotonPixelTally
 
 _EXPORTS = {
+    "PhotonArrivalTally": ("pyrite.photon_arrival", "PhotonArrivalTally"),
+    "PhotonPixelTally": ("pyrite.results.photon_pixels", "PhotonPixelTally"),
     "PhotonContinuumObservation": ("pyrite.photon_transport", "PhotonContinuumObservation"),
     "simulate_photon_continuum": ("pyrite.photon_transport", "simulate_photon_continuum"),
     "PhotonContinuumTally": ("pyrite.photon_observation", "PhotonContinuumTally"),
@@ -37,6 +41,8 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "PhotonArrivalTally",
+    "PhotonPixelTally",
     "PhotonContinuumObservation",
     "simulate_photon_continuum",
     "PhotonContinuumTally",

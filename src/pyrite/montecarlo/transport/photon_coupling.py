@@ -214,7 +214,13 @@ def _book_stage(ledger, rows, result: ChargedStageResult, cutoff_eV):
         dtype=np.uint64,
     )
     p = parent[keep]
+    timed = {}
+    if "time_ang" in rows:
+        if "time_ang" not in photons and energy.size:
+            raise ValueError("charged stage returned photons without emission clocks")
+        timed["time_ang"] = np.asarray(photons.get("time_ang", np.empty(0)))[keep]
     return {
+        **timed,
         "position_ang": np.asarray(photons["position_ang"], dtype=float)[keep].reshape(-1, 3),
         "direction": np.asarray(photons["direction"], dtype=float)[keep].reshape(-1, 3),
         "energy_eV": energy[keep],
@@ -336,7 +342,7 @@ def track_coupled_histories(
             returned["position_ang"], returned["direction"], returned["energy_eV"],
             returned["weight"], returned["history_id"], np.arange(n), layers,
             **dict(options, source_kind=returned["source_kind"],
-                   stream_key=returned["stream_key"]),
+                   stream_key=returned["stream_key"], source_time_ang=returned.get("time_ang")),
         )  # fmt: skip
     return CoupledHistories(
         _concat(tables["exits"]),
@@ -374,7 +380,7 @@ class CascadeChargedStage:
             np.asarray(rows["position_ang"], dtype=float).reshape(n, 3),
             np.asarray(rows["direction"], dtype=float).reshape(n, 3),
             np.asarray(rows["kinetic_eV"], dtype=float) * 1e-3,
-            np.zeros(n),
+            rows.get("time_ang", np.zeros(n)),
             np.zeros(n),
             keys,
             radiative_keys(keys),
@@ -382,7 +388,7 @@ class CascadeChargedStage:
         kw = _transport_kwargs(self.transport, seed, self.threshold_eV)
         result = transport_secondary_cascade(simulate_trajectories, kw, launch=launch)
         terms = secondary_energy_balance(result, per_history=True)
-        photons = _hard_photons(result)
+        photons = _hard_photons(result, timed="time_ang" in rows)
         return ChargedStageResult(
             terms["escaped_keV"] * 1e3,
             terms["deposited_keV"] * 1e3,
@@ -431,7 +437,13 @@ def _transport_kwargs(transport: Mapping, seed: int, threshold_eV: float) -> dic
     return kw
 
 
-def _hard_photons(result) -> dict[str, np.ndarray]:
+def _end_clock(result):
+    from .secondaries import _host
+
+    return _host(result["t_end_ang"]) + _host(result["t0_ang"])
+
+
+def _hard_photons(result, *, timed=False) -> dict[str, np.ndarray]:
     """Hard radiative events at their row endpoints, owner and emission ordinal.
 
     Validation: photon-charged-coupling
@@ -452,6 +464,7 @@ def _hard_photons(result) -> dict[str, np.ndarray]:
     length = _host(result["L_ang"])[rows]
     position = _host(result["r_mid"])[rows] + 0.5 * length[:, None] * _host(result["v_hat"])[rows]
     return {
+        **({"time_ang": _end_clock(result)[rows]} if timed else {}),
         "position_ang": position.reshape(-1, 3),
         "direction": _host(result["hard_radiative_direction"])[rows].reshape(-1, 3),
         "energy_eV": energy[rows],

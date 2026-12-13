@@ -196,12 +196,14 @@ def test_primary_annihilation_adapter_keeps_originally_absorbed_photons():
         absorbed=np.array([True, True, False, False]),
     )
     result = {
+        "initial_t0_ang": np.array([0.0, 0.0, 0.0, -5.0]),
         "pair_production": {
-            "events": {"electron_id": np.array([3, 3])},
+            "events": {"electron_id": np.array([3, 3]), "annihilation_t_ang": np.array([3.0, 7.0])},
             "annihilation_photons": raw,
-        }
+        },
     }
-    sources = primary_annihilation_sources(result, weight=[1, 1, 1, 2], event_offset=8)
+    sources = primary_annihilation_sources(result, weight=[1, 1, 1, 2], event_offset=8, timed=True)
+    np.testing.assert_array_equal(sources.time_ang, [-2.0, -2.0, 2.0, 2.0])
     assert sources.energy_eV.size == 4
     np.testing.assert_array_equal(sources.history_id, 3)
     np.testing.assert_array_equal(sources.weight, 2)
@@ -216,8 +218,10 @@ def test_primary_relaxation_source_budget_closes_without_primary_debit(silicon_s
     rows = _rows([3e5])
     transport, _ = _launch_cascade(base, rows, 5)
     initial = transport["E_start_keV"].copy()
-    sources = primary_relaxation_sources(transport, rows["key"], stage, seed=9)
+    sources = primary_relaxation_sources(transport, rows["key"], stage, seed=9, timed=True)
     photons = sources.photons
+    assert photons["time_ang"].size == photons["energy_eV"].size
+    assert np.all(photons["time_ang"] > 0.0)
     emitted = np.bincount(photons["parent"], weights=photons["energy_eV"], minlength=1)
     np.testing.assert_allclose(
         sources.escaped_eV + sources.deposited_eV + sources.binding_eV + emitted,

@@ -51,7 +51,13 @@ def escaped_charged_rows(result, rows):
         ],
         dtype=np.uint64,
     )
+    clock = {}
+    if "time_ang" in rows:
+        from .photon_coupling import _end_clock
+
+        clock["time_ang"] = _end_clock(result)[end]
     return dict(
+        **clock,
         position_ang=position,
         direction=direction,
         kinetic_eV=_host(result["E_end_keV"])[end] * 1e3,
@@ -61,7 +67,7 @@ def escaped_charged_rows(result, rows):
     )
 
 
-def join_charged_exits(parts):
+def join_charged_exits(parts, *, timed=False):
     """Concatenate phase-space parts with an explicit empty-table schema."""
     empty = dict(
         position_ang=np.empty((0, 3)),
@@ -71,6 +77,8 @@ def join_charged_exits(parts):
         key=np.empty(0, dtype=np.uint64),
         parent=np.empty(0, dtype=np.int64),
     )
+    if timed:
+        empty["time_ang"] = np.empty(0)
     return {
         name: np.concatenate([p[name] for p in parts]) if parts else value
         for name, value in empty.items()

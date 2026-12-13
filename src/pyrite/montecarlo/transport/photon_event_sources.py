@@ -6,7 +6,7 @@ source. No source attenuation or original-electron energy debit is applied.
 Validation: photon-secondary-feedback
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -25,6 +25,7 @@ class EventPhotonSources(WeightedPhotonSources):
     local_history_id: np.ndarray
     local_energy_eV: np.ndarray
     photon_cutoff_eV: float
+    time_ang: np.ndarray | None = field(default=None, kw_only=True)
 
 
 def emission_sources(
@@ -90,6 +91,9 @@ def emission_sources(
         unique,
         local,
         float(photon_cutoff_eV),
+        time_ang=np.asarray(emissions["time_ang"], dtype=float)[keep]
+        if "time_ang" in emissions
+        else None,
     )
 
 
@@ -110,7 +114,7 @@ class PrimaryRelaxationSources:
     binding_eV: np.ndarray
 
 
-def primary_relaxation_sources(result, keys, stage: FeedbackChargedStage, *, seed):
+def primary_relaxation_sources(result, keys, stage: FeedbackChargedStage, *, seed, timed=False):
     """Sample recorded primary charged-impact vacancies and follow their Auger cascade.
 
     Includes all supplied charged-track generations, preserving their root
@@ -131,13 +135,17 @@ def primary_relaxation_sources(result, keys, stage: FeedbackChargedStage, *, see
     root = _host(result["electron_id"]).astype(np.int64)
     reserved = np.bincount(root[acc["row"]], weights=acc["binding_keV"] * 1e3, minlength=n)
     particles, released = impact_relaxation_emissions(
-        result, keys, min(stage.photon_cutoff_eV, stage.threshold_eV)
+        result,
+        keys,
+        min(stage.photon_cutoff_eV, stage.threshold_eV),
+        **({"timed": True} if timed else {}),
     )
     light = particles["species"] == -1
     photons = [
         {
             name: particles[name][light]
-            for name in ("position_ang", "direction", "energy_eV", "parent")
+            for name in ("position_ang", "direction", "energy_eV", "parent", "time_ang")
+            if name in particles
         }
     ]
     escaped, deposited, binding = np.zeros(n), np.zeros(n), reserved - released
@@ -153,15 +161,21 @@ def primary_relaxation_sources(result, keys, stage: FeedbackChargedStage, *, see
             key=particles["key"][keep],
             species=np.full(np.count_nonzero(keep), ELECTRON),
         )
+        if timed:
+            rows["time_ang"] = particles["time_ang"][keep]
         charged = stage(rows, seed)
         np.add.at(escaped, parent, charged.escaped_eV)
         np.add.at(deposited, parent, charged.deposited_eV)
         np.add.at(binding, parent, charged.binding_eV)
         photons.append({**charged.photons, "parent": parent[charged.photons["parent"]]})
-    return PrimaryRelaxationSources(_join_emissions(photons), reserved, escaped, deposited, binding)
+    return PrimaryRelaxationSources(
+        _join_emissions(photons, timed=timed), reserved, escaped, deposited, binding
+    )
 
 
-def primary_annihilation_sources(result, *, weight=None, event_offset=0, photon_cutoff_eV=1000.0):
+def primary_annihilation_sources(
+    result, *, weight=None, event_offset=0, photon_cutoff_eV=1000.0, timed=False
+):
     """Replay original #295 annihilation emissions without their first-hit sink.
 
     ``result`` is a charged transport result with recorded pair/annihilation
@@ -187,6 +201,12 @@ def primary_annihilation_sources(result, *, weight=None, event_offset=0, photon_
         energy_eV=_host(raw["k_keV"]) * 1e3,
         parent=_host(raw["event"]).astype(np.int64),
     )
+    if timed:
+        t0 = _host(result["initial_t0_ang"])
+        events = photons["parent"]
+        photons["time_ang"] = (
+            _host(pair["events"]["annihilation_t_ang"])[events] + t0[histories[events]]
+        )
     weights = None if weight is None else np.asarray(weight, dtype=float)[histories]
     return emission_sources(
         photons,

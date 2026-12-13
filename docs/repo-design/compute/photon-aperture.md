@@ -27,9 +27,10 @@ counts = result.aperture_dataframe()
 flux = result.aperture_dataframe(current_nA=1.0)
 ```
 
-The detector must be physical, ideal and unpixelated, without a scorer or
-acquisition. The selected source is either weighted continuous `brem`, physical
-`characteristic`, or physical `annihilation`. A continuous source requires
+The detector must be physical and ideal. Production scoring accepts an optional
+`PixelGrid` and uses the exact tracked intersection on its face. The selected
+source is weighted continuous `brem`, physical `characteristic`, or physical
+`annihilation`. A continuous source requires
 positive `n_samples`; event sources require `n_samples=None`. Event sources
 require equal positive line/continuum primary populations, shell-soft-hard
 transport and a secondary threshold equal to `electron_cutoff_eV`. Annihilation
@@ -55,11 +56,55 @@ normalization is applied. Out-of-bin detections remain separately available
 on the tally. Event tallies retain sub-cutoff source energy and characteristic
 relaxation budgets.
 
+With a pixel grid, `Result.aperture.pixels` holds sparse `(row, column, energy_bin)`
+indices and two columns of yield in photons per original incident electron.
+The columns give direct and redistributed counts. Row and column zero are on
+the negative local y and x sides. Interior boundaries belong to the pixel
+on the positive side. The outer edges belong to the boundary pixels. The
+energy index after the last bin holds out-of-band hits. Summing over all pixels
+recovers the same aperture spectra after division by the energy bin widths.
+The pixel observation adds its layout to the observation identity and is carried
+by the same checkpoint component, CAS and full trajectory replay as the
+aperture tally.
+
+For a pixelated detector with an explicit `IdealPhotonCounter` response, pass
+an `Acquisition` with explicit measured edges. Use
+`result.aperture.pixels.acquire([(row, column)])` to read an
+`AcquisitionBatch`. Registered bins and the underflow, overflow and below-cut
+channels use each hit's measured energy. The ideal response preserves that
+energy, and the acquisition uses the existing exposure normalization and
+coordinate-keyed Poisson realization. Transport already follows the filters.
+The acquisition settings and beam normalization are stored with the tally.
+
 The ordinary directional spectra, and their per-sr units remain separate. Their characteristic/continuum families are alternative
 views of contributions also represented by an aperture observation. No method
 sums those views. Primary transport runs once; both scoring routes reuse its
 rows. The aperture sampler and feedback use their own seeded streams without
 changing the primary loss ledger.
+
+## Time–energy output
+
+Pass `PhotonTransport(time_edges_s=..., ...)` with finite, increasing edges
+in seconds to obtain `Result.aperture.arrival`. It contains a joint histogram
+in photons per original incident electron, with axes for time, energy, and
+direct or redistributed yield. The energy grid is the parent aperture's
+`edges_eV`. Both grids use left-closed bins and include the final edge. The
+extra last row and column retain the yield outside the time and energy
+windows. Summing the time axis including that extra row recovers the aperture
+counts in each energy bin. The timing grid and reference are included in the
+identity, checkpoint and full replay.
+
+The reference time is the bunch reference at the target entrance. A primary
+electron's bunch offset enters once. Continuum sources interpolate the
+charged transport clock at the source point. Prompt characteristic emission
+inherits its collision clock, and annihilation uses the recorded positron
+clock. Photon flights add geometric distance at vacuum light speed, including
+inside material. A followed charged daughter inherits its creation clock.
+Its material flight adds the existing midpoint transport time and a vacuum
+gap adds distance divided by its relativistic speed. Atomic and at-rest
+annihilation delays are zero in this model. This output describes true
+photon arrivals before any detector timing response.
+See the [independent timing derivation](../../validation/beam-transport/photon-mc-arrival-time.md).
 
 ## Identity and execution
 
@@ -85,11 +130,12 @@ pins or a material/composition mismatch before primary transport.
 
 Preparing a selected case checks the source snapshot and installed pins before
 primary transport or output capture. Changing the resolved Case after lowering
-requires lowering the Scene again. Unsupported backends, grooves,
-channeling, TR, adaptive/block transport, sweeps and pixel/acquisition requests
-are refused. Catalog and CLI selection lower one local scene through the
-same resolver as the Python API. Configuration and output examples are in
-[Campaign configuration](../../reference/campaign-configuration.md#photon-aperture-transport).
+requires lowering the Scene again. Unsupported backends, grooves, channeling,
+TR, adaptive/block transport, sweeps, explicit angular scorers, native reporting
+grids and nonideal detector responses are refused. Catalog and CLI selection
+lower one local scene through the same resolver and expose the unpixelated
+aperture spectra. Configure pixel, acquisition and time grids through the
+Python API. See [Campaign configuration](../../reference/campaign-configuration.md#photon-aperture-transport).
 
 ## CUDA execution
 
@@ -150,7 +196,7 @@ are refused. Ordinary full slim/archive paths preserve it, and directional
 float32 slimming leaves the checked aperture payload at its original dtype.
 
 Independent thick-target W/Si, alloy fluorescence and 511 keV full-track
-comparisons, pixel observables and generalized charged navigation remain open.
+comparisons and generalized charged navigation remain open.
 
 ## Standalone CUDA first flights
 

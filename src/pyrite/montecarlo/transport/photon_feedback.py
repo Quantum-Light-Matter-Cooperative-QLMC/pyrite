@@ -23,6 +23,7 @@ from .pair_production import PAIR_THRESHOLD_EV
 from .photon_coupling import (
     CascadeChargedStage,
     ChargedStageResult,
+    _end_clock,
     _hard_photons,
     _transport_kwargs,
     cascade_charged_stage,
@@ -75,7 +76,7 @@ def annihilation_emissions(kinds, kinetic_keV, directions, origins, keys):
     )
 
 
-def impact_relaxation_emissions(result, keys, cutoff_eV):
+def impact_relaxation_emissions(result, keys, cutoff_eV, *, timed=False):
     """Sample characteristic/Auger sources from recorded charged-impact holes.
 
     Inner-shell metadata provide atom and EADL shell label; events are placed
@@ -101,6 +102,9 @@ def impact_relaxation_emissions(result, keys, cutoff_eV):
     columns = {
         k: [] for k in ("position_ang", "direction", "energy_eV", "parent", "species", "key")
     }
+    clocks = _end_clock(result) if timed else None
+    if timed:
+        columns["time_ang"] = []
     cache = {}
     for row in order[channel[order] >= 0]:
         ch = lookup[int(_host(result["layer"])[row])][int(channel[row])]
@@ -127,6 +131,8 @@ def impact_relaxation_emissions(result, keys, cutoff_eV):
             columns["parent"].append(parent)
             columns["species"].append(-1 if transition.kind == "photon" else ELECTRON)
             columns["key"].append(daughter_stream_key(key, ordinal))
+            if clocks is not None:
+                columns["time_ang"].append(clocks[row])
             released[parent] += transition.energy_eV
     out = {name: np.asarray(values) for name, values in columns.items()}
     for name in ("position_ang", "direction"):
@@ -163,7 +169,7 @@ def _launch_cascade(stage, rows, seed, *, positron=False):
         rows["position_ang"],
         rows["direction"],
         rows["kinetic_eV"] * 1e-3,
-        np.zeros(n),
+        rows.get("time_ang", np.zeros(n)),
         np.zeros(n),
         keys,
         _radiative_keys(keys),
@@ -196,7 +202,7 @@ def _launch_cascade(stage, rows, seed, *, positron=False):
     return transport_secondary_cascade(simulate, kw, launch=launch), events
 
 
-def _annihilation_return(events, keys):
+def _annihilation_return(events, keys, *, timed=False):
     """Emission rows and escaped-rest partition of transported positrons.
 
     Validation: photon-secondary-feedback
@@ -219,6 +225,8 @@ def _annihilation_return(events, keys):
         keys[index] ^ _ANNIHILATION_SALT,
     )
     photons["parent"] = index[photons["parent"]]
+    if timed:
+        photons["time_ang"] = events["annihilation_t_ang"][photons["parent"]]
     return photons, escaped
 
 
@@ -245,7 +253,14 @@ def _charged_rows(rows):
     species = np.asarray(rows.get("species", np.full(n, ELECTRON)))
     if species.shape != (n,) or not np.isin(species, [ELECTRON, POSITRON]).all():
         raise ValueError("charged species must be electron or positron")
+    clock = {}
+    if "time_ang" in rows:
+        time = np.asarray(rows["time_ang"], dtype=float)
+        if time.shape != (n,) or not np.isfinite(time).all():
+            raise ValueError("charged launch clocks must be finite and match the population")
+        clock["time_ang"] = time
     return dict(
+        **clock,
         position_ang=position,
         direction=direction,
         kinetic_eV=energy,
@@ -310,6 +325,8 @@ class FeedbackChargedStage:
                 pending["key"][low] ^ _ANNIHILATION_SALT,
             )
             photons["parent"] = index[photons["parent"]]
+            if "time_ang" in pending:
+                photons["time_ang"] = pending["time_ang"][photons["parent"]]
             if self.retain_annihilation:
                 photons["from_annihilation"] = np.ones(photons["parent"].size, dtype=bool)
             emitted.append(photons)
@@ -337,10 +354,18 @@ class FeedbackChargedStage:
             if not next_owners or not sum(len(v) for v in next_owners):
                 from .photon_charged_escape import join_charged_exits
 
-                exits = join_charged_exits(escaped_parts) if self.retain_exits else None
+                exits = (
+                    join_charged_exits(escaped_parts, timed="time_ang" in pending)
+                    if self.retain_exits
+                    else None
+                )
                 return ChargedStageResult(
                     *totals,
-                    _join_emissions(emitted, retain_annihilation=self.retain_annihilation),
+                    _join_emissions(
+                        emitted,
+                        retain_annihilation=self.retain_annihilation,
+                        timed="time_ang" in pending,
+                    ),
                     rest,
                     exits,
                 )
@@ -351,7 +376,7 @@ class FeedbackChargedStage:
         raise RuntimeError("charged relaxation feedback exceeded max_relaxation_rounds")
 
 
-def _join_emissions(parts, *, retain_annihilation=False):
+def _join_emissions(parts, *, retain_annihilation=False, timed=False):
     """Stable per-parent emission ordinals across charged and relaxation rounds."""
     empty = dict(
         position_ang=np.empty((0, 3)),
@@ -363,6 +388,9 @@ def _join_emissions(parts, *, retain_annihilation=False):
         name: np.concatenate([p[name] for p in parts], axis=0) if parts else value
         for name, value in empty.items()
     }
+    if timed:
+        clocks = [p["time_ang"] for p in parts if p["parent"].size]
+        photons["time_ang"] = np.concatenate(clocks) if clocks else np.empty(0)
     if retain_annihilation:
         photons["from_annihilation"] = (
             np.concatenate(
@@ -397,16 +425,17 @@ def _feedback_batch(stage, part, seed):
             for name in ("escaped_keV", "deposited_keV", "binding_reserved_keV", "radiated_keV")
         ]
     )
-    emitted = [_hard_photons(result)]
+    clock_option = {"timed": True} if "time_ang" in part else {}
+    emitted = [_hard_photons(result, **clock_option)]
     if positron:
-        ann, escaped = _annihilation_return(events, part["key"])
+        ann, escaped = _annihilation_return(events, part["key"], **clock_option)
         values[0] += np.where(escaped, _REST_EV, 0.0)
         values[3] += np.bincount(ann["parent"], weights=ann["energy_eV"], minlength=n)
         if stage.retain_annihilation:
             ann["from_annihilation"] = np.ones(ann["parent"].size, dtype=bool)
         emitted.append(ann)
     particles, released = impact_relaxation_emissions(
-        result, part["key"], min(stage.photon_cutoff_eV, stage.threshold_eV)
+        result, part["key"], min(stage.photon_cutoff_eV, stage.threshold_eV), **clock_option
     )
     values[2] -= released
     light = particles["species"] == -1
@@ -416,7 +445,8 @@ def _feedback_batch(stage, part, seed):
     emitted.append(
         {
             name: particles[name][light]
-            for name in ("position_ang", "direction", "energy_eV", "parent")
+            for name in ("position_ang", "direction", "energy_eV", "parent", "time_ang")
+            if name in particles
         }
     )
     low = ~light & (particles["energy_eV"] <= stage.threshold_eV)
@@ -431,12 +461,16 @@ def _feedback_batch(stage, part, seed):
         key=particles["key"][keep],
         species=np.full(np.count_nonzero(keep), ELECTRON),
     )
+    if "time_ang" in particles:
+        auger["time_ang"] = particles["time_ang"][keep]
     escaped = None
     if stage.retain_exits:
         from .photon_charged_escape import escaped_charged_rows
 
         escaped = escaped_charged_rows(result, part)
-    photons = _join_emissions(emitted, retain_annihilation=stage.retain_annihilation)
+    photons = _join_emissions(
+        emitted, retain_annihilation=stage.retain_annihilation, timed="time_ang" in part
+    )
     return values, photons, auger, particles["parent"][keep], escaped
 
 

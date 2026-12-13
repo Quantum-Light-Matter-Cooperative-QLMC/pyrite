@@ -12,6 +12,7 @@ from ..photon_event_observation import SCHEMA as EVENT_SCHEMA
 from ..photon_event_observation import _validate as _validate_events
 from ..photon_observation import _ARRAYS, PhotonContinuumTally, _checksum, _validate
 from ..photon_observation import SCHEMA as CONTINUUM_SCHEMA
+from .photon_pixels import pixels_from_payload
 
 if TYPE_CHECKING:
     import polars as pl
@@ -63,10 +64,14 @@ def aperture_from_payload(payload: dict | None) -> ApertureResult | None:
         raise ValueError("photon aperture content checksum mismatch")
     schema = metadata.get("schema")
     common = {name: arrays[name] for name in _ARRAYS}
+    from ..photon_arrival import arrival_from_payload
+
+    pixels = pixels_from_payload(metadata, arrays)
+    arrival = arrival_from_payload(metadata, arrays)
     if schema == CONTINUUM_SCHEMA:
         _validate(metadata, arrays)
         metadata.pop("schema")
-        return PhotonContinuumTally(**common, **metadata)
+        return PhotonContinuumTally(**common, **metadata, pixels=pixels, arrival=arrival)
     if schema == EVENT_SCHEMA:
         _validate_events(metadata, arrays)
         metadata.pop("schema")
@@ -79,6 +84,8 @@ def aperture_from_payload(payload: dict | None) -> ApertureResult | None:
             **common,
             **metadata,
             relaxation=relaxation,
+            pixels=pixels,
+            arrival=arrival,
             local_source_energy_eV=arrays["local_source_energy_eV"],
             tracked_source_energy_eV=arrays["tracked_source_energy_eV"],
         )

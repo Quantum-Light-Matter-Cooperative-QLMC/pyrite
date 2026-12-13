@@ -144,7 +144,10 @@ class SceneFeedbackStage:
         for visit in range(self.max_crossings + 1):
             if not len(owners):
                 return ChargedStageResult(
-                    *totals, _join_emissions(emitted), rest, join_charged_exits(final_exits)
+                    *totals,
+                    _join_emissions(emitted, timed="time_ang" in pending),
+                    rest,
+                    join_charged_exits(final_exits, timed="time_ang" in pending),
                 )
             region, distance = self._next(pending, previous)
             miss = ~np.isfinite(distance)
@@ -155,7 +158,10 @@ class SceneFeedbackStage:
             final_exits.append({**{k: v[miss] for k, v in pending.items()}, "parent": owners[miss]})
             if np.all(miss):
                 return ChargedStageResult(
-                    *totals, _join_emissions(emitted), rest, join_charged_exits(final_exits)
+                    *totals,
+                    _join_emissions(emitted, timed="time_ang" in pending),
+                    rest,
+                    join_charged_exits(final_exits, timed="time_ang" in pending),
                 )
             if visit == self.max_crossings:
                 raise RuntimeError("charged scene feedback exceeded max_crossings")
@@ -165,7 +171,7 @@ class SceneFeedbackStage:
                 if not len(select):
                     continue
                 part = {k: v[select].copy() for k, v in pending.items()}
-                part["position_ang"] += distance[select, None] * part["direction"]
+                _cross_gap(part, distance[select])
                 local = body.local_rows(part)
                 result = body.stage(local, stage_seed(seed, visit))
                 _check_visit_balance(result, local)
@@ -182,6 +188,25 @@ class SceneFeedbackStage:
             owners = np.concatenate(next_owners)
             previous = np.concatenate(next_regions)
         raise AssertionError("unreachable charged queue state")
+
+
+def _cross_gap(rows, distance):
+    """Advance at constant charged speed in a field-free vacuum gap.
+
+    Source: velocity definition, dt = ds/v, with the existing relativistic
+    beta(T) relation. A zero-length gap leaves the position and clock intact.
+    Validation: photon-mc-arrival-time.
+    """
+    rows["position_ang"] += distance[:, None] * rows["direction"]
+    if "time_ang" in rows:
+        from .kinematics import beta_from_keV
+
+        beta = beta_from_keV(rows["kinetic_eV"] * 1e-3)
+        if np.any((distance > 0.0) & (beta <= 0.0)):
+            raise ValueError("a charged particle at rest cannot cross a vacuum gap")
+        rows["time_ang"] += np.divide(
+            distance, beta, out=np.zeros_like(distance), where=distance > 0.0
+        )
 
 
 def _check_visit_balance(result: ChargedStageResult, rows):

@@ -59,6 +59,41 @@ def test_vacuum_hits_aperture_at_analytic_point():
     _assert_closed(histories)
 
 
+def test_scattered_photon_arrival_accumulates_both_flights(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.transport import photon_histories as tracker
+
+    def first_flight(origins, *args, **kwargs):
+        distance = 4.0 if origins[0, 2] == -1 else np.inf
+        return {
+            "distance_ang": np.array([distance]),
+            "layer": np.array([0]),
+            "element": np.array([0]),
+            "channel": np.array([PHOTON_CHANNEL_ORDER.index("coherent")]),
+        }
+
+    monkeypatch.setattr(tracker, "scene_first_interactions", first_flight)
+    monkeypatch.setattr(
+        tracker,
+        "sample_rayleigh",
+        lambda atom, energy, *args: SimpleNamespace(
+            photon_energy_eV=energy, photon_direction=np.array([0.6, 0, 0.8])
+        ),
+    )
+    aperture = PhotonAperture((0, 0, 11), (1, 0, 0), (0, 1, 0), 7, 7)
+    result = _track(
+        _beam(1, 2e4),
+        [(0.0, 5.0, (("Cu", CU),))],
+        aperture=aperture,
+        source_time_ang=[5.0],
+    )
+    assert result.exits["detected"].tolist() == [True]
+    assert result.exits["generation"].tolist() == [1]
+    # Four Å to the collision, then 8 Å along z at cos(theta) = 0.8.
+    np.testing.assert_allclose(result.exits["time_ang"], [19.0], rtol=1e-14)
+
+
 def test_aperture_is_absorbing_boundary_before_material():
     aperture = PhotonAperture((0, 0, 5.0), (1, 0, 0), (0, 1, 0), 1.0, 1.0)
     histories = _track(_beam(50, 2e4), [(10.0, 1e9, [("Cu", CU)])], aperture=aperture)

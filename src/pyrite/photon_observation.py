@@ -17,7 +17,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
+    from .photon_arrival import PhotonArrivalTally
     from .photon_transport import PhotonContinuumObservation
+    from .results.photon_pixels import PhotonPixelTally
     from .results.quantified_aperture import QuantifiedApertureSpectrum
 
 SCHEMA = "pyrite.photon-continuum-tally.v1"
@@ -62,6 +64,9 @@ class PhotonContinuumTally:
     observation_identity_digest: str
     provenance: dict[str, Any]
 
+    pixels: PhotonPixelTally | None = None
+    arrival: PhotonArrivalTally | None = None
+
     def quantify(self) -> QuantifiedApertureSpectrum:
         """Return an independent, aperture-integrated binned Pint spectrum."""
         from .results.quantified_aperture import QuantifiedApertureSpectrum
@@ -90,6 +95,9 @@ def _validate_identity(metadata: dict, arrays: dict[str, np.ndarray]) -> None:
         payload["charged_feedback"] = provenance["charged_feedback"]
     if "execution" in provenance:
         payload["execution"] = provenance["execution"]
+    for key in ("pixel_scoring", "arrival_scoring"):
+        if key in provenance:
+            payload[key] = provenance[key]
     digest = hashlib.sha256(_json(payload).encode()).hexdigest()
     if (
         payload["schema"] != "pyrite.photon-continuum-observation.v1"
@@ -131,9 +139,21 @@ def _validate_spectra(metadata: dict, arrays: dict[str, np.ndarray]) -> None:
     spectra = [arrays[key] for key in _ARRAYS[1:]]
     if any(array.shape != (len(edges) - 1,) or np.any(array < 0) for array in spectra):
         raise ValueError("photon tally spectra must be nonnegative and match the bins")
-    if not np.allclose(spectra[0], spectra[1] + spectra[2], rtol=1e-12, atol=0):
+    if not np.allclose(spectra[0], spectra[1] + spectra[2], rtol=_marginal_rtol(metadata), atol=0):
         raise ValueError("photon tally categories do not partition the total")
     _validate_counts(metadata, edges, spectra[0])
+
+
+def _marginal_rtol(metadata) -> float:
+    """Allow roundoff from adding the same nonnegative weights in different orders."""
+    n = metadata["provenance"].get("n_detected_hits", 0)
+    if type(n) is not int or n < 0:
+        raise ValueError("n_detected_hits must be a nonnegative integer")
+    return _positive_sum_rtol(n)
+
+
+def _positive_sum_rtol(n: int) -> float:
+    return max(1e-12, 4 * np.finfo(float).eps * n)
 
 
 def _validate_counts(metadata: dict, edges: np.ndarray, total: np.ndarray) -> None:
@@ -142,7 +162,9 @@ def _validate_counts(metadata: dict, edges: np.ndarray, total: np.ndarray) -> No
         if type(value) not in (int, float) or not np.isfinite(value) or value < 0:
             raise ValueError(f"{key} must be finite and nonnegative")
     expected = float(np.sum(total * np.diff(edges))) + metadata["unbinned_detected_per_primary"]
-    if not np.isclose(metadata["detected_per_primary"], expected, rtol=1e-12, atol=0):
+    if not np.isclose(
+        metadata["detected_per_primary"], expected, rtol=_marginal_rtol(metadata), atol=0
+    ):
         raise ValueError("photon tally counts disagree with the integrated spectrum")
 
 

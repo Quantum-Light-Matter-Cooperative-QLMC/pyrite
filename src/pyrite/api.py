@@ -726,7 +726,7 @@ def _simulate_planar(
     tilt_deg = float(case.get("tilt_deg", 0.0))
     tilt_azim_deg = float(case.get("tilt_azim_deg", 0.0))
     identity_provenance: dict[str, Any] = {}
-    if scene.acquisition is None:
+    if scene.acquisition is None or case.get("photon_transport") is not None:
         sampling = PixelSampling.of(detector, scorer.angular_shape)
         directions = sampling.directions_sample(tilt_deg=tilt_deg, tilt_azim_deg=tilt_azim_deg)
         output = directional(directions)

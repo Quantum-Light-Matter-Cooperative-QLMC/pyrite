@@ -129,23 +129,35 @@ def _scene_geometry(case, detector, plates):
     )
 
 
+def _photon_detector(scene, *, production):
+    from .detectors import IdealPhotonCounter
+    from .instrument import Acquisition, PlanarDetector
+    from .observations.spec import _explicit_scorer
+
+    detector = scene.detector
+    if not isinstance(detector, PlanarDetector):
+        raise ValueError("photon ordinary hits require a physical PlanarDetector")
+    if not production and (detector.pixels is not None or detector.response is not None):
+        raise ValueError("photon reference supports an unpixelated, ideal detector only")
+    if _explicit_scorer(detector):
+        raise ValueError("transported photons do not support angular sampling")
+    if detector.response is not None and type(detector.response) is not IdealPhotonCounter:
+        raise ValueError("transported photons require an ideal detector response")
+    if scene.acquisition is not None and not isinstance(scene.acquisition, Acquisition):
+        raise ValueError("transported photon acquisition requires explicit measured edges")
+    return detector
+
+
 def _preflight_scene(scene, *, allow_cuda=False):
     """Reject unsupported *physical* and execution requests before transport."""
     from ._backend import BACKEND, CUPY_BACKENDS, xp
     from ._numerics import Numerics
     from ._sampling import AdaptiveSampling
     from .campaign.model import Scene
-    from .instrument import PlanarDetector
 
     if not isinstance(scene, Scene):
         raise TypeError("photon reference requires a Scene")
-    detector = scene.detector
-    if not isinstance(detector, PlanarDetector):
-        raise ValueError("photon ordinary hits require a physical PlanarDetector")
-    if detector.pixels is not None or detector.response is not None or detector.scorer is not None:
-        raise ValueError("photon reference supports an unpixelated, ideal detector only")
-    if scene.acquisition is not None:
-        raise ValueError("photon reference does not support acquisition response")
+    detector = _photon_detector(scene, production=allow_cuda)
     if scene.physics is None or scene.physics.brem_source != "mc":
         raise ValueError("photon reference requires Physics(brem_source='mc')")
     cuda = allow_cuda and BACKEND.name in CUPY_BACKENDS
