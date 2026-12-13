@@ -1253,6 +1253,9 @@ archived_replay="$held/17768/17663-D.json"
 rule="$PWD/$bench/forward-spectral-w300-d-pilot-rule.json"
 jq '.spectral_rule.bin_edges_eV' "$rule" > "$run_root/w300-edges.json"
 export PYRITE_MC_BACKEND=cuda PYRITE_FP64=1
+# Unactivated interpreter: point CuPy at the staged CUDA headers.
+export CONDA_PREFIX="$(dirname "$(dirname "$PYRITE_PILOT_PYTHON")")"
+test -f "$CONDA_PREFIX/targets/$(uname -m)-linux/include/cuda_runtime.h" || exit 1
 "$PYRITE_PILOT_PYTHON" "$bench/replay_cone.py" "$held_capture" \
     --held-track-reference "$archived_replay" --output "$run_root/w300-parity.json" \
     --bin-edges "$run_root/w300-edges.json" --workload D --half-angle-deg 30 \
