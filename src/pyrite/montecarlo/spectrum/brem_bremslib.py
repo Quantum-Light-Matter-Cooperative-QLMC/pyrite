@@ -236,43 +236,50 @@ def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
     return _BremsLibSegmentState(T, available, row, fraction, lower, upper)
 
 
-def _along_reduced_energy(staged, values, top, reduced):
-    """Interpolate ``(M, 18)`` node values linearly in ``k/T`` at ``(M, NE)``.
+def _along_reduced_energy(staged, values, top, reduced, rows, lower, x0, x1):
+    """Interpolate one incident bracket using the shared interior knot lookup.
 
     Above the top node (``k/T`` between it and 1) the top value is held: the
     library stops a 50 eV (or 1e-4 T) outgoing electron short of the tip.
     """
     xp, REAL = _table_namespace(staged)
-    inner = staged.inner_reduced_energy
-    nominal = staged.nominal_reduced_energy
-    lower = xp.searchsorted(inner, reduced, side="right")  # 0..16
-    x0 = nominal[lower]
-    x1 = xp.where(
-        lower == STAGED_RATIO_COUNT - 2,
-        top[:, None],
-        nominal[xp.minimum(lower + 1, STAGED_RATIO_COUNT - 1)],
-    )
+    x1 = xp.where(lower == STAGED_RATIO_COUNT - 2, top[..., None], x1)
     fraction = xp.clip((reduced - x0) / (x1 - x0), REAL(0.0), REAL(1.0))
-    rows = xp.arange(values.shape[0])[:, None]
     v0 = values[rows, lower]
     v1 = values[rows, lower + 1]
     return v0 + fraction * (v1 - v0)
 
 
-def _evaluate(staged: _StagedBremsLib, state: _BremsLibSegmentState, photon_eV, unit_cm2=1.0):
+def _evaluate(
+    staged: _StagedBremsLib, state: _BremsLibSegmentState, photon_eV, unit_cm2=1.0, *, n_basis=None
+):
     """Physical cross section at photon energies broadcast against the rows.
 
     ``photon_eV`` is ``(1, NE)`` for a shared grid or ``(Nsegment, 1)`` for
     one photon energy per row; the result has the broadcast shape, expressed
     in multiples of ``unit_cm2`` (the default ``1.0`` keeps cm² bit-for-bit).
+    For integrated angular states, ``n_basis`` groups consecutive basis rows
+    of each segment and returns ``(segments, basis, photons)``.
     """
     xp, REAL = _table_namespace(staged)
-    T_eV = state.incident_energy_keV * REAL(1.0e3)
-    reduced = photon_eV / xp.maximum(T_eV, REAL(1.0e-30))[:, None]
+    T, incident, fraction = state.incident_energy_keV, state.lower_row, state.energy_fraction
+    rows = xp.arange(T.size)[:, None]
+    if n_basis is not None:
+        # Only the contracted node values vary across the angular basis.
+        T = T[::n_basis, None]
+        incident = incident[::n_basis, None]
+        fraction = fraction[::n_basis, None]
+        photon_eV = photon_eV[:, None, :]
+        rows = rows.reshape(-1, n_basis, 1)
+    T_eV = T * REAL(1.0e3)
+    reduced = photon_eV / xp.maximum(T_eV, REAL(1.0e-30))[..., None]
+    index = xp.searchsorted(staged.inner_reduced_energy, reduced, side="right")
+    nominal = staged.nominal_reduced_energy
+    lookup = reduced, rows, index, nominal[index], nominal[index + 1]
     top = staged.top_reduced_energy
-    lower = _along_reduced_energy(staged, state.lower_values, top[state.lower_row], reduced)
-    upper = _along_reduced_energy(staged, state.upper_values, top[state.lower_row + 1], reduced)
-    scaled = lower + state.energy_fraction[:, None] * (upper - lower)
+    lower = _along_reduced_energy(staged, state.lower_values, top[incident], *lookup)
+    upper = _along_reduced_energy(staged, state.upper_values, top[incident + 1], *lookup)
+    scaled = lower + fraction[..., None] * (upper - lower)
     Z = REAL(staged.table.atomic_number)
     physical = (photon_eV > REAL(0.0)) & (reduced <= REAL(1.0))
     divisor = xp.maximum(photon_eV, REAL(_PHOTON_DIVISOR_MIN_EV))
