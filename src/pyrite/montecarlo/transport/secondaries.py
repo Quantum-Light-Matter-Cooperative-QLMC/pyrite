@@ -149,7 +149,9 @@ class SecondaryPass:
     ``projectile`` selects the electron or positron (Bhabha) shell tables.
     ``lineage`` (cascades, #923) instead keys each hard photon's directions by
     its track's lineage key and photon ordinal, so ``photon_seed`` is unused.
-    ``cascade_daughter`` marks launches generated inside this cascade.
+    ``cascade_daughter`` marks cascade-generated launches, including photon-born
+    roots of a charged cascade. These may use automatic CUDA continuation.
+    Direct launch callers, such as channeling handoffs, leave it unset.
     """
 
     launch: LaunchState | None
@@ -551,7 +553,13 @@ def transport_secondary_cascade(simulate, kw, *, launch: LaunchState | None = No
     # which is ``gen0_range`` whenever that is fixed.
     gen0 = simulate(
         **dict(base, _energy_range_keV=gen0_range),
-        _secondary=SecondaryPass(launch, (lo, float(kw["E0_keV"])), seed, lineage=True),
+        _secondary=SecondaryPass(
+            launch,
+            (lo, float(kw["E0_keV"])),
+            seed,
+            lineage=True,
+            cascade_daughter=launch is not None,
+        ),
     )
     table_range = _realized_table_range(gen0_range, lo, kw["E0_keV"], gen0["initial_E_keV"])
     first_core = resolve_transport_core(kw["transport_core"], Ne, kw["groove"])
