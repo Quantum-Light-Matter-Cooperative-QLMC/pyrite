@@ -90,6 +90,34 @@ to read the committed candidate JSON files. The candidate follows
 primary electrons and scores their photon creation. The cascade and
 full-track acceptance gates remain open.
 
+## Crossing 100 MeV
+
+Compare the exact partitions at 100 MeV and the next larger FP64 kinetic
+energy in eV. The first uses BremsLib, the second Seltzer–Berger. Use
+the same 1 keV cut, apply dielectric suppression on both sides and enable
+LPM only above the switch. Entries are percent changes relative to the
+lower model. The last column isolates the change in radiative stopping
+from $k/T$ above 0.95, divided by the **entire** lower stopping moment.
+
+| Material | Hard photon rate | Soft stopping | Total radiative stopping | Contribution from the tip |
+|---|---:|---:|---:|---:|
+| W | −2.35% | −2.16% | −4.57% | −0.18% |
+| Si | −4.03% | −4.39% | −3.19% | +0.16% |
+
+With both suppression factors disabled the hard rates still change by
+−2.27% and −4.09% respectively. The dominant discontinuity is already
+present in the input spectra, before transport or moment interpolation.
+In vacuum at $k/T=0.9$ and $0.99$, the pointwise changes are −10.05%
+and −0.16% in W, and −2.21% and +34.75% in Si. The last point lies in
+the [extrapolated tip](../radiation-physics/bremslib-high-energy-extension.md).
+Its local sensitivity has little effect on the integral.
+
+Matching the hard rate by a constant multiplier would still leave the
+radiative stopping discontinuous. The [source comparison](../radiation-physics/brem-source-comparison.md)
+tests the extension moment against a 6% band. That band does not establish
+pointwise continuity or select a preferred spectrum. These results keep
+the switch visible when interpreting scans across 100 MeV.
+
 ## Native EGSnrc cross-check
 
 The [EGSnrc v2026](https://github.com/nrc-cnrc/EGSnrc/tree/bd49a47aae3938f49f4100b8e018091861408b19)
@@ -291,6 +319,37 @@ and path-length changes. The comparison identifies stopping as a likely
 source of the remaining offset, without isolating a unique correction
 or justifying removal of the shell term.
 
+### Matching the no-photon selection across engines
+
+Select the same condition independently in the FP64 flight shards
+(job 23105) and the EGSnrc NIST shards (jobs 23242–23243). Each cell
+shows the median loss in keV and the number selected from 100,000.
+The final column uses [NIST ESTAR](https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html)
+collision mass stopping at launch times benchmark areal density.
+
+| Target | Energy | PyRITE FP64 | EGSnrc NIST | Geant4 unswitched | ESTAR (keV) |
+|---|---:|---:|---:|---:|---:|
+| W | 300 MeV | 287.220 (73,190) | 289.087 (63,132) | 289.037 (73,241) | 289.114 |
+| W | 1 GeV | 301.534 (73,271) | 304.271 (60,268) | 304.228 (73,224) | 304.168 |
+| Si | 300 MeV | 466.744 (87,371) | 467.233 (83,672) | 467.478 (87,474) | 467.197 |
+| Si | 1 GeV | 488.285 (87,656) | 488.838 (82,570) | 489.080 (87,633) | 488.857 |
+
+PyRITE follows corrected SBETHE to within 0.012 keV in these medians.
+Removing the shell term in the **table comparison only** moves all four
+estimates closer to ESTAR. At 1 GeV in W, SBETHE gives a shell term of
+0.11919 in the stopping logarithm. The corresponding density terms
+$\delta/2$ are 4.88082 in SBETHE and 4.8855 in ESTAR. The difference in
+density terms is only about 4% of the shell term. At 300 MeV in W it is
+about 21%. The standard and extended SBETHE grids agree at both energies.
+
+The selected populations differ because the emission laws and cuts
+differ. ESTAR uses 2.330 g/cm³ for Si in its density correction, versus
+2.329 in the SBETHE deck. The printed digits aid reproduction. The
+[NIST uncertainty estimate](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir4999.pdf#page=8)
+of 1–2% for collision stopping above 100 keV exceeds the observed offsets.
+Agreement with ESTAR cannot resolve the accuracy of the
+[relativistic shell treatment](https://doi.org/10.1103/PhysRevA.106.032809).
+
 ## Fixed-track suppression controls
 
 Fold each radiation law through the same saved primary track-length
@@ -457,6 +516,46 @@ of a straight interface also agrees with the numerical current
 integral. This calculation supports a small direct boundary
 contribution in the 100 µm W benchmark within the stated soft,
 elastic model.
+
+### Spectral shape against E146 gold data
+
+[Anthony et al., Figs. 11(e,f), 12(b) and 13(b)](https://arxiv.org/pdf/hep-ex/9703016)
+report calorimeter spectra for 8 GeV electrons. Compare sums of plotted
+marker heights in equal logarithmic widths within each panel. This cancels
+a common normalization. The first two columns divide the indicated band
+by 1.262–2.000 MeV. The last divides 2.000–5.024 by 10.496–26.365 MeV.
+All energies are photon energies. The subtraction is the collaboration's
+6% minus 0.7% radiation-length result. Its low end is clipped.
+
+| Spectrum | 0.219–0.348 MeV | 0.502–0.796 MeV | Higher-energy ratio |
+|---|---:|---:|---:|
+| E146, 3.8 µm | 0.615 | 0.634 | — |
+| Foil calculation, 3.8 µm | 1.341 | 1.051 | — |
+| E146, 23 µm | 1.511 | 0.939 | — |
+| Foil calculation, 23 µm | 1.801 | 1.032 | — |
+| E146, 200 µm | 0.303 | 0.483 | 0.623 |
+| E146, subtracted | — | 0.282 | 0.592 |
+| Vacuum Seltzer–Berger | 1.000 | 1.000 | 1.002 |
+| Bulk dielectric only | 0.077 | 0.335 | 0.859 |
+| Bulk dielectric and LPM | 0.111 | 0.470 | 0.649 |
+
+For the higher-energy ratio the joint bulk model is closest of the
+three bulk predictions for both 200 µm and subtracted data. The
+200 µm low band exceeds the joint prediction by a factor of 2.7.
+The phase-resolved calculation captures the low-energy upturn at
+23 µm but overshoots its ratio by 19%. It misses the direction of
+the change at 3.8 µm.
+
+These are shape diagnostics. The bulk rows integrate single-photon
+creation rates at fixed launch energy with [gold radiation length
+0.3344 cm](https://pdg.lbl.gov/2024/AtomicNuclearProperties/HTML/gold_Au.html).
+The foil rows use the 512-history calculation above. Neither includes
+calorimeter response, photon absorption, multiple-photon energy sums,
+background subtraction or the experiment's bin smoothing. Smoothed
+points are correlated. The comparisons support bulk suppression while
+leaving the surface treatment and absolute normalization unresolved.
+The reduction and reproduction instructions are in
+`checks/mev_full_track/model_audit.py` and the adjacent README.
 
 ## Paired silicon line pilot
 

@@ -490,3 +490,58 @@ def test_finite_foil_current_matches_piecewise_velocity_integral():
             terms = score(path, np.array([depth]), angle, 0.8, dielectric)[0]
             np.testing.assert_allclose(terms[3], expected, atol=1e-15)
             np.testing.assert_allclose(terms[3], np.sum(terms[:3]), atol=1e-15)
+
+
+def test_high_energy_model_audit():
+    """Keep the switch, zero-emission and experimental comparisons diagnostic."""
+    data = json.loads((BENCH / "reference" / "model_audit.json").read_text())
+    for target in ("W", "Si"):
+        switch = data["switch"][target]
+        assert switch["joint"]["hard_rate_ratio"] < 1
+        assert switch["joint"]["total_stopping_ratio"] != switch["joint"]["hard_rate_ratio"]
+        for energy in (300, 1000):
+            case = f"{target.lower()}_{energy}mev"
+            stop = data["stopping"][case]
+            for code in ("pyrite", "egsnrc", "geant4"):
+                assert 0 < stop[code]["count"] <= 100_000
+            assert stop["corrected_keV"] < stop["no_shell_keV"]
+    shapes = data["gold"]
+    assert shapes["fig13b"][0] == pytest.approx(1565 / 2546)
+    assert shapes["fig12b"][0] == pytest.approx(2661 / 1761)
+    assert shapes["fig11e"][2] == pytest.approx(3294 / 5290)
+    assert shapes["fig11f"][2] == pytest.approx(2799 / 4726)
+    assert shapes["joint"][2] < shapes["dielectric"][2] < shapes["vacuum"][2]
+    assert shapes["foil_3.8um"][0] > 1 > shapes["fig13b"][0]
+
+
+def test_model_audit_rejects_unpinned_figures(tmp_path):
+    from checks.mev_full_track.model_audit import e146_shapes
+
+    (tmp_path / "fig11.ps").write_text("wrong version")
+    with pytest.raises(ValueError, match="unexpected E146 source"):
+        e146_shapes(tmp_path)
+
+
+def test_switch_report_preserves_a_constant_spectral_step():
+    from dataclasses import replace
+
+    from checks.mev_full_track.model_audit import switch
+    from pyrite._seltzer_berger_table import SeltzerBergerTable
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from pyrite.validation.brem_sources import beta_squared
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    raw = synthetic_bremslib_arrays(np.array([1.0, 10.0, 100.0]))
+    table = prepare_bremslib_table(raw, atomic_number=14)
+    table = replace(table, scaled_sdcs_mb=np.full_like(table.scaled_sdcs_mb, 10.0))
+    # Only Seltzer–Berger includes beta squared in the stored scale.
+    sb = SeltzerBergerTable(
+        np.array([100.0, 1000.0]),
+        np.array([0.0, 0.5, 1.0]),
+        np.full((14, 3, 2), 20.0 * beta_squared(100.0)),
+    )
+    ratios = switch(table, sb, 31.0, 9.37e8)["vacuum"]
+    for field in ("hard_rate_ratio", "soft_stopping_ratio", "total_stopping_ratio"):
+        assert ratios[field] == pytest.approx(2.0)
+    assert ratios["tip_change_over_low_total"] == pytest.approx(0.05)
+    np.testing.assert_allclose(ratios["scaled_sdcs_ratios"], 2.0)

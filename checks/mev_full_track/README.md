@@ -342,3 +342,40 @@ in W and 200 keV–2 MeV in Au.
 For the paired angle-cut checks, repeat the first W command with
 `--radius 40` and the Au command with `--radius 22` and `--radius 3.13`.
 Radii are in units of the inverse Lorentz factor.
+
+### Model comparisons at the switch and against E146
+
+From the repository root, place the four cases' FP64 flight shards
+(`CASE_highenergy-flight_J.npz`, job 23105) and EGSnrc NIST logs
+(`CASE_J.log.gz`, jobs 23242–23243) together in `RAW_DIR` with J from 0 to 9.
+Use the committed unswitched Geant4 and Au foil reductions. The audit needs
+the W, Si and Au BremsLib tables, the pinned Seltzer–Berger source and a
+Fortran compiler for the unextended SBETHE grid.
+
+```bash
+mkdir -p scratch/e146
+curl -fsSL https://arxiv.org/src/hep-ex/9703016 -o scratch/e146/source.tar.gz
+tar xf scratch/e146/source.tar.gz -C scratch/e146 fig11.ps fig12.ps fig13.ps
+PYRITE_MC_BACKEND=cpu pixi run --locked python -m checks.mev_full_track.model_audit \
+  RAW_DIR scratch/e146 --output scratch/model_audit.json
+```
+
+Compare with `reference/model_audit.json`. The switch ratios use upper
+over lower values at a 1 keV cut. The five scaled differential values
+use reduced energies 0.001, 0.5, 0.9, 0.99 and 1. The dielectric cell
+integral is applied to the moments separately. Read CLOSS and DELTA at
+300 and 1000 MeV from [ESTAR](https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html)
+for materials 014 and 074. The SBETHE log columns give the shell term
+and half the density correction. The selection excludes any primary
+with a recorded photon in its own shard.
+
+The [E146 source figures](https://arxiv.org/abs/hep-ex/9703016) are
+hash-checked and read as text. In each 8 GeV panel, subtract the vertical
+origin from each filled-circle marker height and count repeated markers
+once. Assign 85 logarithmic bins across the frame, starting at 0.2 MeV
+with 25 bins per decade. The shape ratios sum bins 1–5 and 10–14 against
+20–24, then 25–34 against 43–52 (zero-based, inclusive). Omit the
+clipped low band in Fig. 11(f). The finite-foil estimates use linear
+interpolation of yield per log energy in log energy at bin centers.
+Bulk estimates difference the integral rates at bin edges. See the
+[comparison and qualifications](../../docs/validation/beam-transport/high-energy-full-track.md).
