@@ -16,6 +16,22 @@ HERE = Path(__file__).resolve().parents[2] / "checks/geant4_performance"
 REPLAY = runpy.run_path(str(HERE / "replay_cone.py"))
 
 
+def test_replay_reports_roundoff_and_support_changes_without_accepting_either(tmp_path):
+    path = tmp_path / "scores.npz"
+    scores = np.array([[1.0, 0.0]])
+    np.savez(path, escape_photons=scores, escape_energy_eV=scores)
+    with pytest.raises(ValueError, match="archived spectral scores differ") as exc:
+        REPLAY["_check_reference_scores"](
+            path,
+            dict(
+                escape_photons=np.array([[np.nextafter(1.0, 2.0), 0.0]]),
+                escape_energy_eV=np.array([[1.0, 0.5]]),
+            ),
+        )
+    assert "escape_photons: changed=1, support_changes=0" in str(exc.value)
+    assert "escape_energy_eV: changed=1, support_changes=1, max_abs=0.5" in str(exc.value)
+
+
 def tracks(n=3, ids=(0, 2)):
     rows = len(ids)
     return dict(
@@ -298,6 +314,31 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
         assert set(arrays.files) == {"primary_ids", "escape_photons", "escape_energy_eV"}
         np.testing.assert_array_equal(arrays["escape_photons"][:, 0], [0.5, 0.0, 0.5, 0.0, 0.5])
 
+    new_replay = tmp_path / "new-scorer.json"
+    argv[argv.index("--output") + 1] = str(new_replay)
+    monkeypatch.setitem(REPLAY["main"].__globals__, "source_fingerprint", lambda: "new-scorer")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(ValueError, match="source differs"):
+        REPLAY["main"]()
+    monkeypatch.setattr(sys, "argv", argv + ["--held-track-reference", str(output)])
+    REPLAY["main"]()
+    parity = json.loads(new_replay.read_text())["held_track_parity"]
+    assert parity["exact"] and parity["scorer_source_sha256"] == "new-scorer"
+
+    failed = tmp_path / "mismatch.json"
+    argv[argv.index("--output") + 1] = str(failed)
+    monkeypatch.setattr(sys, "argv", argv + ["--held-track-reference", str(output)])
+
+    def changed_scorer(rows, **settings):
+        scores = scorer(rows, **settings)
+        scores["escape_energy_eV"] = scores["escape_energy_eV"] * 1.01
+        return scores
+
+    monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", changed_scorer)
+    with pytest.raises(ValueError, match="archived spectral scores differ for escape_energy_eV"):
+        REPLAY["main"]()
+    assert not failed.exists()
+
 
 def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, monkeypatch, capsys):
     from pyrite import _backend
@@ -511,7 +552,7 @@ def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path
 
 
 @pytest.mark.parametrize(
-    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling"]
+    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling", "cpu"]
 )
 def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, capsys, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
@@ -522,10 +563,11 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     from pyrite.xsgen.sbethe import catalog as sbethe
 
     seeds = []
-    frozen = mode in ("population", "profiling")
-    role = "profiling" if mode == "profiling" else "pilot"
+    frozen = mode in ("population", "profiling", "cpu")
+    role = "profiling" if mode in ("profiling", "cpu") else "pilot"
 
     def simulate(**kwargs):
+        assert kwargs["transport_core"] == ("per-electron" if mode == "cpu" else "cuda")
         n = kwargs["Ne"]
         seed = kwargs["seed"]
         seeds.append(seed)
@@ -619,16 +661,18 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
             return {"source_photons": np.outer(rows["L_ang"], [1.0, 2.0])}
 
         monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", score_forward)
-        monkeypatch.setenv("PYRITE_MC_BACKEND", "cuda")
+        monkeypatch.setenv("PYRITE_MC_BACKEND", "cpu" if mode == "cpu" else "cuda")
         monkeypatch.setenv("PYRITE_FP64", "1")
         mode_args = [
             "--forward-rule",
             str(path),
             "--forward-pool",
-            "persistent" if frozen else mode,
+            "clear" if mode == "cpu" else "persistent" if frozen else mode,
             "--transport-precision",
             "fp64",
         ]
+        if mode == "cpu":
+            mode_args += ["--transport-core", "per-electron"]
         if frozen:
             from pyrite.perf._spectral_primary import freeze_population, pyrite_seed
 
@@ -720,6 +764,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         for key in ("mean", "m2", "m3", "m4", "scatter", "top"):
             np.testing.assert_allclose(shard["moments"][key], expected["moments"][key], atol=1e-12)
         assert result["purpose"] == role
+        assert result["engine"] == ("pyrite-cpu" if mode == "cpu" else "pyrite-cuda")
         if role == "profiling":
             assert result["timing_boundary"] == warm_request_boundary("pyrite")
         else:
@@ -835,6 +880,13 @@ def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
     )
     path = tmp_path / "rule.json"
     schema = "pyrite.geant4-performance.spectral-replay.v1"
+    pilot = HERE / "forward-spectral-w300-d-pilot-rule.json"
+    request = json.loads((HERE / "forward-spectral-w300-d-ss-2bs.json").read_text())
+    settings, _ = forward_replay_rule(pilot, request_sha256=request["request_sha256"])
+    assert settings["bin_edges_eV"] == [1000 * edge for edge in request["fine_edges_keV"]]
+    assert settings["photon_endpoint"] == "row-clipped"
+    with pytest.raises(ValueError, match="bound to a different spectral request"):
+        forward_replay_rule(pilot, request_sha256="wrong")
     for survival_order, valid in ((None, True), (6, True), (0, False)):
         path.write_text(
             json.dumps(dict(schema=schema, spectral_rule=rule | {"survival_order": survival_order}))
