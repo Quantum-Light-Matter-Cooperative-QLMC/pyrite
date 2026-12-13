@@ -828,3 +828,32 @@ def test_coupled_pilot_replays_without_qualifying_any_gate(coupled_shower):
     assert not report["pass_"]
     assert not any(gate["qualified"] for gate in report["gates"].values())
     assert max(map(abs, geant_on[0]["energy_eV"]["unaccounted_eV"])) < 1e-5
+
+
+def test_coupled_contiguous_comparison_retains_all_five_gates(coupled_shower):
+    root = BENCH / "coupled-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, digest in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+
+    def arm(name, events):
+        records = json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))
+        assert len(records) == 20
+        assert sum(record["events"] for record in records) == events
+        return records
+
+    p_on = arm("pyrite-feedback", 100_000)
+    p_off = arm("pyrite-no-feedback", 100_000)
+    g_on = arm("geant4-on", 1_000_000)
+    g_off = arm("geant4-off", 1_000_000)
+    g_cut = arm("geant4-cut300", 1_000_000)
+    assert {record["production_cut_nm"] for record in g_cut} == {300}
+    report = coupled_shower["compare"](p_on, p_off, g_on, g_off)
+    assert report["pass_"]
+    assert len(report["gates"]) == 5
+    assert all(gate["qualified"] and gate["pass_"] for gate in report["gates"].values())
+    assert all(result["pass_"] for result in report["sensitivity"].values())
+    for record in [*g_on, *g_cut]:
+        # 50,000 histories per shard yield 500 histories per independent block.
+        assert max(map(abs, record["energy_eV"]["unaccounted_eV"])) < 1e-4
+    assert all(not any(record["energy_eV"]["charged_unresolved_eV"]) for record in p_on)

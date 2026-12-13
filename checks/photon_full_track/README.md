@@ -486,6 +486,29 @@ PyRITE resolved every history and its internal ledger closed. The 10 nm
 diagnostic converted to the same 990 eV gamma and e± production thresholds
 as 1 nm, so it supplies no cut-sensitivity evidence.
 
-There is no coupled anchor yet. The effective cut study, qualifying
-incident-photon comparison, electron-driven production case and named-filter
-case remain open.
+### Contiguous comparison results
+
+Array 22995 completed all 20 shards. The local reducer verified every shard
+manifest after dependent job 22996 was cancelled. The frozen comparison
+qualified and passed all five aperture gates with 100,000 histories per
+PyRITE arm and 1,000,000 per Geant4 arm. Both apertures passed the paired
+PyRITE and independent Geant4 feedback-sensitivity requirements. Direct
+transmission was 0.731930 versus 0.732685 per primary. The 504–520 keV
+window yielded 0.007220 versus 0.007686 in reflection and 0.007170 versus
+0.007577 in transmission.
+
+Changing the Geant4 production cut from 1 to 300 nm shifted the five gate
+observables by at most 1.82% or 1.10 combined standard errors. For the
+nominal Geant4 arm, the maximum absolute energy residual per 500-history
+block was 76 μeV. Including deposition, binding and signed transition
+terms in the locally retained energy gives 748.110 keV per primary in
+PyRITE versus 748.903 keV deposited in Geant4. Escaping photon energy was
+3.214916 versus 3.213550 MeV per primary. PyRITE's escaped charged-energy
+term and Geant4's charged kinetic plus escaping positron rest terms were
+36.974 and 37.547 keV per primary, respectively. The energy partitions
+are diagnostics.
+
+`coupled-contiguous-results/` retains the reduced blocks, checksums and gate
+report. This evidence covers the contiguous incident-photon case.
+Creator-resolved PyRITE annihilation yield, the electron-driven production
+selector, named-filter re-entry and fresh-context adjudication remain open.
