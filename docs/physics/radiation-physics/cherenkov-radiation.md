@@ -2,9 +2,11 @@
 
 Standalone internal source term for conventional Cherenkov emission of one
 charged particle in a homogeneous, isotropic, weakly absorbing dielectric
-(#587). The dielectric response is an explicit input. There is no catalog
-lookup, transport coupling, escape, or detector response. Entry point:
-`pyrite.montecarlo.spectrum.cherenkov.frank_tamm_yield`.
+(#587). The dielectric response is an explicit input. Entry point:
+`pyrite.montecarlo.spectrum.cherenkov.frank_tamm_yield`. The internal source
+along transported tracks is described in
+[integration along transported tracks](#integration-along-transported-tracks).
+Escape and detector response are not implemented.
 
 ## Source equation
 
@@ -54,8 +56,9 @@ or X-ray energies where $\varepsilon=1-\delta$) never radiate.
 - Unbounded homogeneous isotropic nonmagnetic medium ($\mu=1$), scalar
   local permittivity.
 - Constant $\beta$ along a straight path, no recoil
-  ($E\ll\beta\gamma mc^2$). Slowing down is handled by the caller as
-  segments of nearly constant $\beta$ (Geant4 does the same per step).
+  ($E\ll\beta\gamma mc^2$). Slowing down along transported rows is
+  integrated as described in
+  [integration along transported tracks](#integration-along-transported-tracks).
 - Weak loss: the loss tangent $\operatorname{Im}\varepsilon/\operatorname{Re}\varepsilon$
   must not exceed `max_loss_tangent` (default $10^{-3}$). Absorption enters
   only through $n=\operatorname{Re}\sqrt\varepsilon$, which differs from
@@ -69,6 +72,80 @@ or X-ray energies where $\varepsilon=1-\delta$) never radiate.
 - The result is an *internal source yield*. Photon absorption along the
   emission path, refraction or total internal reflection at the exit face,
   and detector response are not included.
+
+## Integration along transported tracks
+
+`Validation: cherenkov-track-integration`
+
+`pyrite.montecarlo.spectrum.cherenkov_tracks.cherenkov_track_source` applies
+the source equation along electron and positron histories transported with
+`energy_model="midpoint"` (#692, stage 2). It is still an *internal* source:
+no absorption, boundary or detector factor.
+
+**Row model.** A midpoint transport row is a straight piece of track of length
+$L$ along a constant direction. Its kinetic energy falls continuously from
+`E_start_keV` to `E_end_keV`; hard collisions and radiative losses sit
+between rows ([row events](../beam-transport/transport-outputs.md#row-events-and-physical-segments)).
+The stored endpoints support only one interpolation inside a row, so kinetic
+energy, and hence $\gamma=1+T/mc^2$, is taken linear in path length
+$s\in[0,L]$. With $1/\beta^2=\gamma^2/(\gamma^2-1)$ the row yield is
+
+$$
+\frac{dN_r}{dE}=\frac{\alpha z^2}{\hbar c}\,\frac{L}{|\gamma_1-\gamma_0|}
+\int_{\max(\gamma_{\rm lo},\gamma_t)}^{\gamma_{\rm hi}}
+\left(1-\frac{\gamma^2}{(\gamma^2-1)\,n^2(E)}\right)d\gamma,
+\qquad
+\gamma_t(E)^2=\frac{n^2}{n^2-1},
+$$
+
+where $\gamma_{\rm lo},\gamma_{\rm hi}$ are the smaller and larger endpoint
+values and $\gamma_t$ is the threshold Lorentz factor at that photon energy
+($\beta n=1$). There is no emission where $n\le1$. Because
+$\gamma^2/(\gamma^2-1)=1+1/(\gamma^2-1)$, the primitive is
+
+$$
+\int\left(1-\frac{\gamma^2}{(\gamma^2-1)n^2}\right)d\gamma
+=\gamma-\frac{1}{n^2}\left(\gamma+\frac12\ln\frac{\gamma-1}{\gamma+1}\right).
+$$
+
+The code evaluates the mean of the integrand over the clipped interval with
+`log1p`, so that short or nearly constant-speed rows lose no precision. The
+$\gamma_0=\gamma_1$ limit is the constant-speed yield times $L$.
+
+**Properties.** The threshold is resolved exactly inside a row, separately at
+each photon energy. The integral is additive: splitting a row at any
+interior point of its linear interpolation leaves the sum unchanged, so
+numerical substeps (`SUBSTEP`/`DELTA` rows), row order and batching cannot
+double count. Rows of other layers, zero-length rows and rows below every
+in-band threshold contribute nothing.
+
+**Population.** The result is in photons per eV per incident primary. The
+denominator is the caller's incident count, including primaries that never
+radiate. Secondary electrons (`generation > 0`) and transported positrons
+(`launch_kind = 3`) are analog tracks of their primary's history; they add
+with $z^2=1$ and are not separate denominators. The primary-only share is
+kept separately.
+
+**CSDA limit.** Under continuous slowing down a history that stops in the
+medium travels $ds=dT/S(T)$, whatever its scattering, so its yield is
+$\int Y(T)/S(T)\,dT$ with $Y$ the band-integrated constant-speed yield. A
+thick fused-silica slab test reproduces this to $10^{-4}$ (observed
+$4\times10^{-6}$) from real transported rows. The interpolation error of a
+row scales with its fractional energy loss. Typical flights lose much less
+than 1 %, and refining long lossy flights with `subdivide_flights`
+converges monotonically.
+
+**Gates.** The scorer refuses frozen-energy rows, which carry no
+`E_end_keV`. It also refuses grooved and channeling-zone rows, and a photon
+grid outside the medium's bound band ([per-medium binding](../../research/physics/production-cherenkov.md#per-medium-binding)).
+Transport does not feed Cherenkov emission back into the charged track, so
+the in-band optical energy may be at most `max_energy_fraction` (default
+$10^{-2}$) of the soft loss of the scored rows. A typical value is
+$2\times10^{-4}$ for fused silica at 1.5–3.5 eV. Single-photon recoil
+requires the largest photon energy to be at most `max_recoil_fraction`
+(default $10^{-3}$) of the smallest radiating kinetic energy. Optical bands
+are about $10^{-5}$ of the ~0.18 MeV threshold. The scorer draws no random
+numbers.
 
 ## Limiting cases
 
@@ -106,3 +183,11 @@ Independent Monte Carlo reference: Geant4 11.4.2 `G4Cerenkov`
 (`checks/cherenkov_geant4`, compared in
 `tests/montecarlo/spectrum/test_cherenkov_geant4_reference.py`). Ledger:
 [`frank-tamm-homogeneous-dielectric`](../../validation/ledger-core-coherent-physics.md#frank-tamm-homogeneous-dielectric).
+
+Track integration (`tests/montecarlo/spectrum/test_cherenkov_tracks.py`):
+the closed form against fine quadrature across a dispersive threshold, exact
+split, permutation and batch additivity, zero-length, subthreshold,
+other-layer and vacuum limits, positron charge and primary/secondary
+population, the CSDA limit on transported fused-silica histories,
+subdivision convergence, and refusals. Ledger:
+[`cherenkov-track-integration`](../../validation/ledger-core-coherent-physics.md#cherenkov-track-integration).

@@ -46,6 +46,7 @@ __all__ = [
     "DielectricResponse",
     "cherenkov_threshold_beta",
     "frank_tamm_yield",
+    "gated_refractive_index",
 ]
 
 #: Identity marker of the bulk Frank--Tamm source.
@@ -200,6 +201,34 @@ def cherenkov_threshold_beta(epsilon: Any) -> np.ndarray | np.float64:
         return np.where(n > 1.0, 1.0 / n, np.inf)
 
 
+def gated_refractive_index(
+    energy_eV: Any, epsilon: Any, /, *, max_loss_tangent: float = DEFAULT_MAX_LOSS_TANGENT
+) -> np.ndarray:
+    """``n = Re sqrt(epsilon)`` at photon energies [eV], behind the weak-loss gate.
+
+    Refuses nonpositive or nonfinite energies, active media (``Im epsilon < 0``),
+    ``Re epsilon <= 0`` and loss tangents above ``max_loss_tangent``.
+
+    Validation: frank-tamm-homogeneous-dielectric
+    """
+    if not (np.isfinite(max_loss_tangent) and max_loss_tangent >= 0.0):
+        raise ValueError("max_loss_tangent must be finite and nonnegative")
+    energy = np.asarray(energy_eV, dtype=float)
+    if not np.all(np.isfinite(energy)) or np.any(energy <= 0.0):
+        raise ValueError("energy_eV must be finite and positive")
+    eps = _permittivity(energy, epsilon)
+    if np.any(eps.imag < 0.0):
+        raise ValueError("epsilon must be passive (Im epsilon >= 0, exp(-i omega t))")
+    if np.any(eps.real <= 0.0):
+        raise ValueError("Re epsilon <= 0: strong-loss/metallic response is out of scope")
+    if np.any(eps.imag > max_loss_tangent * eps.real):
+        raise ValueError(
+            f"loss tangent Im/Re epsilon exceeds {max_loss_tangent:g}: "
+            "strong absorption is out of scope"
+        )
+    return np.sqrt(eps).real
+
+
 def frank_tamm_yield(
     passage: ChargedPassage,
     energy_eV: Any,
@@ -223,22 +252,8 @@ def frank_tamm_yield(
     particles through matter", Cherenkov radiation section.
     Validation: frank-tamm-homogeneous-dielectric
     """
-    if not (np.isfinite(max_loss_tangent) and max_loss_tangent >= 0.0):
-        raise ValueError("max_loss_tangent must be finite and nonnegative")
     energy = np.asarray(energy_eV, dtype=float)
-    if not np.all(np.isfinite(energy)) or np.any(energy <= 0.0):
-        raise ValueError("energy_eV must be finite and positive")
-    eps = _permittivity(energy, epsilon)
-    if np.any(eps.imag < 0.0):
-        raise ValueError("epsilon must be passive (Im epsilon >= 0, exp(-i omega t))")
-    if np.any(eps.real <= 0.0):
-        raise ValueError("Re epsilon <= 0: strong-loss/metallic response is out of scope")
-    if np.any(eps.imag > max_loss_tangent * eps.real):
-        raise ValueError(
-            f"loss tangent Im/Re epsilon exceeds {max_loss_tangent:g}: "
-            "strong absorption is out of scope"
-        )
-    n = np.sqrt(eps).real
+    n = gated_refractive_index(energy, epsilon, max_loss_tangent=max_loss_tangent)
     beta_n = passage.beta * n
     above = beta_n > 1.0
     sin2 = np.where(above, 1.0 - 1.0 / np.where(above, beta_n, 1.0) ** 2, 0.0)

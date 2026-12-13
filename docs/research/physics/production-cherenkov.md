@@ -245,7 +245,25 @@ existing Cherenkov support.
 | Stored/replayed runs | `checkpoints/_result_v2.py`, `checkpoints/trajectory_scoring.py`, `montecarlo/trajectories.py`, `checkpoints/recompute.py`: store all scorer inputs and reject captures missing required path/population information |
 | Campaign/remote/backend | `campaign/`, `runs/`, `cli/`, `remote/transport.py`, CPU/CUDA transport and scoring: one resolved case contract, portable data records, device-resident scoring and real-hardware evidence |
 
-Before implementing track integration, audit the stored segment schema for
+### Transported-track source (stage 2)
+
+{source}`src/pyrite/montecarlo/spectrum/cherenkov_tracks.py::cherenkov_track_source`
+integrates the Frank–Tamm law along the midpoint rows of one transport layer
+bound to a `CherenkovMedium`. Kinetic energy is taken linear in path length
+within each row, and the dispersive threshold is resolved exactly. The
+result is the internal source in photons/(eV incident primary); see
+[integration along transported tracks](../../physics/radiation-physics/cherenkov-radiation.md#integration-along-transported-tracks).
+Stored rows supply everything the source needs: start point, constant
+direction, length, continuous-loss endpoints, layer, primary history, track,
+generation, and (through `secondary_tracks.launch_kind`) the charge. Frozen,
+grooved and channeling-zone rows are refused. Rows are analog, and transport
+carries no statistical weights. The source adds no transport random draws,
+and identical rows give identical results in any order or batching. It is
+not yet wired into a case, campaign, checkpoint or replay path. Its claim,
+`cherenkov-track-integration`, awaits fresh-context verification and the
+Geant4 slowing-electron comparison.
+
+Before wiring track integration into replay, audit the stored segment schema for
 path endpoints, speed evolution, direction, material membership, particle
 species, parent IDs and statistical weights. A capture missing those inputs
 must fail explicitly; replay may not reconstruct them from a new transport
