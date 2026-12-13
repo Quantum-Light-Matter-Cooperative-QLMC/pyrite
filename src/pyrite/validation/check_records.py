@@ -13,6 +13,7 @@ SCHEMA_REVISION = 1
 Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
+    "checks/mev_full_track/flight_coherence.py": (),  # #440 fixed-energy pilot, no validation gate
     "checks/w_transport_tails/capture_pyrite.py": (),
     "checks/w_transport_tails/merge.py": (),
     "checks/w_transport_tails/numerical.py": (),

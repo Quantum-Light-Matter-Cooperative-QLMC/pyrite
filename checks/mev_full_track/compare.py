@@ -35,6 +35,7 @@ Run:
   pixi run python checks/mev_full_track/compare.py reduce-geant4 RAW_DIR
   pixi run python checks/mev_full_track/compare.py reduce-pyrite RAW_DIR
   pixi run python checks/mev_full_track/compare.py [--output REPORT.json]
+  pixi run python checks/mev_full_track/compare.py suppression [--output REPORT.json]
 """
 
 import argparse
@@ -323,13 +324,15 @@ def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
         print(f"{case}: {fate.size} primaries from {len(shards)} shards")
 
 
-def _model_moments(case, track_um, plasma_eV, thresholds_eV):
-    """BremsLib hard energy and count per primary above each threshold on a track spectrum."""
+def _model_moments(case, track_um, plasma_eV, thresholds_eV, *, lpm=None):
+    """Total hard energy and count above each threshold on a binned track spectrum."""
     from pyrite.materials._transport_data import TRANSPORT_ELEMENTS
     from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
     from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
 
     target, E0 = (HIGH_CASES if case in HIGH_CASES else CASES)[case]
+    if lpm is None:
+        lpm = plasma_eV > 0
     sb = None
     if case in HIGH_CASES:
         from pyrite.validation.brem_sources import load_seltzer_berger
@@ -350,7 +353,7 @@ def _model_moments(case, track_um, plasma_eV, thresholds_eV):
         for j, threshold in enumerate(thresholds_eV):
             if threshold >= T:
                 continue
-            length = {"si": 9.37e8, "w": 3.504e7}[target] if T > 1e8 and plasma_eV > 0 else None
+            length = {"si": 9.37e8, "w": 3.504e7}[target] if T > 1e8 and lpm else None
             part = build_radiative_partition(
                 table,
                 T,
@@ -362,6 +365,47 @@ def _model_moments(case, track_um, plasma_eV, thresholds_eV):
             energy[j] += part.hard_stopping_cs_eV_cm2 * n_cm3 * length_um * 1e-4
             count[j] += part.hard_rate_cs_cm2 * n_cm3 * length_um * 1e-4
     return energy, count
+
+
+def suppression_report(case, reference, result):
+    """Fold four bulk models through each recorded track ensemble without resampling histories.
+
+    The separate controls diagnose the input radiation law. They are neither
+    finite-slab spectra nor independent transport comparisons.
+    """
+    if case not in HIGH_CASES or any(
+        record["case"] != case
+        or record["primaries"] != 100_000
+        or record["E0_eV"] != HIGH_CASES[case][1] * 1e6
+        for record in (reference, result)
+    ):
+        raise ValueError(f"{case}: incomplete or mismatched high-energy data")
+    plasma = result["meta"]["radiative"]["plasma_energy_eV_by_layer"][0]
+    arms = (
+        ("vacuum", 0.0, False),
+        ("dielectric", plasma, False),
+        ("lpm", 0.0, True),
+        ("joint", plasma, True),
+    )
+    populations = {}
+    for engine, record in (("pyrite", result), ("geant4", reference)):
+        track = np.asarray(record["track_length_um"], dtype=float)
+        if (
+            track.shape != (1000,)
+            or not np.all(np.isfinite(track) & (track >= 0))
+            or not track.any()
+        ):
+            raise ValueError(f"{case}: invalid {engine} track spectrum")
+        populations[engine] = {}
+        for model, plasma_eV, lpm in arms:
+            energy, count = _model_moments(
+                case, track / record["primaries"], plasma_eV, PHOTON_THRESHOLDS_EV, lpm=lpm
+            )
+            populations[engine][model] = {
+                "energy_eV_per_primary": energy.tolist(),
+                "count_per_primary": count.tolist(),
+            }
+    return {"case": case, "thresholds_eV": PHOTON_THRESHOLDS_EV, "tracks": populations}
 
 
 def compare(output, variant="pyrite"):
@@ -472,7 +516,7 @@ def main(argv=None):
         "mode",
         nargs="?",
         default="compare",
-        choices=("compare", "reduce-geant4", "reduce-pyrite", "reduce-egsnrc"),
+        choices=("compare", "reduce-geant4", "reduce-pyrite", "reduce-egsnrc", "suppression"),
     )
     parser.add_argument("raw_dir", nargs="?", type=Path)
     parser.add_argument("--output")
@@ -482,6 +526,21 @@ def main(argv=None):
         help="shard tag: pyrite (production) point (point-nucleus control), or highenergy (#440 cohort)",
     )
     args = parser.parse_args(argv)
+    if args.mode == "suppression":
+        rows = [
+            suppression_report(
+                case,
+                json.loads((REFERENCE / f"{case}.json").read_text()),
+                json.loads(_result_path(case, "highenergy").read_text()),
+            )
+            for case in HIGH_CASES
+        ]
+        report = json.dumps(rows, indent=2, allow_nan=False) + "\n"
+        if args.output:
+            Path(args.output).write_text(report)
+        else:
+            print(report, end="")
+        return 0
     cases = HIGH_CASES if args.variant == "highenergy" else CASES
     if args.mode == "reduce-egsnrc":
         if args.variant != "highenergy" or args.raw_dir is None:

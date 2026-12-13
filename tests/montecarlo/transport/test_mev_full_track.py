@@ -241,6 +241,39 @@ def test_high_energy_comparison_record(case):
     assert failed == expected.get(case, set())
 
 
+def test_suppression_controls_use_each_fixed_track_population(monkeypatch):
+    import runpy
+
+    report = runpy.run_path(str(BENCH / "compare.py"))["suppression_report"]
+    reference, result = _load("w_1000mev", "_highenergy")
+    plasma = result["meta"]["radiative"]["plasma_energy_eV_by_layer"][0]
+    calls = []
+
+    def moments(case, track, plasma_eV, thresholds, *, lpm):
+        calls.append((case, track.copy(), plasma_eV, lpm))
+        assert thresholds == (1e3, 1e4, 1e5, 1e6)
+        return np.zeros(4), np.ones(4)
+
+    monkeypatch.setitem(report.__globals__, "_model_moments", moments)
+    scores = report("w_1000mev", reference, result)
+    assert set(scores["tracks"]["geant4"]) == {"vacuum", "dielectric", "lpm", "joint"}
+    assert scores["tracks"]["pyrite"]["joint"]["count_per_primary"] == [1] * 4
+    for i, record in enumerate((result, reference)):
+        track = np.asarray(record["track_length_um"]) / record["primaries"]
+        for call, (expected_plasma, expected_lpm) in zip(
+            calls[4 * i : 4 * (i + 1)],
+            ((0, False), (plasma, False), (0, True), (plasma, True)),
+            strict=True,
+        ):
+            case, folded_track, plasma_eV, lpm = call
+            assert case == "w_1000mev"
+            np.testing.assert_array_equal(folded_track, track)
+            assert (plasma_eV, lpm) == (expected_plasma, expected_lpm)
+
+    with pytest.raises(ValueError, match="invalid geant4 track spectrum"):
+        report("w_1000mev", dict(reference, track_length_um=[1.0]), result)
+
+
 def test_egsnrc_matched_primary_inputs():
     import runpy
 

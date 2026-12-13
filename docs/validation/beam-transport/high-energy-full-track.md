@@ -108,3 +108,124 @@ exceed EGSnrc by about 4.6%. Agreement on means does not establish
 agreement in the tails. For instance, the 300 MeV Si RMS angle is
 16.5% higher in PyRITE than in EGSnrc. This auxiliary comparison leaves
 the original gates unchanged.
+
+## Fixed-track suppression controls
+
+Fold each radiation law through the same saved primary track-length
+histogram. This keeps electron paths and the Seltzer–Berger input fixed.
+For the 100 µm tungsten target at 1 GeV, the four folds give the following
+counts per incident electron.
+
+| Tracks | Bulk law | $k$ ≥ 1 keV | $k$ ≥ 10 keV | $k$ ≥ 100 keV | $k$ ≥ 1 MeV |
+|---|---|---:|---:|---:|---:|
+| PyRITE | Vacuum | 0.50622 | 0.41733 | 0.32845 | 0.23960 |
+| PyRITE | Dielectric only | 0.31202 | 0.31190 | 0.30495 | 0.23915 |
+| PyRITE | LPM only | 0.39216 | 0.37141 | 0.32190 | 0.23937 |
+| PyRITE | Joint | 0.31180 | 0.31167 | 0.30472 | 0.23892 |
+| Geant4 | Vacuum | 0.50623 | 0.41734 | 0.32846 | 0.23961 |
+| Geant4 | Joint | 0.31179 | 0.31167 | 0.30473 | 0.23893 |
+
+Above 100 keV, dielectric suppression removes 0.02350 photons per
+primary on the PyRITE tracks. Adding LPM to the dielectric law removes
+another 0.00023. The joint result falls 7.22% below vacuum. The
+corresponding energy integral changes by only 0.026%. Using the other
+engine's path histogram changes either predicted count by less than
+0.00001. The comparison therefore primarily distinguishes the bulk
+dielectric law from the reference emission laws. It does not determine
+the accuracy of the dielectric law in a finite slab. The LPM-only and
+dielectric-only differences overlap and cannot be added.
+
+Reproduce the four folds for both engines and all four cases using
+`pixi run --locked python checks/mev_full_track/compare.py suppression`.
+The command uses the pinned Seltzer–Berger table and the committed
+reductions. It reports per-primary number and energy moments in eV for
+each photon threshold. The frozen-track fold uses 100 energy bins.
+
+## Formation and surface scales
+
+For soft, forward bremsstrahlung at the launch energy,
+[Klein Eq. (44)](https://arxiv.org/pdf/hep-ph/9802442#page=14) gives
+$\ell_d=2\hbar c\gamma^2 k/(k^2+k_p^2)$ with $k_p=\gamma\hbar\omega_p$.
+Its maximum is at $k=k_p$. At 1 GeV in tungsten, $k_p=157.3$ keV and
+$\max\ell_d=4.81$ µm versus a 100 µm thickness. At 100 keV the
+forward vacuum length is 15.13 µm and the dielectric length is
+4.36 µm. Recoil, angle and multiple scattering can shorten these
+estimated lengths. The foil is also 0.0285 radiation lengths, well
+above the $X_0/1720$ scale for negligible multiple scattering across
+an entire foil in Klein Sec. II.F.
+
+Two one-formation-length surface regions would sample at most 9.62%
+of the normal path in the dielectric estimate, or 30.3% using the
+vacuum length for all $k$ ≥ 100 keV. In a local model that restores
+the full vacuum deficit inside those regions and keeps the bulk law
+elsewhere, this corresponds to at most 0.00228 or 0.00718 extra
+photons per primary, respectively, against the 0.02332 TestEm5 gap.
+This geometric sensitivity test assumes local restoration bounded by
+the vacuum rate. A formation length is a phase scale, so these figures
+do not bound the actual surface amplitude or its interference with
+bulk radiation. Klein Sec. IV.C describes coupled dielectric and
+multiple-scattering surface terms.
+
+At 100 keV, the ELSEPA elastic mean free paths at 1 GeV are 0.225 µm
+in Si and 0.0210 µm in W. The respective forward dielectric lengths
+span about 49 and 207 mean free paths. A complementary angular screen
+uses the first transport cross section $\sigma_1$. For independent,
+azimuthally symmetric elastic collisions at a fixed energy, the mean
+direction cosine over path $\ell$ is $\exp(-n\sigma_1\ell)$, since
+each collision multiplies its conditional mean by
+$1-\sigma_1/\sigma_{\rm el}$ and the collision count is Poisson.
+The resulting rms change in unit direction in units of $1/\gamma$
+is $\gamma\sqrt{2(1-\exp(-n\sigma_1\ell))}$. Evaluated at $\ell_d$
+it is 0.42 in Si and 1.45 in W at 100 keV. These are fixed-energy
+bulk scales from the HEBORN panels and the benchmark densities.
+They quantify forward-continuum flight overlap. A crystal line
+requires its own per-electron phase and cross-flight intensity
+comparison at the observation angle and bandwidth.
+
+## Paired silicon line pilot
+
+Transport 64 fixed-energy, 1 GeV electrons with HEBORN elastic flights
+through a 5 µm Si slab, with the beam along the crystal direction
+$[2,3,9]$. Score the kinematic Si (111) line in the sample-frame
+direction $(0.6,0,-0.8)$, using $B=0.45$ Å². The same 1,496 flights
+enter both reductions, and the coherent arm retains phase only within
+each electron. The pilot uses a fixed energy and excludes inelastic
+scattering, energy loss and dynamical diffraction.
+
+At 5 meV grid spacing the per-electron field sum gives 8.43 times the
+independent-flight peak near 1831.515 eV. The two 32-history halves
+give factors of 7.51 and 9.44. The integrated yield over 1816–1848 eV
+changes by +1.78%. Refining the spacing from 20 to 5 meV changes the
+peak ratio by 0.28% and the integrated ratio by about $1.1\times10^{-8}$
+in absolute terms. The independent-flight approximation can therefore
+fail for a resolved line peak even when a wider band integral is
+relatively insensitive. This pilot does not qualify a general
+criterion across energies, thicknesses, reflections or detector angles.
+
+Reproduce with
+`PYRITE_MC_BACKEND=cpu pixi run --locked python checks/mev_full_track/flight_coherence.py`.
+
+## Conventional transition radiation screen
+
+Integrating [Klein Eq. (50)](https://arxiv.org/pdf/hep-ph/9802442#page=17)
+over photon energy gives an angle-integrated isolated-interface estimate
+at normal incidence in the lossless plasma model. Use the entrance
+energy at both faces. The table shows four times the single-face
+integral. Within the two-face approximation this allows any relative
+phase between two equal-norm interface fields by
+$|A+B|^2\leq 2(|A|^2+|B|^2)$.
+
+| Slab | Launch energy | Photons ≥ 1 keV per primary | Photons ≥ 100 keV per primary | Energy ≥ 100 keV per primary (eV) |
+|---|---:|---:|---:|---:|
+| W | 300 MeV | 0.08334 | 0.0000168 | 2.27 |
+| W | 1 GeV | 0.16063 | 0.000875 | 129.16 |
+| Si | 300 MeV | 0.04114 | 0.000000421 | 0.0563 |
+| Si | 1 GeV | 0.09734 | 0.0000424 | 5.78 |
+
+At 1 GeV in tungsten the standalone conventional TR estimate above
+100 keV is at most 3.8% of the TestEm5 count deficit within this
+approximation. The same estimate in the 1 keV band is large enough to
+require explicit treatment. These are source-level estimates for
+straight crossings. Detector acceptance, the change in the interface
+field caused by scattering, finite-stack propagation and its interference
+with bremsstrahlung require separate evaluation for each observable.
