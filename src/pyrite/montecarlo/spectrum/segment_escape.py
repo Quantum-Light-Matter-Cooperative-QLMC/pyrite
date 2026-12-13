@@ -34,6 +34,7 @@ from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _layer_dz, _layer_path_length
 from ..geometry import first_prism_exit
 from ..groove import escape_distance_ang
+from ._prism_exit_cpu import cpu_box_escape
 from ._prism_exit_cuda import blocked_prism_exit, box_escape_paths, fused_box_prism
 
 
@@ -199,6 +200,30 @@ def _groove_segment_paths(r0, r1, groove, xp):
     return out_owner, t_end - t_start, path_start[:, None], path_end[:, None]
 
 
+# Keep small requests on the array path to avoid JIT startup.
+_CPU_BOX_MIN_ROWS = 4096
+
+
+def _box_paths(xp, segments, n_hat, mid, velocity, lengths):
+    """Specialized single-layer prism paths, or None for the array fallback."""
+    if fused_box_prism(segments, n_hat, xp):
+        return box_escape_paths(xp, mid, velocity, lengths, n_hat, REAL, segments)
+    if (
+        xp is np
+        and lengths.ndim == 1
+        and lengths.size >= _CPU_BOX_MIN_ROWS
+        and mid.shape == velocity.shape == (lengths.size, 3)
+        and "_cxr_prism_exit" not in segments
+        and segments.get("crystal_width_ang") is not None
+        and segments.get("crystal_height_ang") is not None
+        and isinstance(n_hat, np.ndarray)
+        and n_hat.shape == (3,)
+        and np.isfinite(n_hat).all()
+    ):
+        return cpu_box_escape(mid, velocity, lengths, n_hat, REAL, segments)
+    return None
+
+
 def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp=np):
     """Split segments where a slab/box escape optical depth changes slope.
 
@@ -216,8 +241,10 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
     r_mid = xp.asarray(segments["r_mid"], dtype=np.float64)[index]
     v_hat = xp.asarray(segments["v_hat"], dtype=np.float64)[index]
     lengths = xp.asarray(segments["L_ang"], dtype=np.float64)[index]
-    if layers is None and groove is None and fused_box_prism(segments, n_hat, xp):
-        return box_escape_paths(xp, r_mid, v_hat, lengths, n_hat, REAL, segments)
+    if layers is None and groove is None:
+        fused = _box_paths(xp, segments, n_hat, r_mid, v_hat, lengths)
+        if fused is not None:
+            return fused
     half = 0.5 * lengths[:, None]
     r0 = r_mid - half * v_hat
     r1 = r_mid + half * v_hat
