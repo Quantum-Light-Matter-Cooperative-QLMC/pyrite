@@ -1079,6 +1079,10 @@ recorded lock digest. Preview checks the revision, runtime profile, interpreter
 and lock digest. It also checks the staged inventory digest for Geant4.
 Run preview and `sbatch` from this same shell. The compute job verifies the
 deployment and uses this interpreter directly with no package install or build.
+For `runtime-nvidia` the wrappers set `CONDA_PREFIX` to the interpreter's prefix,
+where CuPy finds the staged CUDA headers. They refuse to start if
+`targets/<arch>-linux/include/cuda_runtime.h` is missing. Do not replace the
+wrappers with a bare interpreter call; QLMC job 22850 failed this way.
 
 Stage Geant4 separately using the [11.4.2 source and package pins](../full_track_bremslib/GEANT4_BUILD.md).
 Configure the existing `g4bench` CMake target with

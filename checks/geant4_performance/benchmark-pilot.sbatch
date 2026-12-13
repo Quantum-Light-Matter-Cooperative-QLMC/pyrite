@@ -12,6 +12,16 @@ if [[ "$(sha256sum pixi.lock | cut -d' ' -f1)" != "$PYRITE_PILOT_LOCK_SHA256" ]]
     echo "PYRITE_PILOT_LOCK_SHA256 does not match this deployment's pixi.lock" >&2
     exit 1
 fi
+if [[ "$PYRITE_PILOT_ENV" == runtime-nvidia ]]; then
+    # The staged interpreter runs unactivated. Conda-packaged CuPy finds the
+    # runtime's CUDA headers only through CONDA_PREFIX (job 22850).
+    export CONDA_PREFIX
+    CONDA_PREFIX=$(dirname "$(dirname "$PYRITE_PILOT_PYTHON")")
+    if [[ ! -f "$CONDA_PREFIX/targets/$(uname -m)-linux/include/cuda_runtime.h" ]]; then
+        echo "No CUDA headers under staged runtime $CONDA_PREFIX" >&2
+        exit 1
+    fi
+fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1
 plan=$1
 geant4=$2
