@@ -681,3 +681,67 @@ def test_shard_merges_reject_duplicates(escape, alloy):
     g.update(seed=1, first_history=0)
     with pytest.raises(ValueError, match="duplicate"):
         alloy["merge"]([g, dict(g)])
+
+
+@pytest.fixture(scope="module")
+def coupled_shower(comparison):
+    def module(filename, name):
+        loaded = ModuleType(name)
+        loaded.__dict__.update(runpy.run_path(str(BENCH / filename)))
+        return loaded
+
+    compare = ModuleType("compare")
+    compare.__dict__.update(comparison)
+    with patch.dict(sys.modules, {"cases": module("cases.py", "cases"), "compare": compare}):
+        escape = module("annihilation_escape.py", "annihilation_escape")
+        pyrite = module("pyrite_bench.py", "pyrite_bench")
+        with patch.dict(sys.modules, {"annihilation_escape": escape, "pyrite_bench": pyrite}):
+            return runpy.run_path(str(BENCH / "coupled_shower.py"))
+
+
+def test_coupled_macro_changes_only_stacking_and_declared_cut(coupled_shower):
+    macro = coupled_shower["macro"]
+    enabled = macro(100, 204801, True, 1)
+    disabled = macro(100, 204801, False, 1)
+    sensitivity = macro(100, 204801, True, 10)
+    assert enabled.replace("killSecondaries 0", "killSecondaries 3") == disabled
+    assert enabled.replace("/run/setCut 1 nm", "/run/setCut 10 nm") == sensitivity
+    assert "/gun/energy 4 MeV" in enabled
+    assert "/process/em/auger true" in enabled
+    assert "/process/em/pixe true" in enabled
+
+
+def test_coupled_aperture_tally_keeps_empty_blocks(coupled_shower):
+    counts = coupled_shower["tally"](
+        np.array([0, 99]),
+        np.array([4e6, 511e3]),
+        np.zeros((2, 3)),
+        np.array([[0, 0, 1], [0, 0, -1]]),
+        np.array([True, False]),
+        100,
+    )
+    forward = np.asarray(counts["apertures"]["T"]["direct"])
+    backward = np.asarray(counts["apertures"]["R"]["redist"])
+    assert forward.shape[0] == backward.shape[0] == 100
+    assert forward.sum() == forward[0, -1] == 1
+    assert backward.sum() == backward[-1, 3] == 1
+
+
+def test_coupled_reference_requires_matching_summary_and_tags_annihilation(
+    coupled_shower, tmp_path
+):
+    path = tmp_path / "reference.log.gz"
+    text = (
+        "The run was 100 gamma of 4 MeV through 4 mm of Tungsten\n"
+        "GAM 0 4000000 5 0 0 1 0 0 primary 1\n"
+        "GAM 99 511000 -5 0 0 -1 0 0 annihil 1\n"
+    )
+    path.write_bytes(gzip.compress(text.encode()))
+    reduce = coupled_shower["reduce_geant4"]
+    record = reduce(path, 100, 204801, True, 1)
+    assert record["apertures"]["R"]["annihilation_creator"][-1][3] == 1
+    assert record["apertures"]["R"]["direct"][-1][3] == 0
+    with pytest.raises(ValueError, match="stacking-off"):
+        reduce(path, 100, 204801, False, 1)
+    with pytest.raises(ValueError, match="run summary"):
+        reduce(path, 200, 204801, True, 1)

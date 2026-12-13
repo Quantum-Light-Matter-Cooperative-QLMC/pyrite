@@ -395,3 +395,61 @@ pixi run python checks/photon_full_track/annihilation_escape.py compare escape-r
 The near-edge diagnostic for the GaAs comparison is `alloy_edge_scan.py`, run
 with `run_alloy_edge_scan.sbatch`. It is a Geant4-only Penelope/Livermore
 K-alpha scan over pure Ga, Ge and As and has no gate.
+
+## Coupled tungsten incident-photon pilot (#2048)
+
+`coupled_shower.py` freezes the contiguous pilot geometry before inspecting
+spectra. A 4 MeV normal-incidence pencil photon starts 1 nm upstream of a
+50 mm × 50 mm × 4 mm W slab. The two existing ordinary-hit apertures and the
+vacuum frame transform are shared with the photon-only benchmarks. This first
+slice exercises the charged feedback stage without relying on a bremsstrahlung
+source estimator.
+
+Generate distinct Geant4 11.4.2 TestEm5 Penelope macros with `--feedback` and
+`--no-feedback` (stacking mode 0 or 3). Use the same complete atomic
+de-excitation settings in both, with PIXE enabled to include charged-impact
+vacancies. The production range cut is 1 nm, with a 10 nm sensitivity arm.
+Record the converted cuts per species and material. Range cuts are production
+thresholds. Both macros set `lowestElectronEnergy 10 keV` separately from
+the range cuts. Verify the effective e± tracking setting in the reference log
+and confirm on a below-cutoff positron fixture that at-rest annihilation is kept
+and terminal kinetic energy is deposited. PyRITE transports photons down to
+1 keV. Reference interactions below the scoring floor and differences in
+terminal bookkeeping remain qualification checks.
+
+```bash
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  macro /tmp/w-coupled.mac --events 100 --seed 204801 --feedback
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  pyrite /tmp/w-photon-only.json --events 100 --seed 204802 --no-feedback
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  reduce-geant4 /tmp/w-reference.json --events 100 --seed 204801 --feedback \
+  --log /tmp/w-reference.log.gz
+```
+
+The reduced PyRITE arm stores 100 independent history blocks per shard,
+including blocks with zero hits, and the terminal energy ledger in eV. Direct
+hits are uncollided incident photons. All descendants enter the redistributed
+category, including photons returned by the charged stage. The 504–520 keV
+interval is an inclusive spectral diagnostic for the annihilation region.
+It can contain a scattered continuum, so a separate creator-resolved tally is
+required before it can be interpreted as an annihilation yield.
+
+The first external gates will use direct transmission, redistributed
+transmission in 100–504 keV and 520–1000 keV, and the 504–520 keV window for
+both apertures. Require at least 1,000 reference hits per gate and
+`abs(P − G) <= max(relative tolerance × G, 3 × combined standard error)`.
+Use 2% for direct transmission and 10% for the redistributed windows. A gate
+with insufficient counts stays unqualified. Require the annihilation-region
+on/off difference to exceed five combined standard errors in both engines
+for at least one common aperture. Use independent reference random streams
+across arms. If the PyRITE arms reuse the incident-history random streams,
+estimate the on/off uncertainty from paired block differences. The raw
+energy ledger must close in each supported history. Before turning energy
+partitions or creator-resolved yields into cross-code gates, define how
+escaping positron rest energy, local deposition and terminal binding map to
+the reference scorer.
+
+This pilot has no coupled anchor or retained cross-code evidence. The
+electron-driven production case and named-filter case follow the contiguous
+incident-photon comparison.
