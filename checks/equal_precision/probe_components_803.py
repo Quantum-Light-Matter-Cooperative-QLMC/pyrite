@@ -268,15 +268,15 @@ COMPONENTS = {
     "cutoff": {
         "cuda": (
             "",
-            "                cutoff_distance = (cutoff_energy_keV - energy_keV) / cutoff_rate\n",
+            "                cutoff_distance = (stop_energy - energy_keV) / cutoff_rate\n",
             16,
             _cuda_loop(_cuda_mid("cutoff_energy"), "cutoff_rate += F64_ONE"),
         ),
         "per-electron": (
             "",
-            "                    cutoff_distance = (E_cut_e - E_j) / cutoff_rate\n",
+            "                    cutoff_distance = (stop_E - E_j) / cutoff_rate\n",
             20,
-            _cpu_loop(_cpu_mid("0.5 * (E_j + E_cut_e)"), "cutoff_rate += 1.0"),
+            _cpu_loop(_cpu_mid("0.5 * (E_j + stop_E)"), "cutoff_rate += 1.0"),
         ),
     },
     "midpoint": {
@@ -288,7 +288,7 @@ COMPONENTS = {
         ),
         "per-electron": (
             "",
-            "                        E_end_j = E_j + step_j * mid_rate\n",
+            "                        E_end_j = max(E_j + step_j * mid_rate, stop_E if switch_first else -np.inf)\n",
             24,
             _cpu_loop(_cpu_mid("0.5 * (E_j + E_pred)"), "mid_rate += 1.0"),
         ),
