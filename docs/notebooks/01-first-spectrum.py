@@ -140,7 +140,7 @@ def _(mo):
     from pyrite.geometry import Slab
     from pyrite.units import ureg
 
-    # First, we define our electron beam:
+    # First, we define our electron beam: 30 keV pencil beam, 5 kHz at 1 pC (so 5 nA)
     beam = Beam(
         kinetic_energy=30 * ureg.keV,
         transverse=PointSpot(),  # point-like bunch (nonrealistic, of course),
@@ -303,8 +303,7 @@ def _(beam, energy_edges_eV, plt, result):
     # Mean beam current in amperes.
     _current_A = beam.bunch_charge_pc * 1e-12 * beam.rep_rate_hz
 
-    # Convert photons/(electron eV sr) to photons/(s keV).
-    _scale = _current_A / elementary_charge * result.accepted_solid_angle_sr() * 1000
+    _scale = _current_A / elementary_charge * result.accepted_solid_angle_sr()
 
     _components = {
         "PXR + CBS": result.cxr.incoherent,
@@ -314,7 +313,7 @@ def _(beam, energy_edges_eV, plt, result):
         "Transition Radiation": result.transition,
     }
 
-    _lower, _upper = 600, 800
+    _lower, _upper = 650, 775
     _figure, _axis = plt.subplots(figsize=(7, 3.8), layout="constrained")
 
     for _name, _component in _components.items():
@@ -322,7 +321,7 @@ def _(beam, energy_edges_eV, plt, result):
             _energies = _component.photon_energy_eV
             _visible = (_energies >= _lower) & (_energies <= _upper)
             _axis.plot(
-                _component.photon_energy_eV[_visible] / 1000,
+                _component.photon_energy_eV[_visible],
                 _component.density[_visible] * _scale,
                 label=_name,
             )
@@ -336,7 +335,7 @@ def _(beam, energy_edges_eV, plt, result):
 
     _axis.stairs(
         _total.represented_density * _scale,
-        _total.edges_eV / 1000,
+        _total.edges_eV,
         color="purple",
         linestyle="-.",
         linewidth=1.5,
@@ -344,10 +343,10 @@ def _(beam, energy_edges_eV, plt, result):
     )
 
     _axis.set(
-        xlabel="Photon energy (keV)",
-        ylabel=r"Photons / (s $\cdot$ keV)",
+        xlabel="Photon energy (eV)",
+        ylabel=r"Photons / (s $\cdot$ eV)",
         title=r"30 keV electrons $\rightarrow$ 300 nm HOPG",
-        xlim=(_lower / 1000, _upper / 1000),
+        xlim=(_lower, _upper),
         yscale="linear",
     )
 
