@@ -113,6 +113,74 @@ See [Python scene recipes](python-scene-recipes.md#skip-opaque-continuum-escape-
 and the [escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#absorption-pruning).
 
+
+## Photon aperture transport
+
+A singleton profile can select the same ideal planar aperture supported by
+`Physics(photon_transport=PhotonTransport(...))`. Use a named detector with
+`distance_mm` and `size_mm = [width, height]`, all in mm. The optional pose
+fields are `polar_deg`, `azimuth_deg`, `roll_deg` and `offset_mm`.
+An aperture has no pixel shape, scorer, response or acquisition.
+
+```toml
+[detectors.photon_aperture]
+distance_mm = 10.0
+polar_deg = 0.0
+size_mm = [1.0, 1.0]
+
+[profiles.photon_example]
+materials = ["silicon"]
+beam = "trajectory_demo"
+detector = "photon_aperture"
+energy_keV = { values = [40.0] }
+thickness_ang = { values = [100.0] }
+tilt_deg = { values = [5.0] }
+tilt_azim_deg = { values = [0.0] }
+cxr_histories = { values = [100] }
+brem_histories = { values = [100] }
+energy_model = "midpoint"
+bremsstrahlung_model = "bremslib"
+radiative_model = "bremslib-soft-hard"
+
+[profiles.photon_example.photon_transport]
+source = "brem"
+edges_eV = [1000.0, 3000.0, 10000.0]
+n_samples = 256
+seed = 341
+charged_feedback = false
+```
+
+`edges_eV` holds the exact increasing histogram edges. Leave out `seed`
+to use the Case seed. The photon and electron cutoffs each default to
+1000 eV. The bremsstrahlung proposal ceiling defaults to 1 MeV. Set them
+with `photon_cutoff_eV`, `electron_cutoff_eV` and `source_ceiling_eV`.
+Use a positive `n_samples` for `brem` and omit it for
+`characteristic` or `annihilation`. Event sources use equal CXR and brem
+history counts, shell-soft-hard inelastic transport and a secondary
+threshold equal to the electron cutoff. Annihilation also requires pair
+conversion and positron transport. See the production admission rules in
+[photon aperture observations](../repo-design/compute/photon-aperture.md).
+
+```bash
+pyrite run photon_example -m silicon -o json
+pyrite run photon_example -m silicon --ephemeral --photon-seed 42 --output-file aperture.npz
+pyrite checkpoint aperture STEM -o json
+```
+
+CLI photon flags override the corresponding profile values for one run.
+Use `--photon-source none` to use ordinary run behavior. Photon runs
+require one material, singleton grids and a local fixed-count execution.
+Use `--detector ID` when the profile has multiple aperture detectors.
+
+The `photon_aperture` JSON object and NPZ carry the aperture identity digest,
+exact bin edges in eV, direct and redistributed bin-mean densities and
+their total in photons per incident electron per eV. Integrated detected
+and unbinned detected values use photons per incident electron. Local
+runs write a component checkpoint with a photon-qualified stem. Read
+that stem from the run output and pass it to `pyrite checkpoint aperture`.
+Supply the same `--checkpoint-dir` on both commands if you override the
+workspace default. Use `--ephemeral` for a run without checkpoint I/O.
+
 ## Adaptive electron counts
 
 Eligible profiles without fixed counts or an `adaptive_sampling` table use adaptive

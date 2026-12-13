@@ -87,8 +87,9 @@ Preparing a selected case checks the source snapshot and installed pins before
 primary transport or output capture. Changing the resolved Case after lowering
 requires lowering the Scene again. Unsupported backends, grooves,
 channeling, TR, adaptive/block transport, sweeps and pixel/acquisition requests
-are refused. The scalar Python API is the selection boundary in this slice;
-catalog/CLI configuration and remote scheduling are not added.
+are refused. Catalog and CLI selection lower one local scene through the
+same resolver as the Python API. Configuration and output examples are in
+[Campaign configuration](../../reference/campaign-configuration.md#photon-aperture-transport).
 
 ## CUDA execution
 

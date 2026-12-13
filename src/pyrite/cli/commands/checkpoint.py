@@ -10,11 +10,13 @@ _COMMANDS = {
     "recompute": "pyrite.cli.commands.checkpoint.recompute_command",
     "archive": "pyrite.cli.commands.archive.archive_group",
     "list": "pyrite.cli.commands.archive.list_command",
+    "aperture": "pyrite.cli.commands._photon_aperture.checkpoint_aperture",
     "gc": "pyrite.cli.commands.cleanup.gc_command",
     "rm": "pyrite.cli.commands.cleanup.rm_command",
 }
 
 _COMMAND_HELP = {
+    "aperture": "Read photon aperture histograms.",
     "slim": "Shrink one checkpoint for transfer.",
     "recompute": "Recompute selected checkpoint datasets.",
     "archive": "Manage the long-term checkpoint shelf.",

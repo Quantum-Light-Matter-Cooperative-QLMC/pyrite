@@ -94,6 +94,8 @@ def physical_detector_from_config(
         cast(float, row.get("roll_deg", 0.0)),
         cast(tuple[float, float], row.get("offset_mm", (0.0, 0.0))),
     )
+    if "size_mm" in row:
+        return PlanarDetector(pose=pose, size_mm=cast(tuple[float, float], row["size_mm"]))
     response = cast(Mapping[str, object] | None, row.get("response"))
     return PlanarDetector(
         pose=pose,

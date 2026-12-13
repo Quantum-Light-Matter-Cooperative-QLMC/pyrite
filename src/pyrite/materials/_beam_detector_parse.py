@@ -126,6 +126,7 @@ _PHYSICAL_DETECTOR_KEYS = frozenset(
         "azimuth_deg",
         "roll_deg",
         "offset_mm",
+        "size_mm",
         "shape",
         "pitch_mm",
         "scorer",
@@ -1020,13 +1021,7 @@ def _parse_acquisition(
     )
 
 
-def _parse_physical_detector(
-    raw: object, path: str, errors: _Errors
-) -> Mapping[str, object] | None:
-    row = _table(raw, path, errors)
-    if row is None:
-        return None
-    errors.keys(row, path, set(_PHYSICAL_DETECTOR_KEYS))
+def _parse_detector_pose(row, path, errors) -> dict[str, object]:
     cleaned: dict[str, object] = {}
     distance = _unit_number(
         row.get("distance_mm"), f"{path}.distance_mm", errors, "mm", expected="length"
@@ -1062,6 +1057,30 @@ def _parse_physical_detector(
     )
     if offset is not None:
         cleaned["offset_mm"] = offset
+    return cleaned
+
+
+def _parse_aperture_size(row, cleaned, path, errors) -> Mapping[str, object]:
+    for key in sorted(row.keys() & {"shape", "pitch_mm", "scorer", "response", "acquisition"}):
+        errors.add(f"{path}.{key}", "cannot be combined with an ideal aperture (size_mm)")
+    size = _pair(row["size_mm"], f"{path}.size_mm", errors, unit="mm", expected="length")
+    if size is not None:
+        if any(float(item) <= 0 for item in size):
+            errors.add(f"{path}.size_mm", "must contain positive lengths")
+        cleaned["size_mm"] = size
+    return MappingProxyType(cleaned)
+
+
+def _parse_physical_detector(
+    raw: object, path: str, errors: _Errors
+) -> Mapping[str, object] | None:
+    row = _table(raw, path, errors)
+    if row is None:
+        return None
+    errors.keys(row, path, set(_PHYSICAL_DETECTOR_KEYS))
+    cleaned = _parse_detector_pose(row, path, errors)
+    if "size_mm" in row:
+        return _parse_aperture_size(row, cleaned, path, errors)
     shape = _pair(row.get("shape", [256, 256]), f"{path}.shape", errors, integer=True)
     if shape is not None:
         cleaned["shape"] = shape

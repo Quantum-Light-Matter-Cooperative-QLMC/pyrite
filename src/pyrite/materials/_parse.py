@@ -19,6 +19,7 @@ from .._cxr_grid_policy import PROFILE_CXR_GRID_SELECTORS
 from .._cxr_vocabulary import catalog_key
 from .._energy_grid_artifacts import ArtifactError, load_artifact
 from .._numerics import CHANNELING_KEYS, validate_profile_numerics
+from .._photon_config import PhotonTransport
 from .._precision import Precision
 from ._beam_detector_parse import (
     _parse_detector_entry,
@@ -767,6 +768,7 @@ def _parse_profiles(raw: object, errors: _Errors) -> dict[str, Mapping[str, obje
                 "filters",
                 "targets",
                 "physical_detector",
+                "photon_transport",
                 "emission",
                 "mosaic_grade",
                 "mosaic_fwhm_deg",
@@ -800,6 +802,14 @@ def _parse_profiles(raw: object, errors: _Errors) -> dict[str, Mapping[str, obje
         _normalize_profile_beam_detector(row_out, path, errors)
         _normalize_profile_detector_response(row_out, path, errors)
         _normalize_profile_detectors(row, row_out, path, errors)
+        if "photon_transport" in row:
+            selector_path = f"{path}.photon_transport"
+            selector = _table(row["photon_transport"], selector_path, errors)
+            if selector is not None:
+                try:
+                    row_out["photon_transport"] = PhotonTransport(**cast(Any, selector))
+                except (TypeError, ValueError) as exc:
+                    errors.add(selector_path, str(exc))
         out[key] = row_out
     return out
 

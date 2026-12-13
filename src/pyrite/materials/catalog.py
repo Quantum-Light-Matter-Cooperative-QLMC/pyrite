@@ -18,6 +18,7 @@ from .._catalog_layout import load_raw as _load_raw
 from .._catalog_layout import read_sources as _read_sources
 from .._cone_split_profile import profile_cone_splits
 from .._cxr_vocabulary import translate_catalog_fields
+from .._photon_config import PhotonTransport
 from ._beam_detector_parse import _parse_beams, _parse_detectors
 from ._catalog_decode import CxrGridByEnergy, _Errors, _grid
 from ._curves import resolve_object_curves
@@ -245,6 +246,7 @@ def _load_material_catalog_cached(
         profile_absorption_prunings=MappingProxyType(profile_absorption_prunings(profiles)),
         profile_transport_numerics=MappingProxyType(profile_transport_numerics),
         profile_cxr_grid_policies=MappingProxyType(profile_cxr_grid_policies),
+        profile_photon_transports=_resolve_profile_photon_transports(profiles),
         profile_filters=MappingProxyType(profile_filters),
         named_filters=named_filters,
         named_targets=named_targets,
@@ -263,6 +265,16 @@ def _load_material_catalog_cached(
         profile_preset_refs=profile_preset_refs,
         gratings=MappingProxyType(gratings),
         curves=MappingProxyType(curves),
+    )
+
+
+def _resolve_profile_photon_transports(profiles):
+    return MappingProxyType(
+        {
+            name: selection
+            for name, row in profiles.items()
+            if isinstance(selection := row.get("photon_transport"), PhotonTransport)
+        }
     )
 
 
