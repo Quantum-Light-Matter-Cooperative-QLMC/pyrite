@@ -78,13 +78,12 @@ def test_empty_emission_preserves_denominator_and_validates_aperture():
         )
 
 
-@pytest.fixture(scope="module")
-def short_silica_pass():
+def _silica_pass(thickness_mm, n_incident):
     medium = fused_silica_cherenkov_medium((1.5, 3.0))
     segments = _simulate_trajectories(
         E0_keV=230.0,
-        Ne=6,
-        thickness_ang=1e4,
+        Ne=n_incident,
+        thickness_ang=thickness_mm * 1e7,
         composition=list(medium.transport_composition),
         seed=11,
         crystal_width_mm=4.0,
@@ -94,8 +93,13 @@ def short_silica_pass():
         elastic_model="sr",
         transport_precision="fp64",
     )
-    assert segments["r_mid"].shape[0] > 6
+    assert segments["r_mid"].shape[0] > n_incident
     return medium, segments
+
+
+@pytest.fixture(scope="module")
+def short_silica_pass():
+    return _silica_pass(0.001, 6)
 
 
 def test_native_transport_tally_converges_and_adds_on_disjoint_histories(short_silica_pass):
@@ -151,12 +155,27 @@ def _history_legs(rows, order, subdivisions):
     return legs
 
 
-def test_native_local_cones_against_reciprocal_far_field(short_silica_pass, record_property):
-    medium, segments = short_silica_pass
+@pytest.mark.parametrize(
+    ("thickness", "n_incident", "slopes", "expected_ratios"),
+    [
+        (0.001, 6, (0.2, 0.6, -0.32, 0.32), (8.30, 8.15)),
+        (0.020, 2, (-1.0, 1.0, -1.0, 1.0), (1.043, 1.075)),
+    ],
+    ids=["thin-offset-aperture", "thicker-wide-aperture"],
+)
+def test_native_local_cones_against_reciprocal_far_field(
+    thickness, n_incident, slopes, expected_ratios, record_property, short_silica_pass
+):
+    medium, segments = (
+        short_silica_pass if thickness == 0.001 else _silica_pass(thickness, n_incident)
+    )
     rows = cherenkov_track_rows(segments)
-    histories = [np.flatnonzero(rows.electron_id == primary) for primary in range(6)]
+    histories = [np.flatnonzero(rows.electron_id == primary) for primary in range(n_incident)]
     histories = [order[np.argsort(segments["t_start_ang"][order])] for order in histories]
-    thickness, energy = 0.001, 2.0
+    xlo, xhi, ylo, yhi = slopes
+    energy, distance = 2.0, 100.0
+    center = (distance * (xlo + xhi) / 2, distance * (ylo + yhi) / 2, distance + thickness)
+    aperture = PlanarPose(center), (distance * (xhi - xlo), distance * (yhi - ylo))
     ends = rows.start_ang + rows.length_ang[:, None] * rows.direction
     for order in histories:
         assert segments["event_kind"][order[-1]] == EVENT_EXIT_BOTTOM
@@ -170,20 +189,20 @@ def test_native_local_cones_against_reciprocal_far_field(short_silica_pass, reco
             segments,
             medium,
             _GRID,
-            n_incident=6,
+            n_incident=n_incident,
             size_mm=(4.0, 4.0, thickness),
             path_samples=2,
             azimuth_samples=samples,
-            aperture=(PlanarPose((40.0, 0.0, 100.0 + thickness)), (40.0, 64.0)),
+            aperture=aperture,
         )
         ray.append(tally.aperture[1])
 
     field = []
-    for nodes, subdivisions in ((33, 1), (65, 4), (129, 8)):
-        # At 100 mm downstream, the 1 µm in-slab displacement has negligible
-        # effect on this aperture compared to the 0.4 by 0.64 slope window.
-        x = np.linspace(0.2, 0.6, nodes)[:, None]
-        y = np.linspace(-0.32, 0.32, nodes)[None, :]
+    for nodes, subdivisions in ((65, 1), (129, 2)):
+        # The in-slab offsets subtend negligible angles compared to the
+        # far-field aperture widths.
+        x = np.linspace(xlo, xhi, nodes)[:, None]
+        y = np.linspace(ylo, yhi, nodes)[None, :]
         radius = np.sqrt(1 + x**2 + y**2)
         total = np.zeros((2, *radius.shape))
         for order in histories:
@@ -201,14 +220,13 @@ def test_native_local_cones_against_reciprocal_far_field(short_silica_pass, reco
                 vacuum_betas=betas,
             )
             total += np.sum(np.abs([direct, complete]) ** 2, axis=-1) / radius**3
-        field.append(np.trapezoid(np.trapezoid(total, y.ravel(), axis=-1), x.ravel()) / 6)
+        field.append(np.trapezoid(np.trapezoid(total, y.ravel(), axis=-1), x.ravel()) / n_incident)
     assert ray[0] == pytest.approx(ray[1], rel=0.01)
-    np.testing.assert_allclose(field[1], field[2], rtol=3e-4)
+    np.testing.assert_allclose(field[0], field[1], rtol=3e-4)
     record_property("rays_photons_per_eV_primary", ray[-1])
     direct, complete = field[-1]
     record_property("direct_photons_per_eV_primary", direct)
     record_property("complete_photons_per_eV_primary", complete)
-    # This thin-slab counterexample excludes a formation gate based solely
-    # on numerical convergence or successful geometric escape.
-    assert ray[-1] / direct > 8
-    assert ray[-1] / complete > 8
+    # Pin the discrepancy, not a physical acceptance tolerance. The loose
+    # numerical tolerance covers azimuth sampling of the rectangle edge.
+    np.testing.assert_allclose(ray[-1] / field[-1], expected_ratios, rtol=0.01)

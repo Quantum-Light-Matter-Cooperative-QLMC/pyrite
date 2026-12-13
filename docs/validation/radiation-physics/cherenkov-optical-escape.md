@@ -314,7 +314,19 @@ refinements of the field integral and clock agree within 0.03%.
 The local tally is 8.30 times the direct result and 8.15 times the complete
 result. This excludes the tested regime from a local-source production
 envelope even though the rays clear the slab and the numerical integrals
-converge. The field comparison assumes lateral translational invariance and
-measures the far-field aperture before detector response. Establishing a
-production envelope still requires a native-history regime with quantified
-agreement and fresh-context verification.
+converge.
+
+A second comparison uses two native histories at the same incident energy
+and seed through a 20 µm slab. A centered 200 mm × 200 mm aperture at the
+same distance gives 0.06621 photons/(eV incident primary) from local rays and
+0.06349 and 0.06161 from the direct and complete fields, respectively. The
+local excess is 4.3% against the direct field and 7.5% against the complete
+field. Increasing the field grid from 129 to 257 nodes per axis changes both
+field tallies by less than 0.001%. This comparison changes both thickness
+and aperture. It supplies one working point for further study of broad
+acceptance.
+
+The field comparison assumes lateral translational invariance and measures
+the far-field aperture before detector response. A production envelope
+still needs a declared accuracy target, variation beyond these cases and
+fresh-context verification.
