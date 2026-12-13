@@ -495,6 +495,8 @@ def _interval_lut(nominal_ratio):
 
 
 _NO_LUT = None
+# Trial observation: launches that used the bucket lookup.
+LUT_LAUNCHES = [0]
 
 
 def _lut_argument(nominal_ratio, enabled):
@@ -539,6 +541,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     # All-short grids need only one launch even on a tail. For mixed
     # grids, amortize the second launch only on full tiles.
     lut, use_lut = _lut_argument(arguments[18], INTERVAL_LUT and optimized)
+    LUT_LAUNCHES[0] += use_lut
     args = (*args, lut)
     route = "standard" if optimized else "fallback"
     if optimized and not prefix and n_bands > 1:
