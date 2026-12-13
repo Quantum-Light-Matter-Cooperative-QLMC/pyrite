@@ -124,6 +124,7 @@ the same catalog, precision and GPU.
 
 | Artifact | Purpose |
 |---|---|
+| `w_transport_tails` | #1040 W primary transport pilot. `capture_pyrite.py` captures electron rows, `reduce.py` retains primary-level occupation and terminal observables, `merge.py` pools independent shards, `numerical.py` evaluates paired rare-tail refinements, `projection_audit.py` bounds midpoint error on saved SS tracks, `replay.py` applies common source and escape controls, `replay_summary.py` reports paired kernel contrasts, `summarize.py` reports precision, and `pilot.sbatch` runs transport-only arms. |
 | `cxr_launch_2008/` (`replay.py`, `replay.sbatch`) | Fixed-grid CUDA CXR launch attribution and paired finite-prism fusion benchmark (#2008). Covers joined, blocked and short-tail scoring with bitwise parity and recovery checks. [Reproduction and evidence](cxr_launch_2008/README.md). |
 | `free_threaded_lanes.py`, `free_threaded_lanes.sbatch`, `_lane_trace.py` | [Free-threaded scoring lanes](#free-threaded-scoring-lanes) compare one and two CUDA submitters with live CPU transport and replayed rows. |
 | `_fourier_probe.py` | CUDA device access and JSON formatting shared by the Fourier probes. Import only. |
@@ -681,6 +682,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `feranchuk_check_script.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `feranchuk_vs_zhai_check.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `andersen1983_interband.py` | Local CPU; about 2 min | Packaged physics data plus Andersen's transcribed Ni vibration amplitudes (temporary thermal table) | Diagnostic |
+| `w_transport_tails` | Remote CPU transport and capped offline reduction | Frozen W geometry, Geant4 11.4.2 and released PyRITE transport tables | Diagnostic |
 | `kephart_occupation.py` | Remote CPU solver; unmeasured | Two steps: run mode always exits 0; `--refit` over stored run JSONs gates on `--tolerance` and documented outliers | Gate (`--refit` only) |
 | `planar_line_anchors.py` | Remote CPU solver; ~1-10 min per case on a loaded laptop | Packaged physics/catalog data; transcribed sources in `tests/data/channeling/` | Diagnostic |
 | `kinematic_validity_check.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
