@@ -420,9 +420,12 @@ region and audit the absorbing boundary separately.
 
 ### Source requirements for the longitudinal current
 
+Proposed collisionless diagnostic for diamond(111) at 500 keV.
+Validation: [cr-submev-transition-current](../../validation/ledger-channeling.md#cr-submev-transition-current).
+
 Wistisen and Di Piazza's full text uses the Dirac transition current
 contracted with the photon polarization in Sec. III, Eqs. (16) and
-(19). The bulk calculation also changes the final transverse
+(19). Equation (18) changes the final transverse
 quasimomentum by the plane-normal photon momentum, modulo a reciprocal
 vector. Their wavefunctions use an ultrarelativistic approximation.
 The matrix element gives a vacuum comparison for a completed source
@@ -430,15 +433,105 @@ where that approximation is valid. It supplies no accuracy bound at
 500 keV, where $\gamma\simeq1.98$, or at either surface of a finite film.
 [Wistisen and Di Piazza, Phys. Rev. D 99, 116010 (2019)](https://arxiv.org/pdf/1904.02997#page=3).
 
-For the next film diagnostic, derive the transition charge and current
-from the same finite-$\beta$ electron states. Check charge continuity
-through the interfaces before applying the distributed-current
-reciprocity integral. Retain the transverse and longitudinal amplitudes
-through the polarization contraction so their cross term can be evaluated
-before averaging over the exit cone. Verify the coherent vacuum limit
-first, then couple the source to the depth-dependent correlation. The
-existing transverse-only ratio cannot bound the omitted component.
+Take $x$ along the channel normal and $z$ along the beam and film
+normal. Remove the common carrier from the electron states and use
+$i\hbar(\partial_t+v\partial_z)\psi=H_\perp(z)\psi$, where
+$H_\perp(z)=-\hbar^2\partial_x^2/(2\gamma m)+U(x,z)$ and $v=\beta c$.
+The real potential is common to both states and vanishes outside the
+film. This expansion keeps first-order longitudinal dispersion and
+quadratic plane-normal dispersion. It omits spin, backscatter,
+longitudinal curvature and scattering. In the planar slice with no
+$y$ dependence, subtracting the conjugate final-state equation times
+$\psi_i$ from the initial-state equation times $\psi_f^*$ gives
+
+$$
+\begin{aligned}
+\rho_{fi}&=Q\psi_f^*\psi_i,\qquad J_z=v\rho_{fi},\\
+J_x&=\frac{Q\hbar}{2i\gamma m}
+  [\psi_f^*\partial_x\psi_i-(\partial_x\psi_f^*)\psi_i],\\
+\partial_t\rho_{fi}+\partial_xJ_x+\partial_zJ_z&=0 .
+\end{aligned}
+$$
+
+Here $Q=-e$. For wavefunctions normalized per volume, $\rho_{fi}$
+has charge per volume and $\mathbf J$ has charge per area per time.
+If the model retains diffraction along $y$, its quadratic kinetic
+term contributes a corresponding $J_y$ to continuity.
+
+For a homogeneous region and photon energy $\hbar\omega$, let
+$q=k_{\mathrm{ph},x}$ be the conserved optical tangential wavevector
+along $x$, and use $\exp(-i\omega t+isz)$ for the source. The bulk
+matrix elements per unit charge in the planar slice are
+
+$$
+R=\langle f|e^{-iqx}|i\rangle,\qquad
+X=\frac{1}{2\gamma m}\langle f|\{p_x,e^{-iqx}\}|i\rangle,\qquad
+s=\frac{\omega-\Delta/\hbar}{v}.
+$$
+
+$R$ is dimensionless, $X$ is a velocity, and $\Delta$ is the difference
+of transverse energies at the initial and final Bloch momenta. Pair
+plane waves at $p_{x,f}=p_{x,i}-\hbar q$ before folding the final
+quasimomentum. The commutator of the transverse Hamiltonian with
+$e^{-iqx}$ gives $\hbar q X=\Delta R$. Each plane-wave term in $X$
+uses $(p_{x,i}-\hbar q/2)/(\gamma m)$. The existing bulk vacuum
+operator weights by the incident momentum. Its ordering differs by
+$\hbar q R/(2\gamma m)$, giving a residual in the finite-$q$ identity.
+As $q\to0$, the two orders agree and the interband elements approach
+$X=-i(\Delta/\hbar)x_{fi}$ and $R=-iqx_{fi}$ to leading order.
+[Existing vacuum rate derivation](../../validation/channeling/cr-dipole-rate.md).
+
+For the measured diamond band and a 250 mrad exit cone,
+$|q|/g\le0.005024$ at 122.2586 eV, with the photon transverse wavevector
+along $x$. A four-point bulk probe at $k/g=0,0.2,\pm0.23845$ used bonding
+charge, 293.15 K, plane-wave orders $-24$ through $24$, and the upper
+and lower bands at $k$ and $k-q$, respectively. The relative residual
+$|1-\hbar q X/(\Delta R)|$ was at most $1.5\times10^{-11}$ with
+symmetric ordering and $2.9\times10^{-5}$ with incident-momentum
+ordering. These are bulk continuity checks at selected points. The
+wavevector shift can cross a partially bound band's threshold even
+when it is a small fraction of the zone.
+
+At the two faces the first-order equation matches the same envelope
+continuously in a common plane-wave basis. With fixed $v$ this also
+matches $J_z$, so its distributional derivative has no sheet term.
+A window $W(z)$ applied to the bulk charge and both bulk current
+components instead leaves $W'(z)J_z$ in the continuity equation.
+Continuity alone cannot pick the interface radiation of a windowed
+source. The coherent diagnostic should propagate an incident vacuum
+state forward from the entrance and an outgoing vacuum state back
+from the exit to form the transition bilinear. Both states include
+the exterior free propagation.
+
+For each reciprocal vacuum mode, contract the complete source with
+$\mathbf E_{\rm rec}$ using the bilinear overlap
+$\int \mathbf E_{\rm rec}\cdot\mathbf J\,d^3r$, and retain the complex
+$J_x$ and $J_z$ contributions through the polarization sum. Within a
+homogeneous isotropic film the p mode's longitudinal field follows
+$k_z E_z=-\mathbf k_\parallel\cdot\mathbf E_\parallel$ separately for
+each propagation sense. The s mode has $E_z=0$. Sum squared amplitudes
+over a common outgoing electron basis when comparing optical environments. Any
+interference with a background requires amplitudes into the same
+final electron and photon states.
 [Schulz et al., Opt. Express 26, 19247 (2018), Eqs. (14) and (19)](https://arxiv.org/pdf/1803.01772).
+
+Compare the coherent bulk result with the vacuum dipole limit before
+adding scattering. For a resonant vacuum mode with
+$\mu=\cos\theta$ and azimuth $\phi$ measured from $x$, the s and p
+amplitudes have angular factors $-(1-\beta\mu)\sin\phi$ and
+$(\mu-\beta)\cos\phi$ after extracting the common
+$-iQ\omega x_{fi}$. The p factor contains the transverse–longitudinal
+interference and vanishes at $\mu=\beta$. At 500 keV, the azimuthal
+mean squared amplitude divided by its transverse-only value is 0.985
+at 50 mrad and 0.732 at 250 mrad in this resonant vacuum limit.
+These are fixed-angle values. For the interface check,
+turn off both the crystal potential and the optical contrast and
+require a straight free track to have zero emitted amplitude when
+the exterior legs are included. A full film calculation must still
+check the finite aperture, the common final-state cutoff, and
+whether the projected depth-dependent source can be joined to that
+boundary solution. The transverse-only overlap supplies no
+quantitative omission bound.
 
 ## Axial screen
 

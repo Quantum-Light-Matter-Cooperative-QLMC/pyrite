@@ -305,6 +305,16 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-transition-current`
+
+- **Claim:** A spinless fixed-speed forward envelope gives a conserved transition source with longitudinal current `vρ` and a symmetrized transverse velocity. At finite plane-normal photon wavevector `q`, the bulk overlap `R` and transverse velocity matrix element `X` obey `ħqX = ΔR`. A common envelope matched through each face preserves normal transition flux.
+- **Code:** proposed only; no film source implementation.
+- **Source:** The transition-current structure and Bloch transfer follow Wistisen and Di Piazza, [Eqs. (16), (18), (19)](https://arxiv.org/pdf/1904.02997#page=3). The finite-beta envelope continuity equation follows from subtracting its conjugate final-state equation. The optical overlap follows Schulz et al., [Eqs. (14), (19)](https://arxiv.org/pdf/1803.01772).
+- **Status:** unverified
+- **Checks:** Four diagnostic bulk continuity probes. Proposed checks include the vacuum dipole limit, the no-contrast free track, and complex mode overlaps with both electron interfaces.
+- **Anchor:** None.
+- **Notes:** #585. [Research proposal](../research/physics/channeling-submev-envelope.md#source-requirements-for-the-longitudinal-current). Common real potential, fixed longitudinal speed, collisionless forward propagation, no spin or longitudinal curvature. Independent derivation and interface calculation pending.
+
 ## `cr-submev-current-correlation`
 
 - **Claim:** A secular 1→0 two-depth transverse-current correlation, seeded by the upper populations at the earlier depth, weights reciprocal optical modes in a film. Normalize by the entrance mean squared current and squared path length. In the lossless evolution limit recover the entry-current-weighted coherent overlaps for independent blocks.
