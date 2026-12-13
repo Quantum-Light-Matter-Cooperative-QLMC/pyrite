@@ -204,6 +204,12 @@ criterion across energies, thicknesses, reflections or detector angles.
 
 Reproduce with
 `PYRITE_MC_BACKEND=cpu pixi run --locked python checks/mev_full_track/flight_coherence.py`.
+On the RTX 5080, FP64 CUDA job 23061 at revision `3c4459c42` reproduced
+the nine CPU peak and band ratios to relative differences of at most
+$1.4\times10^{-13}$ and $2.3\times10^{-14}$, respectively. Both peak
+locations agreed at every tested spacing. This check compares line
+scoring ratios on seeded host paths. Cascade and device transport
+qualification remain separate.
 
 ## Conventional transition radiation screen
 
@@ -224,8 +230,12 @@ $|A+B|^2\leq 2(|A|^2+|B|^2)$.
 
 At 1 GeV in tungsten the standalone conventional TR estimate above
 100 keV is at most 3.8% of the TestEm5 count deficit within this
-approximation. The same estimate in the 1 keV band is large enough to
-require explicit treatment. These are source-level estimates for
-straight crossings. Detector acceptance, the change in the interface
-field caused by scattering, finite-stack propagation and its interference
-with bremsstrahlung require separate evaluation for each observable.
+approximation. If the conventional TR and bremsstrahlung fields
+populate common modes, Cauchy–Schwarz allows an interference term
+of magnitude $2\sqrt{N_{\rm TR}N_{\rm brem}}$. Using $N_{\rm TR}=0.000875$
+and $N_{\rm brem}=0.30555$ gives 0.0327 photons per primary, larger
+than the 0.02332 deficit. The corresponding interference phase remains
+unmeasured. The standalone estimate above 1 keV is also large enough
+to require explicit treatment. Detector acceptance, the change in the
+interface field caused by scattering and finite-stack propagation
+require separate evaluation for each observable.
