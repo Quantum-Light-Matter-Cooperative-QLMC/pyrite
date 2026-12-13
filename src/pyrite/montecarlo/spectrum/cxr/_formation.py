@@ -48,8 +48,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ...transport import beta_from_keV
-from .._prism_exit_cuda import host_fed_prism
-from ..segment_escape import segment_escape_paths
+from ..segment_escape import _identity_box_pieces, segment_escape_paths
 from ._kernels import _SEG_ARRAYS
 from ._position_twins import F64_TWINS
 from ._recoil import _recoil_formation_line
@@ -179,15 +178,7 @@ def expand_escape_pieces(segments, n_hat, *, layers=None, groove=None, keep_f64=
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp
     )
-    if (
-        owner.size == n_rows
-        and layers is None
-        and groove is None
-        and host_fed_prism(segments, n_hat, xp)
-    ):
-        # The box kernel emits at least one piece per row in row order, so
-        # equal counts prove an identity gather. Keep the actual fractions:
-        # discarded sub-1e-12 slivers can leave a sole piece just below one.
+    if _identity_box_pieces(segments, n_hat, layers, groove, xp, owner, n_rows):
         rows = slice(None)
         offset = xp.zeros_like(fraction)
     else:

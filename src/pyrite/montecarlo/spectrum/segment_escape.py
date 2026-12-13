@@ -316,6 +316,18 @@ def mean_transmission(tau_start, tau_end, xp=np):
     return xp.exp(-lo) * ratio
 
 
+def _identity_box_pieces(segments, n_hat, layers, groove, xp, owner, n_rows):
+    # The fused box kernel emits at least one piece per segment in row order.
+    # Equal counts prove identity, but not unit fractions: a sliver at or below
+    # the 1e-12 cut can leave the sole retained piece slightly shorter.
+    return (
+        owner.size == n_rows
+        and layers is None
+        and groove is None
+        and fused_box_prism(segments, n_hat, xp)
+    )
+
+
 def segment_escape_pieces(segments, n_hat, *, layers=None, groove=None, xp=np):
     """Linear escape pieces of every segment, padded to one row per segment.
 
@@ -331,6 +343,12 @@ def segment_escape_pieces(segments, n_hat, *, layers=None, groove=None, xp=np):
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp
     )
+    if _identity_box_pieces(segments, n_hat, layers, groove, xp, owner, n_rows):
+        return (
+            fraction.astype(REAL, copy=False)[:, None],
+            path_start.astype(REAL, copy=False)[:, None, :],
+            path_end.astype(REAL, copy=False)[:, None, :],
+        )
     counts = xp.bincount(owner, minlength=n_rows)
     n_pieces = max(1, int(counts.max())) if n_rows else 1
     # ``owner`` is ascending (row-major nonzero), so a piece's slot is its

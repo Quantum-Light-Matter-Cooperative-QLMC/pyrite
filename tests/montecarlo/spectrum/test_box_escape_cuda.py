@@ -13,6 +13,7 @@ import pytest
 
 from pyrite._backend import BACKEND
 from pyrite._device_constants import case_constants_scope
+from pyrite.montecarlo.groove import blazed_groove_spec
 from pyrite.montecarlo.spectrum import _prism_exit_cuda as prism
 from pyrite.montecarlo.spectrum import segment_escape as escape
 from pyrite.montecarlo.spectrum.cxr._formation import expand_escape_pieces
@@ -170,9 +171,13 @@ def test_host_rows_without_scorer_keep_array_path():
     assert not prism.host_fed_prism(segments, n, _HostCUDA())
 
 
-def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_kernel):
+@pytest.mark.parametrize("resident", [True, False])
+def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_kernel, resident):
     xp = _HostCUDA()
-    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: True)
+    if not resident:
+        xp.ndarray = type("DeviceArray", (), {})
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: not resident)
+    monkeypatch.setattr(escape, "REAL", np.float64)
     monkeypatch.setattr(prism, "_box_kernel", lambda _: host_kernel)
     # The first row crosses a face switch within the discarded sliver.
     segments = dict(
@@ -187,16 +192,57 @@ def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_ker
     )
     original = {k: v.copy() for k, v in segments.items() if isinstance(v, np.ndarray)}
     n = np.array([1.0, 0.0, 1.0]) / np.sqrt(2.0)
+    padded = _array_path(escape.segment_escape_pieces, segments, n, xp=xp)
+    assert padded[0][0, 0] < 1.0
     reference, *_ = _array_path(expand_escape_pieces, segments, n, keep_f64=True, xp=xp)
     assert reference["L_ang"].size == 2 and reference["r_mid_f64"][0, 0] != original["r_mid"][0, 0]
     monkeypatch.setattr(xp, "bincount", lambda *a, **kw: pytest.fail("identity gather"))
     with case_constants_scope():
         pieces, *_ = expand_escape_pieces(segments, n, keep_f64=True, xp=xp)
+        actual = escape.segment_escape_pieces(segments, n, xp=xp)
+    for value, expected in zip(actual, padded, strict=True):
+        assert value.dtype == expected.dtype and value.shape == expected.shape
+        assert value.tobytes() == expected.tobytes()
     for key, array in reference.items():
         if isinstance(array, np.ndarray):
             np.testing.assert_array_equal(pieces[key], array)
     for key, src in original.items():
         np.testing.assert_array_equal(segments[key], src)
+
+
+@pytest.mark.parametrize("rows", [0, 131])
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_padded_box_empty_and_split_faces(monkeypatch, host_kernel, rows, real):
+    monkeypatch.setattr(escape, "REAL", real)
+    monkeypatch.setattr(prism, "_box_kernel", lambda _: host_kernel)
+    xp = _HostCUDA()
+    segments = {k: v[:rows] if isinstance(v, np.ndarray) else v for k, v in _box().items()}
+    n = np.array([1.0, 1.0, 1.0]) / np.sqrt(3.0)
+    expected = _array_path(escape.segment_escape_pieces, segments, n, xp=xp)
+    actual = escape.segment_escape_pieces(segments, n, xp=xp)
+    assert actual[0].shape[1] > 1 if rows else actual[0].shape == (0, 1)
+    for value, ref in zip(actual, expected, strict=True):
+        assert value.dtype == ref.dtype and value.shape == ref.shape
+        assert value.tobytes() == ref.tobytes()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"layers": [(0.0, 1.0, None), (1.0, 4.0, None)]},
+        {"groove": blazed_groove_spec(20_000.0, np.pi / 2, np.pi / 4, np.pi)},
+    ],
+)
+def test_non_box_single_piece_keeps_general_layout(monkeypatch, options):
+    xp = _HostCUDA()
+    segments = {k: v[2:3] if isinstance(v, np.ndarray) else v for k, v in _box().items()}
+    n = np.array([0.0, 0.0, 1.0])
+    expected = escape.segment_escape_pieces(segments, n, **options)
+    assert expected[0].shape == (1, 1)
+    monkeypatch.setattr(escape, "fused_box_prism", lambda *_: pytest.fail("not a bare box"))
+    actual = escape.segment_escape_pieces(segments, n, xp=xp, **options)
+    for value, ref in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(value, ref, strict=True)
 
 
 @pytest.mark.hardware
