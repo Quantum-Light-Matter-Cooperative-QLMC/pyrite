@@ -512,3 +512,30 @@ are diagnostics.
 report. This evidence covers the contiguous incident-photon case.
 Creator-resolved PyRITE annihilation yield, the electron-driven production
 selector, named-filter re-entry and fresh-context adjudication remain open.
+
+### Creator-resolved and electron-driven follow-up
+
+Run `coupled_shower.py pyrite --creators` with the original shard IDs and
+seeds to replay the incident-photon comparison with creator-resolved hits.
+The diagnostic records emitted annihilation keys and follows the surviving
+photon through Compton and Rayleigh interactions. A new relaxation photon
+keeps its own origin. Creator recording leaves the history draws, spectral
+weights and energy ledger unchanged.
+
+`electron_shower.py pyrite` runs the public aperture selector for a 4 MeV
+electron pencil on the same W slab and forward aperture, with a 1 keV charged
+tracking cutoff for the electron-driven comparison. Each invocation is one
+independent primary-history block. Its reported bin integrals are weighted
+photons per primary. The optional `--filtered` scene adds a named 1 mm W
+plate centred 6.5 mm from the target entrance, with a 2 mm vacuum gap.
+
+For the Geant4 arms, copy the isolated coupled TestEm5 source, apply
+`patch_electron_testem5.py`, and rebuild. It selects primary bremsstrahlung
+roots and their descendants. The `--filtered` build adds the same plate.
+Use `electron_shower.py macro` and run it with the matching build, then use
+`electron_shower.py reduce-geant4` with the corresponding feedback and filter
+flags. The source comparator uses ordinary aperture hits with an exclusive
+direct category. The PyRITE estimator's weighted emission samples leave its
+primary loss budget untouched. Compare per-primary aperture yields and compare
+feedback effects within each engine. Source model and charged-secondary
+production differences need adjudication before defining a qualifying gate.

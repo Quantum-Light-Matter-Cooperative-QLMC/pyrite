@@ -1,5 +1,6 @@
 """Charged vacancy/positron emission return to the CPU photon queue (#341)."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -112,6 +113,10 @@ def test_subthreshold_positrons_annihilate_without_transport():
     np.testing.assert_array_equal(result.deposited_eV, rows["kinetic_eV"])
     np.testing.assert_allclose(result.rest_energy_eV, REST, rtol=1e-15)
     assert result.photons["energy_eV"].size == 6
+    tagged = _closed(replace(stage, retain_annihilation=True), rows)
+    assert tagged.photons["from_annihilation"].all()
+    for name, values in result.photons.items():
+        np.testing.assert_array_equal(tagged.photons[name], values)
 
 
 def test_photon_queue_releases_pair_rest_energy_into_annihilation():

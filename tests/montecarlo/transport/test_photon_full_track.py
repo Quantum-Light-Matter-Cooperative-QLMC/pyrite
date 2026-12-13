@@ -857,3 +857,59 @@ def test_coupled_contiguous_comparison_retains_all_five_gates(coupled_shower):
         # 50,000 histories per shard yield 500 histories per independent block.
         assert max(map(abs, record["energy_eV"]["unaccounted_eV"])) < 1e-4
     assert all(not any(record["energy_eV"]["charged_unresolved_eV"]) for record in p_on)
+
+
+def test_coupled_annihilation_tag_follows_scattered_photon_only(coupled_shower):
+    from pyrite.montecarlo.transport.photon_histories import (
+        PHOTON_CHANNEL_ORDER,
+        daughter_stream_key,
+    )
+
+    root = np.uint64(57)
+    scatter = daughter_stream_key(root, 0)
+    line = daughter_stream_key(root, 2)
+    outgoing = daughter_stream_key(scatter, 0)
+    destroyed = np.uint64(95)
+    secondary = daughter_stream_key(destroyed, 1)
+    collisions = {
+        "key": np.array([root, scatter, destroyed]),
+        "channel": [
+            PHOTON_CHANNEL_ORDER.index(name) for name in ("incoherent", "coherent", "photoelectric")
+        ],
+    }
+    tagged = coupled_shower["_annihilation_exits"](
+        {root, destroyed}, collisions, {"key": np.array([outgoing, line, secondary])}
+    )
+    np.testing.assert_array_equal(tagged, [True, False, False])
+
+
+def test_electron_reference_reduces_only_matching_filter_run(coupled_shower, comparison, tmp_path):
+    cases = ModuleType("cases")
+    cases.__dict__.update(runpy.run_path(str(BENCH / "cases.py")))
+    compare = ModuleType("compare")
+    compare.__dict__.update(comparison)
+    coupled = ModuleType("coupled_shower")
+    coupled.__dict__.update(coupled_shower)
+    with patch.dict(sys.modules, {"cases": cases, "compare": compare, "coupled_shower": coupled}):
+        escape = ModuleType("annihilation_escape")
+        escape.__dict__.update(runpy.run_path(str(BENCH / "annihilation_escape.py")))
+        with patch.dict(sys.modules, {"annihilation_escape": escape}):
+            check = runpy.run_path(str(BENCH / "electron_shower.py"))
+
+    macro = check["macro"](100, 204861, True)
+    assert "/gun/particle e-" in macro and "/process/em/lowestElectronEnergy 1 keV" in macro
+    assert "/process/eLoss/fluct false" in macro
+    path = tmp_path / "filtered.log.gz"
+    path.write_bytes(
+        gzip.compress(
+            b"2048 matched W filter: centre 6.5 mm, thickness 1 mm\n"
+            b"The run was 100 e- of 4 MeV through 4 mm  of Tungsten\n"
+            b"GAM 0 2000000 8 0 0 1 0 0 eBrem 1\n"
+            b"GAM 99 511000 8 0 0 1 0 0 annihil 1\n"
+        )
+    )
+    reference = check["reduce_geant4"](path, 100, 204861, True, filtered=True)
+    assert reference["apertures"]["T"]["direct"][0][-1] == 1
+    assert reference["apertures"]["T"]["redist"][-1][3] == 1
+    with pytest.raises(ValueError, match="filter geometry"):
+        check["reduce_geant4"](path, 100, 204861, True)

@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -174,7 +175,49 @@ def reduce_geant4(log: Path, events: int, seed: int, feedback: bool, production_
     )
 
 
-def run_pyrite(events: int, seed: int, first_history: int, feedback: bool) -> dict:
+class _AnnihilationRecorder:
+    """Track emitted keys without changing draws, weights, or the shower ledger."""
+
+    transports_positrons = True
+    requires_stack_only = True
+
+    def __init__(self, stage):
+        self.stage = replace(stage, retain_annihilation=True)
+        self.threshold_eV = stage.threshold_eV
+        self.keys = set()
+
+    def __call__(self, rows, seed):
+        from pyrite.montecarlo.transport.photon_histories import daughter_stream_key
+
+        emitted = self.stage(rows, seed)
+        photons = emitted.photons
+        keep = photons["from_annihilation"] & (photons["energy_eV"] > self.stage.photon_cutoff_eV)
+        self.keys.update(
+            daughter_stream_key(rows["key"][parent], ordinal)
+            for parent, ordinal in zip(
+                photons["parent"][keep], photons["ordinal"][keep], strict=True
+            )
+        )
+        return emitted
+
+
+def _annihilation_exits(keys, interactions, exits):
+    """Follow the outgoing scattered photon, excluding vacancy fluorescence."""
+    from pyrite.montecarlo.transport.photon_histories import (
+        PHOTON_CHANNEL_ORDER,
+        daughter_stream_key,
+    )
+
+    scattering = {PHOTON_CHANNEL_ORDER.index(name) for name in ("coherent", "incoherent")}
+    for key, channel in zip(interactions["key"], interactions["channel"], strict=True):
+        if key in keys and channel in scattering:
+            keys.add(daughter_stream_key(key, 0))
+    return np.array([key in keys for key in exits["key"]], dtype=bool)
+
+
+def run_pyrite(
+    events: int, seed: int, first_history: int, feedback: bool, *, creators=False
+) -> dict:
     """Transport one shard with explicit feedback selection and retain energy terms."""
     from pyrite.montecarlo.transport.photon_coupling import (
         coupled_ledger_residual_eV,
@@ -211,7 +254,10 @@ def run_pyrite(events: int, seed: int, first_history: int, feedback: bool) -> di
             **transport,
         )
 
+    if feedback and creators:
+        stage = _AnnihilationRecorder(stage)
     exits = {key: [] for key in ("history_id", "energy_eV", "position_ang", "direction", "direct")}
+    annihilation = []
     budgets = {}
     for start in range(0, events, 100):
         n = min(100, events - start)
@@ -229,13 +275,21 @@ def run_pyrite(events: int, seed: int, first_history: int, feedback: bool) -> di
             seed=seed, photon_cutoff_eV=PHOTON_CUTOFF_EV, width_ang=lateral, height_ang=lateral
         )
         if feedback:
+            if creators:
+                stage.keys.clear()
             result = track_coupled_histories(*args, charged_stage=stage, **geometry)
+            if creators:
+                annihilation.append(
+                    _annihilation_exits(stage.keys, result.interactions, result.exits)
+                )
             residual = coupled_ledger_residual_eV(result.ledger)
             source = (result.exits["round"] == 0) & (result.exits["generation"] == 0)
         else:
             result = track_photon_histories(*args, electron_cutoff_eV=CHARGED_CUTOFF_EV, **geometry)
             residual = ledger_residual_eV(result.ledger)
             source = result.exits["generation"] == 0
+            if creators:
+                annihilation.append(np.zeros(source.size, dtype=bool))
         if not result.ledger["complete"].all() or np.any(abs(residual) > 1e-6):
             raise RuntimeError("unresolved photon histories or energy ledger imbalance")
         for key, parts in exits.items():
@@ -253,6 +307,18 @@ def run_pyrite(events: int, seed: int, first_history: int, feedback: bool) -> di
         rows["direct"],
         events,
     )
+    if creators:
+        selected = np.concatenate(annihilation)
+        tagged = tally(
+            rows["history_id"][selected] - first_history,
+            rows["energy_eV"][selected],
+            rows["position_ang"][selected],
+            rows["direction"][selected],
+            rows["direct"][selected],
+            events,
+        )
+        for aperture, parts in record["apertures"].items():
+            parts["annihilation_creator"] = tagged["apertures"][aperture]["redist"]
     return dict(
         record,
         engine="pyrite-cpu",
@@ -374,6 +440,7 @@ def main():
     parser.add_argument("--first-history", type=int, default=0)
     parser.add_argument("--production-cut-nm", type=int, choices=PRODUCTION_CUTS_NM, default=1)
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--creators", action="store_true")
     args = parser.parse_args()
     if args.engine == "macro":
         args.output.write_text(macro(args.events, args.seed, args.feedback, args.production_cut_nm))
@@ -391,7 +458,16 @@ def main():
             ),
         )
     else:
-        _write(args.output, run_pyrite(args.events, args.seed, args.first_history, args.feedback))
+        _write(
+            args.output,
+            run_pyrite(
+                args.events,
+                args.seed,
+                args.first_history,
+                args.feedback,
+                creators=args.creators,
+            ),
+        )
     return 0
 
 
