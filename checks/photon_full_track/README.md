@@ -604,3 +604,29 @@ each arm. Freeze the following rules before reading those results:
 Use `electron_shower.py compare --qualify-contiguous` for the held-out
 comparison. Keep the filtered sizing results separate. Its follow-up needs
 an observable that isolates filter-born charged feedback.
+
+### Held-out contiguous electron results
+
+QLMC array 23151 completed all 96 shards. All three frozen agreement
+gates passed with 768 PyRITE primaries and 2.4 million Geant4 primaries
+per arm. The Geant4 feedback-on arm had 1,132 redistributed hits in the
+504–520 keV window, above the 1,000-hit threshold.
+
+| Observable (photons per incident electron) | PyRITE | Geant4 |
+| --- | ---: | ---: |
+| Direct yield above 100 keV | 0.042816 ± 0.001449 | 0.043145 ± 0.000132 |
+| Redistributed yield above 100 keV | 0.011684 ± 0.000505 | 0.010586 ± 0.000067 |
+| 504–520 keV feedback increment | 0.0002279 ± 0.0000414 | 0.0002463 ± 0.0000169 |
+
+Uncertainties are one standard error. The 504–520 keV on/off increment
+was 5.51 SE in PyRITE and 14.57 SE in Geant4. The redistributed yield
+above 100 keV was 10.37% higher in PyRITE and passed by the frozen
+three-combined-SE criterion. The 504–520 keV window includes continuum.
+
+The collected records in `coupled-electron-contiguous-results/` retain
+each independent PyRITE shard and all Geant4 history blocks. The
+provenance records the input and output hashes, seed ranges and resource
+use. The regression replays the four arms and checks the frozen decisions.
+The named W filter has sizing evidence only. Its qualification requires an
+observable that isolates filter-born feedback and a separate held-out run.
+Independent adjudication of the ledger claim is pending.

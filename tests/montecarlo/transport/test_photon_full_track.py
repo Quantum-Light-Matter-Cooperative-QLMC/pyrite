@@ -1079,3 +1079,44 @@ def test_electron_contiguous_gates_require_signal_and_agreement(electron_shower)
     assert verdict["sensitivity"]
     assert not verdict["gates"]["511kev_feedback_increment"]["pass_"]
     assert not verdict["pass_"]
+
+
+def test_held_out_contiguous_electron_replays_frozen_gates(electron_shower):
+    root = BENCH / "coupled-electron-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, checksum in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == checksum
+
+    def arm(feedback, engine):
+        path = root / f"contiguous-{feedback}-{engine}.json.gz"
+        rows = json.loads(gzip.decompress(path.read_bytes()))
+        assert len(rows) == 96
+        return rows
+
+    pyrite_on = arm("feedback", "pyrite")
+    pyrite_off = arm("no-feedback", "pyrite")
+    geant4_on = arm("feedback", "geant4")
+    geant4_off = arm("no-feedback", "geant4")
+    compare = electron_shower["compare"]
+    qualify = electron_shower["qualify_contiguous"]
+    report = compare(pyrite_on, pyrite_off, geant4_on, geant4_off, filtered=False)
+    expected = json.loads((root / "report.json").read_text())
+    assert report["pyrite_histories"] == expected["pyrite_histories"] == 768
+    assert report["geant4_histories"] == expected["geant4_histories"] == 2_400_000
+    assert report["geant4_control_histories"] == expected["geant4_control_histories"] == 2_400_000
+    verdict = qualify(report)
+    assert verdict["exposure"] and verdict["sensitivity"] and verdict["pass_"]
+    assert verdict["pass_"] == expected["qualification"]["pass_"]
+    assert set(verdict["gates"]) == set(expected["qualification"]["gates"])
+    for name, gate in verdict["gates"].items():
+        saved = expected["qualification"]["gates"][name]
+        assert gate["gated"] and gate["pass_"] and saved["gated"] and saved["pass_"]
+        for field in ("pyrite", "geant4", "limit", "sigma"):
+            assert gate[field] == pytest.approx(saved[field], rel=1e-13)
+
+    incomplete = compare(pyrite_on, pyrite_off, geant4_on, geant4_off[:-1], filtered=False)
+    assert not qualify(incomplete)["exposure"]
+
+    disabled_on = [dict(row, feedback=True) for row in pyrite_off]
+    disabled = compare(disabled_on, pyrite_off, geant4_on, geant4_off, filtered=False)
+    assert not qualify(disabled)["sensitivity"]
