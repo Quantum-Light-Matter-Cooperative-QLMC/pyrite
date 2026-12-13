@@ -200,6 +200,8 @@ def test_cuda_mode_off_arrays_are_bitwise_stable_around_selected_run(cuda):
 def test_cuda_pair_electron_positron_feedback_closes_rest_reservoir(cuda, monkeypatch):
     from pyrite.montecarlo.runner.photon_aperture import prepare_photon_case
     from pyrite.montecarlo.transport import photon_navigation as nav
+    from pyrite.montecarlo.transport.batching import PerElectronTransportConfig
+    from pyrite.montecarlo.transport.continuation import pop_continuation_stats
     from pyrite.montecarlo.transport.pair_production import PAIR_THRESHOLD_EV
     from pyrite.montecarlo.transport.photon_coupling import (
         coupled_ledger_residual_eV,
@@ -228,19 +230,38 @@ def test_cuda_pair_electron_positron_feedback_closes_rest_reservoir(cuda, monkey
     # parent rest-energy release can be checked independently of reabsorption.
     monkeypatch.setattr(nav, "photon_cross_sections_ang2", pair_once)
     n = 2
-    tracked = track_coupled_histories(
-        np.tile([0, 0, 5e4], (n, 1)),
-        np.tile([0, 0, 1], (n, 1)),
-        np.full(n, 1.03e6),
-        np.ones(n),
-        np.arange(n),
-        np.zeros(n, np.int64),
-        context["layers"],
-        charged_stage=context["stage"],
-        seed=341_907,
-        photon_cutoff_eV=1000,
-        backend="cuda",
-    )
+
+    def run(schedule):
+        stage = context["stage"]
+        config = PerElectronTransportConfig(schedule=schedule)
+        base = replace(stage.base, transport=dict(stage.base.transport, per_electron_config=config))
+        return track_coupled_histories(
+            np.tile([0, 0, 5e4], (n, 1)),
+            np.tile([0, 0, 1], (n, 1)),
+            np.full(n, 1.03e6),
+            np.ones(n),
+            np.arange(n),
+            np.zeros(n, np.int64),
+            context["layers"],
+            charged_stage=replace(stage, base=base),
+            seed=341_907,
+            photon_cutoff_eV=1000,
+            backend="cuda",
+        )
+
+    pop_continuation_stats()
+    reference = run("full-history")
+    assert pop_continuation_stats() == {}
+    tracked = run("auto")
+    # Both the prompt electron and positron passes must be eligible.
+    assert pop_continuation_stats()["continuation_passes"] >= 2
+    for name in ("exits", "charged", "interactions", "ledger"):
+        before, after = getattr(reference, name), getattr(tracked, name)
+        assert before.keys() == after.keys()
+        for field in before:
+            assert before[field].shape == after[field].shape
+            assert before[field].dtype == after[field].dtype
+            assert before[field].tobytes() == after[field].tobytes(), (name, field)
     assert tracked.rounds > 0
     np.testing.assert_allclose(tracked.ledger["positron_rest_eV"], 0, atol=1e-8)
     assert np.count_nonzero(tracked.exits["energy_eV"] > 4e5) >= 2 * n
