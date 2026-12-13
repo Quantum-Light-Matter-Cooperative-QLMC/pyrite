@@ -191,17 +191,107 @@ Neither electron population uncertainty nor detector precision was measured.
 The energy moment covers only the escaped band of this prefix and cannot
 bound the total recoil.
 
+### Sampling resonances without a dense spectrum
+
+Run `pixi run --locked python checks/cxr_flight_sampling_411.py --resonance`.
+This second CPU experiment samples a completed **single-primary** trajectory
+with replacement. It uses the same unsplit fixture and band as above.
+The target now integrates each 0.25 eV bin using the scorer's finite-time
+line profile (Validation: sinc-bin-integration). The midpoint pilot above
+is a distinct numerical reference.
+
+For each flight $f$ and direction $j$, let $M_{fj}$ be the band integral
+in photons/sr of the combined escaped lines, and $m_{fj}=a_j M_{fj}$.
+The proposal estimates $M$ from eight scorer calls on all flights. For
+each of four Gauss–Legendre polar cosines it averages the two opposite
+azimuths in the sample x-z plane. Linear interpolation in polar cosine,
+constant beyond the extreme nodes, gives $H_{fj}$. For $F$ flights use
+
+$$
+ q_{fj}=0.9\frac{a_j H_{fj}}{\sum_{g,l}a_l H_{gl}}
+       +0.1\frac{a_j}{F\sum_l a_l}.
+$$
+
+Use the second distribution alone with unit mixture weight if the pilot
+is dark. The support floor covers resonances the sparse scan misses.
+The diagnostic temporarily indexes the scorer's raw per-owner mass array
+by flight. It never takes a per-primary normalized spectrum from that view.
+On the 128-direction grid the sum over flights agrees with a direct band
+audit using the original primary IDs at every direction (relative tolerance
+$10^{-10}$).
+
+For each of $N$ independent draws, select $(f,j)$ with probability $q_{fj}$.
+Collect only that pair's production resonance centers, first-zero widths
+and combined coefficients. Choose a line by its exact in-band mass,
+including tails from centers outside the band. Invert the selected line's
+truncated cumulative integral by bisecting the energy-bin edges. This takes
+at most 13 comparisons for 5,000 bins. An empty pair contributes zero and
+still counts toward $N$. Each retained record carries $m_{fj}/(Nq_{fj})$
+photons. Multiplying by the pair, line and conditional bin probabilities
+recovers that line's quadrature mass in the bin. The relative standard
+error (RSE) for the band sum $Y=\sum_{fj}m_{fj}$ follows from
+
+$$
+ \mathrm{Var}(\widehat Y)=
+ \frac{1}{N}\sum_{fj}\frac{(m_{fj}-Yq_{fj})^2}{q_{fj}}.
+$$
+
+The exhaustive array is used only to evaluate this variance and grid
+sensitivity. The timed sampler builds its own pilot. Draw budgets were
+calibrated on this same trajectory. The table gives CPU FP64 medians
+and ranges in ms for five alternating warm repeats (Philox seeds
+41101–41105 after warm-up 41100). Both arms exclude primary transport.
+Direct scoring integrates all 128 directions without building an energy
+grid and has zero sampling variance conditional on these flights and nodes.
+Peak RSS for the entire diagnostic including reference scans was 244828 KiB.
+
+| Flights | Draws | Conditional RSE | Pilot median | Sample including pilot | Direct band |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 32 | 8.97% | 16.95 | 161.88 [156.51, 172.41] | 266.31 [259.00, 276.09] |
+| 177 | 48 | 9.72% | 22.39 | 242.74 [236.92, 245.00] | 344.13 [342.27, 361.65] |
+
+For a common 10% conditional RSE target, the uniform one-direction-per-flight
+rule would require 36 passes of four flights or four passes of 177 flights
+using the same integrated masses. These are 144 and 708 flight evaluations
+respectively, excluding any batching benefit. The guided costs above
+include eight extra batched scans. A tighter target can favor direct scoring.
+
+| Flights | 32 directions | 128 | 512 | 2,048 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 1.06404e-6 | 9.71778e-7 | 9.47868e-7 | 9.40579e-7 |
+| 177 | 7.30523e-6 | 6.78647e-6 | 6.60461e-6 | 6.53152e-6 |
+
+These are escaped photons for the selected flights. For the complete
+primary, refinement from 512 to 2,048 directions changes the integral by
+1.1%. The 128-direction value exceeds the finest by 3.9%. The conditional
+RSE excludes angular bias, spectral-bin precision and population uncertainty.
+The experiment establishes neither a 10% total error bound nor a general
+throughput advantage.
+
+### Streaming constraint for #2073
+
+The joint proposal above needs all flights for its normalization. Its
+indices can repeat and the output count is a numerical budget. It cannot
+be applied directly to the sparse hard-photon records. A streaming
+alternative to test is weighted reservoir sampling of completed flights
+with separate uniform and pilot components. Retain the selected flight
+states and running totals across yields, then sample directions and
+energies after the primary terminates. Account for the cost of evaluating
+the pilot before discarding each flight and for the retained state per lane.
+Compare with full rows across independent primaries before selecting a
+driver design. This still estimates escaped means only.
+
 ### Driver decision
 
-Keep the direct bremsstrahlung path unchanged. A future opt-in implementation
+Keep the direct bremsstrahlung path unchanged. The initial uniform estimator
 would key a separate stream by run seed, global primary and physical flight,
 carry the sampled direction and unfinished formation across yields, then
-commit at most one weighted record per flight for this estimator. Reserve
+commit at most one weighted record per flight. Reserve
 capacity for coincident terminal and hard-photon records or resume with a
 pending record exactly once. Test forced yields against full rows. Current
 sparse records alone cannot recover discarded flights. The pilot rejects
-substeps and uses one primary only. Before CUDA integration, compare a
-resonance-aware proposal with full scoring at matched uncertainty. Physical
+substeps and uses one primary only. Before CUDA integration, compare the
+resonance-aware proposal across independent primaries at matched uncertainty. Physical
 events additionally require an intrinsic emission law, a propagation model
 and a validated stopping partition. The reference-surface analysis
 remains relevant for finite-distance observables.
