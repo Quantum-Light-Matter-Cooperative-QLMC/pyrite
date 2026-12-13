@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from checks import cxr_filter_first_collision_411 as c
+from checks.cxr_boundary_contract_411 import BoundaryCells
 
 
 def _plate():
@@ -169,3 +170,39 @@ def test_unscaled_boundary_directions_fail_closed():
     )
     with pytest.raises(ValueError, match="unit vectors"):
         c.boundary_controls(source, _plate(), _detector())
+
+
+def test_same_spatial_and_angular_marginals_opposite_disk_counts(monkeypatch):
+    monkeypatch.setattr(
+        c, "carbon_epdl_coefficients_inv_mm", lambda energies: _rates(len(energies))
+    )
+    slopes = np.array([[-2.922, 0, 20], [2.922, 0, 20]])
+    directions = slopes / np.linalg.norm(slopes, axis=1)[:, None]
+    positions = np.array([[-0.25, 0, 0], [0.25, 0, 0]]) / c.ANGSTROM_TO_MM
+    for rays, expected in ((directions, 0), (directions[::-1], 1)):
+        cells = BoundaryCells(
+            positions, np.tile([0, 0, 1], (2, 1)), rays, np.full(2, 500), np.full(2, 0.5)
+        )
+        control = c.boundary_controls(cells, _plate(), _detector())
+        assert control.vacuum_detector_per_primary == expected
+        assert control.uncollided_detector_per_primary == expected
+
+
+def test_disk_bounds_tangent_extrema_and_point_limit():
+    radius = np.linalg.norm([0.5, 0.5, 0.0004605])
+    inner, outer = c.disk_cone_bounds_rad(2.922, 20, radius)
+    point = np.arctan2(2.922, 20)
+    assert c.disk_cone_bounds_rad(2.922, 20, 0) == (point, point)
+    assert 0 < inner < point < outer < np.pi / 2
+    for angle, sign in ((inner, 1), (outer, -1)):
+        origin = sign * radius * np.array([np.cos(angle), 0, -np.sin(angle)])
+        for offset in (-1e-6, 1e-6):
+            ray = (np.sin(angle + offset), 0, np.cos(angle + offset))
+            distance = c.detector_distance_mm(origin, ray, _detector())
+            assert np.isfinite(distance) == (offset < 0)
+
+
+@pytest.mark.parametrize("support", [-1, np.nan, np.inf, 2.922, 20])
+def test_disk_bounds_require_forward_cones(support):
+    with pytest.raises(ValueError, match="support"):
+        c.disk_cone_bounds_rad(2.922, 20, support)

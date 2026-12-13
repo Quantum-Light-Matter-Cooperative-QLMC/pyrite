@@ -155,6 +155,104 @@ restrict the source proposal to the detector cone. For a clean shadowed case,
 add an explicit reviewed absorbing occluder in a *later* slice, rather than
 pretending that a passive attenuation coefficient accounts for re-direction.
 
+## What can be inferred at finite distance?
+
+**Decision for the exact handoff.** Reject reconstruction from the escaped
+spectrum alone, even for a polarization-blind vacuum disk. Two different
+obstructions matter. A positive classical coupling is underdetermined.
+A universal positive coupling with exact sharp wave marginals can even be
+impossible. Neither argument excludes an approximate source for a restricted
+ensemble of flights.
+
+### Missing information after formation
+
+At fixed energy, absorb normalization and quadrature factors into outgoing
+mode amplitudes $a_{gs}(q)$ for direction cell $q$, transverse channel $s$
+and incoherent group $g$. In the flight-grouped case each amplitude contains
+the sum of the combined PXR/CBS formation integrals over pieces of one flight
+and reflection, including escape damping (see
+`mc_cxr_spectrum`, Validation: coherent-formation-absorption).
+For a common polarization convention, form the hypothetical outgoing matrix
+
+$$
+ W_{qs,rt}=\sum_g a_{gs}(q)a_{gt}(r)^*,\qquad
+ I_q=\sum_s W_{qs,qs}.
+$$
+
+The scorer supplies the equivalent of $I_q$ after angular integration over
+the cell. Constructing $W$ would additionally require a common phase origin
+across directions. Even complete per-direction polarization blocks are
+invariant under $a_{gs}(q)\mapsto e^{i\phi(q)}a_{gs}(q)$. A linear field
+transfer $U$ to a detector patch gives intensity $(UWU^\dagger)_{jj}$
+in output channel $j$, generally sensitive to those phases. For example,
+one polarization and two equal angular amplitudes $(1,\pm1)/\sqrt{2}$
+give the same angular counts but unit and zero counts respectively in
+the symmetric output mode. Incoherence *between* flights leaves this
+within-flight ambiguity intact.
+
+For a precise impossibility result, suppose a rule applies to **all** two-mode
+states, respects statistical mixtures, and reproduces sharp angular and
+symmetric/antisymmetric output probabilities as marginals. Each joint cell
+then has probability $\mathrm{tr}(G_{ij}W)$ for a positive matrix $G_{ij}$
+(extend the affine rule on unit-trace states by scaling to all positive
+matrices, then by linearity to Hermitian matrices). Its angular row sums
+to the projector $P_i$ onto angular mode $i$. Since $0\le G_{ij}\le P_i$,
+it vanishes on the kernel of $P_i$, so every cell is diagonal in the angular
+basis. No column sum can equal the symmetric projector, which has off-diagonal
+entries $1/2$. This excludes that universal sharp joint measurement.
+It does **not** establish which modes the h-BN radiator populates or that
+its disk implements this two-mode measurement.
+
+### Even ray marginals do not fix the disk count
+
+Use local coordinates along the detector axis. On a synthetic outward plane
+at $z=0$, place equal 500 eV weights at $x=\pm0.25$ mm. Assign slopes
+$dx/dz=\pm R/D$ with the same signs as the positions. At the disk plane
+$z=D$ both radii are $R+0.25$ mm. Swap the slopes and both radii become
+$R-0.25$ mm. The spatial, angular and energy histograms agree exactly.
+The vacuum acceptance changes from zero to unity, even with collisions
+disabled. This is an identifiability test, independent of wave interference
+and of any proposed distribution on the tilted slab.
+
+A useful conditional bound needs only a support radius $b$ about the sample
+center. For a forward ray at angle $\theta$ to the axis, projecting an
+origin offset $(x,y,z)$ onto the disk shifts the nominal intercept by
+$(x-z\tan\theta,y)$ in axes aligned with the ray's transverse projection.
+The largest displacement in a ball of radius $b$ is $b/\cos\theta$,
+attained in the radial direction. With $b<\min(R,D)$, solving
+$D\sin\theta-R\cos\theta=\pm b$ gives
+
+$$
+ \theta_\pm=\arctan(R/D)\pm\arcsin\left(b/\sqrt{D^2+R^2}\right).
+$$
+
+Every ray through $\theta_-$ hits and every ray beyond $\theta_+$ misses.
+For **any** positive ray coupling supported there, integrate the escaped
+angular density over the inner and outer cones separately to bracket the
+vacuum count per electron per eV. The integral over the intervening annulus
+bounds the absolute error of using the center cone. No isotropy is assumed.
+The bounds coincide for $b=0$. They also apply to uncollided transmission
+if every possible hit crosses both foil faces and the integrand includes
+the external transmission at that direction exactly once. For this fixture
+the transverse radius anywhere between origin and disk is at most
+$\max(b,R)<4$ mm by convexity, and both foil planes lie between them.
+
+For the slab alone, $b=\sqrt{0.5^2+0.5^2+0.0004605^2}$ mm encloses all
+six faces under any rotation. The inner, center and outer half-angles are
+6.30726°, 8.31211° and 10.31695°. Increase the radius for any additional
+clearance unless straight vacuum rays can be traced back to that support.
+These geometric bounds quantify neither diffraction nor the actual photon
+mass in the annulus. The [carbon diagnostic](cxr-carbon-first-interaction-411.md)
+prints the limits and its tests check both tangencies and the swapped slopes.
+
+The next physical input is a phase-referenced outgoing field or independently
+justified joint crossing law. Test any proposed spatial and angular smoothing
+against finite-aperture field propagation and the escaped angular bins at
+the same resolution before sampling. Until then the disk response, scattered
+yield and benefit of tracking remain undetermined. The closed
+[#527](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/527)
+line-kinematics results supply no correlated event law or stopping partition.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete
@@ -173,7 +271,7 @@ cannot establish that a physical positive boundary radiance exists.
 | --- | --- | --- |
 | `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; synthetic bookkeeping only |
 | PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | **Not implemented** |
-| Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | **Not measured** |
+| Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), redistribution open |
 | `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | **Proposed, unverified** |
 | `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | **Deferred** |
 | Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | **Deferred**, coordinate with #527 |

@@ -79,6 +79,14 @@ polarization/coherence, or finite-distance wave propagation. The actual
 boundary measure and vacuum source closure remain separate scientific gates;
 not even a correct plate calculation supplies them.
 
+For the axial probe the dimensionless total optical depths at 250, 280,
+290, 500, 1000 and 1500 eV respectively were 0.34607, 0.26398, 5.1286,
+1.4127, 0.22096 and 0.070054 (rounded diagnostic output). Thus the
+uncollided probability drops from 0.768 to 0.00593 between the two
+edge probes. A single thin-plate approximation fails across this band.
+These deterministic values use the assumed density above and carry no
+sampling uncertainty. They do not constrain the actual foil density.
+
 ## Reproduction and next gate
 
 Run `pixi run python checks/cxr_filter_first_collision_411.py` after fetching

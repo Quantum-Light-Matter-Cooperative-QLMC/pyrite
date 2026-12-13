@@ -245,7 +245,7 @@ def boundary_controls(cells: object, plate: CircularPlate, detector: IdealDisk) 
     if n and not np.allclose(np.linalg.norm(directions, axis=1), 1.0, rtol=0, atol=1e-12):
         raise ValueError("boundary directions must be unit vectors")
     if n == 0:
-        return BoundaryControl(0.0, 0.0, 0.0, {name: 0.0 for name in CHANNELS})
+        return BoundaryControl(0.0, 0.0, 0.0, dict.fromkeys(CHANNELS, 0.0))
     detector_dist = np.array(
         [detector_distance_mm(p, d, detector) for p, d in zip(origins, directions, strict=True)]
     )
@@ -291,6 +291,25 @@ def disk_solid_angle_sr(radius_mm: float, distance_mm: float) -> float:
     return 2 * pi * (1 - distance_mm / np.hypot(radius_mm, distance_mm))
 
 
+def disk_cone_bounds_rad(
+    radius_mm: float, distance_mm: float, support_mm: float
+) -> tuple[float, float]:
+    """Guaranteed and possible hit half-angles for origins in a centered ball.
+
+    The disk faces the ball on axis. Require the support radius to be smaller
+    than both disk radius and separation so both tangent cones are forward.
+    """
+    if not np.all(np.isfinite([radius_mm, distance_mm, support_mm])) or not (
+        0 <= support_mm < min(radius_mm, distance_mm)
+    ):
+        raise ValueError(
+            "support radius must be finite, nonnegative and below both disk dimensions"
+        )
+    central = np.arctan2(radius_mm, distance_mm)
+    spread = np.arcsin(support_mm / np.hypot(radius_mm, distance_mm))
+    return float(central - spread), float(central + spread)
+
+
 def main() -> None:
     """Compute the plate's actual EPDL rates, without a fabricated CXR source."""
     energies = np.array([250.0, 280.0, 290.0, 500.0, 1000.0, 1500.0])
@@ -310,6 +329,11 @@ def main() -> None:
     print(
         "Origin: sample center, *geometry-only* axial probe, "
         "NOT a derived CXR surface emission point"
+    )
+    support = np.linalg.norm([0.5, 0.5, 0.0004605])
+    inner, outer = np.degrees(disk_cone_bounds_rad(detector.radius_mm, 20, support))
+    print(
+        f"Slab-only support: guaranteed through {inner:.5f} deg, possible through {outer:.5f} deg"
     )
     print("eV    tau_total   P_no_collision   P_Rayleigh_first   P_Compton_first   P_photo_first")
     for i, energy in enumerate(energies):
