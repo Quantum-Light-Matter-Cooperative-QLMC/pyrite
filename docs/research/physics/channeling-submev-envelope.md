@@ -11,7 +11,7 @@ planar one.
 
 ## Planar method
 
-`checks/channeling_submev_screen.py` prints the full JSON record. It solves
+`checks/channeling_submev_screen.py` prints the full JSON record. It fixes `bonding_charge=False` to reproduce the original independent-atom inputs and solves
 `montecarlo.channeling.transverse_states` for Si and diamond (110), (111) and
 (100) at 293.15 K, for 30, 50, 100, 200, 300, 500, 750 and 1000 keV. By time
 reversal, $E_n(k)=E_n(-k)$. The scan therefore covers $k\in[0,g/2]$ with
@@ -101,6 +101,82 @@ have not been run.
   the walkthrough's computed count. Below 1 MeV the line energies scale with
   $2\gamma^2$ together with the dispersion of band 1. The scaling is not
   uniform.
+
+## Planar scattering widths and optical coverage
+
+The static tables above use independent atoms. The current bonding-charge
+profile changes which states are bound. At 750 keV in diamond(111), for
+example, the 1→0 pair occurs in eight of eight sampled blocks with independent
+atoms and seven of eight with bonding charge. The sampling grid matters most
+where the upper band crosses the barrier.
+
+Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run --locked python checks/channeling_submev_width.py`
+to reproduce `docs/validation/check-records/channeling-submev/planar-width.json`.
+The screen uses the [scattering width](../../validation/channeling/cr-line-shape.md)
+from the combined thermal and electronic kernels, with capture disabled and
+zero margin. No particle propagates in depth. The MeV scattering model is
+extrapolated here. No occupation, re-entry or yield follows from this test.
+
+Each row below uses 12 plane-wave orders on either side of zero, 16 Bloch
+blocks and bonding charge at 293.15 K. Width means the arithmetic mean of
+each available block's transverse FWHM divided by its gap. Photon ranges
+span forward vacuum line centres. Coverage counts centres within the
+optical table among blocks carrying the pair. The counts carry no beam
+or dipole weighting.
+
+| Plane | Electron energy (keV) | Photon range (eV) | Width / gap | Covered / available |
+| --- | ---: | ---: | ---: | ---: |
+| Si(111) | 30 | 14.6–16.8 | 0.261 | 7 / 7 |
+| Si(111) | 50 | 16.6–20.6 | 0.191 | 9 / 9 |
+| Si(111) | 100 | 21.4–25.9 | 0.149 | 9 / 9 |
+| Si(111) | 200 | 31.1–42.9 | 0.095 | 11 / 15 |
+| Si(111) | 300 | 41.4–54.3 | 0.084 | 0 / 16 |
+| Si(111) | 500 | 63.9–75.7 | 0.085 | 0 / 16 |
+| Si(111) | 750 | 94.6–104 | 0.092 | 0 / 16 |
+| Si(111) | 1000 | 126.7–133.9 | 0.101 | 0 / 16 |
+| diamond(111) | 30 | No pair | — | — |
+| diamond(111) | 50 | No pair | — | — |
+| diamond(111) | 100 | No pair | — | — |
+| diamond(111) | 200 | 41.9–43.3 | 0.133 | 3 / 3 |
+| diamond(111) | 300 | 56.8–62.4 | 0.1 | 5 / 5 |
+| diamond(111) | 500 | 91–113.3 | 0.07 | 9 / 9 |
+| diamond(111) | 750 | 141.9–189.1 | 0.055 | 0 / 13 |
+| diamond(111) | 1000 | 200.6–260.9 | 0.042 | 0 / 16 |
+
+At eight blocks, increasing the order from 8 to 12 changes the mean ratio
+by less than 0.00001. Increasing the block count from 4 to 8 at order 8
+changes it by up to 0.032, and from 8 to 16 at order 12 by up to 0.012.
+These differences measure grid sensitivity only. A missing pair excludes
+this transition on the sampled grid. Free-to-bound capture remains separate.
+
+### Optical data and decision
+
+The [Allayarov et al. diamond measurements](https://doi.org/10.25835/jwwhwqrl)
+span 29.861337–122.2586 eV. The [Franta et al. Si fit](https://doi.org/10.1016/j.apsusc.2017.02.021)
+uses a 300 K sample model. The retained segment spans about 9.93–40 eV.
+See `checks/fixtures/submev/README.md` for attribution, source hashes,
+units and transformations. The check loads both through
+[OpticalResponse](../../validation/radiation-physics/optical-material-response.md).
+It leaves the diamond error bars and the Si temperature mismatch unpropagated.
+
+- **Diagnostic only.** Prioritize diamond(111) at 200, 300 and 500 keV
+  for a dispersive calculation. All sampled vacuum centres have measured
+  optical inputs. Si(111) at 30, 50 and 100 keV has fitted inputs only.
+- **Partial coverage.** At 200 keV in Si the 36.3 eV mean conceals four
+  centres above the fit. Keep those blocks unresolved.
+- **Missing data.** Neither table covers its 750 keV or 1 MeV candidates.
+  [Windt et al.](https://doi.org/10.1364/AO.27.000279) report thin-film
+  constants spanning the relevant wavelengths. Sample equivalence, edge
+  resolution and redistribution terms need review before use.
+
+No thickness or aperture is admitted for escaped spectra. A medium calculation
+needs to search each continuous measured band for all Doppler roots, including
+turning points, and flag unresolved roots at data boundaries. It must track
+absorption and uncertainty across each line profile, propagate to the slab
+surfaces and integrate the transmitted field over the aperture. Check the
+vacuum and transparent limits before comparing against transition radiation
+and Cherenkov backgrounds. A missing data interval cannot establish zero
+emission. The screen neither extrapolates the tables nor clips the spectrum.
 
 ## Axial screen
 
@@ -378,7 +454,7 @@ These items are open under #585 and none is settled by this screen:
 - longitudinal lattice harmonics, or full Bloch or multislice propagation, as
   against plane averaging;
 - TDS and electronic scattering validity at these energies, along with
-  occupation lengths and linewidths;
+  occupation lengths and physical linewidths;
 - dielectric modification of the emission and of escape through a finite
   slab;
 - axial occupation evolution, radiating weight and capture; the

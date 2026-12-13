@@ -1,0 +1,1316 @@
+{
+  "plane": [
+    1,
+    1,
+    1
+  ],
+  "temperature_K": 293.15,
+  "cases": [
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 30,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 5,
+        "line": {
+          "gap_eV": 11.616759373094299,
+          "vacuum_forward_eV": 17.296526663005814,
+          "vacuum_range_eV": [
+            15.480444910133834,
+            19.04889249420007
+          ],
+          "blocks_in_optical_band": 5,
+          "transverse_fwhm_eV": 2.482055047338529,
+          "mean_fwhm_over_gap": 0.214141304043057
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 1,
+          "line": {
+            "gap_eV": 9.805836317048673,
+            "vacuum_forward_eV": 14.600191315293273,
+            "vacuum_range_eV": [
+              14.600191315293273,
+              14.600191315293273
+            ],
+            "blocks_in_optical_band": 1,
+            "transverse_fwhm_eV": 2.9298225754061735,
+            "mean_fwhm_over_gap": 0.298783548967905
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 10.262323908191007,
+            "vacuum_forward_eV": 15.279868800032423,
+            "vacuum_range_eV": [
+              14.600191315293273,
+              15.6197354864708
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 2.798615067722686,
+            "mean_fwhm_over_gap": 0.27268823824287414
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 10.26235674829085,
+            "vacuum_forward_eV": 15.279917696600245,
+            "vacuum_range_eV": [
+              14.600241140719135,
+              15.619756378805228
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 2.798675663983699,
+            "mean_fwhm_over_gap": 0.27269327397271553
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 7,
+          "line": {
+            "gap_eV": 10.474381332786306,
+            "vacuum_forward_eV": 15.595607189784742,
+            "vacuum_range_eV": [
+              14.600241140719135,
+              16.802790585325365
+            ],
+            "blocks_in_optical_band": 7,
+            "transverse_fwhm_eV": 2.734272139397057,
+            "mean_fwhm_over_gap": 0.26089733278496
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 50,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 5,
+        "line": {
+          "gap_eV": 11.503069746899657,
+          "vacuum_forward_eV": 19.585899858753688,
+          "vacuum_range_eV": [
+            17.63890355691752,
+            21.466874497784627
+          ],
+          "blocks_in_optical_band": 5,
+          "transverse_fwhm_eV": 1.9906074487041459,
+          "mean_fwhm_over_gap": 0.17333033153262756
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 11.334607644766058,
+            "vacuum_forward_eV": 19.299064958593835,
+            "vacuum_range_eV": [
+              16.637453051917735,
+              20.62992834215218
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.85052763267191,
+            "mean_fwhm_over_gap": 0.16440031436064687
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 10.965602320203242,
+            "vacuum_forward_eV": 18.670771686166955,
+            "vacuum_range_eV": [
+              16.637453051917735,
+              20.62992834215218
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.9828984591228038,
+            "mean_fwhm_over_gap": 0.18129891481274293
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 10.965635004139646,
+            "vacuum_forward_eV": 18.670827336034293,
+            "vacuum_range_eV": [
+              16.637511182064074,
+              20.62992514352222
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.982948067748025,
+            "mean_fwhm_over_gap": 0.18130291731690884
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 9,
+          "line": {
+            "gap_eV": 10.779481638421014,
+            "vacuum_forward_eV": 18.35387010117812,
+            "vacuum_range_eV": [
+              16.637511182064074,
+              20.62992514352222
+            ],
+            "blocks_in_optical_band": 9,
+            "transverse_fwhm_eV": 2.0590325966866145,
+            "mean_fwhm_over_gap": 0.1910867422480352
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 100,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 5,
+        "line": {
+          "gap_eV": 11.240204243238683,
+          "vacuum_forward_eV": 24.87986561710896,
+          "vacuum_range_eV": [
+            22.7115511607379,
+            26.97932789368325
+          ],
+          "blocks_in_optical_band": 5,
+          "transverse_fwhm_eV": 1.519000855642587,
+          "mean_fwhm_over_gap": 0.13520747737165564
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 11.02400540207796,
+            "vacuum_forward_eV": 24.40131576176366,
+            "vacuum_range_eV": [
+              21.427955703453616,
+              25.888076677161113
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.4088915857048818,
+            "mean_fwhm_over_gap": 0.12840508268953546
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 10.705531120372601,
+            "vacuum_forward_eV": 23.69638218939545,
+            "vacuum_range_eV": [
+              21.427955703453616,
+              25.888076677161113
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.5123050226909471,
+            "mean_fwhm_over_gap": 0.14143487983115388
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 10.705565317347986,
+            "vacuum_forward_eV": 23.6964578834072,
+            "vacuum_range_eV": [
+              21.428034308566414,
+              25.888069880944116
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.5123473565434884,
+            "mean_fwhm_over_gap": 0.1414383946228238
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 9,
+          "line": {
+            "gap_eV": 10.545141427381616,
+            "vacuum_forward_eV": 23.341364262529442,
+            "vacuum_range_eV": [
+              21.428034308566414,
+              25.888069880944116
+            ],
+            "blocks_in_optical_band": 9,
+            "transverse_fwhm_eV": 1.5718711926662687,
+            "mean_fwhm_over_gap": 0.14897929828846157
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 200,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 11.667776101425318,
+          "vacuum_forward_eV": 38.294487269485614,
+          "vacuum_range_eV": [
+            32.9571692380554,
+            44.99229154492303
+          ],
+          "blocks_in_optical_band": 5,
+          "transverse_fwhm_eV": 0.9839209207513695,
+          "mean_fwhm_over_gap": 0.08492322856662338
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 10.493438246239224,
+            "vacuum_forward_eV": 34.44022527006265,
+            "vacuum_range_eV": [
+              31.116537580196532,
+              36.1022074369474
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.132217968804732,
+            "mean_fwhm_over_gap": 0.10811809891381673
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 7,
+          "line": {
+            "gap_eV": 10.883206249370096,
+            "vacuum_forward_eV": 35.71947212089352,
+            "vacuum_range_eV": [
+              31.116537580196532,
+              40.89584091232655
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.0816966663798275,
+            "mean_fwhm_over_gap": 0.09968313250798252
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 7,
+          "line": {
+            "gap_eV": 10.883239751551303,
+            "vacuum_forward_eV": 35.7195820774817,
+            "vacuum_range_eV": [
+              31.116658227944413,
+              40.89575433216159
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.0817368096325304,
+            "mean_fwhm_over_gap": 0.09968652530331355
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 15,
+          "line": {
+            "gap_eV": 11.04729552824357,
+            "vacuum_forward_eV": 36.25802503331286,
+            "vacuum_range_eV": [
+              31.116658227944413,
+              42.943208843212616
+            ],
+            "blocks_in_optical_band": 11,
+            "transverse_fwhm_eV": 1.044051569335285,
+            "mean_fwhm_over_gap": 0.09488938120727844
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 300,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 11.015687608576592,
+          "vacuum_forward_eV": 49.29281537343307,
+          "vacuum_range_eV": [
+            43.84484619926517,
+            55.88334603904957
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.8890958630637105,
+          "mean_fwhm_over_gap": 0.08101597030761135
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 4,
+          "line": {
+            "gap_eV": 10.557992722137492,
+            "vacuum_forward_eV": 47.24472992145989,
+            "vacuum_range_eV": [
+              41.432468838644105,
+              54.25504950098735
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8886352311258048,
+            "mean_fwhm_over_gap": 0.08461235474986495
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 10.5509447431832,
+            "vacuum_forward_eV": 47.21319174266485,
+            "vacuum_range_eV": [
+              41.432468838644105,
+              54.25504950098735
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.886643276503376,
+            "mean_fwhm_over_gap": 0.08446988209632707
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 10.550966714464462,
+            "vacuum_forward_eV": 47.21329005938816,
+            "vacuum_range_eV": [
+              41.432629256950634,
+              54.254822102521715
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8866843147741479,
+            "mean_fwhm_over_gap": 0.08447359964009318
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 16,
+          "line": {
+            "gap_eV": 10.550908565378453,
+            "vacuum_forward_eV": 47.21302985482693,
+            "vacuum_range_eV": [
+              41.432629256950634,
+              54.254822102521715
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8854769863498344,
+            "mean_fwhm_over_gap": 0.0843589196166453
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 500,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 9.955018879642715,
+          "vacuum_forward_eV": 72.5912302112483,
+          "vacuum_range_eV": [
+            67.5219043578973,
+            78.34853964943242
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.8152493218177699,
+          "mean_fwhm_over_gap": 0.08198540359890352
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 4,
+          "line": {
+            "gap_eV": 9.521692718520072,
+            "vacuum_forward_eV": 69.43144925061797,
+            "vacuum_range_eV": [
+              63.93479637959356,
+              75.70755537320267
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.814889492077928,
+            "mean_fwhm_over_gap": 0.08572851807338205
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 9.520442671244403,
+            "vacuum_forward_eV": 69.42233400225331,
+            "vacuum_range_eV": [
+              63.93479637959356,
+              75.70755537320267
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8127859639941541,
+            "mean_fwhm_over_gap": 0.08551647893796341
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 9.520454987769858,
+            "vacuum_forward_eV": 69.4224238134074,
+            "vacuum_range_eV": [
+              63.934996628174225,
+              75.70702147571829
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8128353183820479,
+            "mean_fwhm_over_gap": 0.0855215523027643
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 16,
+          "line": {
+            "gap_eV": 9.520452940302842,
+            "vacuum_forward_eV": 69.42240888343579,
+            "vacuum_range_eV": [
+              63.934996628174225,
+              75.70702147571829
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.8118803165156632,
+            "mean_fwhm_over_gap": 0.08542101891161888
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 750,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 8.897774671515728,
+          "vacuum_forward_eV": 103.7196766908394,
+          "vacuum_range_eV": [
+            99.62357959422094,
+            108.12582090200512
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.7861199161631219,
+          "mean_fwhm_over_gap": 0.08837610692027943
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 4,
+          "line": {
+            "gap_eV": 8.502223425707827,
+            "vacuum_forward_eV": 99.10881062101285,
+            "vacuum_range_eV": [
+              94.55332619036811,
+              104.04277627092232
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7858767317431307,
+            "mean_fwhm_over_gap": 0.09247664547245353
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 8.50208363088225,
+            "vacuum_forward_eV": 99.10718105916763,
+            "vacuum_range_eV": [
+              94.55332619036811,
+              104.04277627092232
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.783973870089874,
+            "mean_fwhm_over_gap": 0.09225346087879396
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 8.502076274895963,
+            "vacuum_forward_eV": 99.10709531182655,
+            "vacuum_range_eV": [
+              94.55340276226084,
+              104.04151561969579
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7840347724235373,
+            "mean_fwhm_over_gap": 0.09226070313390758
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 16,
+          "line": {
+            "gap_eV": 8.50207613952065,
+            "vacuum_forward_eV": 99.10709373378214,
+            "vacuum_range_eV": [
+              94.55340276226084,
+              104.04151561969579
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7832461722039332,
+            "mean_fwhm_over_gap": 0.09216786716857159
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "silicon",
+      "optical_band_eV": [
+        9.93248239563556,
+        39.99967673561038
+      ],
+      "fixture_sha256": "69d26c55c1056c91f5b6e6039bbaff441e2ac5dd509fca70ebeb1b13c1620553",
+      "kinetic_keV": 1000,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 8.032077196020811,
+          "vacuum_forward_eV": 136.31995860047147,
+          "vacuum_range_eV": [
+            133.24692762973106,
+            139.52158000492116
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.7771014013583782,
+          "mean_fwhm_over_gap": 0.09675901317592217
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 4,
+          "line": {
+            "gap_eV": 7.670367226835848,
+            "vacuum_forward_eV": 130.18103751924724,
+            "vacuum_range_eV": [
+              126.6759760821604,
+              133.85316056618433
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7772866541224659,
+            "mean_fwhm_over_gap": 0.10135297824465409
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 7.670336023507689,
+            "vacuum_forward_eV": 130.18050793813154,
+            "vacuum_range_eV": [
+              126.6759760821604,
+              133.85316056618433
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7755308734371242,
+            "mean_fwhm_over_gap": 0.10112412967335492
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 7.670303695765133,
+            "vacuum_forward_eV": 130.17995927351853,
+            "vacuum_range_eV": [
+              126.67560857002769,
+              133.85061645844647
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7756028594808599,
+            "mean_fwhm_over_gap": 0.1011339399797904
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 16,
+          "line": {
+            "gap_eV": 7.670303548122314,
+            "vacuum_forward_eV": 130.17995676773296,
+            "vacuum_range_eV": [
+              126.67560857002769,
+              133.85061645844647
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7749131078453886,
+            "mean_fwhm_over_gap": 0.10104397870537207
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 30,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 0,
+        "line": null
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 50,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 0,
+        "line": null
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 100,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 0,
+        "line": null
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 0,
+          "line": null
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 200,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 1,
+        "line": {
+          "gap_eV": 13.949313388221858,
+          "vacuum_forward_eV": 45.7826580935224,
+          "vacuum_range_eV": [
+            45.7826580935224,
+            45.7826580935224
+          ],
+          "blocks_in_optical_band": 1,
+          "transverse_fwhm_eV": 1.8480175058042199,
+          "mean_fwhm_over_gap": 0.1324808938169386
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 1,
+          "line": {
+            "gap_eV": 12.781042948730418,
+            "vacuum_forward_eV": 41.94830979239618,
+            "vacuum_range_eV": [
+              41.94830979239618,
+              41.94830979239618
+            ],
+            "blocks_in_optical_band": 1,
+            "transverse_fwhm_eV": 1.440088727369828,
+            "mean_fwhm_over_gap": 0.1126738039412407
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 1,
+          "line": {
+            "gap_eV": 12.781042948730418,
+            "vacuum_forward_eV": 41.94830979239618,
+            "vacuum_range_eV": [
+              41.94830979239618,
+              41.94830979239618
+            ],
+            "blocks_in_optical_band": 1,
+            "transverse_fwhm_eV": 1.8457237208417765,
+            "mean_fwhm_over_gap": 0.14441104127774784
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 1,
+          "line": {
+            "gap_eV": 12.781061063630847,
+            "vacuum_forward_eV": 41.948369246813016,
+            "vacuum_range_eV": [
+              41.948369246813016,
+              41.948369246813016
+            ],
+            "blocks_in_optical_band": 1,
+            "transverse_fwhm_eV": 1.8457289634950498,
+            "mean_fwhm_over_gap": 0.14441124678976494
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 13.054601493826803,
+            "vacuum_forward_eV": 42.84614877487141,
+            "vacuum_range_eV": [
+              41.948369246813016,
+              43.29503893916152
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.7361761261890372,
+            "mean_fwhm_over_gap": 0.13293439580346939
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 300,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 3,
+        "line": {
+          "gap_eV": 14.617623168683975,
+          "vacuum_forward_eV": 65.41069660430058,
+          "vacuum_range_eV": [
+            61.96201475897603,
+            67.1350385831372
+          ],
+          "blocks_in_optical_band": 3,
+          "transverse_fwhm_eV": 1.2239182208523232,
+          "mean_fwhm_over_gap": 0.08367803381585696
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 1,
+          "line": {
+            "gap_eV": 12.692506060224463,
+            "vacuum_forward_eV": 56.796214642625394,
+            "vacuum_range_eV": [
+              56.796214642625394,
+              56.796214642625394
+            ],
+            "blocks_in_optical_band": 1,
+            "transverse_fwhm_eV": 1.298009762737331,
+            "mean_fwhm_over_gap": 0.10226583754054762
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 13.519945572270466,
+            "vacuum_forward_eV": 60.498827184779486,
+            "vacuum_range_eV": [
+              56.796214642625394,
+              62.350177295240414
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.2258576324101016,
+            "mean_fwhm_over_gap": 0.09063795213141639
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 13.519964967838186,
+            "vacuum_forward_eV": 60.49891397574277,
+            "vacuum_range_eV": [
+              56.79630457853949,
+              62.35021977225487
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 1.225863065180558,
+            "mean_fwhm_over_gap": 0.09063822420576247
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 13.317569099533467,
+            "vacuum_forward_eV": 59.59323631646324,
+            "vacuum_range_eV": [
+              56.79630457853949,
+              62.35021977225487
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 1.3345164637935332,
+            "mean_fwhm_over_gap": 0.10004051980126816
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 500,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 5,
+        "line": {
+          "gap_eV": 15.059878941947622,
+          "vacuum_forward_eV": 109.81547623822144,
+          "vacuum_range_eV": [
+            99.2090905803338,
+            120.07328348677147
+          ],
+          "blocks_in_optical_band": 5,
+          "transverse_fwhm_eV": 0.9124438065206462,
+          "mean_fwhm_over_gap": 0.06048660295473235
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 14.519394860125812,
+            "vacuum_forward_eV": 105.87430798094431,
+            "vacuum_range_eV": [
+              91.04584415337304,
+              113.28868541800993
+            ],
+            "blocks_in_optical_band": 3,
+            "transverse_fwhm_eV": 0.818620522769828,
+            "mean_fwhm_over_gap": 0.056684390976680044
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 14.039360562608428,
+            "vacuum_forward_eV": 102.37393489057906,
+            "vacuum_range_eV": [
+              91.04584415337304,
+              113.28868541800993
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 0.9160536595734172,
+            "mean_fwhm_over_gap": 0.06521814147789798
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 5,
+          "line": {
+            "gap_eV": 14.039382549142058,
+            "vacuum_forward_eV": 102.37409521468729,
+            "vacuum_range_eV": [
+              91.04601341321849,
+              113.28869574653224
+            ],
+            "blocks_in_optical_band": 5,
+            "transverse_fwhm_eV": 0.9160600779468595,
+            "mean_fwhm_over_gap": 0.06521849783430493
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 9,
+          "line": {
+            "gap_eV": 13.797180679953872,
+            "vacuum_forward_eV": 100.60797785655876,
+            "vacuum_range_eV": [
+              91.04601341321849,
+              113.28869574653224
+            ],
+            "blocks_in_optical_band": 9,
+            "transverse_fwhm_eV": 0.9736106089475045,
+            "mean_fwhm_over_gap": 0.07033440846336579
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 750,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 15.393219022310838,
+          "vacuum_forward_eV": 179.4358431368754,
+          "vacuum_range_eV": [
+            154.3568943951545,
+            211.21505323252126
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.5830090461249027,
+          "mean_fwhm_over_gap": 0.03815348710653966
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 3,
+          "line": {
+            "gap_eV": 13.544375667073792,
+            "vacuum_forward_eV": 157.88422577898982,
+            "vacuum_range_eV": [
+              141.9457747530468,
+              165.8537361528086
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.766459479622072,
+            "mean_fwhm_over_gap": 0.05663679954764115
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 7,
+          "line": {
+            "gap_eV": 14.077543991340471,
+            "vacuum_forward_eV": 164.09926810769335,
+            "vacuum_range_eV": [
+              141.9457747530468,
+              189.13101309195932
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.709972648730386,
+            "mean_fwhm_over_gap": 0.05041242370514238
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 7,
+          "line": {
+            "gap_eV": 14.077566526544683,
+            "vacuum_forward_eV": 164.0995307963072,
+            "vacuum_range_eV": [
+              141.94606774189234,
+              189.1308645105388
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7099803971925225,
+            "mean_fwhm_over_gap": 0.05041289484673413
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 13,
+          "line": {
+            "gap_eV": 13.873567299003506,
+            "vacuum_forward_eV": 161.72155037908144,
+            "vacuum_range_eV": [
+              141.94606774189234,
+              189.1308645105388
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.7610513204199348,
+            "mean_fwhm_over_gap": 0.05462152574142783
+          }
+        }
+      ]
+    },
+    {
+      "crystal": "diamond",
+      "optical_band_eV": [
+        29.861337,
+        122.2586
+      ],
+      "fixture_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+      "kinetic_keV": 1000,
+      "independent_atom": {
+        "max_order": 12,
+        "n_cells": 8,
+        "pair_blocks": 8,
+        "line": {
+          "gap_eV": 14.271450161868845,
+          "vacuum_forward_eV": 242.21424268662014,
+          "vacuum_range_eV": [
+            217.63899803202554,
+            271.8401767314399
+          ],
+          "blocks_in_optical_band": 0,
+          "transverse_fwhm_eV": 0.5479555256938188,
+          "mean_fwhm_over_gap": 0.03851591764584408
+        }
+      },
+      "bonding_charge": [
+        {
+          "max_order": 8,
+          "n_cells": 4,
+          "pair_blocks": 4,
+          "line": {
+            "gap_eV": 13.426405219296601,
+            "vacuum_forward_eV": 227.8721878512837,
+            "vacuum_range_eV": [
+              200.63514776906618,
+              260.8656039127273
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.5590617780385767,
+            "mean_fwhm_over_gap": 0.04187277900608816
+          }
+        },
+        {
+          "max_order": 8,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 13.417346284028294,
+            "vacuum_forward_eV": 227.7184401157226,
+            "vacuum_range_eV": [
+              200.63514776906618,
+              260.8656039127273
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.5577206634038792,
+            "mean_fwhm_over_gap": 0.04177944917534024
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 8,
+          "pair_blocks": 8,
+          "line": {
+            "gap_eV": 13.417361349314946,
+            "vacuum_forward_eV": 227.7186958029132,
+            "vacuum_range_eV": [
+              200.63556391414042,
+              260.8650819991115
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.5577296497940611,
+            "mean_fwhm_over_gap": 0.04178007174994159
+          }
+        },
+        {
+          "max_order": 12,
+          "n_cells": 16,
+          "pair_blocks": 16,
+          "line": {
+            "gap_eV": 13.41728359278829,
+            "vacuum_forward_eV": 227.71737612355304,
+            "vacuum_range_eV": [
+              200.63556391414042,
+              260.8650819991115
+            ],
+            "blocks_in_optical_band": 0,
+            "transverse_fwhm_eV": 0.5562023726267309,
+            "mean_fwhm_over_gap": 0.04166539537961725
+          }
+        }
+      ]
+    }
+  ]
+}
