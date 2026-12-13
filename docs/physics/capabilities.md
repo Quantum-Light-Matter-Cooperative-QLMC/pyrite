@@ -31,7 +31,20 @@ none is human signed-off.
 | ≤ 1 MeV | ELSEPA elastic, SBETHE stopping, shell soft/hard events, coupled BremsLib radiative loss | Geant4 TestEm5 full track, W/Si at 300 and 800 keV; ESTAR stopping | EUV/soft X-ray transition radiation not omissible ([TR decisions](radiation-physics/transition-radiation.md#decisions)) |
 | 1–30 MeV | As above on BremsLib's complete grid, with the Seltzer–Berger e–e term and Ter-Mikaelian suppression | TestEm5 W 100 µm / Si 1 mm at 3, 10, 30 MeV (`mev-full-track-transport`); ESTAR collision/radiative stopping and CSDA range; Seltzer–Berger spectra (`brem-source-comparison`); EPDL pair totals | Forward soft X-rays need the opt-in TR component; photons are attenuated, not transported (thick-target warning above 0.05 X₀, #341) |
 | 30–100 MeV | BremsLib extension rows (library SDCS to `k/T` = 0.95; tip and `k > 0` angles modelled, `bremslib-high-energy-extension`); uncoupled radiative loss refused unless `radiative_model="uncoupled"` | TestEm5 at 50 and 100 MeV (W θ_rms excepted: Geant4's point-nucleus Mott correction); ESTAR to 100 MeV; Seltzer–Berger reported, not gated | Filled tip `k/T > 0.95` 0.6–1.9× Seltzer–Berger at 100 MeV; inner-shell ionization may double-count the density effect above ~10 MeV ([closure note](../validation/beam-transport/penelope-shell-rate-closure.md)); TR dominates forward keV continua below 25–30 keV |
-| > 100 MeV | No coupled radiative tables; LPM not modelled | — | #440 |
+| > 100 MeV to 1 GeV | Outside production coverage. SBETHE still covers collision stopping. Released ELSEPA and coupled BremsLib tables end at 100 MeV. | [Experimental elastic panels](../validation/beam-transport/high-energy-elastic.md) for Si and W at 300 MeV and 1 GeV. Unsuppressed Seltzer–Berger first moments agree with ESTAR radiative stopping within 0.15% at those points. | [Bulk LPM and dielectric suppression](radiation-physics/hard-bremsstrahlung-events.md#experimental-high-energy-partition) are available for host energy partitions only. [Host photon angles](../validation/radiation-physics/high-energy-brem-angular.md) are experimental through 10 GeV. The [primary slab comparison](../validation/beam-transport/high-energy-full-track.md) failed four of 32 TestEm5 gates. |
+| > 1 to 10 GeV | Outside production coverage. SBETHE also ends at 1 GeV. | Experimental Si and W elastic panels at 3 and 10 GeV. Against [ESTAR](https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html), an extended SBETHE grid agrees within 1.14% for collision stopping at 1, 3, 5 and 10 GeV. Unsuppressed Seltzer–Berger first moments agree within 0.15% for radiative stopping at 3 and 10 GeV. | The extended stopping grid and shell partition still need integration and full-track checks. The native ELSEPA angular grid misses the forward peak. |
+
+**Numerical limits.** The line kernel uses cancellation-free Doppler factors
+at all energies. CPU tests cover 30, 100 and 300 MeV, 1 and 10 GeV including
+exact forward emission. The in-medium solver has a separate convergence
+limit. At 1 mrad with a Si-like decrement, both precisions reject the
+50 keV test line from 300 MeV onward and recover the 500 keV line.
+These tests give no transport or line-yield guarantee above 100 MeV.
+
+The campaign warning above 0.05 radiation lengths also applies above
+100 MeV. For thin targets, formation across flights and interference
+between interfaces still matter. The [transition-radiation bounds](radiation-physics/transition-radiation.md#decisions)
+through 100 MeV cannot be extrapolated to higher beam energies.
 
 Channeling ([#56](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/56)) and coherent PXR/CBS line couplings above ~1 MeV photon energy (#249) are tracked separately.
 

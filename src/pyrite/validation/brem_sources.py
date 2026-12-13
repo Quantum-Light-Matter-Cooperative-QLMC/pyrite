@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from pyrite._backend import _to_cpu
+from pyrite._seltzer_berger_table import SeltzerBergerTable
 from pyrite.montecarlo.spectrum.brem import BremsstrahlungModel, _bremsstrahlung_dsigma_dk
 from pyrite.montecarlo.spectrum.brem_bremslib import BremsLibBremsstrahlungTable
 from pyrite.paths import user_data_dir
@@ -54,21 +55,6 @@ _KAPPA_FLOOR = 1e-3
 
 class SeltzerBergerUnavailableError(FileNotFoundError):
     """Raised when the pinned Seltzer--Berger table is not installed."""
-
-
-@dataclass(frozen=True, slots=True)
-class SeltzerBergerTable:
-    """Scaled bremsstrahlung cross sections ``chi[Z-1, kappa, T]`` in mb."""
-
-    incident_energy_MeV: np.ndarray
-    kappa: np.ndarray
-    chi_mb: np.ndarray
-
-    def chi(self, atomic_number: int, incident_energy_MeV: float) -> np.ndarray:
-        """``chi`` on the table's ``kappa`` nodes, log-log in ``T`` between nodes."""
-        log_T = np.log(self.incident_energy_MeV)
-        panel = self.chi_mb[atomic_number - 1]
-        return np.exp([np.interp(np.log(incident_energy_MeV), log_T, np.log(row)) for row in panel])
 
 
 def parse_seltzer_berger(text: str) -> SeltzerBergerTable:

@@ -479,3 +479,32 @@ def _rad_sample_photon_eV(
         chi_left = chi_right
         right_reduced_energy = next_reduced_energy
     return energy_eV
+
+
+@jit.rawkernel(device=True)
+def _rad_sample_layer_photon(
+    target, uniform, layer, nel, nt, z, density, incident, nominal, top, chi,
+    max_el, max_t, n_red, energy_eV, cutoff_eV, plasma,
+):  # fmt: skip
+    """Select an element by its hard rate, then sample its photon quantile."""
+    count = nel[layer]
+    base = layer * max_el
+    selected = base + count - I32_ONE
+    # Element totals stay FP64 in the mixed-precision build.
+    cumulative = np.double(0.0)
+    element = I32_ZERO
+    while element < count:
+        slot = base + element
+        cumulative += density[slot] * np.double(1e-8) * _rad_moment(
+            RAD_HARD_RATE, incident, nominal, top, chi, slot, max_t, n_red, nt[slot],
+            z[slot], energy_eV, cutoff_eV, plasma[layer],
+        )  # fmt: skip
+        if cumulative > target:
+            selected = slot
+            break
+        element += I32_ONE
+    photon_eV = _rad_sample_photon_eV(
+        incident, nominal, top, chi, selected, max_t, n_red, nt[selected], z[selected],
+        energy_eV, cutoff_eV, uniform, plasma[layer],
+    )  # fmt: skip
+    return photon_eV, np.int16(z[selected])

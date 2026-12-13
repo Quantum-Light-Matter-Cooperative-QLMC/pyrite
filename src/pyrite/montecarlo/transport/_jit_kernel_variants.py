@@ -31,7 +31,8 @@ class TransportKernelSwitches(NamedTuple):
     """Feature switches the exact kernel takes as compile-time constants.
 
     ``elastic_model_code`` is 0/1/2 (screened Rutherford, Mott, ELSEPA),
-    ``energy_model_code`` 0/1 (frozen, midpoint) and every other field 0/1.
+    ``energy_model_code`` is 0/1 (frozen, midpoint). ``rad_on`` is 0/1/2
+    (off, BremsLib or dual-bank electron candidate). Other fields are 0/1.
     ``sec_on`` deliberately stays a runtime argument in every variant: as a
     constant it lets the compiler share ``2 pi u_phi`` between the primary and
     secondary azimuths, and the secondary azimuth then loses the fused

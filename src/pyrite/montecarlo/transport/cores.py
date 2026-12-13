@@ -15,7 +15,7 @@ from ..geometry import X_MIN, Y_MAX, Z_MAX, Z_MIN
 from ..groove import _first_surface_event_scalar_numba
 from . import _jit_cutoff_bound as _cutoff
 from . import _jit_moment_lookup as _moments
-from ._jit_radiative import _sample_hard_photon, radiative_layer_moments_scalar
+from ._jit_radiative import _sample_hard_photon
 from ._layer_cells import layer_cell as cell
 from ._layer_cells import layer_row as prefix
 from .cone_split import EXIT_CONE_SPLIT, _event_key, cone_split_event
@@ -266,7 +266,7 @@ def make_cpu_transport_core(
                 rad_nel,
                 rad_nT,
                 rad_Z,
-                rad_ncm3,
+                _rad_ncm3,
                 rad_incident,
                 rad_nominal,
                 rad_top,
@@ -325,8 +325,8 @@ def make_cpu_transport_core(
             rad_draws = np.zeros(Ne, dtype=np.uint64)
             rad_element_rates = np.empty(rad_Z.shape[1], dtype=np.float64)
             rad_scratch_rates = np.empty(rad_Z.shape[1], dtype=np.float64)
-            # Table lookups stay inline; exact quadrature stays out of line (#841).
-            rad_table = rad_plasma.size != n_layers
+            rad_rows = rad_nel.size
+            rad_table, rad_upper_offset = rad_plasma.size != rad_rows, rad_rows - n_layers
         if mixed:
             assert mixed_args is not None
             mix_c2, mix_limit, mix_tables = mixed_args
@@ -473,13 +473,17 @@ def make_cpu_transport_core(
                     hard_draws[k] += _SM64_ONE
                 if mu_hard > 0.0 and tau_h[k] / mu_hard < step_j:
                     step_j, hard_j = tau_h[k] / mu_hard, True
-            rad_j = False
+            rad_j = upper_flight = False
             if radiative:
+                upper_flight = rad_upper_offset != 0 and E_j > 1e5
+                rad_L = L + rad_upper_offset * upper_flight
                 if rad_table:
-                    rad_soft, mu_rad = _moments.table_moments(rad_plasma, n_layers, L, E_j * 1e3)
+                    rad_soft, mu_rad = _moments.table_moments(
+                        rad_plasma, rad_rows, rad_L, E_j * 1e3
+                    )
                 else:
                     rad_soft, mu_rad = _moments.exact_moments(
-                        radiative_args, L, E_j * 1e3, rad_element_rates
+                        radiative_args, rad_L, E_j * 1e3, rad_element_rates
                     )
                 if tau_rad[k] < 0.0:
                     tau_rad[k] = -np.log(_stream_uniform_scalar(rad_keys[e], rad_draws[k]))
@@ -711,10 +715,13 @@ def make_cpu_transport_core(
                     )
                     t_end_j = clock[e] + step_j / beta_j
             else:
-                if _cutoff.cutoff_solve_idle(cut_lazy, cut_bound[L], E_j, E_cut_e, step_j):
+                # End an upper-bank flight at the switch without resetting its clocks.
+                switch_first = upper_flight and E_cut_e < 1e5
+                stop_E = 1e5 if switch_first else E_cut_e
+                if _cutoff.cutoff_solve_idle(cut_lazy, cut_bound[L], E_j, stop_E, step_j):
                     cutoff_distance = np.inf  # provably > step_j; no truncation
                 elif energy_model_code == 1:
-                    E_mid = 0.5 * (E_j + E_cut_e)
+                    E_mid = 0.5 * (E_j + stop_E)
                     if lut:
                         cut_i, cut_f = _lut_index_frac_scalar(
                             E_mid, lut_log_E_min, lut_inv_dlogE, lut_n_energy
@@ -735,18 +742,18 @@ def make_cpu_transport_core(
                     if radiative:
                         if rad_table:
                             rad_cut_soft, _ = _moments.table_moments(
-                                rad_plasma, n_layers, L, E_mid * 1e3
+                                rad_plasma, rad_rows, rad_L, E_mid * 1e3
                             )
                         else:
                             rad_cut_soft, _ = _moments.exact_moments(
-                                radiative_args, L, E_mid * 1e3, rad_scratch_rates
+                                radiative_args, rad_L, E_mid * 1e3, rad_scratch_rates
                             )
                         cutoff_rate -= rad_cut_soft * 1e-3
-                    cutoff_distance = (E_cut_e - E_j) / cutoff_rate
+                    cutoff_distance = (stop_E - E_j) / cutoff_rate
                 else:
-                    cutoff_distance = (E_cut_e - E_j) / dEds
+                    cutoff_distance = (stop_E - E_j) / dEds
                 if cutoff_distance < step_j or (cutoff_distance == step_j and not geometry_event):
-                    step_j, cutoff_j = cutoff_distance, True
+                    step_j, cutoff_j, limited_j = cutoff_distance, not switch_first, switch_first
                     cross_up_j = cross_dn_j = exit_top_j = exit_bot_j = exit_side_j = False
                     surface_first = False
                 if energy_controlled and not cutoff_j:
@@ -756,8 +763,8 @@ def make_cpu_transport_core(
                         cross_up_j = cross_dn_j = exit_top_j = exit_bot_j = exit_side_j = False
                         surface_first = False
                 if energy_model_code == 1:
-                    if cutoff_j:
-                        E_end_j = E_cut_e
+                    if cutoff_j or (switch_first and limited_j and step_j == cutoff_distance):
+                        E_end_j = stop_E
                     else:
                         E_pred = E_j + dEds * step_j
                         E_mid = 0.5 * (E_j + E_pred)
@@ -779,16 +786,15 @@ def make_cpu_transport_core(
                                 J_arr, k_arr, coeff_arr, E_cross_arr, 0.0, E_mid
                             )
                         if radiative:
+                            rad_E_eV = max(E_mid, 1e5 * upper_flight) * 1e3
                             if rad_table:
                                 rad_mid_soft, _ = _moments.table_moments(
-                                    rad_plasma, n_layers, L, E_mid * 1e3
+                                    rad_plasma, rad_rows, rad_L, rad_E_eV
                                 )
                             else:
-                                rad_mid_soft, _ = _moments.exact_moments(
-                                    radiative_args, L, E_mid * 1e3, rad_scratch_rates
-                                )
+                                rad_mid_soft, _ = _moments.exact_moments(radiative_args, rad_L, rad_E_eV, rad_scratch_rates)  # fmt: skip
                             mid_rate -= rad_mid_soft * 1e-3
-                        E_end_j = E_j + step_j * mid_rate
+                        E_end_j = max(E_j + step_j * mid_rate, stop_E if switch_first else -np.inf)
                     if lut:
                         clk_i, clk_f = _lut_index_frac_scalar(
                             0.5 * (E_j + E_end_j), lut_log_E_min, lut_inv_dlogE, lut_n_energy
@@ -880,13 +886,11 @@ def make_cpu_transport_core(
             if radiative:
                 rad_k_eV, rad_event_Z = 0.0, 0
                 if event_j == EVENT_HARD_RADIATIVE:
-                    # The optical depth used the row-start hazard, like elastic
-                    # scattering. The photon and its element are conditional on
-                    # the electron's actual pre-event energy at this row end.
-                    _, mu_event = radiative_layer_moments_scalar(
-                        rad_nel, rad_nT, rad_Z, rad_ncm3, rad_incident, rad_nominal, rad_top,
-                        rad_chi, L, E_end_j * 1e3, rad_cutoff_eV, rad_scratch_rates, rad_plasma,
-                    )  # fmt: skip
+                    # The proposal uses row-start hazard, the sample uses pre-event energy.
+                    rad_event_L = L + rad_upper_offset * (E_end_j > 1e5)
+                    _, mu_event = _moments.exact_moments(
+                        radiative_args, rad_event_L, E_end_j * 1e3, rad_scratch_rates
+                    )
                     u_el = _stream_uniform_scalar(rad_keys[e], rad_draws[k])
                     u_k = _stream_uniform_scalar(rad_keys[e], rad_draws[k] + _SM64_ONE)
                     rad_draws[k] += np.uint64(2)
@@ -897,7 +901,7 @@ def make_cpu_transport_core(
                         event_j = EVENT_DELTA
                     else:
                         rad_k_eV, rad_event_Z = _sample_hard_photon(
-                            target, u_k, L, rad_nel, rad_nT, rad_Z, rad_incident, rad_nominal,
+                            target, u_k, rad_event_L, rad_nel, rad_nT, rad_Z, rad_incident, rad_nominal,
                             rad_top, rad_chi, E_end_j * 1e3, rad_cutoff_eV, rad_scratch_rates,
                             rad_plasma,
                         )  # fmt: skip

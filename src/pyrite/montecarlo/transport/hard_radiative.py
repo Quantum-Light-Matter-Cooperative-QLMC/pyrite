@@ -1,4 +1,4 @@
-"""Host-side BremsLib soft/hard radiative partition and photon sampling.
+"""Host-side radiative energy partitions and BremsLib photon sampling.
 
 Validation: bremslib-radiative-partition
 """
@@ -12,6 +12,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._physics_fallback import PhysicsFallbackWarning
+from ..._seltzer_berger_table import SeltzerBergerTable
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ..spectrum.brem_bremslib import (
     BremsLibBremsstrahlungTable,
@@ -29,6 +30,8 @@ from ._host_array_claims import (
     require_supported_host_allocation,
 )
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
+from .high_energy_angles import angular_transfer
+from .lpm import refine_lpm_spectrum
 
 HARD_RADIATIVE_COMPLETION_MODEL = "host-fp64-v1"
 
@@ -59,15 +62,26 @@ def _cell_moments(
 
 
 @dataclass(frozen=True, slots=True)
+class _SeltzerBergerAtom:
+    """Seltzer–Berger energy source with a separate BremsLib angular anchor."""
+
+    anchor: BremsLibBremsstrahlungTable
+
+    @property
+    def atomic_number(self) -> int:
+        return self.anchor.atomic_number
+
+
+@dataclass(frozen=True, slots=True)
 class RadiativePartition:
-    """One fixed-energy, fixed-cutoff BremsLib partition for one atom.
+    """One fixed-energy, fixed-cutoff energy partition for one atom.
 
     Cross sections are per atom. ``soft_stopping_cs_eV_cm2`` is a first
     moment, while ``hard_rate_cs_cm2`` is a zeroth moment. The caller multiplies
     by atomic number density for loss per length or collision frequency.
     """
 
-    table: BremsLibBremsstrahlungTable
+    table: BremsLibBremsstrahlungTable | _SeltzerBergerAtom
     incident_energy_eV: float
     cutoff_eV: float
     photon_grid_eV: np.ndarray
@@ -80,9 +94,9 @@ class RadiativePartition:
     plasma_energy_eV: float = 0.0
 
     def sample_photon_energy(self, uniform: float) -> float:
-        """Sample a hard photon from the exact piecewise-linear SDCS CDF.
+        """Sample a hard photon from the CDF of the piecewise-linear scaled spectrum.
 
-        Validation: bremslib-radiative-partition
+        Validation: bremslib-radiative-partition, seltzer-berger-partition
         """
         if self.hard_rate_cs_cm2 <= 0.0:
             raise ValueError("partition has no hard photons")
@@ -129,15 +143,22 @@ def build_radiative_partition(
     cutoff_eV: float,
     *,
     plasma_energy_eV: float = 0.0,
+    seltzer_berger: SeltzerBergerTable | None = None,
+    radiation_length_ang: float | None = None,
 ) -> RadiativePartition:
-    """Split one BremsLib SDCS at positive ``kc`` with optional dielectric suppression.
+    """Split the electron SDCS at positive ``kc`` with optional dielectric suppression.
+
+    Supply ``seltzer_berger`` to use its total electron-atom spectrum above
+    100 MeV for the same Z. Supply the layer's radiation length in
+    angstroms for bulk LPM suppression on that branch. Seltzer–Berger
+    supplies only energies. Angular transfer is a separate opt-in.
 
     The parent scaled SDCS is linearly interpolated in reduced photon energy.
     Its dielectric-corrected moments are integrated analytically, *not* by
     linearly resampling the suppression factor on BremsLib's coarse photon
     nodes. The vacuum limit preserves the existing unsuppressed calculation.
 
-    Validation: bremslib-radiative-partition, dielectric-suppression
+    Validation: bremslib-radiative-partition, dielectric-suppression, seltzer-berger-partition
     """
     energy = float(incident_energy_eV)
     cutoff = float(cutoff_eV)
@@ -146,7 +167,14 @@ def build_radiative_partition(
         raise ValueError("incident energy and radiative cutoff must be positive and finite")
     if not np.isfinite(plasma) or plasma < 0.0:
         raise ValueError("plasma_energy_eV must be finite and nonnegative")
-    suppression_scale = dielectric_scale_eV(energy, plasma)
+    if cutoff > energy:
+        raise ValueError("radiative cutoff cannot exceed incident energy")
+    if energy > 1e8 and seltzer_berger is not None:
+        return _seltzer_berger_partition(
+            seltzer_berger, table, energy, cutoff, plasma, radiation_length_ang
+        )
+    if radiation_length_ang is not None:
+        raise ValueError("LPM requires the Seltzer-Berger partition above 100 MeV")
     T_keV = energy / 1.0e3
     if (
         T_keV < table.minimum_incident_energy_keV
@@ -156,8 +184,6 @@ def build_radiative_partition(
         and not np.isclose(T_keV, table.maximum_incident_energy_keV, rtol=1e-12, atol=0.0)
     ):
         raise ValueError("incident energy is outside the BremsLib table")
-    if cutoff > energy:
-        raise ValueError("radiative cutoff cannot exceed incident energy")
 
     staged = stage_bremslib_table(table)
     state = bremslib_segment_state(staged, [energy / 1.0e3])
@@ -180,6 +206,37 @@ def build_radiative_partition(
     if np.any(~np.isfinite(chi)) or np.any(chi < 0.0):
         raise ValueError("BremsLib SDCS is not finite and nonnegative")
 
+    return _partition_cells(table, energy, cutoff, plasma, photon_grid, chi)
+
+
+def _seltzer_berger_partition(table, anchor, energy, cutoff, plasma, radiation_length_ang):
+    """Seltzer & Berger (1986), scaled cross section in BREME.DAT.
+
+    For a neutral atom chi = beta² k (d sigma/dk) / Z² in mb, including
+    electron-electron emission. Divide by beta² exactly once to obtain
+    the host integrand. As T grows, beta² tends to unity. Linear in k/T
+    between nodes, log-log in T. The unsuppressed first moment gives the
+    ESTAR radiative stopping cross section.
+
+    Validation: seltzer-berger-partition, lpm-suppression
+    """
+    z = anchor.atomic_number
+    values = table.chi(z, energy / 1e6)
+    nodes = energy * table.kappa
+    if radiation_length_ang is not None:
+        nodes, values = refine_lpm_spectrum(nodes, values, z, radiation_length_ang, plasma)
+    grid = np.union1d(nodes, [cutoff])
+    beta2 = 1.0 - (1.0 + energy / _ELECTRON_REST_EV) ** -2
+    chi = np.interp(grid, nodes, values) / beta2
+    return _partition_cells(_SeltzerBergerAtom(anchor), energy, cutoff, plasma, grid, chi)
+
+
+def _partition_cells(table, energy, cutoff, plasma, photon_grid, chi):
+    """Split linear cells at an inserted cutoff using the same law for rate and loss.
+
+    Validation: bremslib-radiative-partition, dielectric-suppression, seltzer-berger-partition
+    """
+    suppression_scale = dielectric_scale_eV(energy, plasma)
     scale = _MB_CM2 * table.atomic_number**2
     soft = hard_first = 0.0
     hard_cells = np.zeros(photon_grid.size - 1, dtype=float)
@@ -221,6 +278,8 @@ def sample_hard_radiative_photon(
     energy_uniform: float,
     angle_uniform: float,
     azimuth_uniform: float,
+    *,
+    schiff_angles: bool = False,
 ) -> HardRadiativePhoton:
     """Sample photon direction from the parent DDCS and account for momentum.
 
@@ -230,7 +289,10 @@ def sample_hard_radiative_photon(
     angular distribution. Photon propagation and downstream absorption are
     outside this host-side event contract.
 
-    Validation: bremslib-radiative-partition
+    Above 100 MeV, explicitly request the experimental Schiff transfer
+    with ``schiff_angles=True``. BremsLib partitions keep their native law.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
     energy = partition.sample_photon_energy(energy_uniform)
     return hard_radiative_photon_at_energy(
@@ -240,24 +302,28 @@ def sample_hard_radiative_photon(
         electron_direction,
         angle_uniform,
         azimuth_uniform,
+        schiff_angles=schiff_angles,
     )
 
 
 def hard_radiative_photon_at_energy(
-    table: BremsLibBremsstrahlungTable,
+    table: BremsLibBremsstrahlungTable | _SeltzerBergerAtom,
     incident_energy_eV: float,
     photon_energy_eV: float,
     electron_direction: np.ndarray,
     angle_uniform: float,
     azimuth_uniform: float,
     *,
+    schiff_angles: bool = False,
     _staged_table: _StagedBremsLib | None = None,
 ) -> HardRadiativePhoton:
     """Complete a sampled transport photon with its conditional BremsLib angle.
 
-    The energy has already been drawn from the same table's hard SDCS. The
-    angular CDF integrates its DDCS at that energy, and an independent uniform
-    azimuth completes the photon direction. Validation: bremslib-radiative-partition.
+    The conditional angular law is independent of the sampled azimuth.
+    For a Seltzer–Berger event, draw in the anchor frame before mapping
+    to the laboratory polar angle.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
     if not 0.0 <= angle_uniform < 1.0 or not 0.0 <= azimuth_uniform < 1.0:
         raise ValueError("angle uniforms must be in [0, 1)")
@@ -272,13 +338,41 @@ def hard_radiative_photon_at_energy(
         or not np.isclose(np.linalg.norm(incoming), 1.0, atol=1e-10)
     ):
         raise ValueError("electron_direction must be a finite unit vector")
-    theta = np.asarray(table.theta_rad, dtype=float)
-    staged = stage_bremslib_table(table) if _staged_table is None else _staged_table
-    state = bremslib_segment_state(staged, np.full(theta.size, incident / 1e3), np.cos(theta))
-    # The CDF is scale-free: FP32 cells in millibarn keep backward tip angles
-    # out of the subnormal range (#1019); binary64 keeps cm², bit-for-bit.
-    unit = _cell_unit_cm2(staged)
-    ddcs = BACKEND.to_cpu(evaluate_bremslib(staged, state, [energy], unit_cm2=unit))[:, 0]
+    if isinstance(table, _SeltzerBergerAtom):
+        if not schiff_angles:
+            raise ValueError("Seltzer-Berger needs an explicit angular model")
+        law = angular_transfer(table.anchor, incident / 1e6, energy / incident)
+        polar = law.polar_rad(_sample_polar(law.anchor_rad, law.anchor_density_sr, angle_uniform))
+    else:
+        theta = np.asarray(table.theta_rad, dtype=float)
+        staged = stage_bremslib_table(table) if _staged_table is None else _staged_table
+        state = bremslib_segment_state(staged, np.full(theta.size, incident / 1e3), np.cos(theta))
+        # The CDF is scale-free: FP32 cells in millibarn keep backward tip angles
+        # out of the subnormal range (#1019); binary64 keeps cm², bit-for-bit.
+        unit = _cell_unit_cm2(staged)
+        ddcs = BACKEND.to_cpu(evaluate_bremslib(staged, state, [energy], unit_cm2=unit))[:, 0]
+        polar = _sample_polar(theta, ddcs, angle_uniform)
+    reference = np.array([1.0, 0.0, 0.0]) if abs(incoming[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    transverse = np.cross(incoming, reference)
+    transverse /= np.linalg.norm(transverse)
+    other = np.cross(incoming, transverse)
+    phi = 2.0 * np.pi * azimuth_uniform
+    photon_direction = np.cos(polar) * incoming + np.sin(polar) * (
+        np.cos(phi) * transverse + np.sin(phi) * other
+    )
+    remaining = incident - energy
+    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
+    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
+    electron_out = incoming.copy()
+    target_momentum = p_in * incoming - energy * photon_direction - p_out * electron_out
+    return HardRadiativePhoton(energy, photon_direction, remaining, electron_out, target_momentum)
+
+
+def _sample_polar(theta, ddcs, angle_uniform):
+    """Invert the linear-in-angle density on the unboosted BremsLib grid.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
+    """
     # Exact integral of each linear-in-theta cell; the same rule normalizes DDCS.
     widths = np.diff(theta)
     a, b = theta[:-1], theta[1:]
@@ -313,21 +407,7 @@ def hard_radiative_photon_at_energy(
             low = mid
         else:
             high = mid
-    polar = 0.5 * (low + high)
-    reference = np.array([1.0, 0.0, 0.0]) if abs(incoming[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    transverse = np.cross(incoming, reference)
-    transverse /= np.linalg.norm(transverse)
-    other = np.cross(incoming, transverse)
-    phi = 2.0 * np.pi * azimuth_uniform
-    photon_direction = np.cos(polar) * incoming + np.sin(polar) * (
-        np.cos(phi) * transverse + np.sin(phi) * other
-    )
-    remaining = incident - energy
-    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
-    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
-    electron_out = incoming.copy()
-    target_momentum = p_in * incoming - energy * photon_direction - p_out * electron_out
-    return HardRadiativePhoton(energy, photon_direction, remaining, electron_out, target_momentum)
+    return 0.5 * (low + high)
 
 
 # Limit simultaneous angle rows, including backends that expand a row into
@@ -337,7 +417,9 @@ _COMPLETION_MAX_PHOTONS = 128
 _COMPLETION_MAX_ANGLE_ROWS = 32_768
 
 
-def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms):
+def _complete_hard_radiative_chunk(
+    staged, incident, energy, incoming, uniforms, *, schiff_angles=False
+):
     """Complete one element's photons using the scalar DDCS/CDF arithmetic.
 
     All arithmetic uses host binary64. For each photon the theta nodes,
@@ -361,6 +443,41 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
     if np.any((uniforms < 0.0) | (uniforms >= 1.0)):
         raise ValueError("angle uniforms must be in [0, 1)")
 
+    if schiff_angles:
+        polar = np.empty(n)
+        for i in range(n):
+            law = angular_transfer(staged.table, incident[i] / 1e6, energy[i] / incident[i])
+            anchor = _sample_polar(law.anchor_rad, law.anchor_density_sr, uniforms[i, 0])
+            polar[i] = law.polar_rad(anchor)
+    else:
+        polar = _bremslib_polar_chunk(staged, incident, energy, uniforms, theta)
+    reference = np.where(
+        (np.abs(incoming[:, 0]) < 0.9)[:, None],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+    )
+    transverse = np.cross(incoming, reference)
+    # np.linalg.norm(transverse, axis=1) changes the reduction kernel vs the
+    # scalar three-vector np.linalg.norm on some NumPy/BLAS builds (1 ULP).
+    # Keep only these tiny norms scalar; all cross products, angles and momenta
+    # are still vectorized, preserving the pre-batch vector bit pattern.
+    transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
+    other = np.cross(incoming, transverse)
+    phi = 2.0 * np.pi * uniforms[:, 1]
+    photon_direction = np.cos(polar)[:, None] * incoming + np.sin(polar)[:, None] * (
+        np.cos(phi)[:, None] * transverse + np.sin(phi)[:, None] * other
+    )
+    remaining = incident - energy
+    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
+    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
+    target_momentum = (
+        p_in[:, None] * incoming - energy[:, None] * photon_direction - p_out[:, None] * incoming
+    )
+    return photon_direction, target_momentum
+
+
+def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+    n = energy.size
     # A row of the BremsLib evaluator represents one emission angle.
     # Flatten photon-major, preserving each scalar call's theta order. Unlike
     # evaluate_bremslib(..., energy), the rows evaluator does not accidentally
@@ -411,31 +528,7 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
         take_low = partial < target
         low = np.where(take_low, mid, low)
         high = np.where(take_low, high, mid)
-    polar = 0.5 * (low + high)
-
-    reference = np.where(
-        (np.abs(incoming[:, 0]) < 0.9)[:, None],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-    )
-    transverse = np.cross(incoming, reference)
-    # np.linalg.norm(transverse, axis=1) changes the reduction kernel vs the
-    # scalar three-vector np.linalg.norm on some NumPy/BLAS builds (1 ULP).
-    # Keep only these tiny norms scalar; all cross products, angles and momenta
-    # are still vectorized, preserving the pre-batch vector bit pattern.
-    transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
-    other = np.cross(incoming, transverse)
-    phi = 2.0 * np.pi * uniforms[:, 1]
-    photon_direction = np.cos(polar)[:, None] * incoming + np.sin(polar)[:, None] * (
-        np.cos(phi)[:, None] * transverse + np.sin(phi)[:, None] * other
-    )
-    remaining = incident - energy
-    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
-    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
-    target_momentum = (
-        p_in[:, None] * incoming - energy[:, None] * photon_direction - p_out[:, None] * incoming
-    )
-    return photon_direction, target_momentum
+    return 0.5 * (low + high)
 
 
 def _lazy_zeros(rows: int) -> np.ndarray:
@@ -467,7 +560,9 @@ def _device_module(array):
     return cupy
 
 
-def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=None) -> None:
+def complete_hard_radiative_events(
+    segments, tables, seed: int, *, track_keys=None, schiff_angles=False
+) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
     Draw (polar, azimuth) in canonical positive-photon row order, then group
@@ -485,7 +580,10 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     identical inputs, tables and RNG keys, both completed fields match the
     host-row result bit for bit and remain host arrays.
 
-    Validation: bremslib-radiative-partition
+    With schiff_angles enabled, only pre-emission energies above 100 MeV
+    use the high-energy transfer. Uniforms retain their original row order.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
     from ..._device_access import require_device_access
     from ._scorer_host_claims import (
@@ -535,19 +633,25 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
             1,
             min(_COMPLETION_MAX_PHOTONS, _COMPLETION_MAX_ANGLE_ROWS // staged.table.theta_rad.size),
         )
-        for start in range(0, selected.size, max_photons):
-            offsets = selected[start : start + max_photons]
-            admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
-            completed, target = _complete_hard_radiative_chunk(
-                staged,
-                incident[offsets],
-                photon_energy[offsets],
-                incoming[offsets],
-                uniforms[offsets],
-            )
-            rows = photon_rows[offsets]
-            directions[rows] = completed
-            momenta[rows] = target
+        groups = [(selected, False)]
+        if schiff_angles:
+            above = incident[selected] > 1e8
+            groups = [(selected[~above], False), (selected[above], True)]
+        for group, transferred in groups:
+            for start in range(0, group.size, max_photons):
+                offsets = group[start : start + max_photons]
+                admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
+                completed, target = _complete_hard_radiative_chunk(
+                    staged,
+                    incident[offsets],
+                    photon_energy[offsets],
+                    incoming[offsets],
+                    uniforms[offsets],
+                    schiff_angles=transferred,
+                )
+                rows = photon_rows[offsets]
+                directions[rows] = completed
+                momenta[rows] = target
     segments["hard_radiative_direction"] = directions
     segments["hard_radiative_target_momentum_eV_c"] = momenta
 
@@ -774,6 +878,87 @@ def validate_radiative_args(
     return True
 
 
+def validate_candidate_radiative_args(p, radiative_mode, shell_mode):
+    """Admit the exact continuous-loss electron candidate."""
+    if p._electron_radiative_layers is not None and (
+        not radiative_mode
+        or p.transport_precision != "fp64"
+        or p.straggling
+        or p.mixed_elastic is not None
+        or shell_mode
+    ):
+        raise ValueError(
+            "candidate radiative banks require FP64 "
+            "and detailed elastic transport with continuous collision stopping"
+        )
+
+
+def _pack_electron_banks(layers, compositions, minimum_eV, maximum_eV):
+    """Put upper rows after all physical layers, preserving both sets of knots."""
+    if len(layers) != len(compositions):
+        raise ValueError("candidate radiative banks require one entry per physical layer")
+    for layer, composition in zip(layers, compositions, strict=True):
+        expected_z = [TRANSPORT_ELEMENTS[symbol]["Z"] for symbol, _ in composition]
+        expected_density = [float(density) * 1e24 for _, density in composition]
+        if not (
+            layer.minimum_eV <= minimum_eV <= maximum_eV <= layer.maximum_eV
+            and np.array_equal(layer.lower[2][0], expected_z)
+            and np.array_equal(layer.lower[3][0], expected_density)
+        ):
+            raise ValueError(
+                "candidate radiative banks do not cover the layer composition and energies"
+            )
+    banks = [layer.lower for layer in layers] + [layer.upper for layer in layers]
+    fields = list(zip(*banks, strict=True))
+    elements, incident, reduced = (
+        max(bank[field].shape[axis] for bank in banks) for field, axis in ((2, 1), (4, 2), (5, 2))
+    )
+    # Duplicate a native interior knot and its ordinate to equalize strides.
+    # Integrators skip coincident breakpoints. The tip stays in the last slot.
+    if any(bank[5].shape[-1] < 3 for bank in banks):
+        raise ValueError("candidate radiative banks need at least three reduced-energy knots")
+    for field in (5, 7):
+        fields[field] = tuple(
+            np.take(
+                array,
+                np.r_[
+                    0, np.ones(reduced - array.shape[-1], dtype=int), np.arange(1, array.shape[-1])
+                ],
+                axis=-1,
+            )
+            for array in fields[field]
+        )
+    shapes = (
+        (),
+        (elements,),
+        (elements,),
+        (elements,),
+        (elements, incident),
+        (elements, reduced),
+        (elements, incident),
+        (elements, incident, reduced),
+        (),
+    )
+    return tuple(
+        np.concatenate(
+            [
+                np.pad(
+                    array,
+                    (
+                        (0, 0),
+                        *(
+                            (0, width - size)
+                            for width, size in zip(shape, array.shape[1:], strict=True)
+                        ),
+                    ),
+                )
+                for array in arrays
+            ]
+        )
+        for shape, arrays in zip(shapes, fields, strict=True)
+    )
+
+
 def radiative_core_args(
     compositions,
     tables,
@@ -786,6 +971,7 @@ def radiative_core_args(
     *,
     moment_mode="exact",
     moment_policy=None,
+    electron_layers=None,
 ) -> tuple:
     """Transport ``radiative_args``: stream keys, cutoff, physical and moment tables.
 
@@ -801,14 +987,31 @@ def radiative_core_args(
     maximum_eV = float(np.max(energies_keV)) * 1e3
     # Ter--Mikaelian suppression is on for every coupled run so the model has
     # no step in beam energy; at low gamma it reaches only k ~ hbar*omega_p.
-    packed = pack_radiative_layer_tables(
-        compositions, tables, min_cutoff_eV, maximum_eV, dielectric=True
+    packed = (
+        pack_radiative_layer_tables(
+            compositions, tables, min_cutoff_eV, maximum_eV, dielectric=True
+        )
+        if electron_layers is None
+        else _pack_electron_banks(electron_layers, compositions, min_cutoff_eV, maximum_eV)
     )
     if moment_mode == "table":
         from .radiative_moment_transport import pack_transport_moments
 
+        bank_bounds = None
+        if electron_layers is not None:
+            if cutoff_eV >= 1e8:
+                raise ValueError("candidate moment tables require a photon cutoff below 100 MeV")
+            bank_bounds = [(max(cutoff_eV, layer.minimum_eV), 1e8) for layer in electron_layers]
+            bank_bounds += [(1e8, layer.maximum_eV) for layer in electron_layers]
         plasma = pack_transport_moments(
-            compositions, tables, min_cutoff_eV, maximum_eV, cutoff_eV, packed, policy=moment_policy
+            compositions,
+            tables,
+            min_cutoff_eV,
+            maximum_eV,
+            cutoff_eV,
+            packed,
+            policy=moment_policy,
+            bank_bounds=bank_bounds,
         )
         packed = (*packed[:-1], plasma)
     elif moment_mode != "exact":
@@ -828,6 +1031,7 @@ def add_radiative_result_fields(
     *,
     complete=True,
     track_keys=None,
+    schiff_angles=False,
 ) -> None:
     """Attach photon rows, their completed kinematics, and the mode's identity.
 
@@ -838,12 +1042,14 @@ def add_radiative_result_fields(
     result["hard_radiative_k_eV"] = photon_k_eV
     result["hard_radiative_Z"] = photon_Z
     if complete:
-        complete_hard_radiative_events(result, tables, seed, track_keys=track_keys)
+        complete_hard_radiative_events(
+            result, tables, seed, track_keys=track_keys, schiff_angles=schiff_angles
+        )
     plasma = np.asarray(
         [] if plasma_energy_eV_by_layer is None else plasma_energy_eV_by_layer, dtype=float
     )
     result["radiative"] = {
-        "model": "bremslib-soft-hard",
+        "model": "bremslib-seltzer-berger-candidate" if schiff_angles else "bremslib-soft-hard",
         **(
             {
                 "dielectric_model": "ter-mikaelian-v1",

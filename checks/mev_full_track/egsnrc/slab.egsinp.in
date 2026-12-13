@@ -1,0 +1,76 @@
+pyrite box maxima cm = 0.5 0.5 {depth}
+pyrite score creation = 1
+
+:start run control:
+    ncase = {histories}
+:stop run control:
+
+:start geometry definition:
+    :start geometry:
+        name = slab
+        library = egs_ndgeometry
+        type = EGS_XYZGeometry
+        x-planes = -0.5 0.5
+        y-planes = -0.5 0.5
+        z-planes = 0 {depth}
+        :start media input:
+            media = slab
+        :stop media input:
+    :stop geometry:
+    simulation geometry = slab
+:stop geometry definition:
+
+:start media definition:
+    ae = {cutoff}
+    ap = 0.001
+    ue = {upper}
+    up = {photon_stop}
+    :start slab:
+        elements = {element}
+        number of atoms = 1
+        rho = {density}
+        stopping powers = unrestricted collision and restricted radiative
+        bremsstrahlung correction = KM
+    :stop slab:
+:stop media definition:
+
+:start source definition:
+    :start source:
+        name = pencil
+        library = egs_parallel_beam
+        charge = -1
+        direction = 0 0 1
+        :start spectrum:
+            type = monoenergetic
+            energy = {kinetic_mev}
+        :stop spectrum:
+        :start shape:
+            type = point
+            position = 0 0 0
+        :stop shape:
+    :stop source:
+    simulation source = pencil
+:stop source definition:
+
+:start rng definition:
+    type = ranmar
+    initial seeds = 440 {seed}
+:stop rng definition:
+
+:start MC transport parameter:
+    Global ECUT = {cutoff}
+    Global PCUT = {photon_stop}
+    ESTEPE = 0.05
+    XIMAX = 0.5
+    Boundary crossing algorithm = exact
+    Skin depth for BCA = 1000000
+    Electron-step algorithm = PRESTA_II
+    Spin effects = On
+    Brems cross sections = {brems}
+    Brems angular sampling = KM
+    Electron Impact Ionization = Off
+    Atomic relaxations = Off
+    Bound Compton scattering = Off
+    Rayleigh scattering = Off
+    Photon cross sections = xcom
+:stop MC transport parameter:

@@ -29,18 +29,21 @@ implementation check (PyRITE's realized hard photons against BremsLib moments
 with the coupled plasma energy on PyRITE's own track-length spectrum); and
 Kolmogorov distances of the binned loss, angle and photon spectra.
 
-Validation: mev-full-track-transport
+Validation: mev-full-track-transport, high-energy-full-track
 
 Run:
   pixi run python checks/mev_full_track/compare.py reduce-geant4 RAW_DIR
   pixi run python checks/mev_full_track/compare.py reduce-pyrite RAW_DIR
   pixi run python checks/mev_full_track/compare.py [--output REPORT.json]
+  pixi run python checks/mev_full_track/compare.py suppression [--output REPORT.json]
 """
 
 import argparse
 import gzip
 import json
+import re
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +54,7 @@ RESULTS = HERE / "results"
 TARGETS = {"w": ("W", 19.3, 183.84, 100e-4), "si": ("Si", 2.329, 28.085, 1000e-4)}
 ENERGIES_MEV = (3, 10, 30, 50, 100)
 CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in ENERGIES_MEV}
+HIGH_CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in (300, 1000)}
 PHOTON_THRESHOLDS_EV = (1e3, 1e4, 1e5, 1e6)
 GATED = (
     "not_transmitted",
@@ -63,6 +67,7 @@ GATED = (
     "photon_count_ge_100keV",
 )
 REL_TOLERANCE = 0.05
+EGS_BREMS = {"BH": (0, "egsnrc"), "NIST": (1, "egsnrc_nist")}
 
 
 def _mean_se(values):
@@ -149,10 +154,104 @@ def _geant4_arrays(log_path):
     return fate, E_exit, cos_exit, ph[:, 0].astype(np.int64), ph[:, 1]
 
 
-def reduce_geant4(raw_dir):
+def _egs_arrays(log_path, case, seed, *, brems="BH"):
+    """Read EGSnrc v2026 primary fates and creation scores, converting MeV to eV.
+
+    Validation: high-energy-full-track
+    """
+    with gzip.open(log_path, "rt") as f:
+        log = f.read()
+    target, energy = HIGH_CASES[case]
+    rm = 0.51099896430969238
+    rho = TARGETS[target][1]
+    brems_id, _ = EGS_BREMS[brems]
+    for tag, expected in [
+        ("audit", [rm, rm + 0.01, 0.001, rho, energy, 1, brems_id, 1, 0]),
+        ("transport", [rm + 0.01, energy + 0.01, 0.05, 1e6, 1, 0]),
+    ]:
+        rows = re.findall(rf"^PYRITE {tag} (.+)$", log, re.MULTILINE)
+        if (
+            len(rows) != 1
+            or len(rows[0].split()) != len(expected)
+            or not np.allclose(list(map(float, rows[0].split())), expected, rtol=1e-7, atol=1e-10)
+        ):
+            raise ValueError(f"{log_path}: inconsistent {tag}")
+    for key, bound in [("UE", energy + rm + 0.01), ("UP", energy + 0.01)]:
+        values = re.findall(rf"\b{key}\s*=\s*(\S+) MeV", log)
+        if values != [f"{bound:.5E}"]:
+            raise ValueError(f"{log_path}: inconsistent {key} bound")
+    for pattern in [
+        rf"Brems cross sections +{brems}",
+        rf"initial seeds\s*= 440 {seed}",
+        r"iunrst:\s*3",
+        r"iaprim:\s*0",
+        r"Brems angular sampling +KM",
+        r"Atomic relaxations +Off",
+        r"Number of electron CH steps:\s*0",
+    ]:
+        if not re.search(rf"^\s*{pattern}\s*$", log, re.MULTILINE):
+            raise ValueError(f"{log_path}: missing {pattern}")
+    terminals = re.findall(r"^PYRITE terminal (.+)$", log, re.MULTILINE)
+    if len(terminals) != 10000:
+        raise ValueError(f"{log_path}: incomplete terminal rows")
+    rows = np.array([row.split() for row in terminals])
+    if rows.shape != (10000, 4) or not np.array_equal(rows[:, 0].astype(int), np.arange(1, 10001)):
+        raise ValueError(f"{log_path}: invalid primary sequence")
+    codes = {"transmitted": 0, "backscattered": 1, "stopped": 2, "side_exited": 3}
+    fate = np.array([codes[x] for x in rows[:, 1]], dtype=np.int8)
+    exits = rows[:, 2].astype(float) * 1e6
+    cosines = rows[:, 3].astype(float)
+    ph = np.array(
+        [line.split() for line in re.findall(r"^PYRITE photon (.+)$", log, re.MULTILINE)],
+        dtype=float,
+    )
+    if ph.ndim != 2 or ph.shape[1] != 2 or not np.all(ph[:, 0] == np.floor(ph[:, 0])):
+        raise ValueError(f"{log_path}: missing or malformed photon scores")
+    primary = ph[:, 0].astype(int) - 1
+    k = ph[:, 1] * 1e6
+    if not (
+        np.all((primary >= 0) & (primary < 10000))
+        and np.all((k >= 1e3) & (k <= energy * 1e6))
+        and np.all(np.abs(cosines) <= 1 + 1e-10)
+        and np.all((exits >= 0) & (exits <= energy * 1e6))
+    ):
+        raise ValueError(f"{log_path}: invalid high-energy score")
+    if np.any(exits + np.bincount(primary, weights=k, minlength=len(fate)) > energy * 1e6 + 0.01):
+        raise ValueError(f"{log_path}: energy exceeds incident beam")
+    return fate, exits, cosines, primary, k
+
+
+def reduce_egsnrc(raw_dir, *, brems="BH"):
+    """Independent primary-only reference. No h63 track-length diagnostic."""
     REFERENCE.mkdir(exist_ok=True)
-    for case, (_, E0) in CASES.items():
+    _, suffix = EGS_BREMS[brems]
+    for i, (case, (_, energy)) in enumerate(HIGH_CASES.items()):
+        parts = []
+        for j in range(10):
+            fate, exits, cosines, primary, k = _egs_arrays(
+                raw_dir / f"{case}_{j}.log.gz", case, 101 + i + 4 * j, brems=brems
+            )
+            parts.append((fate, exits, cosines, primary + j * 10000, k))
+        scores = observables(
+            energy * 1e6, *(np.concatenate(col) for col in zip(*parts, strict=True))
+        )
+        record = dict(
+            case=case,
+            code=f"egsnrc-v2026-{brems.lower()}-km",
+            media_input_limit_MeV=1001 if energy == 1000 else 999,
+            E0_eV=energy * 1e6,
+            **scores,
+        )
+        (REFERENCE / f"{case}_{suffix}.json").write_text(json.dumps(record, allow_nan=False) + "\n")
+        print(f"{case}: {scores['primaries']} EGSnrc primaries")
+
+
+def reduce_geant4(raw_dir, cases=CASES):
+    REFERENCE.mkdir(exist_ok=True)
+    for case, (_, E0) in cases.items():
         fate, E_exit, cos_exit, ph_primary, ph_k = _geant4_arrays(raw_dir / f"{case}.log.gz")
+        if case in HIGH_CASES and fate.size != 100000:
+            raise ValueError(f"{case}: expected 100000 reference histories")
         record = {"case": case, "code": "geant4-11.4.2-testem5-empenelope", "E0_eV": E0 * 1e6}
         record.update(observables(E0 * 1e6, fate, E_exit, cos_exit, ph_primary, ph_k))
         record["track_length_um"] = _parse_h63(raw_dir / f"{case}_h1_h63.csv").tolist()
@@ -160,21 +259,90 @@ def reduce_geant4(raw_dir):
         print(f"{case}: {fate.size} primaries, {ph_k.size} photons")
 
 
+def _bulk_model_readback(log_path, model, lpm):
+    with gzip.open(log_path, "rt") as stream:
+        header = []
+        electron_brem = False
+        for line in stream:
+            if line.startswith("eBrem:"):
+                electron_brem = bool(re.match(r"eBrem:\s+for e-\s", line))
+            elif electron_brem and not line.strip():
+                break
+            elif electron_brem:
+                header.append(line)
+    block = "".join(header)
+    upper = "eBremLPM" if model == "rel" else "eBremSB"
+    patterns = (
+        (
+            rf"LPM flag: {int(lpm)} for E > 1 GeV",
+            r"eBremSB\s+: Emin=\s+0 eV\s+Emax=\s+1 GeV",
+        )
+        if model == "sb-only"
+        else (
+            rf"LPM flag: {int(lpm)} for E > 0\.1 GeV",
+            r"PenBrem\s+: Emin=\s+0 eV\s+Emax=\s+100 MeV",
+            rf"{upper}\s+: Emin=\s+100 MeV",
+        )
+    )
+    for pattern in patterns:
+        if not re.search(pattern, block):
+            raise ValueError(f"{log_path}: electron bremsstrahlung readback lacks {pattern}")
+
+
+def reduce_geant4_bulk(raw_dir, *, sb_only=False):
+    """Reduce the native #440 bulk controls in their own benchmark cohort."""
+    arms = (("sb", "sb", False), ("rel-off", "rel", False), ("rel-on", "rel", True))
+    if sb_only:
+        arms = (("sb-only", "sb-only", False),)
+    records = []
+    for case, (_, energy) in HIGH_CASES.items():
+        for arm, model, lpm in arms:
+            log = raw_dir / arm / case / f"{case}.log.gz"
+            _bulk_model_readback(log, model, lpm)
+            arrays = _geant4_arrays(log)
+            if arrays[0].size != 100_000:
+                raise ValueError(f"{log}: expected 100000 primary histories")
+            scores = observables(energy * 1e6, *arrays)
+            if sb_only:
+                # Separate continuous losses from the effect of hard photon recoil.
+                _, exit_eV, _, emitters, _ = arrays
+                quiet = np.bincount(emitters, minlength=exit_eV.size) == 0
+                scores["no_emission_primaries"] = int(quiet.sum())
+                scores["no_emission_median_loss_eV"] = float(
+                    np.median(energy * 1e6 - exit_eV[quiet])
+                )
+            records.append(
+                dict(
+                    case=case,
+                    code="geant4-11.4.2-testem5-bulk-no-direct-pairs",
+                    arm=arm,
+                    lpm_flag=lpm,
+                    E0_eV=energy * 1e6,
+                    **scores,
+                )
+            )
+    return records
+
+
 def _result_path(case, variant):
     return RESULTS / (f"{case}.json" if variant == "pyrite" else f"{case}_{variant}.json")
 
 
-def reduce_pyrite(raw_dir, variant="pyrite"):
+def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
     RESULTS.mkdir(exist_ok=True)
-    for case, (_, E0) in CASES.items():
+    for case, (_, E0) in cases.items():
         shards = sorted(
             raw_dir.glob(f"{case}_{variant}_*.npz"), key=lambda p: int(p.stem.split("_")[-1])
         )
+        if case in HIGH_CASES and [p.stem.split("_")[-1] for p in shards] != list(
+            map(str, range(10))
+        ):
+            raise ValueError(f"{case}: expected all ten high-energy shards")
         if not shards:
             print(f"{case}: no shards")
             continue
         parts, offset, track, metas = [], 0, None, []
-        for path in shards:
+        for shard, path in enumerate(shards):
             with np.load(path) as d:
                 parts.append(
                     (
@@ -187,7 +355,22 @@ def reduce_pyrite(raw_dir, variant="pyrite"):
                 )
                 offset += d["fate"].size
                 track = d["track_length_um"] if track is None else track + d["track_length_um"]
-                metas.append(json.loads(str(d["meta"])))
+                meta = json.loads(str(d["meta"]))
+                if case in HIGH_CASES and (
+                    meta["case"] != case
+                    or meta["first_batch"] != 200 * shard
+                    or meta["Ne"] != 10000
+                    or not np.array_equal(d["track_edges_keV"], np.linspace(0, E0 * 1e3, 1001))
+                    or d["fate"].size != 10000
+                    or meta["transport_core"] != variant
+                ):
+                    raise ValueError(f"{path}: wrong high-energy shard or batch range")
+                if case in HIGH_CASES and metas:
+                    varying = {"first_batch", "runtime_s"}
+                    keys = (set(meta) | set(metas[0])) - varying
+                    if any(meta.get(k) != metas[0].get(k) for k in keys):
+                        raise ValueError(f"{path}: inconsistent physics metadata")
+                metas.append(meta)
         fate, E_exit, cos_exit, ph_primary, ph_k = (
             np.concatenate(c) for c in zip(*parts, strict=True)
         )
@@ -209,13 +392,20 @@ def reduce_pyrite(raw_dir, variant="pyrite"):
         print(f"{case}: {fate.size} primaries from {len(shards)} shards")
 
 
-def _model_moments(case, track_um, plasma_eV, thresholds_eV):
-    """BremsLib hard energy and count per primary above each threshold on a track spectrum."""
+def _model_moments(case, track_um, plasma_eV, thresholds_eV, *, lpm=None):
+    """Total hard energy and count above each threshold on a binned track spectrum."""
     from pyrite.materials._transport_data import TRANSPORT_ELEMENTS
     from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
     from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
 
-    target, E0 = CASES[case]
+    target, E0 = (HIGH_CASES if case in HIGH_CASES else CASES)[case]
+    if lpm is None:
+        lpm = plasma_eV > 0
+    sb = None
+    if case in HIGH_CASES:
+        from pyrite.validation.brem_sources import load_seltzer_berger
+
+        sb = load_seltzer_berger()
     element, rho, _A, _ = TARGETS[target]
     table = load_bremsstrahlung_tables([element])[element]
     n_cm3 = rho * 6.02214076e23 / TRANSPORT_ELEMENTS[element]["A"]
@@ -231,20 +421,121 @@ def _model_moments(case, track_um, plasma_eV, thresholds_eV):
         for j, threshold in enumerate(thresholds_eV):
             if threshold >= T:
                 continue
-            part = build_radiative_partition(table, T, threshold, plasma_energy_eV=plasma_eV)
+            length = {"si": 9.37e8, "w": 3.504e7}[target] if T > 1e8 and lpm else None
+            part = build_radiative_partition(
+                table,
+                T,
+                threshold,
+                plasma_energy_eV=plasma_eV,
+                seltzer_berger=sb,
+                radiation_length_ang=length,
+            )
             energy[j] += part.hard_stopping_cs_eV_cm2 * n_cm3 * length_um * 1e-4
             count[j] += part.hard_rate_cs_cm2 * n_cm3 * length_um * 1e-4
     return energy, count
 
 
+def suppression_report(case, reference, result):
+    """Fold four bulk models through each recorded track ensemble without resampling histories.
+
+    The separate controls diagnose the input radiation law. They are neither
+    finite-slab spectra nor independent transport comparisons.
+    """
+    if case not in HIGH_CASES or any(
+        record["case"] != case
+        or record["primaries"] != 100_000
+        or record["E0_eV"] != HIGH_CASES[case][1] * 1e6
+        for record in (reference, result)
+    ):
+        raise ValueError(f"{case}: incomplete or mismatched high-energy data")
+    plasma = result["meta"]["radiative"]["plasma_energy_eV_by_layer"][0]
+    arms = (
+        ("vacuum", 0.0, False),
+        ("dielectric", plasma, False),
+        ("lpm", 0.0, True),
+        ("joint", plasma, True),
+    )
+    populations = {}
+    for engine, record in (("pyrite", result), ("geant4", reference)):
+        track = np.asarray(record["track_length_um"], dtype=float)
+        if (
+            track.shape != (1000,)
+            or not np.all(np.isfinite(track) & (track >= 0))
+            or not track.any()
+        ):
+            raise ValueError(f"{case}: invalid {engine} track spectrum")
+        populations[engine] = {}
+        for model, plasma_eV, lpm in arms:
+            energy, count = _model_moments(
+                case, track / record["primaries"], plasma_eV, PHOTON_THRESHOLDS_EV, lpm=lpm
+            )
+            populations[engine][model] = {
+                "energy_eV_per_primary": energy.tolist(),
+                "count_per_primary": count.tolist(),
+            }
+    return {"case": case, "thresholds_eV": PHOTON_THRESHOLDS_EV, "tracks": populations}
+
+
+def compare_nist():
+    """Pairwise summaries for the three engines on the matched high-energy cases."""
+    report = []
+    photon_counts = tuple(f"photon_count_ge_{band}" for band in ("1keV", "10keV", "1MeV"))
+    for case, (_, energy) in HIGH_CASES.items():
+        paths = {
+            "pyrite": _result_path(case, "highenergy-flight"),
+            "geant4": REFERENCE / f"{case}.json",
+            "egsnrc_nist": REFERENCE / f"{case}_egsnrc_nist.json",
+        }
+        scores = {engine: json.loads(path.read_text()) for engine, path in paths.items()}
+        if any(
+            r["primaries"] != 100000 or r["case"] != case or r["E0_eV"] != energy * 1e6
+            for r in scores.values()
+        ):
+            raise ValueError(f"{case}: incomplete or mismatched high-energy data")
+        if scores["egsnrc_nist"]["code"] != "egsnrc-v2026-nist-km":
+            raise ValueError(f"{case}: expected the NIST/KM cohort")
+        edges = scores["pyrite"]["edges"]["photon"]
+        shape = {}
+        for engine, record in scores.items():
+            hist = record["hist"]["photon"]
+            if record["edges"]["photon"] != edges or len(hist) != len(edges) - 1 or sum(hist) <= 0:
+                raise ValueError(f"{case}: incompatible {engine} photon histogram")
+            shape[engine] = np.cumsum(hist) / sum(hist)
+        pairs = []
+        for lhs, rhs in combinations(scores, 2):
+            metrics = {}
+            for name in (*GATED, *photon_counts, "photon_energy_ge_1MeV_eV"):
+                a, sa = scores[lhs][name]
+                b, sb = scores[rhs][name]
+                se = float(np.hypot(sa, sb))
+                metrics[name] = dict(
+                    lhs=a,
+                    rhs=b,
+                    delta_se=se,
+                    ratio=a / b if b else None,
+                    z=(a - b) / se if se else None,
+                )
+            distance = float(np.max(np.abs(shape[lhs] - shape[rhs])))
+            pairs.append(dict(lhs=lhs, rhs=rhs, photon_cdf_distance=distance, metrics=metrics))
+        report.append(dict(case=case, pairs=pairs))
+    return report
+
+
 def compare(output, variant="pyrite"):
     report, failed = [], False
-    for case in CASES:
+    for case in HIGH_CASES if variant in ("highenergy", "highenergy-flight") else CASES:
         ref_path, ours_path = REFERENCE / f"{case}.json", _result_path(case, variant)
         if not (ref_path.exists() and ours_path.exists()):
+            if case in HIGH_CASES:
+                raise FileNotFoundError(f"{case}: need both {ref_path} and {ours_path}")
             print(f"{case}: missing reference or result, skipped")
             continue
         ref, ours = json.loads(ref_path.read_text()), json.loads(ours_path.read_text())
+        if case in HIGH_CASES and any(
+            r["primaries"] != 100000 or r["case"] != case or r["E0_eV"] != HIGH_CASES[case][1] * 1e6
+            for r in (ref, ours)
+        ):
+            raise ValueError(f"{case}: incomplete or mismatched high-energy data")
         row = {"case": case, "gated": {}, "reported": {}}
         for name in GATED:
             (a, sa), (b, sb) = ours[name], ref[name]
@@ -269,6 +560,7 @@ def compare(output, variant="pyrite"):
             ca = np.cumsum(ours["hist"][name]) / max(np.sum(ours["hist"][name]), 1)
             cb = np.cumsum(ref["hist"][name]) / max(np.sum(ref["hist"][name]), 1)
             row["reported"][f"ks_{name}"] = float(np.max(np.abs(ca - cb)))
+        model = "vacuum_partition" if case in HIGH_CASES else "bremslib"
         thresholds = (1e4, 1e5)
         N_ref, N_ours = ref["primaries"], ours["primaries"]
         iso_E, iso_N = _model_moments(case, ref["track_length_um"], 0.0, thresholds)
@@ -280,13 +572,13 @@ def compare(output, variant="pyrite"):
             py_E, py_sE = ours[f"photon_energy_ge_{label}_eV"]
             py_N, py_sN = ours[f"photon_count_ge_{label}"]
             row["reported"][f"isolated_energy_ge_{label}"] = dict(
-                bremslib=iso_E[j] / N_ref,
+                **{model: iso_E[j] / N_ref},
                 geant4=g4_E,
                 ratio=iso_E[j] / N_ref / g4_E,
                 z=(iso_E[j] / N_ref - g4_E) / g4_sE,
             )
             row["reported"][f"isolated_count_ge_{label}"] = dict(
-                bremslib=iso_N[j] / N_ref,
+                **{model: iso_N[j] / N_ref},
                 geant4=g4_N,
                 ratio=iso_N[j] / N_ref / g4_N,
                 z=(iso_N[j] / N_ref - g4_N) / g4_sN,
@@ -334,21 +626,71 @@ def compare(output, variant="pyrite"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "mode", nargs="?", default="compare", choices=("compare", "reduce-geant4", "reduce-pyrite")
+        "mode",
+        nargs="?",
+        default="compare",
+        choices=(
+            "compare",
+            "compare-nist",
+            "reduce-geant4",
+            "reduce-geant4-bulk",
+            "reduce-geant4-sb-only",
+            "reduce-pyrite",
+            "reduce-egsnrc",
+            "suppression",
+        ),
     )
     parser.add_argument("raw_dir", nargs="?", type=Path)
     parser.add_argument("--output")
     parser.add_argument(
         "--variant",
         default="pyrite",
-        help="shard tag: pyrite (production) or point (point-nucleus control)",
+        help="shard tag: pyrite (production) point (point-nucleus control), or highenergy / highenergy-flight (#440 cohorts)",
     )
+    parser.add_argument("--egs-brems", choices=EGS_BREMS, default="BH")
     args = parser.parse_args(argv)
+    if args.egs_brems != "BH" and args.mode != "reduce-egsnrc":
+        parser.error("--egs-brems requires reduce-egsnrc")
+    if args.mode in ("suppression", "compare-nist"):
+        suppression_variant = (
+            "highenergy-flight" if args.variant == "highenergy-flight" else "highenergy"
+        )
+        rows = (
+            compare_nist()
+            if args.mode == "compare-nist"
+            else [
+                suppression_report(
+                    case,
+                    json.loads((REFERENCE / f"{case}.json").read_text()),
+                    json.loads(_result_path(case, suppression_variant).read_text()),
+                )
+                for case in HIGH_CASES
+            ]
+        )
+        report = json.dumps(rows, indent=2, allow_nan=False) + "\n"
+        if args.output:
+            Path(args.output).write_text(report)
+        else:
+            print(report, end="")
+        return 0
+    cases = HIGH_CASES if args.variant in ("highenergy", "highenergy-flight") else CASES
+    if args.mode == "reduce-egsnrc":
+        if args.variant != "highenergy" or args.raw_dir is None:
+            parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")
+        reduce_egsnrc(args.raw_dir, brems=args.egs_brems)
+        return 0
+    if args.mode in ("reduce-geant4-bulk", "reduce-geant4-sb-only"):
+        if args.raw_dir is None or not args.output:
+            parser.error(f"{args.mode} needs RAW_DIR and --output")
+        rows = reduce_geant4_bulk(args.raw_dir, sb_only=args.mode == "reduce-geant4-sb-only")
+        records = ",\n".join(json.dumps(row, allow_nan=False) for row in rows)
+        Path(args.output).write_text(f"[\n{records}\n]\n")
+        return 0
     if args.mode == "reduce-geant4":
-        reduce_geant4(args.raw_dir)
+        reduce_geant4(args.raw_dir, cases)
         return 0
     if args.mode == "reduce-pyrite":
-        reduce_pyrite(args.raw_dir, args.variant)
+        reduce_pyrite(args.raw_dir, args.variant, cases)
         return 0
     return compare(args.output, args.variant)
 

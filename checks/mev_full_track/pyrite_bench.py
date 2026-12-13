@@ -4,6 +4,11 @@ Usage:
   pyrite_bench.py CASE NE FIRST_BATCH OUT_NPZ [--elastic-npz TABLE_NPZ]
                   [--transport-core per-electron|lockstep]
 
+Use --transport-core highenergy for the separate #440 CPU reference at
+300 or 1000 MeV. It has no atomic-electron deflection.
+Use highenergy-flight for the ordinary FP64 electron core with the candidate
+banks and Kawrakow deflection on those same four cases.
+
 Runs the production transport stack on one case of ``make_macros.CASES``:
 ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib
 radiative loss at a 1 keV hard cutoff (dielectric suppression on, as in every
@@ -26,7 +31,7 @@ macros' h63 grid (1000 bins over ``[0, E0]``). ``--elastic-npz`` replaces
 the production ELSEPA arrays with a table written by
 ``point_nucleus_table.py`` (single-element targets only).
 
-Validation: mev-full-track-transport
+Validation: mev-full-track-transport, high-energy-full-track
 """
 
 import json
@@ -57,6 +62,7 @@ MAX_STEPS = 300_000
 TARGETS = {"w": ("W", 19.3, 183.84, 1.0e6), "si": ("silicon", 2.329, 28.085, 1.0e7)}
 ENERGIES_MEV = (3, 10, 30, 50, 100)
 CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in ENERGIES_MEV}
+HIGH_CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in (300, 1000)}
 TRACK_BINS = 1000
 
 
@@ -69,28 +75,131 @@ def _composition(target):
     return key, key, rho * AVOGADRO / A / 1e24
 
 
+def _high_energy_case(case, ne, first_batch):
+    """Separate validation driver with the same reduction schema. Validation: high-energy-slab"""
+    from pyrite.validation.high_energy_slab import benchmark_slab, track
+
+    target, energy_MeV = HIGH_CASES[case]
+    initial = energy_MeV * 1e6
+    _, element, _ = _composition(target)
+    thickness = TARGETS[target][3]
+    slab = benchmark_slab(element, initial)
+    track_um = np.zeros(TRACK_BINS)
+    fate, exits, cosines = [], [], []
+    photons = []
+    t0 = time.perf_counter()
+    for start in range(0, ne, BATCH):
+        seed = 44000 + first_batch + start // BATCH
+        rng = np.random.default_rng(seed)
+        for i in range(start, min(ne, start + BATCH)):
+            h = track(slab, initial, thickness, rng, track_um=track_um)
+            balance = h.terminal_eV + h.continuous_eV + sum(k for _, k, _ in h.photons)
+            if not np.isclose(balance, initial, rtol=1e-10, atol=1e-4):
+                raise RuntimeError(f"primary {i} failed energy closure")
+            fate.append(h.fate)
+            exits.append(0.0 if h.fate == 2 else h.terminal_eV)
+            cosines.append(h.cos_exit)
+            photons.extend((i, t, k, c) for t, k, c in h.photons)
+    primary, t, k, c = np.asarray(photons).reshape(-1, 4).T
+    return dict(
+        fate=np.array(fate, dtype=np.int8),
+        E_exit_eV=np.array(exits),
+        cos_exit=np.array(cosines),
+        photon_primary=primary.astype(np.int64),
+        photon_T_eV=t,
+        photon_k_eV=k,
+        photon_cos=c,
+        track_length_um=track_um,
+        track_edges_keV=np.linspace(0, initial / 1e3, TRACK_BINS + 1),
+        meta=json.dumps(
+            dict(
+                case=case,
+                Ne=ne,
+                first_batch=first_batch,
+                density_per_ang3=slab.density_ang3,
+                thickness_ang=thickness,
+                sbethe="extended-electron-10GeV",
+                elsepa="joined-HEBORN-10-per-decade",
+                transport_core="highenergy",
+                bremslib=slab.brem.key,
+                radiative=dict(
+                    plasma_energy_eV_by_layer=[slab.plasma_eV],
+                    radiation_length_ang=slab.radiation_length_ang,
+                    model="SB-Migdal-Schiff",
+                    cutoff_eV=1000.0,
+                ),
+                runtime_s=time.perf_counter() - t0,
+            ),
+            default=str,
+        ),
+    )
+
+
 def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electron"):
-    resolved = resolve_transport_core(transport_core, BATCH)
-    if resolved != transport_core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
-        raise RuntimeError(f"requested core {transport_core!r} resolves to {resolved!r}")
-    target, E0_MeV = CASES[case]
+    if transport_core == "highenergy":
+        if elastic_npz is not None or ne <= 0 or first_batch < 0:
+            raise ValueError(
+                "highenergy requires a positive count, nonnegative first batch and native elastic panels"
+            )
+        return _high_energy_case(case, ne, first_batch)
+    candidate = transport_core == "highenergy-flight"
+    if candidate and (elastic_npz is not None or ne <= 0 or first_batch < 0):
+        raise ValueError(
+            "highenergy-flight requires a positive count, nonnegative first batch and native elastic panels"
+        )
+    core = "per-electron" if candidate else transport_core
+    resolved = resolve_transport_core(core, BATCH)
+    if resolved != core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
+        raise RuntimeError(f"requested core {core!r} resolves to {resolved!r}")
+    target, E0_MeV = (HIGH_CASES if candidate else CASES)[case]
     key, element, density = _composition(target)
     thickness = TARGETS[target][3]
     composition = [(element, density)]
     E0_keV = E0_MeV * 1e3
-    sbethe = resolve_composition_table(key, composition)
-    elsepa = resolve_layer_tables(composition)
-    elastic = [dict(e.arrays) for e in elsepa]
-    if elastic_npz is not None:
-        with np.load(elastic_npz) as table:
-            if [t.key for t in elsepa[0].tables] != [str(table["production_key"])]:
-                raise RuntimeError(f"{elastic_npz} does not replace the {element} production table")
-            elastic = [{name: table[name] for name in elastic[0]}]
-    brem = load_bremsstrahlung_tables([element])
+    if candidate:
+        from pyrite.validation.high_energy_radiative import prepare_electron_layer
+        from pyrite.validation.high_energy_slab import benchmark_slab
+
+        slab = benchmark_slab(element, E0_MeV * 1e6)
+        assert slab.joined_elastic is not None
+        composition = [(element, slab.density_ang3)]
+        density = slab.density_ang3
+        elastic = [slab.joined_elastic]
+        stopping = dict(
+            stopping_energy_eV=slab.energy_eV,
+            stopping_eV_per_angstrom=slab.stopping_eV_ang,
+        )
+        brem = {element: slab.brem}
+        sbethe_id, elsepa_id = "extended-electron-10GeV", "joined-HEBORN-10-per-decade"
+        nodes = np.geomspace(1e8, E0_MeV * 1e6, 1 + int(np.ceil(40 * np.log10(E0_MeV / 100))))
+        layer = prepare_electron_layer(
+            composition, brem, slab.sb, 1e4, nodes, slab.radiation_length_ang
+        )
+        extra = dict(
+            _electron_radiative_layers=(layer,),
+            max_dE_frac=0.005,
+            radiative_moments="table",
+            transport_precision="fp64",
+        )
+    else:
+        sbethe = resolve_composition_table(key, composition)
+        elsepa = resolve_layer_tables(composition)
+        elastic = [dict(e.arrays) for e in elsepa]
+        if elastic_npz is not None:
+            with np.load(elastic_npz) as table:
+                if [t.key for t in elsepa[0].tables] != [str(table["production_key"])]:
+                    raise RuntimeError(
+                        f"{elastic_npz} does not replace the {element} production table"
+                    )
+                elastic = [{name: table[name] for name in elastic[0]}]
+        stopping = sbethe.arrays()
+        brem = load_bremsstrahlung_tables([element])
+        sbethe_id, elsepa_id = sbethe.key, [[t.key for t in e.tables] for e in elsepa]
+        extra = {}
     kwargs = dict(
         elastic_model="elsepa",
         elastic_tables=[elastic],
-        stopping_tables=[sbethe.arrays()],
+        stopping_tables=[stopping],
         atomic_electron_deflection="kawrakow",
         radiative_model="bremslib-soft-hard",
         radiative_cutoff_eV=1000.0,
@@ -100,9 +209,10 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         E_cut_keV=10.0,
         crystal_width_mm=10.0,
         crystal_height_mm=10.0,
-        transport_core=transport_core,
+        transport_core=core,
         max_steps=MAX_STEPS,
         transport_lut_config=TransportLUTConfig(enabled=False),
+        **extra,
     )
     edges = np.linspace(0.0, E0_keV, TRACK_BINS + 1)
     track_um = np.zeros(TRACK_BINS)
@@ -117,7 +227,7 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
             Ne=n,
             composition=composition,
             thickness_ang=thickness,
-            seed=43900 + b,
+            seed=(44000 if candidate else 43900) + b,
             **kwargs,
         )
         radiative = r["radiative"]
@@ -144,8 +254,10 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         fate.append(codes)
         E_exit.append(np.where(codes == 2, 0.0, Ee[last] * 1e3))
         cos_exit.append(v[last] @ axis)
-        hard = np.flatnonzero(kind == EVENT_HARD_RADIATIVE)
-        k = np.asarray(r["hard_radiative_k_eV"])[order][hard]
+        all_k = np.asarray(r["hard_radiative_k_eV"])[order]
+        # A photon may finish a history by putting the primary below cutoff.
+        hard = np.flatnonzero(all_k > 0 if candidate else kind == EVENT_HARD_RADIATIVE)
+        k = all_k[hard]
         n_hat = np.asarray(r["hard_radiative_direction"])[order][hard]
         ph_primary.append(start + eid[hard] - eid[0])
         ph_k.append(k)
@@ -170,8 +282,8 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
                 first_batch=first_batch,
                 density_per_ang3=density,
                 thickness_ang=thickness,
-                sbethe=sbethe.key,
-                elsepa=[[t.key for t in e.tables] for e in elsepa],
+                sbethe=sbethe_id,
+                elsepa=elsepa_id,
                 elastic_override=None if elastic_npz is None else "point-nucleus",
                 transport_core=transport_core,
                 bremslib=brem[element].key,

@@ -97,8 +97,7 @@ from ._jit_radiative_device import (
     RAD_HARD_RATE,
     RAD_SOFT,
     _rad_layer_moment,
-    _rad_moment,
-    _rad_sample_photon_eV,
+    _rad_sample_layer_photon,
 )
 from ._jit_shell_device import (
     I16_NO_CHANNEL,
@@ -132,6 +131,8 @@ mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
 grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
+F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
+
 table_real = math_real = np.float64
 
 
@@ -223,7 +224,7 @@ def _transport_kernel(
     radiative_optical_depth = -F64_ONE
     rad_key = U64_ZERO
     radiative_draw_counter = U64_ZERO
-    if rad_on == I32_ONE:
+    if rad_on != I32_ZERO:
         rad_key = rad_keys[electron_index]
     if mixed_on == I32_ONE:
         # The element a thinned elastic proposal accepted.
@@ -327,14 +328,16 @@ def _transport_kernel(
         is_radiative_collision = False
         rad_soft = F64_ZERO
         mu_rad = F64_ZERO
-        if rad_on == I32_ONE:
+        upper_flight = rad_on == I32_TWO and energy_keV > F64_RADIATIVE_SWITCH_KEV
+        rad_layer = layer_index + (n_layers if upper_flight else I32_ZERO)
+        if rad_on != I32_ZERO:
             rad_soft = _rad_transport_moment(
-                RAD_SOFT, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
+                RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
                 rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
                 table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
             mu_rad = _rad_transport_moment(
-                RAD_HARD_RATE, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
+                RAD_HARD_RATE, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
                 rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
                 table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
@@ -376,7 +379,7 @@ def _transport_kernel(
                     )  # fmt: skip
                     if mix_bound_inelastic > F64_ZERO:
                         mix_inelastic = hard_optical_depth / mix_bound_inelastic
-                if rad_on == I32_ONE:
+                if rad_on != I32_ZERO:
                     mix_bound_radiative = mu_rad
                     mix_mu_low = np.float64(_rad_transport_moment(
                         RAD_HARD_RATE, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
@@ -398,7 +401,7 @@ def _transport_kernel(
                     mix_stopping = _dEds_packed(
                         L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV
                     )
-                if rad_on == I32_ONE:
+                if rad_on != I32_ZERO:
                     mix_stopping -= rad_soft * F64_KEV_PER_EV
                 mix_elastic = elastic_optical_depth * F64_ANG_PER_CM / mix_bound_elastic
                 mix_cap = _mixed_step_cap(
@@ -424,7 +427,7 @@ def _transport_kernel(
                 mean_free_path_ang = F64_ANG_PER_CM / mix_state[mix_at + I32_MIX_BOUND_ELASTIC]
                 if inelastic_on == I32_ONE:
                     mu_hard = mix_state[mix_at + I32_MIX_BOUND_INELASTIC]
-                if rad_on == I32_ONE:
+                if rad_on != I32_ZERO:
                     mu_rad = mix_state[mix_at + I32_MIX_BOUND_RADIATIVE]
                 is_hard_collision = False
                 is_radiative_collision = False
@@ -534,7 +537,7 @@ def _transport_kernel(
             stopping_scale = dEds / reference_dEds
         # Soft radiative stopping joins after the collision-only scale, as a mean.
         rad_dEds = F64_ZERO
-        if rad_on == I32_ONE:
+        if rad_on != I32_ZERO:
             rad_dEds = rad_soft * F64_KEV_PER_EV
             dEds -= rad_dEds
         at_energy_cutoff = False
@@ -641,10 +644,12 @@ def _transport_kernel(
             else:
                 segment_beta = _beta_from_keV(energy_keV)
         else:
+            switch_first = upper_flight and cutoff_energy_keV < F64_RADIATIVE_SWITCH_KEV
+            stop_energy = F64_RADIATIVE_SWITCH_KEV if switch_first else cutoff_energy_keV
             if energy_model_code == I32_ONE:
                 # The midpoint rule has E_end = E_cut at the cutoff, so the truncation
                 # distance solves the scheme at E_mid = (E_start + E_cut)/2.
-                cutoff_energy = F64_HALF * (energy_keV + cutoff_energy_keV)
+                cutoff_energy = F64_HALF * (energy_keV + stop_energy)
                 cutoff_rate = _dEds_packed(
                     L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy
                 )
@@ -653,20 +658,21 @@ def _transport_kernel(
                         L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
                         L_sbethe_n[layer_index], table_real(cutoff_energy),
                     )  # fmt: skip
-                if rad_on == I32_ONE:
+                if rad_on != I32_ZERO:
                     cutoff_rate -= _rad_transport_moment(
-                        RAD_SOFT, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
+                        RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
                         rad_nominal, rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red,
                         table_real(cutoff_energy * F64_EV_PER_KEV), table_real(rad_cutoff_eV), rad_plasma,
                     ) * F64_KEV_PER_EV  # fmt: skip
-                cutoff_distance = (cutoff_energy_keV - energy_keV) / cutoff_rate
+                cutoff_distance = (stop_energy - energy_keV) / cutoff_rate
             else:
-                cutoff_distance = (cutoff_energy_keV - energy_keV) / dEds
+                cutoff_distance = (stop_energy - energy_keV) / dEds
             if cutoff_distance < step_length_ang or (
                 cutoff_distance == step_length_ang and not geometry_event
             ):
                 step_length_ang = cutoff_distance
-                at_energy_cutoff = True
+                at_energy_cutoff = not switch_first
+                energy_limited = switch_first
                 crosses_top = False
                 crosses_bottom = False
                 exits_top = False
@@ -685,8 +691,10 @@ def _transport_kernel(
                     exits_side = False
 
             if energy_model_code == I32_ONE:
-                if at_energy_cutoff:
-                    end_energy_keV = cutoff_energy_keV
+                if at_energy_cutoff or (
+                    switch_first and energy_limited and step_length_ang == cutoff_distance
+                ):
+                    end_energy_keV = stop_energy
                 else:
                     # Explicit midpoint RK2: predict with the start rate,
                     # then evaluate at (E_start + predicted_energy_keV)/2.
@@ -701,13 +709,20 @@ def _transport_kernel(
                             L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
                             L_sbethe_n[layer_index], table_real(midpoint_energy),
                         )  # fmt: skip
-                    if rad_on == I32_ONE:
+                    if rad_on != I32_ZERO:
+                        rad_mid_energy = (
+                            max(midpoint_energy, F64_RADIATIVE_SWITCH_KEV)
+                            if upper_flight
+                            else midpoint_energy
+                        )
                         midpoint_rate -= _rad_transport_moment(
-                            RAD_SOFT, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
+                            RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
                             rad_nominal, rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red,
-                            table_real(midpoint_energy * F64_EV_PER_KEV), table_real(rad_cutoff_eV), rad_plasma,
+                            table_real(rad_mid_energy * F64_EV_PER_KEV), table_real(rad_cutoff_eV), rad_plasma,
                         ) * F64_KEV_PER_EV  # fmt: skip
                     end_energy_keV = energy_keV + step_length_ang * midpoint_rate
+                    if switch_first:
+                        end_energy_keV = max(end_energy_keV, stop_energy)
                 segment_beta = _beta_from_keV(F64_HALF * (energy_keV + end_energy_keV))
             else:
                 if at_energy_cutoff:
@@ -852,8 +867,10 @@ def _transport_kernel(
             # conditional on the pre-event energy at the row end. Element rates
             # are recomputed rather than buffered, like the elastic selection.
             E_end_eV = end_energy_keV * F64_EV_PER_KEV
+            event_above_switch = rad_on == I32_TWO and end_energy_keV > F64_RADIATIVE_SWITCH_KEV
+            rad_event_layer = layer_index + (n_layers if event_above_switch else I32_ZERO)
             mu_event = _rad_layer_moment(
-                RAD_HARD_RATE, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
+                RAD_HARD_RATE, rad_event_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
                 rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(E_end_eV),
                 table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
@@ -864,29 +881,11 @@ def _transport_kernel(
             if mixed_on == I32_ONE:
                 if mix_step_open:
                     target = u_el * mu_rad
-            n_rad = rad_nel[layer_index]
-            rad_sel = n_rad - I32_ONE
-            cumulative = F64_ZERO
-            k_rad = I32_ZERO
-            picked_rad = False
-            while k_rad < n_rad and not picked_rad:
-                rad_slot = layer_index * rad_max_el + k_rad
-                cumulative += rad_ncm3[rad_slot] * np.float64(1e-8) * _rad_moment(
-                    RAD_HARD_RATE, rad_incident, rad_nominal, rad_top, rad_chi, rad_slot, rad_max_t,
-                    rad_n_red, rad_nt[rad_slot], table_real(rad_z[rad_slot]), table_real(E_end_eV),
-                    table_real(rad_cutoff_eV), rad_plasma[layer_index],
-                )  # fmt: skip
-                if cumulative > target:
-                    rad_sel = k_rad
-                    picked_rad = True
-                k_rad += I32_ONE
-            rad_slot = layer_index * rad_max_el + rad_sel
-            rad_k_eV = _rad_sample_photon_eV(
-                rad_incident, rad_nominal, rad_top, rad_chi, rad_slot, rad_max_t, rad_n_red,
-                rad_nt[rad_slot], table_real(rad_z[rad_slot]), table_real(E_end_eV),
-                table_real(rad_cutoff_eV), table_real(u_k), rad_plasma[layer_index],
+            rad_k_eV, rad_event_Z = _rad_sample_layer_photon(
+                target, table_real(u_k), rad_event_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
+                rad_nominal, rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(E_end_eV),
+                table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
-            rad_event_Z = np.int16(rad_z[rad_slot])
             if end_energy_keV - rad_k_eV * F64_KEV_PER_EV <= cutoff_energy_keV:
                 segment_event = events.EVENT_CUTOFF
                 at_energy_cutoff = True
@@ -928,7 +927,7 @@ def _transport_kernel(
                             seg_hard_dir[segment_offset] = F64_ZERO
                             seg_hard_dir[segment_offset + I32_ONE] = F64_ZERO
                             seg_hard_dir[segment_offset + I32_TWO] = F64_ZERO
-                if rad_on == I32_ONE:
+                if rad_on != I32_ZERO:
                     seg_rad_k[slot] = rad_k_eV
                     seg_rad_Z[slot] = rad_event_Z
         local_segment_count += I32_ONE
@@ -951,7 +950,7 @@ def _transport_kernel(
             hard_optical_depth -= step_length_ang * mu_hard
             if hard_optical_depth < F64_ZERO:
                 hard_optical_depth = F64_ZERO
-        if rad_on == I32_ONE:
+        if rad_on != I32_ZERO:
             radiative_optical_depth -= step_length_ang * mu_rad
             if radiative_optical_depth < F64_ZERO:
                 radiative_optical_depth = F64_ZERO

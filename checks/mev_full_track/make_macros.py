@@ -9,6 +9,9 @@ range cut), and every secondary killed at creation without depositing energy
 is its continuous loss.
 """
 
+import argparse
+from pathlib import Path
+
 #: case -> (TestEm5 material, thickness, energy MeV); events per case below.
 CASES = {
     f"{el}_{e}mev": (mat, thick, float(e))
@@ -17,10 +20,67 @@ CASES = {
 }
 EVENTS = 100_000
 
+
+def egs_inputs(histories, shard=0, *, brems="BH"):
+    """PEGSless monoenergetic slabs for the EGSnrc v2026 control.
+
+    Electron bounds include the pinned engine's rest energy in MeV.
+    Photon production starts at 1 keV and tracking stops above the beam.
+    """
+    template = (Path(__file__).parent / "egsnrc/slab.egsinp.in").read_text()
+    rest = 0.51099896430969238
+    for i, (element, density, depth) in enumerate((("W", 19.3, 0.01), ("Si", 2.329, 0.1))):
+        for j, energy in enumerate((300, 1000)):
+            case = f"{element.lower()}_{energy}mev"
+            yield (
+                case,
+                template.format(
+                    element=element,
+                    density=density,
+                    depth=depth,
+                    histories=histories,
+                    brems=brems,
+                    cutoff=rest + 0.010,
+                    upper=rest + energy + 0.010,
+                    photon_stop=energy + 0.010,
+                    kinetic_mev=energy,
+                    seed=101 + 2 * i + j + 4 * shard,
+                ),
+            )
+
+
 if __name__ == "__main__":
-    for i, (name, (material, thickness, energy)) in enumerate(CASES.items()):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--high-energy", action="store_true")
+    parser.add_argument("--egsnrc", type=int, metavar="HISTORIES")
+    parser.add_argument("--shard", type=int, choices=range(10))
+    parser.add_argument("--egs-brems", choices=("BH", "NIST"), default="BH")
+    args = parser.parse_args()
+    if args.egs_brems != "BH" and args.egsnrc is None:
+        parser.error("--egs-brems requires --egsnrc")
+    if args.shard is not None and args.egsnrc is None:
+        parser.error("--shard requires --egsnrc")
+    high = args.high_energy
+    if args.egsnrc is not None:
+        if not high or args.egsnrc <= 0:
+            parser.error("--egsnrc requires --high-energy and positive histories")
+        for name, deck in egs_inputs(args.egsnrc, args.shard or 0, brems=args.egs_brems):
+            if args.shard is not None:
+                name += f"_{args.shard}"
+            Path(name + ".egsinp").write_text(deck)
+        raise SystemExit(0)
+    cases = CASES
+    if high:
+        cases = {
+            f"{el}_{e}mev": (mat, thick, float(e))
+            for el, mat, thick in (("w", "Tungsten", "100 um"), ("si", "Silicon", "1 mm"))
+            for e in (300, 1000)
+        }
+    for i, (name, (material, thickness, energy)) in enumerate(
+        cases.items(), start=len(CASES) if high else 0
+    ):
         with open(f"{name}.mac", "w") as f:
-            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #439 MeV full-track reference.
+            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #{440 if high else 439} MeV full-track reference.
 # {energy:g} MeV e- pencil beam on {thickness} {material}; primary only.
 /control/verbose 0
 /run/verbose 0

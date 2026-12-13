@@ -40,6 +40,9 @@ heitler-annihilation
 positron-annihilation-at-rest
 elsepa-muffin-tin-inputs
 elsepa-vendor-reference
+high-energy-elastic
+high-energy-slab
+high-energy-full-track
 inelastic-angular-deflection
 penelope-shell-oscillators
 penelope-shell-oscillators-verification

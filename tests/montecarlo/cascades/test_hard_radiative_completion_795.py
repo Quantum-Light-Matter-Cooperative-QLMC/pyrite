@@ -163,9 +163,9 @@ def test_batch_completion_caps_interpolation_rows(monkeypatch):
     real = rad._complete_hard_radiative_chunk
     lengths = []
 
-    def probe(staged, incident, energy, incoming, uniforms):
+    def probe(staged, incident, energy, incoming, uniforms, **options):
         lengths.append((len(energy), len(energy) * staged.table.theta_rad.size))
-        return real(staged, incident, energy, incoming, uniforms)
+        return real(staged, incident, energy, incoming, uniforms, **options)
 
     monkeypatch.setattr(rad, "_complete_hard_radiative_chunk", probe)
     rad.complete_hard_radiative_events(segments, tables, 795)
@@ -211,3 +211,42 @@ def test_released_si_w_tables_match_scalar_completion(element):
     rad.complete_hard_radiative_events(segments, {element: table}, 79599)
     np.testing.assert_array_equal(segments["hard_radiative_direction"], reference[0])
     np.testing.assert_array_equal(segments["hard_radiative_target_momentum_eV_c"], reference[1])
+
+
+@pytest.mark.parametrize(
+    "use_device",
+    [False, pytest.param(True, marks=(pytest.mark.hardware, pytest.mark.slow), id="cupy")],
+)
+def test_mixed_source_completion_uses_pre_emission_energy_and_original_uniforms(use_device):
+    xp = pytest.importorskip("cupy") if use_device else np
+    table = prepare_bremslib_table(
+        synthetic_bremslib_arrays(np.array([1.0, 10.0, 100.0])), atomic_number=14
+    )
+    incident = np.array([3e8, 1e8, 1e9, 9.9e7])
+    energy = incident * np.array([0.9, 0.5, 0.95, 0.1])
+    incoming = np.tile([0.0, 0.0, 1.0], (4, 1))
+    segments = dict(
+        hard_radiative_k_eV=energy,
+        hard_radiative_Z=np.full(4, 14),
+        E_end_keV=incident / 1e3,
+        v_hat=incoming,
+    )
+    uniforms = np.random.default_rng(440 ^ 0xD6023FEA38B57C29).random((4, 2))
+    segments = {name: xp.asarray(value) for name, value in segments.items()}
+    rad.complete_hard_radiative_events(segments, {"Si": table}, 440, schiff_angles=True)
+    staged = rad.stage_bremslib_table(table, array_module=np)
+    for i, kinetic in enumerate(incident):
+        atom = rad._SeltzerBergerAtom(table) if kinetic > 1e8 else table
+        expected = rad.hard_radiative_photon_at_energy(
+            atom,
+            kinetic,
+            energy[i],
+            incoming[i],
+            *uniforms[i],
+            schiff_angles=True,
+            _staged_table=staged,
+        )
+        np.testing.assert_array_equal(segments["hard_radiative_direction"][i], expected.direction)
+        np.testing.assert_array_equal(
+            segments["hard_radiative_target_momentum_eV_c"][i], expected.target_momentum_eV_c
+        )

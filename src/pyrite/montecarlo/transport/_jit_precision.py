@@ -87,6 +87,7 @@ MIXED_HELPERS = {
         "_rad_moment",
         "_rad_layer_moment",
         "_rad_sample_photon_eV",
+        "_rad_sample_layer_photon",
     ),
 }
 

@@ -280,3 +280,28 @@ def test_gate_violations_skip_ungated_and_apply_the_bands():
     ]
     kinds = [(f[0], f[1], f[2]) for f in check.gate_violations(failing, kappa)]
     assert kinds == [("C", 1.0, "moment"), ("C", 1.0, "chi"), ("C", 50.0, "moment")]
+
+
+@pytest.mark.parametrize("energy", [0.099, 100.001, np.inf, np.nan])
+def test_reference_refuses_energies_outside_loaded_grid(energy):
+    with pytest.raises(ValueError, match=r"Seltzer-Berger.*MeV"):
+        _excerpt_table().chi(14, energy)
+
+
+def test_high_energy_seltzer_berger_moments_match_estar():
+    """Unsuppressed reference only. Use the same 1% integration budget as below 100 MeV."""
+    try:
+        table = load_seltzer_berger()
+    except SeltzerBergerUnavailableError as exc:
+        pytest.skip(str(exc))
+    # ESTAR RLOSS in MeV cm²/g. Through 1 GeV see checks/reference/estar.
+    # 3 and 10 GeV: https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html
+    # materials 014 and 074, additional energies 3000 and 10000 MeV, 2026-12-13.
+    for z, mass, reference in (
+        (14, 28.0855, (12.98, 44.59, 135.5, 454.4)),
+        (74, 183.84, (42.54, 145.2, 439.8, 1472.0)),
+    ):
+        for energy, expected in zip((300, 1000, 3000, 10000), reference, strict=True):
+            moment_mb = np.trapezoid(table.chi(z, energy), table.kappa)
+            stopping = 6.02214076e23 / mass * z**2 / beta_squared(energy) * energy
+            np.testing.assert_allclose(stopping * moment_mb * 1e-27, expected, rtol=0.01)

@@ -179,6 +179,12 @@ def _validate(packed, layer, grid, values, cutoff, policy):
     return error
 
 
+def _prepare_layer_moments(packed, layer, lo, hi, cutoff, policy):
+    grid = _seed_grid(packed, layer, lo, hi, cutoff)
+    grid, values = _refine(packed, layer, grid, cutoff, policy)
+    return grid, values, _validate(packed, layer, grid, values, cutoff, policy)
+
+
 def _check_source_coverage(compositions, tables, min_energy_eV, max_energy_eV, source_admission):
     """Choose strict component admission or the existing exact reference boundary."""
     if source_admission not in ("strict", "exact-reference"):
@@ -259,9 +265,10 @@ def prepare_radiative_moments(
         digest.update(array.tobytes())
     grids, moments, errors = [], [], []
     for layer in range(len(compositions)):
-        grid = _seed_grid(packed, layer, min_energy_eV, max_energy_eV, cutoff_eV)
-        grid, values = _refine(packed, layer, grid, cutoff_eV, policy)
-        errors.append(_validate(packed, layer, grid, values, cutoff_eV, policy))
+        grid, values, error = _prepare_layer_moments(
+            packed, layer, min_energy_eV, max_energy_eV, cutoff_eV, policy
+        )
+        errors.append(error)
         grids.append(grid)
         moments.append(values)
     logs = [np.log(grid) for grid in grids]

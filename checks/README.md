@@ -258,7 +258,11 @@ the same catalog, precision and GPU.
 | `unit_conversion_overhead.py` | Scalar and NumPy-array unit-normalization microbenchmark with numeric and Pint inputs. Timing evidence only; no physics-validation verdict or ledger records. |
 | `cxr_reduction_benchmark.py` | Captures one production CXR batch on a remote GPU, then times CUDA reduction launch configurations on it with matched outputs (#200); see [launch benchmarks](../docs/repo-design/compute/cxr-launch-benchmarks.md). Performance evidence only; no physics-validation verdict or ledger records. |
 | `full_track_bremslib/` | Pinned Geant4 TestEm5 and exact PyRITE CPU full-track comparison for W and Si at 300 keV, including cutoff sweep, raw outputs, and unresolved W transport mismatch (#182); production-stack primary T/R vs Geant4 DPWA single scattering (#183, #317). |
-| `mev_full_track/` | Geant4 11.4.2 TestEm5 (`empenelope`, primary only) against PyRITE production transport for W 100 µm and Si 1 mm at 3–100 MeV: transmission, continuous deposit, exit loss and angle, and primary bremsstrahlung; heavy runs on the lab box (#439). |
+| `mev_full_track/` | Geant4 11.4.2 TestEm5 (`empenelope`, primary only) against PyRITE production transport for W 100 µm and Si 1 mm at 3–100 MeV. Includes the experimental 300 MeV and 1 GeV cohort (#440), a fixed-track bulk suppression fold and a separate paired CXR pilot. Heavy full-track runs use the lab box. |
+| `finite_foil.py` in `mev_full_track/` | Compares soft forward scattering, interface radiation and their interference on nested elastic foil paths (#440). |
+| `flight_coherence.py` in `mev_full_track/` | Compares independent-flight and per-electron coherent CXR on identical 1 GeV Si paths at three photon grid spacings. |
+| `model_audit.py` in `mev_full_track/` | Measures the 100 MeV handoff, no-photon loss and SLAC E146 gold spectral ratios (#440). |
+| `patch_brem_model.py` in `mev_full_track/` | Switches the primary electron to a native Geant4 bulk bremsstrahlung model above 100 MeV for the #440 controls. |
 | `photon_full_track/` | Thick stopping W/Si targets at 0.3–10 MeV: Geant4 photon-only transport against weighted PyRITE aperture spectra. Compact independent-history blocks pin the historical 98/100 Auger-off result and the complete-cascade 100/100 corrected matrix that anchors the claim. `alloy_fluorescence.py` anchors GaAs secondary fluorescence against Geant4 Livermore; `annihilation_escape.py` covers 511 keV escape (#341). |
 | `brem_primary_band_benchmark.py` | Captures bounded #821 transport populations and replays matched per-primary bremsstrahlung band scoring, precision variants and long-history accumulation stress (#938). Remote GPU; all outputs must be gitignored. Performance/parity evidence only; no physics-validation claim or ledger records. |
 | `brem_source_comparison.py` | EEDL and BremsLib bremsstrahlung `chi`, hard cross section, and radiative moment against the pinned Seltzer–Berger tables for every catalogue element, 1 keV–30 MeV; gates BremsLib, reports the EEDL interpolation defect (#174). |
@@ -553,6 +557,10 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 
 | Producer (`checks/`) | Runtime / route | Prerequisites | Verdict contract |
 | --- | --- | --- | --- |
+| `mev_full_track/finite_foil.py` | Slurm CPU for ensembles, local analytic filters | ELSEPA 2020 and Fortran compiler | Reports photon band integrals and paired errors |
+| `mev_full_track/flight_coherence.py` | Bounded FP64 CPU pilot or CUDA scoring replay | ELSEPA 2020 and Fortran compiler | Reports peak and integrated-window ratios as JSON |
+| `mev_full_track/model_audit.py` | Local CPU reduction | FP64 and NIST shards, E146 vector figures, SBETHE compiler and pinned radiation tables | Reports comparisons without changing gates |
+| `mev_full_track/patch_brem_model.py` | Source patch | Geant4 11.4.2 TestEm5 | Selects the upper electron bremsstrahlung model while retaining Penelope transport |
 | `cxr_launch_2008/` (`replay.py`) | Remote CUDA, about 1 min for four passes on RTX 5080 | Pinned `runtime-nvidia` deployment, bundled catalog and tables, Nsight Systems | Bitwise parity gate and engineering measurements |
 | `_fourier_probe.py` | Import only; CUDA accessed when called | Shared by the Fourier probes | No separate result |
 | `fourier_device_1541.py` | Remote CUDA or ROCm | One fresh process per arm in the corresponding Pixi GPU environment; optional `--capture flush-*.npz` (one path per flag). Run the `compare` arm on the shared output directory. | Direct complex modes and paired spectra; sampled memory is reported separately from retained factor bytes. |

@@ -180,3 +180,368 @@ def test_production_transport_meets_geant4_gates(case):
         mean, se = result[name]
         floored = (mean, max(se, scale * reference[name][1]))
         assert _gate(floored, reference[name]), (name, floored, reference[name])
+
+
+@pytest.mark.parametrize("variant", ["highenergy", "highenergy-flight"])
+def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch, variant):
+    import runpy
+
+    check = runpy.run_path(str(BENCH / "compare.py"))
+    reduce = check["reduce_pyrite"]
+    monkeypatch.setitem(reduce.__globals__, "RESULTS", tmp_path)
+    case = "w_300mev"
+    cases = {case: check["HIGH_CASES"][case]}
+    with pytest.raises(ValueError, match="ten high-energy shards"):
+        reduce(tmp_path, variant, cases)
+    for i in range(10):
+        meta = dict(
+            case=case,
+            Ne=10000,
+            first_batch=200 * i,
+            transport_core=variant,
+            runtime_s=i + 1.0,
+            sbethe="sb",
+            elsepa="el",
+            bremslib="b",
+            density_per_ang3=0.06,
+            thickness_ang=1e6,
+            radiative=dict(cutoff_eV=1000 if i < 9 else 2000),
+        )
+        np.savez(
+            tmp_path / f"{case}_{variant}_{i}.npz",
+            meta=json.dumps(meta),
+            fate=np.zeros(10000, dtype=np.int8),
+            E_exit_eV=np.full(10000, 2.9e8),
+            cos_exit=np.ones(10000),
+            photon_primary=np.array([], dtype=int),
+            photon_k_eV=np.array([]),
+            track_length_um=np.zeros(1000),
+            track_edges_keV=np.linspace(0, 3e5, 1001),
+        )
+    with pytest.raises(ValueError, match="physics metadata"):
+        reduce(tmp_path, variant, cases)
+    assert not (tmp_path / f"{case}_{variant}.json").exists()
+
+
+@pytest.mark.parametrize("case", ["w_300mev", "w_1000mev", "si_300mev", "si_1000mev"])
+@pytest.mark.parametrize("variant", ["highenergy", "highenergy-flight"])
+def test_high_energy_comparison_record(case, variant):
+    """Pin observed disagreements without relaxing any #439 threshold.
+
+    Validation: high-energy-full-track
+    """
+    ref, result = _load(case, f"_{variant}")
+    assert ref["primaries"] == result["primaries"] == 100_000
+    assert result["meta"]["transport_core"] == variant
+    assert ref["E0_eV"] == result["E0_eV"] == (1e9 if "1000" in case else 3e8)
+    expected = {"w_1000mev": {"deposit_eV", "photon_count_ge_100keV"}}
+    if variant == "highenergy":
+        expected.update(si_300mev={"theta_mean_rad"}, si_1000mev={"theta_mean_rad"})
+    failed = {name for name in GATED if not _gate(result[name], ref[name])}
+    assert failed == expected.get(case, set())
+
+
+def test_suppression_controls_use_each_fixed_track_population(monkeypatch):
+    import runpy
+
+    report = runpy.run_path(str(BENCH / "compare.py"))["suppression_report"]
+    reference, result = _load("w_1000mev", "_highenergy")
+    plasma = result["meta"]["radiative"]["plasma_energy_eV_by_layer"][0]
+    calls = []
+
+    def moments(case, track, plasma_eV, thresholds, *, lpm):
+        calls.append((case, track.copy(), plasma_eV, lpm))
+        assert thresholds == (1e3, 1e4, 1e5, 1e6)
+        return np.zeros(4), np.ones(4)
+
+    monkeypatch.setitem(report.__globals__, "_model_moments", moments)
+    scores = report("w_1000mev", reference, result)
+    assert set(scores["tracks"]["geant4"]) == {"vacuum", "dielectric", "lpm", "joint"}
+    assert scores["tracks"]["pyrite"]["joint"]["count_per_primary"] == [1] * 4
+    for i, record in enumerate((result, reference)):
+        track = np.asarray(record["track_length_um"]) / record["primaries"]
+        for call, (expected_plasma, expected_lpm) in zip(
+            calls[4 * i : 4 * (i + 1)],
+            ((0, False), (plasma, False), (0, True), (plasma, True)),
+            strict=True,
+        ):
+            case, folded_track, plasma_eV, lpm = call
+            assert case == "w_1000mev"
+            np.testing.assert_array_equal(folded_track, track)
+            assert (plasma_eV, lpm) == (expected_plasma, expected_lpm)
+
+    with pytest.raises(ValueError, match="invalid geant4 track spectrum"):
+        report("w_1000mev", dict(reference, track_length_um=[1.0]), result)
+
+
+@pytest.mark.parametrize("brems", ["BH", "NIST"])
+def test_egsnrc_matched_primary_inputs(brems):
+    import runpy
+
+    inputs = runpy.run_path(str(BENCH / "make_macros.py"))["egs_inputs"]
+    decks = dict(inputs(10000, brems=brems))
+    assert set(decks) == {"w_300mev", "w_1000mev", "si_300mev", "si_1000mev"}
+    for case, deck in decks.items():
+        controls = dict(line.strip().split(" = ", 1) for line in deck.splitlines() if " = " in line)
+        assert controls["elements"] == ("W" if case.startswith("w") else "Si")
+        assert controls["ncase"] == "10000"
+        energy = 1000.0 if "1000" in case else 300.0
+        assert float(controls["energy"]) == energy
+        assert float(controls["ue"]) - float(controls["ae"]) == pytest.approx(energy)
+        assert float(controls["Global ECUT"]) == pytest.approx(0.521, abs=2e-6)
+        assert controls["ap"] == "0.001"
+        assert controls["Brems cross sections"] == brems
+        assert float(controls["Global PCUT"]) > energy
+
+
+@pytest.mark.parametrize(("brems", "brems_id"), [("BH", 0), ("NIST", 1)])
+def test_egs_readback_keeps_repeat_photons_and_rejects_duplicate_exits(tmp_path, brems, brems_id):
+    import gzip
+    import runpy
+
+    parse = runpy.run_path(str(BENCH / "compare.py"))["_egs_arrays"]
+    path = tmp_path / "test.log.gz"
+    header = f"""PYRITE audit 0.51099896430969238 0.5209989643096924 0.001 19.3 300 1 {brems_id} 1 0
+PYRITE transport 0.5209989643096924 300.01 0.05 1000000 1 0
+initial seeds = 440 101
+iunrst: 3
+iaprim: 0
+UE = 3.00521E+02 MeV
+UP = 3.00010E+02 MeV
+Brems cross sections {brems}
+Brems angular sampling KM
+Atomic relaxations Off
+Number of electron CH steps: 0
+PYRITE photon 1 0.25
+PYRITE photon 1 0.25
+"""
+    rows = [f"PYRITE terminal {i} transmitted 299 0.99\n" for i in range(1, 10001)]
+    with gzip.open(path, "wt") as f:
+        f.write(header + "".join(rows))
+    fate, e, c, p, k = parse(path, "w_300mev", 101, brems=brems)
+    assert len(fate) == 10000 and e[0] == 299e6 and c[0] == 0.99
+    np.testing.assert_array_equal(p, [0, 0])
+    np.testing.assert_array_equal(k, [250000.0, 250000.0])
+    with pytest.raises(ValueError, match="inconsistent audit"):
+        parse(path, "w_300mev", 101, brems={"BH": "NIST", "NIST": "BH"}[brems])
+    with gzip.open(path, "wt") as f:
+        f.write(header.replace("3.00010E+02", "5.00000E+01") + "".join(rows))
+    with pytest.raises(ValueError, match="UP bound"):
+        parse(path, "w_300mev", 101, brems=brems)
+    rows[-1] = rows[0]
+    with gzip.open(path, "wt") as f:
+        f.write(header + "".join(rows))
+    with pytest.raises(ValueError, match="primary sequence"):
+        parse(path, "w_300mev", 101, brems=brems)
+
+
+@pytest.mark.parametrize(
+    ("case", "photons", "angle_mrad"),
+    [
+        ("w_300mev", 28640, 9.99212),
+        ("w_1000mev", 33305, 3.08461),
+        ("si_300mev", 10646, 5.27584),
+        ("si_1000mev", 12229, 1.59825),
+    ],
+)
+def test_egsnrc_reference(case, photons, angle_mrad):
+    """Pin the auxiliary measurements. Validation: high-energy-full-track"""
+    data = json.loads((BENCH / "reference" / f"{case}_egsnrc.json").read_text())
+    assert data["case"] == case
+    assert data["media_input_limit_MeV"] == (1001 if "1000" in case else 999)
+    assert data["primaries"] == 100_000
+    assert data["photon_count_ge_100keV"][0] == pytest.approx(photons / 100_000)
+    assert data["theta_mean_rad"][0] * 1000 == pytest.approx(angle_mrad, abs=5e-6)
+    _, result = _load(case, "_highenergy")
+    failed = {name for name in GATED if not _gate(result[name], data[name])}
+    assert failed == ({"photon_count_ge_100keV"} if case == "w_1000mev" else set())
+
+
+def test_egsnrc_nist_comparison_record():
+    """Pin the native NIST cohort and the reference spread in the discrepant case."""
+    import runpy
+
+    compare_nist = runpy.run_path(str(BENCH / "compare.py"))["compare_nist"]
+    rows = {row["case"]: row["pairs"] for row in compare_nist()}
+    expected = {"w_300mev": 28063, "w_1000mev": 32816, "si_300mev": 10785, "si_1000mev": 12359}
+    assert rows.keys() == expected.keys()
+    for case, count in expected.items():
+        pairs = {(pair["lhs"], pair["rhs"]): pair for pair in rows[case]}
+        pyrite = pairs["pyrite", "egsnrc_nist"]["metrics"]["photon_count_ge_100keV"]
+        geant4 = pairs["geant4", "egsnrc_nist"]["metrics"]["photon_count_ge_100keV"]
+        assert pyrite["rhs"] == geant4["rhs"] == count / 100000
+        if case == "w_1000mev":
+            assert pyrite["lhs"] == 0.30357
+            assert pyrite["z"] == pytest.approx(-9.7960, abs=1e-4)
+            assert geant4["lhs"] == 0.32887
+            assert geant4["z"] == pytest.approx(0.2775, abs=1e-4)
+            assert pairs["geant4", "egsnrc_nist"]["photon_cdf_distance"] == pytest.approx(
+                0.0038, abs=5e-5
+            )
+
+
+def test_geant4_bulk_model_readback(tmp_path):
+    import gzip
+    import runpy
+
+    readback = runpy.run_path(str(BENCH / "compare.py"))["_bulk_model_readback"]
+    log = tmp_path / "test.log.gz"
+    with gzip.open(log, "wt") as stream:
+        stream.write(
+            "eBrem:  for e-  XStype:4  SubType=3\n"
+            "      LPM flag: 0 for E > 0.1 GeV\n"
+            "             PenBrem : Emin=    0 eV  Emax=  100 MeV\n"
+            "            eBremLPM : Emin=  100 MeV Emax=  100 TeV  ModifiedTsai\n\n"
+        )
+    readback(log, "rel", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "rel", True)
+    with pytest.raises(ValueError, match="eBremSB"):
+        readback(log, "sb", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "sb-only", False)
+    with gzip.open(log, "wt") as stream:
+        stream.write(
+            "eBrem:  for e-  XStype:4  SubType=3\n"
+            "      LPM flag: 0 for E > 1 GeV\n"
+            "             eBremSB : Emin=    0 eV  Emax=    1 GeV\n\n"
+        )
+    readback(log, "sb-only", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "sb", False)
+
+
+def test_geant4_sb_only_control():
+    """Keep the no-switch sensitivity comparison separate from the original gates."""
+    rows = json.loads((BENCH / "reference" / "geant4_sb_only.json").read_text())
+    expected = {
+        "w_300mev": 0.27766,
+        "w_1000mev": 0.30356,
+        "si_300mev": 0.10704,
+        "si_1000mev": 0.12250,
+    }
+    assert len(rows) == len(expected)
+    assert {r["case"]: r["photon_count_ge_100keV"][0] for r in rows} == expected
+    for row in rows:
+        _, flight = _load(row["case"], "_highenergy-flight")
+        assert row["arm"] == "sb-only" and row["lpm_flag"] is False
+        if row["case"] == "w_1000mev":
+            assert row["no_emission_primaries"] == 73_224
+            assert row["no_emission_median_loss_eV"] == pytest.approx(304228.417, abs=0.001)
+        assert row["primaries"] == flight["primaries"] == 100_000
+        assert row["E0_eV"] == flight["E0_eV"]
+        for name in GATED:
+            assert _gate(flight[name], row[name]), (row["case"], name)
+
+
+def test_geant4_bulk_control_records():
+    data = json.loads((BENCH / "reference" / "geant4_bulk.json").read_text())
+    count = {(row["case"], row["arm"]): row["photon_count_ge_100keV"][0] for row in data}
+    assert len(data) == len(count) == 12
+    assert all(row["primaries"] == 100_000 for row in data)
+    assert all(row["lpm_flag"] == (row["arm"] == "rel-on") for row in data)
+    assert count["w_1000mev", "sb"] == 0.31368
+    assert count["w_1000mev", "rel-off"] == 0.31807
+    assert count["w_1000mev", "rel-on"] == 0.31830
+    for case in ("w_300mev", "si_300mev", "si_1000mev"):
+        assert count[case, "rel-off"] == count[case, "rel-on"]
+
+
+def test_finite_foil_current_limits():
+    import runpy
+
+    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+    path = np.array([[0.0, 0.0, 0.0]])
+    angle = np.array([1.0, 0.0])
+    # The interface current is 1/3 - 1/2 = -1/6 and the phase is 3 times depth.
+    depths = np.array([0.0, np.pi / 3, 2 * np.pi / 3])
+    slab = score(path, depths, angle, 1.0, 1.0)
+    np.testing.assert_allclose(slab[:, 0], 0.0)
+    np.testing.assert_allclose(slab[:, 1], [0.0, 1.0 / 9, 0.0], atol=1e-15)
+    np.testing.assert_allclose(slab[:, 3], slab[:, 1])
+    np.testing.assert_allclose(score(path, depths, angle, 1.0, 0.0), 0.0)
+
+    # A kick at z=1 changes the vacuum transverse current from 1/2 to zero.
+    # In the unresolved-thickness limit, the dielectric jumps telescope too.
+    kick = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+    np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 0.0, 1.0)[0, 3], 0.25)
+    np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 1.0, 0.0)[0, 3], 0.25)
+
+
+def test_finite_foil_current_matches_piecewise_velocity_integral():
+    import runpy
+
+    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+    path = np.array([[0.0, 0.0, 0.0], [1.1, 0.8, 0.2], [1.9, -0.5, 0.6], [2.2, 0.3, -0.1]])
+    angle = np.array([0.4, -0.2])
+    for dielectric in (0.0, 0.7, 4.0):
+        for depth in (0.9, 1.6, 2.1, 3.0):
+            inside = path[path[:, 0] < depth]
+            dz = np.diff(np.r_[inside[:, 0], depth])
+            transverse = angle - inside[:, 1:]
+            vacuum = 1 + np.sum(transverse**2, axis=1)
+            medium = vacuum + dielectric
+            phase = np.r_[0.0, np.cumsum(0.8 * dz * medium)]
+            wave = np.exp(1j * phase)
+            # Integrate the constant-velocity current on each interior interval.
+            integral = np.sum(transverse * (np.diff(wave) / medium)[:, None], axis=0)
+            exterior = transverse[-1] * wave[-1] / vacuum[-1] - transverse[0] / vacuum[0]
+            expected = np.sum(np.abs(exterior - integral) ** 2)
+            terms = score(path, np.array([depth]), angle, 0.8, dielectric)[0]
+            np.testing.assert_allclose(terms[3], expected, atol=1e-15)
+            np.testing.assert_allclose(terms[3], np.sum(terms[:3]), atol=1e-15)
+
+
+def test_high_energy_model_audit():
+    """Keep the switch, zero-emission and experimental comparisons diagnostic."""
+    data = json.loads((BENCH / "reference" / "model_audit.json").read_text())
+    for target in ("W", "Si"):
+        switch = data["switch"][target]
+        assert switch["joint"]["hard_rate_ratio"] < 1
+        assert switch["joint"]["total_stopping_ratio"] != switch["joint"]["hard_rate_ratio"]
+        for energy in (300, 1000):
+            case = f"{target.lower()}_{energy}mev"
+            stop = data["stopping"][case]
+            for code in ("pyrite", "egsnrc", "geant4"):
+                assert 0 < stop[code]["count"] <= 100_000
+            assert stop["corrected_keV"] < stop["no_shell_keV"]
+    shapes = data["gold"]
+    assert shapes["fig13b"][0] == pytest.approx(1565 / 2546)
+    assert shapes["fig12b"][0] == pytest.approx(2661 / 1761)
+    assert shapes["fig11e"][2] == pytest.approx(3294 / 5290)
+    assert shapes["fig11f"][2] == pytest.approx(2799 / 4726)
+    assert shapes["joint"][2] < shapes["dielectric"][2] < shapes["vacuum"][2]
+    assert shapes["foil_3.8um"][0] > 1 > shapes["fig13b"][0]
+
+
+def test_model_audit_rejects_unpinned_figures(tmp_path):
+    from checks.mev_full_track.model_audit import e146_shapes
+
+    (tmp_path / "fig11.ps").write_text("wrong version")
+    with pytest.raises(ValueError, match="unexpected E146 source"):
+        e146_shapes(tmp_path)
+
+
+def test_switch_report_preserves_a_constant_spectral_step():
+    from dataclasses import replace
+
+    from checks.mev_full_track.model_audit import switch
+    from pyrite._seltzer_berger_table import SeltzerBergerTable
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from pyrite.validation.brem_sources import beta_squared
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    raw = synthetic_bremslib_arrays(np.array([1.0, 10.0, 100.0]))
+    table = prepare_bremslib_table(raw, atomic_number=14)
+    table = replace(table, scaled_sdcs_mb=np.full_like(table.scaled_sdcs_mb, 10.0))
+    # Only Seltzer–Berger includes beta squared in the stored scale.
+    sb = SeltzerBergerTable(
+        np.array([100.0, 1000.0]),
+        np.array([0.0, 0.5, 1.0]),
+        np.full((14, 3, 2), 20.0 * beta_squared(100.0)),
+    )
+    ratios = switch(table, sb, 31.0, 9.37e8)["vacuum"]
+    for field in ("hard_rate_ratio", "soft_stopping_ratio", "total_stopping_ratio"):
+        assert ratios[field] == pytest.approx(2.0)
+    assert ratios["tip_change_over_low_total"] == pytest.approx(0.05)
+    np.testing.assert_allclose(ratios["scaled_sdcs_ratios"], 2.0)
