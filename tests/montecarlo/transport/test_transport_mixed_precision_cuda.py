@@ -163,6 +163,13 @@ def test_mixed_helpers_compute_in_fp32_and_fp64_build_never_narrows(switches):
             # The ELSEPA deviate arrives FP64; only its tail 1 - xi is narrowed (#1013).
             assert signature.endswith("double xi) {"), signature
             signature = signature.removesuffix("double xi) {")
+        if name == "_rad_sample_layer_photon":
+            # Accumulate element rates in FP64, with FP32 tables and sampling.
+            assert "(double target, float uniform," in signature
+            assert "double cumulative" in body
+            assert signature.count("CArray<float,") == 6
+            assert {"_rad_moment", "_rad_sample_photon_eV"} <= called
+            continue
         assert "double" not in signature + body, name
     assert {"_elsepa_quantile_mu", "_elsepa_invert_tail"} <= called or switches[0] != 2
     assert "_elsepa_invert_row" not in functions
