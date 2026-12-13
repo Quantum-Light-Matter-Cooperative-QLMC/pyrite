@@ -34,9 +34,13 @@ class _Memory(ctypes.Structure):
 
 
 class Nvml:
-    """Minimal NVML handle on one device; ``lib`` is None when unavailable."""
+    """Minimal NVML handle on one device; ``lib`` is None when unavailable.
 
-    def __init__(self, index: int = 0):
+    NVML enumerates physical devices and ignores ``CUDA_VISIBLE_DEVICES``, so
+    pass the CUDA device's ``pci_bus_id`` to sample the card a process uses.
+    """
+
+    def __init__(self, index: int = 0, pci_bus_id: str | None = None):
         self.lib = None
         self.handle = ctypes.c_void_p()
         self.reason: str | None = None
@@ -48,7 +52,14 @@ class Nvml:
         if lib.nvmlInit_v2() != 0:
             self.reason = "nvmlInit failed"
             return
-        if lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(self.handle)) != 0:
+        if pci_bus_id is not None:
+            if (
+                lib.nvmlDeviceGetHandleByPciBusId_v2(pci_bus_id.encode(), ctypes.byref(self.handle))
+                != 0
+            ):
+                self.reason = f"NVML has no device at PCI bus {pci_bus_id}"
+                return
+        elif lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(self.handle)) != 0:
             self.reason = f"NVML has no device {index}"
             return
         self.lib = lib
@@ -226,23 +237,67 @@ class Sampler:
         self._thread.join(timeout=5 * self.interval + 1)
 
 
+def _read_samples(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def _field_stats(rows: list[dict]) -> dict:
+    fields: dict[str, list[float]] = {}
+    for row in rows:
+        for key, value in row.items():
+            if key != "t" and isinstance(value, int | float) and not isinstance(value, bool):
+                fields.setdefault(key, []).append(float(value))
+    return {
+        key: {"min": min(values), "mean": sum(values) / len(values), "max": max(values)}
+        for key, values in fields.items()
+    }
+
+
+def _reason(rows: list[dict]) -> str | None:
+    reasons = {row["reason"] for row in rows if row.get("reason")}
+    return "; ".join(sorted(reasons)) or None
+
+
 def summarize_samples(path: Path) -> dict:
     """Min/mean/max of each numeric telemetry field, or a reason when empty."""
     if not path.is_file():
         return {"samples": 0, "reason": "telemetry disabled"}
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
-    fields: dict[str, list[float]] = {}
-    reasons = {row["reason"] for row in rows if row.get("reason")}
-    for row in rows:
-        for key, value in row.items():
-            if key != "t" and isinstance(value, int | float):
-                fields.setdefault(key, []).append(float(value))
-    stats = {
-        key: {"min": min(values), "mean": sum(values) / len(values), "max": max(values)}
-        for key, values in fields.items()
-    }
+    rows = _read_samples(path)
     return {
         "samples": len(rows),
-        "fields": stats,
-        "reason": "; ".join(sorted(reasons)) or (None if rows else "no samples recorded"),
+        "fields": _field_stats(rows),
+        "reason": _reason(rows) or (None if rows else "no samples recorded"),
+    }
+
+
+def summarize_window(path: Path, start: float, stop: float) -> dict:
+    """Summarize samples whose wall-clock ``t`` lies in ``[start, stop]``.
+
+    ``energy_j`` integrates ``power_w`` over the window: trapezoids between
+    in-window samples, with the first and last values held to the window
+    edges. It is ``None`` when the window holds no power reading. Samples are
+    coarse (driver-averaged utilization, sub-interval spikes missed), so the
+    window statistics describe sustained device use, not kernel occupancy.
+    """
+    if stop < start:
+        raise ValueError("telemetry window stops before it starts")
+    if not path.is_file():
+        return {"samples": 0, "duration_s": stop - start, "reason": "telemetry disabled"}
+    rows = [row for row in _read_samples(path) if start <= row["t"] <= stop]
+    power = [
+        (row["t"], float(row["power_w"]))
+        for row in rows
+        if isinstance(row.get("power_w"), int | float) and not isinstance(row["power_w"], bool)
+    ]
+    energy = None
+    if power:
+        energy = power[0][1] * (power[0][0] - start) + power[-1][1] * (stop - power[-1][0])
+        for (t0, p0), (t1, p1) in zip(power, power[1:], strict=False):
+            energy += 0.5 * (p0 + p1) * (t1 - t0)
+    return {
+        "samples": len(rows),
+        "duration_s": stop - start,
+        "fields": _field_stats(rows),
+        "energy_j": energy,
+        "reason": _reason(rows) or (None if rows else "no samples in window"),
     }

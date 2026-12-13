@@ -315,6 +315,52 @@ def test_nvml_absence_yields_reasons_and_sampler_summary(tmp_path, monkeypatch):
         telemetry.Sampler(path, interval=0)
 
 
+def test_window_summary_keeps_in_window_samples_and_integrates_power(tmp_path):
+    path = tmp_path / "telemetry.ndjson"
+    rows = [
+        {"t": 9.0, "gpu_util_pct": 0, "power_w": 50.0},
+        {"t": 10.5, "gpu_util_pct": 80, "power_w": 200.0},
+        {"t": 11.5, "gpu_util_pct": 100, "power_w": 300.0},
+        {"t": 13.0, "gpu_util_pct": 0, "power_w": 50.0},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    window = telemetry.summarize_window(path, 10.0, 12.0)
+
+    assert window["samples"] == 2 and window["duration_s"] == 2.0
+    assert window["fields"]["gpu_util_pct"] == {"min": 80.0, "mean": 90.0, "max": 100.0}
+    # 0.5 s held at 200 W, 1 s trapezoid 200->300 W, 0.5 s held at 300 W.
+    assert window["energy_j"] == pytest.approx(100.0 + 250.0 + 150.0)
+    assert window["reason"] is None
+    empty = telemetry.summarize_window(path, 11.6, 12.9)
+    assert empty["samples"] == 0 and empty["energy_j"] is None
+    assert empty["reason"] == "no samples in window"
+    assert telemetry.summarize_window(tmp_path / "none", 0, 1)["reason"] == "telemetry disabled"
+    with pytest.raises(ValueError, match="window"):
+        telemetry.summarize_window(path, 2.0, 1.0)
+
+
+def test_nvml_selects_device_by_pci_bus_id(monkeypatch):
+    calls = []
+
+    class Lib:
+        def nvmlInit_v2(self):
+            return 0
+
+        def nvmlDeviceGetHandleByPciBusId_v2(self, bus, _handle):
+            calls.append(bus)
+            return 0 if bus == b"0000:41:00.0" else 1
+
+        def nvmlDeviceGetHandleByIndex_v2(self, *_args):
+            raise AssertionError("index lookup must not run when a bus id is given")
+
+    monkeypatch.setattr(telemetry.ctypes, "CDLL", lambda _name: Lib())
+    assert telemetry.Nvml(pci_bus_id="0000:41:00.0").lib is not None
+    missing = telemetry.Nvml(pci_bus_id="0000:01:00.0")
+    assert missing.lib is None and "0000:01:00.0" in missing.reason
+    assert calls == [b"0000:41:00.0", b"0000:01:00.0"]
+
+
 def test_code_identity_of_a_nested_deployment_uses_its_sync_stamp(tmp_path):
     """A pinned deployment inside the base checkout's repo must not report that HEAD (#1637)."""
     import subprocess

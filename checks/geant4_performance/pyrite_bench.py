@@ -26,6 +26,7 @@ request reduces ordered score blocks and writes ``<output stem>.primary.json``.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -121,6 +122,59 @@ class DevicePeakSampler:
             interval_s=self.interval_s,
             method="cudaMemGetInfo total-free, sampled; device-wide upper bound incl. "
             "CUDA context and other processes; misses sub-interval spikes",
+        )
+
+
+class GpuTelemetry:
+    """Coarse NVML/AMD SMI device telemetry beside the timed requests.
+
+    Samples utilization, power, clocks, temperature and device memory on a
+    background thread into ``<output>.gpu.ndjson``, then summarizes each named
+    wall-clock window (cold and warm request) with mean/max and integrated
+    energy. Opens no CUDA context and touches no transport state.
+    """
+
+    def __init__(self, cp, path, interval_s):
+        from pyrite.perf.gpu_capture import telemetry
+
+        self.telemetry, self.path, self.interval_s = telemetry, Path(path), interval_s
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.unlink(missing_ok=True)
+        if getattr(cp.cuda.runtime, "is_hip", False):
+            self.device, self.selection = telemetry.AmdSmi(), "amd-smi single visible device"
+        else:
+            try:
+                bus = cp.cuda.Device().pci_bus_id
+            except Exception:  # noqa: BLE001 - telemetry must not fail the timed run
+                bus = None
+            self.device = telemetry.Nvml(pci_bus_id=bus)
+            self.selection = f"NVML PCI bus {bus}" if bus else "NVML index 0 (no PCI bus id)"
+        self.windows = {}
+        self.sampler = telemetry.Sampler(self.path, interval_s, self.device)
+        self.sampler.__enter__()
+
+    @contextlib.contextmanager
+    def window(self, name):
+        start = time.time()
+        try:
+            yield
+        finally:
+            self.windows[name] = (start, time.time())
+
+    def finish(self):
+        self.sampler.__exit__(None, None, None)
+        return dict(
+            path=self.path.name,
+            interval_s=self.interval_s,
+            samples=self.sampler.samples,
+            device=self.device.metadata(),
+            device_selection=self.selection,
+            method="driver-sampled utilization, power, clocks, temperature and device "
+            "memory; coarse, misses sub-interval spikes; energy integrates power",
+            windows={
+                name: self.telemetry.summarize_window(self.path, start, stop)
+                for name, (start, stop) in self.windows.items()
+            },
         )
 
 
@@ -1251,6 +1305,13 @@ def main():
         "matched-bounds continuous stopping (#894 default-physics family)",
     )
     parser.add_argument(
+        "--gpu-telemetry-interval",
+        type=float,
+        default=0.2,
+        help="seconds between NVML/AMD SMI device samples on GPU runs (utilization, power, "
+        "clocks, memory) summarized per timed request; 0 disables",
+    )
+    parser.add_argument(
         "--pool-fraction", type=float, default=0.85, help="CuPy pool limit, fraction of VRAM"
     )
     parser.add_argument(
@@ -1546,6 +1607,10 @@ def main():
         pool = cp.get_default_memory_pool()
         pool.set_limit(fraction=args.pool_fraction)
         vram = DevicePeakSampler(cp)
+    gpu = None
+    if cp is not None and args.gpu_telemetry_interval > 0:
+        gpu = GpuTelemetry(cp, args.output.with_suffix(".gpu.ndjson"), args.gpu_telemetry_interval)
+    idle = contextlib.nullcontext
     import numpy as np
 
     from pyrite._util.hashing import file_sha256
@@ -1794,9 +1859,10 @@ def main():
     warmup = args.warmup_histories or args.histories
     if warmup < 0:
         warmup = min(args.histories, args.block)
-    cold_scores, cold_s, cold_transport_s, cold_work = request(
-        args.seed + WARMUP_SEED_OFFSET, warmup
-    )
+    with gpu.window("cold_request") if gpu else idle():
+        cold_scores, cold_s, cold_transport_s, cold_work = request(
+            args.seed + WARMUP_SEED_OFFSET, warmup
+        )
     del cold_scores
     # Untimed audit request: fail on any PXR/CBS or line-scorer computation.
     calls = set()
@@ -1881,9 +1947,10 @@ def main():
 
         profiler = cProfile.Profile()
         profiler.enable()
-    scores, warm_s, warm_transport_s, work = request(
-        args.seed, args.histories, capture=capture, primary=reducer
-    )
+    with gpu.window("warm_request") if gpu else idle():
+        scores, warm_s, warm_transport_s, work = request(
+            args.seed, args.histories, capture=capture, primary=reducer
+        )
     if profiler is not None:
         profiler.disable()
         args.cprofile.parent.mkdir(parents=True, exist_ok=True)
@@ -1981,6 +2048,7 @@ def main():
         device=device_name(),
         peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         vram_telemetry=None if vram is None else vram.finish(),
+        gpu_telemetry=None if gpu is None else gpu.finish(),
         environment={
             k: os.environ.get(k) for k in ("PYRITE_MC_BACKEND", "PYRITE_MC_TRANSPORT_SCHEDULE")
         },
