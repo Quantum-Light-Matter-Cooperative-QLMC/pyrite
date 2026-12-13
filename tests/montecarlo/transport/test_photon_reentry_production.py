@@ -72,6 +72,9 @@ def test_reentry_record_reconstructs_materials_and_refuses_changed_pins(filter_c
     case = replace(base, photon_transport=record)
     restored = photon.prepare_photon_case(case, "per-electron")
     assert restored["feedback_identity"] == context["feedback_identity"]
+    assert photon.prepare_photon_case(case)["feedback_identity"] == context["feedback_identity"]
+    with pytest.raises(ValueError, match="identity or data pins changed"):
+        photon.prepare_photon_case(case, "auto")
     corrupt = deepcopy(record)
     corrupt["identity"]["charged_feedback"]["tables"]["new-table"] = "1" * 64
     with pytest.raises(ValueError, match="identity or data pins changed"):

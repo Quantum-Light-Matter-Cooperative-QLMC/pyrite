@@ -681,3 +681,442 @@ def test_shard_merges_reject_duplicates(escape, alloy):
     g.update(seed=1, first_history=0)
     with pytest.raises(ValueError, match="duplicate"):
         alloy["merge"]([g, dict(g)])
+
+
+@pytest.fixture(scope="module")
+def coupled_shower(comparison):
+    def module(filename, name):
+        loaded = ModuleType(name)
+        loaded.__dict__.update(runpy.run_path(str(BENCH / filename)))
+        return loaded
+
+    compare = ModuleType("compare")
+    compare.__dict__.update(comparison)
+    with pytest.MonkeyPatch.context() as imports:
+        imports.setitem(sys.modules, "cases", module("cases.py", "cases"))
+        imports.setitem(sys.modules, "compare", compare)
+        imports.setitem(
+            sys.modules,
+            "annihilation_escape",
+            module("annihilation_escape.py", "annihilation_escape"),
+        )
+        imports.setitem(sys.modules, "pyrite_bench", module("pyrite_bench.py", "pyrite_bench"))
+        return runpy.run_path(str(BENCH / "coupled_shower.py"))
+
+
+def test_coupled_macro_changes_only_stacking_and_declared_cut(coupled_shower):
+    macro = coupled_shower["macro"]
+    enabled = macro(100, 204801, True, 1)
+    disabled = macro(100, 204801, False, 1)
+    sensitivity = macro(100, 204801, True, 300)
+    assert enabled.replace("killSecondaries 0", "killSecondaries 3") == disabled
+    assert enabled.replace("/run/setCut 1 nm", "/run/setCut 300 nm") == sensitivity
+    assert "/gun/energy 4 MeV" in enabled
+    assert "/process/em/auger true" in enabled
+    assert "/process/em/pixe true" in enabled
+
+
+def test_coupled_aperture_tally_keeps_empty_blocks(coupled_shower):
+    counts = coupled_shower["tally"](
+        np.array([0, 99]),
+        np.array([4e6, 511e3]),
+        np.zeros((2, 3)),
+        np.array([[0, 0, 1], [0, 0, -1]]),
+        np.array([True, False]),
+        100,
+    )
+    forward = np.asarray(counts["apertures"]["T"]["direct"])
+    backward = np.asarray(counts["apertures"]["R"]["redist"])
+    assert forward.shape[0] == backward.shape[0] == 100
+    assert forward.sum() == forward[0, -1] == 1
+    assert backward.sum() == backward[-1, 3] == 1
+
+
+def test_coupled_reference_requires_matching_summary_and_tags_annihilation(
+    coupled_shower, tmp_path
+):
+    path = tmp_path / "reference.log.gz"
+    text = (
+        "The run was 100 gamma of 4 MeV through 4 mm of Tungsten\n"
+        "Total energy deposit in absorber per event = 500 keV +- 15 keV\n"
+        "Energy balance :  edep + eleak = 4 MeV\n"
+        "GAM 0 4000000 5 0 0 1 0 0 primary 1\n"
+        "GAM 99 511000 -5 0 0 -1 0 0 annihil 1\n"
+    )
+    path.write_bytes(gzip.compress(text.encode()))
+    reduce = coupled_shower["reduce_geant4"]
+    record = reduce(path, 100, 204801, True, 1)
+    assert record["apertures"]["R"]["annihilation_creator"][-1][3] == 1
+    assert record["apertures"]["R"]["direct"][-1][3] == 0
+    assert record["energy_summary"]["mean_deposited_plus_leaked_eV"] == 4e6
+    with pytest.raises(ValueError, match="stacking-off"):
+        reduce(path, 100, 204801, False, 1)
+    with pytest.raises(ValueError, match="run summary"):
+        reduce(path, 200, 204801, True, 1)
+
+
+def test_coupled_gates_require_coverage_and_feedback_sensitivity(coupled_shower):
+    compare = coupled_shower["compare"]
+    edges = coupled_shower["EDGES_EV"]
+
+    def arm(reference, feedback, n):
+        direct = np.zeros((100, len(edges) - 1), dtype=int)
+        direct[:, -1] = n
+        redist = np.full_like(direct, n)
+        redist[:, 3] = n if feedback else 0
+        return {
+            "engine": "geant4-testem5-empenelope" if reference else "pyrite-cpu",
+            "seed": 204801 + int(feedback) if reference else 204803,
+            "production_cut_nm": 1,
+            "first_history": 0,
+            "events": 10_000,
+            "edges_eV": edges,
+            "feedback": feedback,
+            "apertures": {
+                aperture: {"direct": direct.tolist(), "redist": redist.tolist()}
+                for aperture in ("T", "R")
+            },
+        }
+
+    p, p0 = arm(False, True, 10), arm(False, False, 10)
+    g, g0 = arm(True, True, 10), arm(True, False, 10)
+    assert compare([p], [p0], [g], [g0])["pass_"]
+
+    g_sparse = arm(True, True, 9)
+    assert not compare([p], [p0], [g_sparse], [g0])["pass_"]
+    assert not compare([p], [dict(p, feedback=False)], [g], [g0])["pass_"]
+    with pytest.raises(ValueError, match="overlapping"):
+        compare([p, p], [p0], [g], [g0])
+
+
+def test_coupled_reference_energy_blocks_require_all_primaries(coupled_shower):
+    reduce = coupled_shower["_reference_energy_blocks"]
+    deposited = "\n".join(f"DEP {i} {3_000_000 if i == 99 else 0}" for i in range(100))
+    charged = "\nG4WT0 > CHG 99 3 400000 0\nCHG 99 4 100000 200000"
+    history = np.array([0, 99])
+    energy = np.array([4e6, 3e5])
+    blocks = reduce(deposited + charged, history, energy, 100)
+    assert blocks["unaccounted_eV"][0] == blocks["unaccounted_eV"][-1] == 0
+    assert blocks["escaped_charged_kinetic_eV"][-1] == 5e5
+    assert blocks["escaped_positron_rest_eV"][-1] == 2e5
+    with pytest.raises(ValueError, match="exactly one"):
+        reduce(deposited + "\nDEP 99 0", history, energy, 100)
+    with pytest.raises(ValueError, match="duplicated"):
+        reduce(deposited + charged + "\nCHG 99 3 0 0", history, energy, 100)
+
+
+def test_coupled_pilot_replays_without_qualifying_any_gate(coupled_shower):
+    root = BENCH / "coupled-pilot-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for filename, digest in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / filename).read_bytes()).hexdigest() == digest
+
+    def arm(name):
+        return [json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))]
+
+    geant_on = arm("geant4-on")
+    report = coupled_shower["compare"](
+        arm("pyrite-on"), arm("pyrite-off"), geant_on, arm("geant4-off")
+    )
+    expected = json.loads((root / "report.json").read_text())
+    for name, gate in report["gates"].items():
+        previous = expected["gates"][name]
+        for key in ("qualified", "pass_", "reference_counts"):
+            assert gate[key] == previous[key]
+        for key in ("pyrite", "geant4", "sigma", "limit"):
+            assert gate[key] == pytest.approx(previous[key], rel=1e-13)
+    for aperture, value in report["sensitivity"].items():
+        previous = expected["sensitivity"][aperture]
+        assert value["pass_"] == previous["pass_"]
+        for key in ("pyrite", "geant4"):
+            assert value[key] == pytest.approx(previous[key], rel=1e-13)
+    assert not report["pass_"]
+    assert not any(gate["qualified"] for gate in report["gates"].values())
+    assert max(map(abs, geant_on[0]["energy_eV"]["unaccounted_eV"])) < 1e-5
+
+
+def test_coupled_contiguous_comparison_retains_all_five_gates(coupled_shower):
+    root = BENCH / "coupled-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, digest in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+
+    def arm(name, events):
+        records = json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))
+        assert len(records) == 20
+        assert sum(record["events"] for record in records) == events
+        return records
+
+    p_on = arm("pyrite-feedback", 100_000)
+    p_off = arm("pyrite-no-feedback", 100_000)
+    g_on = arm("geant4-on", 1_000_000)
+    g_off = arm("geant4-off", 1_000_000)
+    g_cut = arm("geant4-cut300", 1_000_000)
+    assert {record["production_cut_nm"] for record in g_cut} == {300}
+    report = coupled_shower["compare"](p_on, p_off, g_on, g_off)
+    assert report["pass_"]
+    assert len(report["gates"]) == 5
+    assert all(gate["qualified"] and gate["pass_"] for gate in report["gates"].values())
+    assert all(result["pass_"] for result in report["sensitivity"].values())
+    for record in [*g_on, *g_cut]:
+        # 50,000 histories per shard yield 500 histories per independent block.
+        assert max(map(abs, record["energy_eV"]["unaccounted_eV"])) < 1e-4
+    assert all(not any(record["energy_eV"]["charged_unresolved_eV"]) for record in p_on)
+
+
+def test_coupled_annihilation_tag_follows_scattered_photon_only(coupled_shower):
+    from pyrite.montecarlo.transport.photon_histories import (
+        PHOTON_CHANNEL_ORDER,
+        daughter_stream_key,
+    )
+
+    root = np.uint64(57)
+    scatter = daughter_stream_key(root, 0)
+    line = daughter_stream_key(root, 2)
+    outgoing = daughter_stream_key(scatter, 0)
+    destroyed = np.uint64(95)
+    secondary = daughter_stream_key(destroyed, 1)
+    collisions = {
+        "key": np.array([root, scatter, destroyed]),
+        "channel": [
+            PHOTON_CHANNEL_ORDER.index(name) for name in ("incoherent", "coherent", "photoelectric")
+        ],
+    }
+    tagged = coupled_shower["_annihilation_exits"](
+        {root, destroyed}, collisions, {"key": np.array([outgoing, line, secondary])}
+    )
+    np.testing.assert_array_equal(tagged, [True, False, False])
+
+
+@pytest.fixture(scope="module")
+def electron_shower(coupled_shower, comparison):
+    cases = ModuleType("cases")
+    cases.__dict__.update(runpy.run_path(str(BENCH / "cases.py")))
+    compare = ModuleType("compare")
+    compare.__dict__.update(comparison)
+    coupled = ModuleType("coupled_shower")
+    coupled.__dict__.update(coupled_shower)
+    with pytest.MonkeyPatch.context() as imports:
+        imports.setitem(sys.modules, "cases", cases)
+        imports.setitem(sys.modules, "compare", compare)
+        imports.setitem(sys.modules, "coupled_shower", coupled)
+        escape = ModuleType("annihilation_escape")
+        escape.__dict__.update(runpy.run_path(str(BENCH / "annihilation_escape.py")))
+        imports.setitem(sys.modules, "annihilation_escape", escape)
+        return runpy.run_path(str(BENCH / "electron_shower.py"))
+
+
+def test_electron_reference_reduces_only_matching_filter_run(electron_shower, tmp_path):
+    check = electron_shower
+    macro = check["macro"](100, 204861, True)
+    assert "/gun/particle e-" in macro and "/process/em/lowestElectronEnergy 1 keV" in macro
+    assert "/process/eLoss/fluct false" in macro
+    path = tmp_path / "filtered.log.gz"
+    path.write_bytes(
+        gzip.compress(
+            b"2048 matched W filter: centre 6.5 mm, thickness 1 mm\n"
+            b"The run was 100 e- of 4 MeV through 4 mm  of Tungsten\n"
+            b"GAM 0 2000000 8 0 0 1 0 0 eBrem 1\n"
+            b"GAM 99 511000 8 0 0 1 0 0 annihil 1\n"
+        )
+    )
+    reference = check["reduce_geant4"](path, 100, 204861, True, filtered=True)
+    assert reference["apertures"]["T"]["direct"][0][-1] == 1
+    assert reference["apertures"]["T"]["redist"][-1][3] == 1
+    with pytest.raises(ValueError, match="filter geometry"):
+        check["reduce_geant4"](path, 100, 204861, True)
+
+
+def test_electron_feedback_difference_uses_paired_blocks(electron_shower):
+    edges = electron_shower["EDGES_EV"]
+
+    def pyrite_arm(feedback):
+        return [
+            dict(
+                seed=seed,
+                schema="photon-coupled-electron-pilot.v1",
+                filtered=False,
+                feedback=feedback,
+                edges_eV=edges,
+                events=10,
+                proposals=600,
+                directional_nodes=64,
+                source_identity=f"source-{seed}",
+                direct_per_primary=[0, 0, 0, 0, 0, 0.1],
+                redistributed_per_primary=[0, 0, base + int(feedback) * 0.25, 0, 0, 0],
+            )
+            for seed, base in [(100, 0.0), (200, 0.5)]
+        ]
+
+    def reference_arm(feedback):
+        return [
+            dict(
+                seed=seed,
+                schema="photon-coupled-electron-reference.v1",
+                filtered=False,
+                feedback=feedback,
+                edges_eV=edges,
+                events=100,
+                apertures={
+                    "T": {
+                        "direct": [[0, 0, 0, 0, 0, 1]] * 100,
+                        "redist": [[0, 0, int(feedback), 0, 0, 0]] * 100,
+                    },
+                },
+            )
+            for seed in [300 + int(feedback), 400 + int(feedback)]
+        ]
+
+    on, off = pyrite_arm(True), pyrite_arm(False)
+    geant_on, geant_off = reference_arm(True), reference_arm(False)
+    compare = electron_shower["compare"]
+    report = compare(on, off[::-1], geant_on, geant_off, filtered=False)
+    assert report["windows"][2]["pyrite_feedback_delta"] == (0.25, 0.0)
+    assert report["windows"][2]["geant4_feedback_delta"] == (1.0, 0.0)
+    assert report["pyrite_histories"] == 20
+    assert report["geant4_histories"] == 200
+    off[0]["source_identity"] = "wrong"
+    with pytest.raises(ValueError, match="source identity"):
+        compare(on, off, geant_on, geant_off, filtered=False)
+
+
+def test_contiguous_creator_replay_preserves_history_coverage(coupled_shower):
+    root = BENCH / "coupled-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    tagged_path = root / "pyrite-annihilation-creators.json.gz"
+    raw = tagged_path.read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest() == provenance["committed_record_sha256"][tagged_path.name]
+    )
+
+    def arm(name):
+        return json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))
+
+    tagged = json.loads(gzip.decompress(raw))
+    original = arm("pyrite-feedback")
+    assert len(tagged) == len(original) == 20
+    for replay, previous in zip(tagged, original, strict=True):
+        for key in ("seed", "first_history", "events"):
+            assert replay[key] == previous[key]
+        for name in ("R", "T"):
+            creators = np.asarray(replay["apertures"][name]["annihilation_creator"])
+            redist = np.asarray(previous["apertures"][name]["redist"])
+            assert creators.shape == redist.shape
+            assert np.all(creators <= redist)
+
+    report = coupled_shower["compare_annihilation_creators"](tagged, arm("geant4-on"))
+    expected = json.loads((root / "annihilation-creator-report.json").read_text())
+    assert report["edges_eV"] == expected["edges_eV"]
+    for name in ("R", "T"):
+        result, saved = report["apertures"][name], expected["apertures"][name]
+        for key in ("pyrite_counts", "geant4_counts"):
+            assert result[key] == saved[key]
+        for key in ("pyrite", "geant4", "combined_se"):
+            assert result[key] == pytest.approx(saved[key], rel=1e-13)
+
+
+def test_electron_sizing_replay_and_held_out_coverage_gate(electron_shower):
+    root = BENCH / "coupled-electron-sizing-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, checksum in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == checksum
+
+    def arm(kind, feedback, engine):
+        path = root / f"{kind}-{feedback}-{engine}.json.gz"
+        return json.loads(gzip.decompress(path.read_bytes()))
+
+    compare = electron_shower["compare"]
+    for kind in ("contiguous", "filtered"):
+        actual = compare(
+            arm(kind, "feedback", "pyrite"),
+            arm(kind, "no-feedback", "pyrite"),
+            arm(kind, "feedback", "geant4"),
+            arm(kind, "no-feedback", "geant4"),
+            filtered=kind == "filtered",
+        )
+        saved = json.loads((root / f"{kind}-report.json").read_text())
+        assert actual["pyrite_histories"] == saved["pyrite_histories"] == 96
+        assert actual["geant4_histories"] == saved["geant4_histories"] == 300_000
+        for row, expected in zip(actual["windows"], saved["windows"], strict=True):
+            assert row["edges_eV"] == expected["edges_eV"]
+            for field in ("pyrite_feedback_delta", "geant4_feedback_delta"):
+                assert row[field] == pytest.approx(expected[field], rel=1e-13)
+        if kind == "contiguous":
+            verdict = electron_shower["qualify_contiguous"](actual)
+            assert not verdict["exposure"]
+            assert not verdict["sensitivity"]
+            assert not verdict["pass_"]
+
+
+def test_electron_contiguous_gates_require_signal_and_agreement(electron_shower):
+    broad = dict(
+        edges_eV=[100_000, 4_100_000],
+        pyrite_direct=(0.04, 0.001),
+        geant4_direct=(0.041, 0.0001),
+        pyrite_redistributed=(0.01, 0.0002),
+        geant4_redistributed=(0.011, 0.0001),
+    )
+    peak = dict(
+        edges_eV=[504_000, 520_000],
+        geant4_redistributed_counts=1200,
+        pyrite_feedback_delta=(0.0002, 0.00003),
+        geant4_feedback_delta=(0.00025, 0.00002),
+    )
+    report = dict(
+        filtered=False,
+        pyrite_histories=768,
+        geant4_histories=2_400_000,
+        geant4_control_histories=2_400_000,
+        windows=[broad, peak],
+    )
+    qualify = electron_shower["qualify_contiguous"]
+    assert qualify(report)["pass_"]
+    assert not qualify(dict(report, geant4_control_histories=300_000))["exposure"]
+    peak["pyrite_feedback_delta"] = (0.00001, 0.00003)
+    assert not qualify(report)["pass_"]
+    peak["pyrite_feedback_delta"] = (0.0005, 0.00003)
+    verdict = qualify(report)
+    assert verdict["sensitivity"]
+    assert not verdict["gates"]["511kev_feedback_increment"]["pass_"]
+    assert not verdict["pass_"]
+
+
+def test_held_out_contiguous_electron_replays_frozen_gates(electron_shower):
+    root = BENCH / "coupled-electron-contiguous-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, checksum in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == checksum
+
+    def arm(feedback, engine):
+        path = root / f"contiguous-{feedback}-{engine}.json.gz"
+        rows = json.loads(gzip.decompress(path.read_bytes()))
+        assert len(rows) == 96
+        return rows
+
+    pyrite_on = arm("feedback", "pyrite")
+    pyrite_off = arm("no-feedback", "pyrite")
+    geant4_on = arm("feedback", "geant4")
+    geant4_off = arm("no-feedback", "geant4")
+    compare = electron_shower["compare"]
+    qualify = electron_shower["qualify_contiguous"]
+    report = compare(pyrite_on, pyrite_off, geant4_on, geant4_off, filtered=False)
+    expected = json.loads((root / "report.json").read_text())
+    assert report["pyrite_histories"] == expected["pyrite_histories"] == 768
+    assert report["geant4_histories"] == expected["geant4_histories"] == 2_400_000
+    assert report["geant4_control_histories"] == expected["geant4_control_histories"] == 2_400_000
+    verdict = qualify(report)
+    assert verdict["exposure"] and verdict["sensitivity"] and verdict["pass_"]
+    assert verdict["pass_"] == expected["qualification"]["pass_"]
+    assert set(verdict["gates"]) == set(expected["qualification"]["gates"])
+    for name, gate in verdict["gates"].items():
+        saved = expected["qualification"]["gates"][name]
+        assert gate["gated"] and gate["pass_"] and saved["gated"] and saved["pass_"]
+        for field in ("pyrite", "geant4", "limit", "sigma"):
+            assert gate[field] == pytest.approx(saved[field], rel=1e-13)
+
+    incomplete = compare(pyrite_on, pyrite_off, geant4_on, geant4_off[:-1], filtered=False)
+    assert not qualify(incomplete)["exposure"]
+
+    disabled_on = [dict(row, feedback=True) for row in pyrite_off]
+    disabled = compare(disabled_on, pyrite_off, geant4_on, geant4_off, filtered=False)
+    assert not qualify(disabled)["sensitivity"]

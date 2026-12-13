@@ -1,0 +1,33 @@
+{
+  "committed_record_sha256": {
+    "contiguous-feedback-geant4.json.gz": "61019d193019dabf2e9c18da2fcda2b7e31afc13171f20a0eca93c6bda125f37",
+    "contiguous-feedback-pyrite.json.gz": "d99fac38defb74ab56f18f88b0ad46a1a8ea2c63b846b9dff8edee2fc6dc0ba8",
+    "contiguous-no-feedback-geant4.json.gz": "ad118857335b96637eac84221502e6d36f840b14f444e17ec64548f5501c1667",
+    "contiguous-no-feedback-pyrite.json.gz": "916061e6e7f85cbba09be9310e5644a1b582c0675b2b42c2e5f1d08d01f74143",
+    "filtered-feedback-geant4.json.gz": "a13b66648b85067f19a86af05fc91e155cf23420ff8fba9c1fb1a7292553e1dd",
+    "filtered-feedback-pyrite.json.gz": "e8dc1a3869b3172a1cba63fb9aa9dfb51ea245983a2732c7783308c754319bbd",
+    "filtered-no-feedback-geant4.json.gz": "57feb239d0aa996b4b8de44be80fbb3662af76df1d1be9ad564508d01aea1589",
+    "filtered-no-feedback-pyrite.json.gz": "ab141ef8867dce4ed4672921a279b3383147521c33518b6a473d1baa3d35ac72"
+  },
+  "executable_sha256": [
+    "d7de26a918707b2094627bba8f8bdbe5b882a96859d299eeea9605dbff08bc52",
+    "ac0059834a7e40a8623048433cd64f66a8feda0732d42bcf8296bff917fbc1e9"
+  ],
+  "host": "qlmc-queen",
+  "job": 23064,
+  "raw_remote_dir": "~/runs/2048/23064",
+  "reference_log_sha256": {
+    "./contiguous-feedback.log.gz": "67323ccf1bf459a39ef7fc991dda8c54d1472062f68f1ccecd08686bb1e699b1",
+    "./contiguous-no-feedback.log.gz": "e1c2f458739da9b1541ff6e321c9549139952339bcc83239cce6898298696dd0",
+    "./filtered-feedback.log.gz": "27d56797019a51f7f8925ace2ab845c54bcef40bec5af7452fdd33c57ac7dbca",
+    "./filtered-no-feedback.log.gz": "efebb5e0add93a2d4e3f68e667e7805c4f6e5e1c6d5fc4f74ff983b9825ffce6"
+  },
+  "schema": "photon-coupled-electron-smoke-evidence.v1",
+  "submitted_script_sha256": "76f418efdbc74e96ce476b134481f9ea6338c72a898b4546598ffa673f9a752e",
+  "tested_commit": "5004a6f6c588e61aa2c28cc7f3d502bc91578bfd",
+  "work_per_arm": {
+    "geant4_histories": 1000,
+    "pyrite_histories": 8,
+    "pyrite_photon_proposals": 1280
+  }
+}

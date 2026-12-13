@@ -1,0 +1,73 @@
+{
+  "cut_300_vs_1": {
+    "annihilation-window-reflection": {
+      "cut300": 0.007807,
+      "nominal": 0.007686,
+      "relative_change": 0.015742909185532117,
+      "z": 0.9650418409130804
+    },
+    "annihilation-window-transmission": {
+      "cut300": 0.007715,
+      "nominal": 0.007577,
+      "relative_change": 0.018213013065857098,
+      "z": 1.0991287319681984
+    },
+    "direct-transmission": {
+      "cut300": 0.732279,
+      "nominal": 0.732685,
+      "relative_change": -0.0005541262616267639,
+      "z": -0.6543835449874256
+    },
+    "mid-continuum-transmission": {
+      "cut300": 0.006174,
+      "nominal": 0.006222,
+      "relative_change": -0.0077145612343298975,
+      "z": -0.4254191660473301
+    },
+    "upper-continuum-transmission": {
+      "cut300": 0.003368,
+      "nominal": 0.003372,
+      "relative_change": -0.0011862396204033177,
+      "z": -0.04794434529323388
+    }
+  },
+  "energy_eV_per_primary": {
+    "geant4_1nm": {
+      "deposited_eV": 748903.149247397,
+      "escaped_charged_kinetic_eV": 33360.62530153996,
+      "escaped_photon_eV": 3213550.122380342,
+      "escaped_positron_rest_eV": 4186.103070720001,
+      "max_abs_block_residual_eV": 7.592327892780304e-05,
+      "unaccounted_eV": 9.566904045641422e-10
+    },
+    "geant4_300nm": {
+      "deposited_eV": 749074.6916497668,
+      "escaped_charged_kinetic_eV": 34047.61005065524,
+      "escaped_photon_eV": 3212619.0333836377,
+      "escaped_positron_rest_eV": 4258.66491594,
+      "max_abs_block_residual_eV": 6.743008270859718e-05,
+      "unaccounted_eV": 5.007609724998475e-10
+    },
+    "pyrite": {
+      "charged_binding_eV": 19019.06464029999,
+      "charged_deposited_eV": 713679.1360778566,
+      "charged_escaped_eV": 36974.23852355777,
+      "charged_local_eV": 0.0,
+      "charged_unresolved_eV": 0.0,
+      "deposited_eV": 13990.616952999073,
+      "detected_eV": 0.0,
+      "escaped_eV": 3214915.9213764863,
+      "incident_eV": 4000000.0,
+      "positron_pending_eV": 0.0,
+      "positron_rest_eV": 0.0,
+      "radiated_local_eV": 1.694271,
+      "terminal_binding_eV": 1451.4459663,
+      "transition_defect_eV": -32.11780849999992,
+      "unresolved_eV": 0.0
+    }
+  },
+  "geant4_annihilation_creator": {
+    "R": 0.007628,
+    "T": 0.007408
+  }
+}

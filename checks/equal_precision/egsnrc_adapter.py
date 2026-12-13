@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -13,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pyrite._util.hashing import canonical_json_digest
+from pyrite._util.hashing import canonical_json_digest, file_sha256
 from pyrite.perf._spectral_primary import (
     finish_shard,
     freeze_population,
@@ -279,11 +278,6 @@ def audit(log, request, seed, estepe, brems="BH"):
     )
 
 
-def sha256(path):
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def runtime_identity(source, binary, config):
     revised = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True)
     if revised.strip() != REVISION:
@@ -300,9 +294,11 @@ def runtime_identity(source, binary, config):
     app = HERE / "egsnrc"
     return dict(
         revision=REVISION,
-        executable_sha256=sha256(binary),
-        application_sha256={name: sha256(app / name) for name in ("pyrite_slab.cpp", "Makefile")},
-        dependencies={str(path.relative_to(hen_house)): sha256(path) for path in dependencies},
+        executable_sha256=file_sha256(binary),
+        application_sha256={
+            name: file_sha256(app / name) for name in ("pyrite_slab.cpp", "Makefile")
+        },
+        dependencies={str(path.relative_to(hen_house)): file_sha256(path) for path in dependencies},
     )
 
 
@@ -404,7 +400,7 @@ def main():
     population_statistics(evidence)  # verify consumer readback
     files = sorted(path for path in out.rglob("*") if path.is_file())
     (out / "SHA256SUMS").write_text(
-        "".join(f"{sha256(path)}  {path.relative_to(out)}\n" for path in files)
+        "".join(f"{file_sha256(path)}  {path.relative_to(out)}\n" for path in files)
     )
 
 

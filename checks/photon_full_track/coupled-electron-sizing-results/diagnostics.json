@@ -1,0 +1,54 @@
+{
+  "511_keV": {
+    "filtered_minus_contiguous_feedback": {
+      "geant4": [
+        2.3333333333333322e-05,
+        7.13457361534541e-05
+      ],
+      "pyrite": [
+        4.071466685565267e-05,
+        4.07146668556527e-05
+      ]
+    },
+    "geometries": {
+      "contiguous": {
+        "estimated_geant4_primaries_for_1000_reference_counts": 1840491,
+        "estimated_pyrite_primaries_for_5sigma": 544,
+        "geant4_delta_sigma": 4.617273125234919,
+        "pyrite_delta_sigma": 2.101161795560444
+      },
+      "filtered": {
+        "estimated_geant4_primaries_for_1000_reference_counts": 2027027,
+        "estimated_pyrite_primaries_for_5sigma": 380,
+        "geant4_delta_sigma": 5.388277862568687,
+        "pyrite_delta_sigma": 2.5136327963342007
+      }
+    }
+  },
+  "above_100_keV": {
+    "filtered_minus_contiguous_feedback": {
+      "geant4": [
+        7.333333333333324e-05,
+        0.00037155265595442726
+      ],
+      "pyrite": [
+        3.3729033069706473e-05,
+        6.261531608650068e-05
+      ]
+    },
+    "geometries": {
+      "contiguous": {
+        "estimated_geant4_primaries_for_1000_reference_counts": 94997,
+        "estimated_pyrite_primaries_for_5sigma": 342,
+        "geant4_delta_sigma": 1.5882676407798115,
+        "pyrite_delta_sigma": 2.648116963221372
+      },
+      "filtered": {
+        "estimated_geant4_primaries_for_1000_reference_counts": 94340,
+        "estimated_pyrite_primaries_for_5sigma": 283,
+        "geant4_delta_sigma": 1.8351629582854594,
+        "pyrite_delta_sigma": 2.913102811371402
+      }
+    }
+  }
+}

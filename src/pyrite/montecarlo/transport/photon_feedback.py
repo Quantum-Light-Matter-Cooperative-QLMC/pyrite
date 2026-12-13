@@ -271,6 +271,7 @@ class FeedbackChargedStage:
     photon_cutoff_eV: float
     max_relaxation_rounds: int = 64
     retain_exits: bool = False
+    retain_annihilation: bool = False
     transports_positrons = True
     requires_stack_only = True
 
@@ -309,6 +310,8 @@ class FeedbackChargedStage:
                 pending["key"][low] ^ _ANNIHILATION_SALT,
             )
             photons["parent"] = index[photons["parent"]]
+            if self.retain_annihilation:
+                photons["from_annihilation"] = np.ones(photons["parent"].size, dtype=bool)
             emitted.append(photons)
             totals[1, low], totals[3, low] = pending["kinetic_eV"][low], _REST_EV
             pending = {name: value[~low] for name, value in pending.items()}
@@ -335,7 +338,12 @@ class FeedbackChargedStage:
                 from .photon_charged_escape import join_charged_exits
 
                 exits = join_charged_exits(escaped_parts) if self.retain_exits else None
-                return ChargedStageResult(*totals, _join_emissions(emitted), rest, exits)
+                return ChargedStageResult(
+                    *totals,
+                    _join_emissions(emitted, retain_annihilation=self.retain_annihilation),
+                    rest,
+                    exits,
+                )
             pending = {
                 name: np.concatenate([p[name] for p in next_parts], axis=0) for name in pending
             }
@@ -343,7 +351,7 @@ class FeedbackChargedStage:
         raise RuntimeError("charged relaxation feedback exceeded max_relaxation_rounds")
 
 
-def _join_emissions(parts):
+def _join_emissions(parts, *, retain_annihilation=False):
     """Stable per-parent emission ordinals across charged and relaxation rounds."""
     empty = dict(
         position_ang=np.empty((0, 3)),
@@ -355,6 +363,14 @@ def _join_emissions(parts):
         name: np.concatenate([p[name] for p in parts], axis=0) if parts else value
         for name, value in empty.items()
     }
+    if retain_annihilation:
+        photons["from_annihilation"] = (
+            np.concatenate(
+                [p.get("from_annihilation", np.zeros(p["parent"].size, dtype=bool)) for p in parts]
+            )
+            if parts
+            else np.empty(0, dtype=bool)
+        )
     order = np.argsort(photons["parent"], kind="stable")
     photons = {name: value[order] for name, value in photons.items()}
     parent = photons["parent"]
@@ -386,6 +402,8 @@ def _feedback_batch(stage, part, seed):
         ann, escaped = _annihilation_return(events, part["key"])
         values[0] += np.where(escaped, _REST_EV, 0.0)
         values[3] += np.bincount(ann["parent"], weights=ann["energy_eV"], minlength=n)
+        if stage.retain_annihilation:
+            ann["from_annihilation"] = np.ones(ann["parent"].size, dtype=bool)
         emitted.append(ann)
     particles, released = impact_relaxation_emissions(
         result, part["key"], min(stage.photon_cutoff_eV, stage.threshold_eV)
@@ -418,7 +436,8 @@ def _feedback_batch(stage, part, seed):
         from .photon_charged_escape import escaped_charged_rows
 
         escaped = escaped_charged_rows(result, part)
-    return values, _join_emissions(emitted), auger, particles["parent"][keep], escaped
+    photons = _join_emissions(emitted, retain_annihilation=stage.retain_annihilation)
+    return values, photons, auger, particles["parent"][keep], escaped
 
 
 def cascade_feedback_stage(layers, *, photon_cutoff_eV, **transport):

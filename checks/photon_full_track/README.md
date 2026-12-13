@@ -395,3 +395,239 @@ pixi run python checks/photon_full_track/annihilation_escape.py compare escape-r
 The near-edge diagnostic for the GaAs comparison is `alloy_edge_scan.py`, run
 with `run_alloy_edge_scan.sbatch`. It is a Geant4-only Penelope/Livermore
 K-alpha scan over pure Ga, Ge and As and has no gate.
+
+## Coupled tungsten incident-photon pilot (#2048)
+
+`coupled_shower.py` freezes the contiguous pilot geometry before inspecting
+spectra. A 4 MeV normal-incidence pencil photon starts 1 nm upstream of a
+50 mm × 50 mm × 4 mm W slab. The two existing ordinary-hit apertures and the
+vacuum frame transform are shared with the photon-only benchmarks. This first
+slice exercises the charged feedback stage without relying on a bremsstrahlung
+source estimator.
+
+Generate distinct Geant4 11.4.2 TestEm5 Penelope macros with `--feedback` and
+`--no-feedback` (stacking mode 0 or 3). Use the same complete atomic
+de-excitation settings in both, with PIXE enabled to include charged-impact
+vacancies. The production range cut is 1 nm, with a 300 nm charged-production sensitivity
+arm selected from the cut conversion alone in job 22975. In tungsten, 300 nm
+raises the e− and e+ production thresholds to 2.268 and 2.215 keV while the
+gamma threshold stays at 990 eV and the charged tracking cutoff stays at
+10 keV. The 10 nm setting is retained for replay of the original pilot.
+Record the converted cuts per species and material. Range cuts are production
+thresholds. Both macros set `lowestElectronEnergy 10 keV` separately from
+the range cuts. Verify the effective e± tracking setting in the reference log
+and confirm on a below-cutoff positron fixture that at-rest annihilation is kept
+and terminal kinetic energy is deposited. PyRITE transports photons down to
+1 keV. Reference interactions below the scoring floor and differences in
+terminal bookkeeping remain qualification checks.
+
+```bash
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  macro /tmp/w-coupled.mac --events 100 --seed 204801 --feedback
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  pyrite /tmp/w-photon-only.json --events 100 --seed 204802 --no-feedback
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  reduce-geant4 /tmp/w-reference.json --events 100 --seed 204801 --feedback \
+  --log /tmp/w-reference.log.gz
+```
+
+For the energy-accounting run, apply `patch_coupled_testem5.py` to the isolated
+TestEm5 source after `patch_testem5.py`, then rebuild. It adds one `DEP`
+record per event and a `CHG` record for each charged track leaving the vacuum
+world. All energies use eV. Escaping secondary positrons carry a separate
+two-electron-mass term, following TestEm5's existing leakage convention. The
+reducer retains independent blocks for deposition, photon escape, charged
+kinetic escape, escaping positron rest energy and the residual to the incident
+4 MeV. A charged-stacking-off result intentionally has unaccounted energy
+from discarded particles. The patched recorder preserves the existing
+aperture scores. Summary-only smoke logs retain the aggregate TestEm5
+deposition and leakage check.
+
+The reduced PyRITE arm stores 100 independent history blocks per shard,
+including blocks with zero hits, and the terminal energy ledger in eV. Direct
+hits are uncollided incident photons. All descendants enter the redistributed
+category, including photons returned by the charged stage. The 504–520 keV
+interval includes its lower edge and excludes its upper edge.
+It can contain a scattered continuum, so a separate creator-resolved tally is
+required before it can be interpreted as an annihilation yield.
+
+The aperture comparison gates use direct transmission, redistributed
+transmission in 100–504 keV and 520–1000 keV, and the 504–520 keV window for
+both apertures. Require at least 1,000 reference hits per gate and
+`abs(P − G) <= max(relative tolerance × G, 3 × combined standard error)`.
+Use 2% for direct transmission and 10% for the redistributed windows. A gate
+with insufficient counts stays unqualified. Require the annihilation-region
+on/off difference to exceed five combined standard errors in both engines
+for at least one common aperture. Use independent reference random streams
+across arms. The comparator requires the PyRITE arms to reuse the incident
+histories and estimates their on/off uncertainty from paired block differences. The raw
+energy ledger must close in each supported history. Before turning energy
+partitions or creator-resolved yields into cross-code gates, define how
+escaping positron rest energy, local deposition and terminal binding map to
+the reference scorer.
+
+`compare` accepts one or more reduced shards per arm and returns a nonzero
+status for missing coverage, disagreements, or lack of feedback sensitivity.
+
+```bash
+pixi run --locked python checks/photon_full_track/coupled_shower.py \
+  compare /tmp/w-report.json \
+  --pyrite-on pyrite-on.json.gz --pyrite-off pyrite-off.json.gz \
+  --geant4-on reference-on.json.gz --geant4-off reference-off.json.gz
+```
+
+Job 22930 retained 1,000 histories per arm in `coupled-pilot-results/`.
+With feedback on, direct transmission was 733/1,000 in PyRITE and 735/1,000
+in Geant4. The 504–520 keV count was 6 versus 5 in reflection and 7 versus 4
+in transmission. These are raw pilot counts. The thinner continuum gates
+had only 2–4 Geant4 hits, and no aperture gate qualified. Geant4's per-block
+energy residual was at most 8.1 μeV over ten 4 MeV histories with feedback on.
+PyRITE resolved every history and its internal ledger closed. The 10 nm
+diagnostic converted to the same 990 eV gamma and e± production thresholds
+as 1 nm, so it supplies no cut-sensitivity evidence.
+
+### Contiguous comparison results
+
+Array 22995 completed all 20 shards. The local reducer verified every shard
+manifest after dependent job 22996 was cancelled. The frozen comparison
+qualified and passed all five aperture gates with 100,000 histories per
+PyRITE arm and 1,000,000 per Geant4 arm. Both apertures passed the paired
+PyRITE and independent Geant4 feedback-sensitivity requirements. Direct
+transmission was 0.731930 versus 0.732685 per primary. The 504–520 keV
+window yielded 0.007220 versus 0.007686 in reflection and 0.007170 versus
+0.007577 in transmission.
+
+Changing the Geant4 production cut from 1 to 300 nm shifted the five gate
+observables by at most 1.82% or 1.10 combined standard errors. For the
+nominal Geant4 arm, the maximum absolute energy residual per 500-history
+block was 76 μeV. Including deposition, binding and signed transition
+terms in the locally retained energy gives 748.110 keV per primary in
+PyRITE versus 748.903 keV deposited in Geant4. Escaping photon energy was
+3.214916 versus 3.213550 MeV per primary. PyRITE's escaped charged-energy
+term and Geant4's charged kinetic plus escaping positron rest terms were
+36.974 and 37.547 keV per primary, respectively. The energy partitions
+are diagnostics.
+
+`coupled-contiguous-results/` retains the reduced blocks, checksums and gate
+report. This evidence covers the contiguous incident-photon case. Creator replay 23065 reproduced all 20 original
+PyRITE shards exactly before adding the creator columns. In 504–520 keV,
+the annihilation-origin yields were 0.007170 versus 0.007628 in reflection
+and 0.006990 versus 0.007408 in transmission, in photons per incident photon.
+PyRITE and Geant4 differ by 1.61 and 1.49 combined standard errors,
+respectively. The creator yields are a separate diagnostic beside the
+preregistered total-window gates. The held-out electron comparison is
+reported below.
+
+### Creator-resolved and electron-driven follow-up
+
+Run `coupled_shower.py pyrite --creators` with the original shard IDs and
+seeds to replay the incident-photon comparison with creator-resolved hits.
+The diagnostic records emitted annihilation keys and follows the surviving
+photon through Compton and Rayleigh interactions. A new relaxation photon
+keeps its own origin. Creator recording leaves the history draws, spectral
+weights and energy ledger unchanged.
+
+`electron_shower.py pyrite` runs the public aperture selector for a 4 MeV
+electron pencil on the same W slab and forward aperture, with a 1 keV charged
+tracking cutoff for the electron-driven comparison. Each invocation is one
+independent primary-history block. Its reported bin integrals are weighted
+photons per primary. The optional `--filtered` scene adds a named 1 mm W
+plate centred 6.5 mm from the target entrance, with a 2 mm vacuum gap.
+
+For the Geant4 arms, copy the isolated coupled TestEm5 source, apply
+`patch_electron_testem5.py`, and rebuild. It selects primary bremsstrahlung
+roots and their descendants. The `--filtered` build adds the same plate.
+Use `electron_shower.py macro` and run it with the matching build, then use
+`electron_shower.py reduce-geant4` with the corresponding feedback and filter
+flags. The source comparator uses ordinary aperture hits with an exclusive
+direct category. The PyRITE estimator's weighted emission samples leave its
+primary loss budget untouched. Compare per-primary aperture yields and compare
+feedback effects within each engine. Source model and charged-secondary
+production differences need adjudication before defining a qualifying gate.
+
+Job 23064 completed both feedback arms with and without the named plate.
+Each arm used 8 PyRITE primaries and 1,280 proposals against 1,000 Geant4
+primaries. Both Geant4 builds captured the selected photon lineage. The
+named W plate passed its Geant4 overlap check. Every PyRITE arm preserved
+the same primary source identity. The smoke records are retained under
+`coupled-electron-smoke-results/`. These populations exercise the paths
+and provide no quantitative acceptance decision.
+
+For sizing, `electron_shower.py compare` takes two or more independently
+seeded shards per arm. Within each PyRITE seed it compares feedback on and
+off using a shared source identity, exposure and photon proposal budget.
+It reports the complete and paired-difference standard errors, in photons
+per primary. Geant4 arms use independent seeds and retain all history
+blocks. The command reports each frozen histogram bin and their aggregate
+above 100 keV. This is a sizing report. Pass
+`--directional-nodes 64` consistently across newly generated PyRITE arms
+to control work in the separate legacy directional scorer. The two-primary
+seeded fixture returned identical aperture bin integrals with the default
+and the 64-node directional grid.
+
+### Electron-source sizing and held-out gates
+
+Sizing array 23079 completed all 12 paired shards. Each geometry used
+96 PyRITE primaries and 300,000 Geant4 primaries per feedback arm. In the
+504–520 keV window the feedback increments were:
+
+| Geometry | PyRITE | Geant4 |
+| --- | ---: | ---: |
+| Contiguous | (1.89 ± 0.90) × 10⁻⁴ | (2.40 ± 0.52) × 10⁻⁴ |
+| Named W filter | (2.30 ± 0.92) × 10⁻⁴ | (2.63 ± 0.49) × 10⁻⁴ |
+
+Values are photons per incident electron and one standard error. The
+filtered-minus-contiguous feedback increment was (4.07 ± 4.07) × 10⁻⁵ in
+PyRITE with shared seeds across geometries and (2.33 ± 7.13) × 10⁻⁵ in Geant4.
+The filtered spectrum includes feedback from the target and filter. The
+current difference has insufficient precision to establish the filter's
+separate contribution. The paired blocks, full per-bin outputs and sizing
+diagnostics live under `coupled-electron-sizing-results/`.
+
+For the held-out contiguous experiment, use 96 fresh paired PyRITE shards
+of eight primaries and 160 proposals per primary, with the 64-node
+directional grid. Use 96 independent Geant4 shards of 25,000 primaries for
+each arm. Freeze the following rules before reading those results:
+
+- Require at least 768 PyRITE primaries, 2.4 million Geant4 primaries per
+  arm, and 1,000 Geant4 feedback-on redistributed hits in 504–520 keV.
+  The sizing point estimates project 544 PyRITE primaries for a five-SE
+  feedback signal and 1.84 million Geant4 primaries for the hit threshold.
+- Require the 504–520 keV feedback increment to exceed five standard errors
+  within each engine. Compare the increments using the paired PyRITE
+  difference and independent Geant4 arms.
+- Require agreement for the 511 keV feedback increment and the total direct
+  and redistributed yields above 100 keV. Use the contiguous-photon
+  comparison's 10% redistributed-yield allowance or three combined standard errors,
+  whichever is larger. Report individual continuum bands separately.
+
+Use `electron_shower.py compare --qualify-contiguous` for the held-out
+comparison. Keep the filtered sizing results separate. Its follow-up needs
+an observable that isolates filter-born charged feedback.
+
+### Held-out contiguous electron results
+
+QLMC array 23151 completed all 96 shards. All three frozen agreement
+gates passed with 768 PyRITE primaries and 2.4 million Geant4 primaries
+per arm. The Geant4 feedback-on arm had 1,132 redistributed hits in the
+504–520 keV window, above the 1,000-hit threshold.
+
+| Observable (photons per incident electron) | PyRITE | Geant4 |
+| --- | ---: | ---: |
+| Direct yield above 100 keV | 0.042816 ± 0.001449 | 0.043145 ± 0.000132 |
+| Redistributed yield above 100 keV | 0.011684 ± 0.000505 | 0.010586 ± 0.000067 |
+| 504–520 keV feedback increment | 0.0002279 ± 0.0000414 | 0.0002463 ± 0.0000169 |
+
+Uncertainties are one standard error. The 504–520 keV on/off increment
+was 5.51 SE in PyRITE and 14.57 SE in Geant4. The redistributed yield
+above 100 keV was 10.37% higher in PyRITE and passed by the frozen
+three-combined-SE criterion. The 504–520 keV window includes continuum.
+
+The collected records in `coupled-electron-contiguous-results/` retain
+each independent PyRITE shard and all Geant4 history blocks. The
+provenance records the input and output hashes, seed ranges and resource
+use. The regression replays the four arms and checks the frozen decisions.
+The independent replay anchored the two contiguous cases. See the
+[benchmark evidence](../../docs/validation/radiation-physics/photon-coupled-shower-benchmark.md).
+The named W filter has sizing evidence only. Its separate qualification
+is tracked in [#2063](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2063).
