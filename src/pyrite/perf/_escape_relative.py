@@ -383,27 +383,26 @@ def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
     from pyrite._backend import BACKEND
     from pyrite.montecarlo.spectrum.brem_bremslib import _evaluate, dielectric_scoring_factor
 
-    evaluate = _evaluate
-    if xp is not np and BACKEND.name == "cuda":
-        from ._relative_ddcs import evaluate_relative_ddcs
-
-        evaluate = evaluate_relative_ddcs
+    from ._relative_ddcs import weighted_relative_ddcs
 
     n_rows, n_basis, n_energy = survival.shape
     grid = nodes[None, :] if nodes.ndim == 1 else xp.repeat(nodes, n_basis, axis=0)
     yield_ = xp.zeros((n_rows, n_energy), dtype=xp.float64)
     for element, _ in comp:
         column_density, state = states[element]
-        cells = evaluate(staged[element], state, grid)
-        if plasma:
-            cells *= dielectric_scoring_factor(
-                state.incident_energy_keV,
-                grid[0] if nodes.ndim == 1 else grid,
-                plasma,
-                array_module=xp,
-            )
-        cells = cells.reshape(survival.shape)
-        yield_ += column_density[:, None] * xp.sum(cells * survival, axis=1)
+        if xp is not np and BACKEND.name == "cuda":
+            weighted = weighted_relative_ddcs(staged[element], state, grid, survival, plasma)
+        else:
+            cells = _evaluate(staged[element], state, grid)
+            if plasma:
+                cells *= dielectric_scoring_factor(
+                    state.incident_energy_keV,
+                    grid[0] if nodes.ndim == 1 else grid,
+                    plasma,
+                    array_module=xp,
+                )
+            weighted = cells.reshape(survival.shape) * survival
+        yield_ += column_density[:, None] * xp.sum(weighted, axis=1)
     return yield_
 
 

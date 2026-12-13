@@ -525,15 +525,22 @@ def test_cuda_escape_piece_transmission_matches_array_path():
 
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
-@pytest.mark.parametrize("workload", ["C", "D"])
+@pytest.mark.parametrize(("workload", "dielectric"), [("C", False), ("D", False), ("D", True)])
 def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
-    monkeypatch, workload, photon_endpoint
+    monkeypatch, workload, dielectric, photon_endpoint
 ):
     from pyrite import _backend
+    from pyrite.materials import MediumSpec
+    from pyrite.materials.attenuation import plasma_energy_eV
     from pyrite.montecarlo.spectrum import _ordered_bincount
     from pyrite.perf import _escape_relative
 
     rows, kwargs = _relative_escape_rows()
+    if dielectric:
+        plasma = plasma_energy_eV(MediumSpec("synthetic", tuple(kwargs["composition"])))
+        rows["radiative"].update(
+            dielectric_model="ter-mikaelian-v1", plasma_energy_eV_by_layer=(plasma,)
+        )
     rows["Ne"] += 1  # Preserve a primary with no scoring rows.
     rows["E_keV"][:2] = [64.0, 85.0]  # Endpoints bracket the W K edge.
     kwargs.update(

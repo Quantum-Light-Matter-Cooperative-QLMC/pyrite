@@ -2,7 +2,11 @@
 
 from functools import cache
 
-from pyrite.montecarlo.spectrum.brem_bremslib import _MB_CM2, _PHOTON_DIVISOR_MIN_EV
+from pyrite.montecarlo.spectrum.brem_bremslib import (
+    _ELECTRON_REST_EV,
+    _MB_CM2,
+    _PHOTON_DIVISOR_MIN_EV,
+)
 
 
 @cache
@@ -13,7 +17,8 @@ def _kernel():
         "float64 photon, float64 t_kev, int64 table_row, float64 incident_fraction, "
         "raw float64 inner, raw float64 nominal, raw float64 top, "
         "raw float64 lower, raw float64 upper, int64 n_inner, int64 n_ratios, "
-        "int64 n_photons, float64 z, float64 mb_cm2, float64 divisor_min",
+        "int64 n_photons, float64 z, float64 mb_cm2, float64 divisor_min, "
+        "float64 survival, float64 plasma_ev, float64 rest_ev",
         "float64 cross_section",
         r"""
         const double reduced = photon / fmax(t_kev * 1000.0, 1e-30);
@@ -43,6 +48,13 @@ def _kernel():
             const double b = upper[base] + f_upper * (upper[base + 1] - upper[base]);
             const double scaled = a + incident_fraction * (b - a);
             cross_section = scaled * mb_cm2 * z * z / fmax(photon, divisor_min);
+            // Match dielectric_scoring_factor before applying the arc survival.
+            if (plasma_ev != 0.0) {
+                const double scale = (1.0 + t_kev * 1000.0 / rest_ev) * plasma_ev;
+                const double ratio = photon / hypot(photon, scale);
+                cross_section *= ratio * ratio;
+            }
+            cross_section *= survival;
         }
         """,
         "pyrite_relative_escape_ddcs",
@@ -50,8 +62,11 @@ def _kernel():
     )
 
 
-def evaluate_relative_ddcs(staged, state, grid):
-    """Evaluate the same linear knots as the array path, with one device launch."""
+def weighted_relative_ddcs(staged, state, grid, survival, plasma):
+    """Fuse interpolation and cell weights, leaving the basis reduction unchanged.
+
+    Validation: dielectric-suppression, forward-cone-relative-escape
+    """
     return _kernel()(
         grid,
         state.incident_energy_keV[:, None],
@@ -68,4 +83,7 @@ def evaluate_relative_ddcs(staged, state, grid):
         float(staged.table.atomic_number),
         _MB_CM2,
         _PHOTON_DIVISOR_MIN_EV,
-    )
+        survival.reshape(-1, grid.shape[1]),
+        float(plasma),
+        _ELECTRON_REST_EV,
+    ).reshape(survival.shape)
