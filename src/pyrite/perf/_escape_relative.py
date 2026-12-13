@@ -261,13 +261,13 @@ def _arc_geometry(segments, rows, axis, half_angle, order):
 
 
 def _stage_arc_geometry(xp, geometry):
-    """Pad each direction's ordered exit pieces for a fixed-size device reduction."""
+    """Pad ordered exit pieces to the longest direction in each region."""
     staged = []
     for _, live, (owner, fraction, start, end), weight in geometry:
         # Owners are grouped in ascending order, with at most four pieces each.
         counts = np.bincount(owner, minlength=weight.size)
         slot = np.arange(owner.size) - (np.cumsum(counts) - counts)[owner]
-        padded = np.zeros((3, _MAX_PIECES, weight.size))
+        padded = np.zeros((3, counts.max(), weight.size))
         padded[:, slot, owner] = (fraction, start, end)
         staged.append((xp.asarray(live), xp.asarray(padded), xp.asarray(weight)))
     return staged
@@ -337,12 +337,18 @@ def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
     unit = np.polynomial.legendre.leggauss(order)[0]
     out = np.zeros((np.size(tilt_cos), 3 * order, knots.size))
     for region, t, measure, alpha in _ring_nodes(knots, tilt_cos, half_angle, angular_order):
+        # Panels outside the accepted arc have zero width. Keep the two knot
+        # updates separate so adjacent panels contribute in the original order.
+        row, panel = np.nonzero(measure)
+        if not row.size:
+            continue
         start, stop, partial = regions[region]
-        basis = _lagrange(unit, _region_coordinate(t, start, stop, partial))
-        weighted = measure[..., None] * basis
+        x = _region_coordinate(t[row, panel], start[row, 0], stop[row, 0], partial)
+        weighted = measure[row, panel, None] * _lagrange(unit, x)
+        fraction = alpha[row, panel, None]
         cols = slice(region * order, (region + 1) * order)
-        out[:, cols, :-1] += np.swapaxes((1.0 - alpha)[..., None] * weighted, 1, 2)
-        out[:, cols, 1:] += np.swapaxes(alpha[..., None] * weighted, 1, 2)
+        out[row, cols, panel] += (1.0 - fraction) * weighted
+        out[row, cols, panel + 1] += fraction * weighted
     return out
 
 
