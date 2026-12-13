@@ -546,6 +546,31 @@ def _accumulate_relative_tile(
                     tally[moment, :, col] += np.bincount(ids, weights=values, minlength=n_primaries)
 
 
+def _tile_angular_rule(segments, staged, source, tilt_cos, axis, half_angle, controls):
+    angular_order, survival_order, slab_mu_upper = controls
+    if slab_mu_upper is not None:
+        from ._escape_slab import SLAB_ORDER, _downstream_depths, _slab_basis, slab_arc_geometry
+
+        depths = _downstream_depths(segments, source, axis, half_angle, slab_mu_upper)
+        if depths is not None:
+            weights = {
+                element: _slab_basis(table.table.theta_rad, tilt_cos, half_angle, angular_order)
+                for element, table in staged.items()
+            }
+            return SLAB_ORDER, weights, slab_arc_geometry(depths, half_angle)
+    weights = {
+        element: _basis_weights(
+            table.table.theta_rad, tilt_cos, half_angle, angular_order, survival_order
+        )
+        for element, table in staged.items()
+    }
+    return (
+        survival_order,
+        weights,
+        _arc_geometry(segments, source, axis, half_angle, survival_order),
+    )
+
+
 def _relative_tiles(
     xp,
     tally,
@@ -560,6 +585,7 @@ def _relative_tiles(
     controls,
     *,
     arc_survival=_arc_survival,
+    slab_mu_upper=None,
 ):
     from pyrite.montecarlo.spectrum.brem_bremslib import _integrated_bremslib_segment_state
 
@@ -582,18 +608,19 @@ def _relative_tiles(
         if not active_packets and clip is None:
             continue
         with phase("brems.cone_relative_d.row_setup"):
-            tilt_cos = tangent[source] @ axis
-            weights = {
-                element: _basis_weights(
-                    table.table.theta_rad, tilt_cos, half_angle, angular_order, survival_order
-                )
-                for element, table in staged.items()
-            }
-            arcs = _arc_geometry(segments, source, axis, half_angle, survival_order)
+            order, weights, arcs = _tile_angular_rule(
+                segments,
+                staged,
+                source,
+                tangent[source] @ axis,
+                axis,
+                half_angle,
+                (angular_order, survival_order, slab_mu_upper),
+            )
             if not arcs:
                 continue
             active_columns = np.concatenate(
-                [region * survival_order + np.arange(survival_order) for region, *_ in arcs]
+                [region * order + np.arange(order) for region, *_ in arcs]
             )
         with phase("brems.cone_relative_d.row_upload"):
             arc_pieces = _stage_arc_geometry(xp, arcs)
@@ -618,7 +645,7 @@ def _relative_tiles(
             ids[source],
             packets[:active_packets],
             plasma,
-            survival_order,
+            order,
             clip,
             arc_survival,
         )
@@ -632,7 +659,7 @@ def _relative_tiles(
                 arc_pieces,
                 ids[source],
                 clip,
-                (plasma, survival_order, endpoint[1]),
+                (plasma, order, endpoint[1]),
                 arc_survival,
             )
 
@@ -650,6 +677,7 @@ def score_escape_relative(
     *,
     endpoint=None,
     escape_route="legacy",
+    energy_bounds_eV=None,
 ):
     """Score D in bounded FP64 row and photon tiles in the electron frame.
 
@@ -672,17 +700,25 @@ def score_escape_relative(
     plasma = _scoring_plasma_eV(segments, {"composition": comp})
     n, cols = outputs["escape_photons"].shape
     ids, rows, length, energy = prepare_brem_rows(segments, n, xp=np, real=np.float64)
-    pieces = _MAX_PIECES * 3 * survival_order * 2 * survival_order
-    # High survival orders take a smaller photon tile so one row still fits.
     packed = escape_route != "legacy" and BACKEND.name == "cuda"
+    budget_order = survival_order
+    slab_mu_upper = None
+    if escape_route == "slab":
+        from ._escape_slab import SLAB_ORDER, _max_slab_mu
+
+        slab_mu_upper = _max_slab_mu(comp, energy_bounds_eV)
+        budget_order = max(survival_order, SLAB_ORDER)
+    # Budget both the fallback and the downstream-only route.
+    pieces = _MAX_PIECES * 3 * budget_order * 2 * budget_order
+    # High survival orders take a smaller photon tile so one row still fits.
     photon_tile = min(photon_tile, max(1, _MAX_TILE_CELLS // pieces))
     max_photons = min(photon_tile, max(1, sum(energies.size for _, energies, _ in rules)))
     # Bound both table gathers and the angular contraction inputs and outputs.
     table_cells = max(
         max(
             table.scaled_ddcs_mb_sr.shape[1] * table.theta_rad.size,
-            3 * survival_order * table.theta_rad.size,
-            3 * survival_order * table.scaled_ddcs_mb_sr.shape[1],
+            3 * budget_order * table.theta_rad.size,
+            3 * budget_order * table.scaled_ddcs_mb_sr.shape[1],
         )
         for table in tables.values()
     )
@@ -717,6 +753,7 @@ def score_escape_relative(
                 None if endpoint is None else (endpoint, photon_tile),
             ),
             arc_survival=_packed_arc_survival if packed else _arc_survival,
+            slab_mu_upper=slab_mu_upper,
         )
         with phase("brems.cone_relative_d.score_readback"):
             counts, energy_sums = _to_cpu(tally)

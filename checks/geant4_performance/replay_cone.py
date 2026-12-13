@@ -405,7 +405,7 @@ def main():
     )
     parser.add_argument(
         "--escape-route",
-        choices=["legacy", "packed"],
+        choices=["legacy", "packed", "slab"],
         help="electron-relative D implementation (default: legacy)",
     )
     parser.add_argument(

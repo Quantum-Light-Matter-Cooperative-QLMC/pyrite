@@ -775,6 +775,17 @@ individual C or D workload. The replay rule supplies the quadrature and
 batch sizes. Capture-only mode also accepts the resolved request and records
 its identity with the tracks.
 
+Electron-relative D replays accept `--escape-route packed` for larger CUDA
+row tiles and fused arc survival. `--escape-route slab` adds a downstream-only
+lab-cosine contraction when every row in a tile satisfies the side-clearance
+and optical-depth bounds. Other tiles use the packed electron-relative
+calculation. For a fresh forward request, put `escape_route` in the
+`spectral_rule` object. The optional field is covered by the rule digest.
+Archived rules without it use the legacy arithmetic and row tiling.
+Compare per-primary count and energy arrays with the original rule before
+using either route in a precision study. The slab derivation and admission
+bounds are in the [validation record](../../docs/validation/radiation-physics/forward-cone-downstream-slab.md).
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for
