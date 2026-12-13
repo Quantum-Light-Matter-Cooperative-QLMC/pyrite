@@ -184,7 +184,7 @@ def device_args(**overrides):
         ({}, 12, 7692),
     ],
 )
-def test_cleo_block_default_respects_workload_and_limits(
+def test_sink_block_default_respects_workload_and_limits(
     monkeypatch, overrides, free_gib, expected
 ):
     spec = json.loads(HARNESS.with_name("scenes.json").read_text(encoding="utf-8"))
@@ -202,90 +202,29 @@ def test_cleo_block_default_respects_workload_and_limits(
     )
     runtime = SimpleNamespace(memGetInfo=lambda: (int(free_gib * 1024**3), 16 * 1024**3))
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)))
-    assert BENCH["resolve_block"](SimpleNamespace(**(base | overrides)), scene, spec) == expected
+    args = SimpleNamespace(**(base | overrides))
+    assert BENCH["resolve_block"](args, scene, spec) == expected
+    assert BENCH["resolve_block"](args, {"rows_per_history": 8320}, spec) == expected
+    if not overrides and free_gib >= 14:
+        assert BENCH["resolve_block"](args, {"rows_per_history": 5000}, spec) == 328_495
+        assert BENCH["resolve_block"](args, {"rows_per_history": 16640}, spec) == 21_475
 
 
-@pytest.mark.parametrize(
-    ("overrides", "scene_overrides", "bounds_overrides", "cone_overrides", "device", "admitted"),
-    [
-        ({}, {}, {}, {}, "NVIDIA GeForce RTX 5080", True),
-        ({"cone_order": 4, "cone_energy_order": 8}, {}, {}, {}, "NVIDIA GeForce RTX 5080", True),
-        ({"cone_order": 4}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"tally": "absorbing"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"cone_mode": "fixed"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"device_staging": False}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"transport_precision": "fp64"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"flush_mib": 0}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"block": 11_657}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"rows_per_round": 256}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({"max_de_frac": 0.01}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({}, {"thickness_um": 100}, {}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({}, {}, {"hard_photon_cutoff_eV": 2000}, {}, "NVIDIA GeForce RTX 5080", False),
-        ({}, {}, {}, {"half_angle_deg": 5}, "NVIDIA GeForce RTX 5080", False),
-        ({}, {}, {}, {}, "NVIDIA GeForce RTX 5090", False),
-    ],
-)
-def test_short_bands_require_the_calibrated_live_cleo_request(
-    overrides, scene_overrides, bounds_overrides, cone_overrides, device, admitted
-):
-    spec = json.loads(HARNESS.with_name("scenes.json").read_text(encoding="utf-8"))
-    scene = next(s for s in spec["scenes"] if s["id"] == "si-3MeV-1mm") | scene_overrides
-    args = device_args(
-        cone_mode="point",
-        cone_order=8,
-        cone_energy_order=None,
-        tally="source",
-        device_segments=True,
-        device_staging=True,
-        transport_precision="mixed",
-        flush_mib=2048,
-        block=328_495,
-        rows_per_round=1024,
-        max_de_frac=0.05,
-        mixed_c1=None,
-        inelastic_cutoff_ev=None,
-    )
-    vars(args).update(overrides)
-    w = next(s for s in spec["scenes"] if s["id"] == "w-3MeV-100um")
-    if scene_overrides:
-        w = w | {"thickness_um": 1000}
-    tungsten = SimpleNamespace(**(vars(args) | {"block": 42_951} | overrides))
-    assert (
-        BENCH["_cleo_band_scene"](
-            tungsten,
-            w,
-            spec["bounds"] | bounds_overrides,
-            spec["cone"] | cone_overrides,
-            lambda: device,
-        )
-        is admitted
-    )
-    assert (
-        BENCH["_use_cleo_short_bands"](
-            args,
-            scene,
-            spec["bounds"] | bounds_overrides,
-            spec["cone"] | cone_overrides,
-            lambda: device,
-        )
-        is admitted
-    )
+def test_band_accounting_reports_actual_launches_per_request():
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _record_band_tile
 
-
-def test_short_band_counts_follow_executed_tiles_separately_for_each_request():
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _record_short_band_tile
-
-    def run(seed):
-        _record_short_band_tile(split=seed == 107)
-        _record_short_band_tile(split=False)
+    def run(*routes):
+        for route in routes:
+            _record_band_tile(route)
         return {}, 0.0, 0.0, {}
 
-    request = BENCH["_short_band_request"](run)
-    *_, split = request(107)
-    *_, fallback = request(108)
-    assert split["cone_band_tiles"] == {"split": 1, "fallback": 1}
-    assert fallback == {"cone_band_tiles": {"split": 0, "fallback": 2}}
-    assert run(107)[-1] == {}
+    request = BENCH["_band_request"](run)
+    assert request("split", "wide", "fallback")[-1] == {
+        "cone_band_tiles": {"split": 1, "wide": 1, "fallback": 1}
+    }
+    assert request("wide")[-1]["cone_band_tiles"] == {"split": 0, "wide": 1, "fallback": 0}
+    assert request("fallback")[-1] == {}
+    assert run("split")[-1] == {}
 
 
 @pytest.mark.parametrize(
@@ -320,44 +259,3 @@ def test_cuda_continuous_scoring_defaults_to_flushed_device_rows(overrides, expe
 def test_unsupported_device_row_controls_are_refused(overrides):
     with pytest.raises(ValueError, match=r"requires --transport-core cuda|--flush-mib needs"):
         BENCH["resolve_device_rows"](device_args(**overrides))
-
-
-def test_wide_band_request_selects_only_measured_variant():
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _WIDE_MATERIAL, _WIDE_TRIAL
-
-    def run():
-        assert _WIDE_MATERIAL.get() == "W"
-        if trial := _WIDE_TRIAL.get():
-            assert trial[0] == "B10_B13"
-            trial[1]["ordinary"] += 1
-        return {}, 0.0, 0.0, {}
-
-    wrap = BENCH["_wide_band_request"]
-    metadata = BENCH["_band_scoring_metadata"]
-    assert wrap(run, "W", enabled=False)()[-1] == {}
-    with pytest.raises(ValueError, match="tungsten"):
-        wrap(run, "Si", enabled=True)
-    request = wrap(run, "W", enabled=True)
-    for _ in range(2):
-        work = request()[-1]
-        assert work["wide_band_tiles"] == dict(variant="B10_B13", ordinary=1, split=0, refused=0)
-        assert metadata(work) == {"band_scoring_model": "cuda-fp32-cleo-b10-b13-v1"}
-    assert _WIDE_TRIAL.get() is _WIDE_MATERIAL.get() is None
-    assert metadata({}) == {}
-    assert metadata({"cone_band_tiles": {"split": 1}}) == {
-        "band_scoring_model": BENCH["CONE_BAND_SCORING_MODEL"]
-    }
-
-
-@pytest.mark.parametrize("partial", [False, True])
-def test_wide_band_request_rejects_missing_or_partial_execution(partial):
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _WIDE_TRIAL
-
-    def run():
-        if partial:
-            _WIDE_TRIAL.get()[1].update(ordinary=1, refused=1)
-        return {}, 0.0, 0.0, {}
-
-    with pytest.raises(RuntimeError, match="did not cover"):
-        BENCH["_wide_band_request"](run, "W", enabled=True)()
-    assert _WIDE_TRIAL.get() is None

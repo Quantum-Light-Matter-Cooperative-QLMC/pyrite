@@ -1,6 +1,4 @@
-"""#2040 exact wide-band trial dispatch and GPU parity with the original tree."""
-
-from contextlib import nullcontext
+"""#2040 exact wide-band automatic dispatch and GPU parity with the original tree."""
 
 import numpy as np
 import pytest
@@ -10,11 +8,9 @@ from pyrite._bremslib_reduced_energy import SMALL_REDUCED_ENERGY_NODES
 from pyrite._bremslib_table import STAGED_RATIO_COUNT
 from pyrite.montecarlo.spectrum import brem_events
 from pyrite.montecarlo.spectrum._brem_primary_bands import (
+    _count_band_tiles,
     _PackedBandWeights,
     _prepare_primary_bands,
-    _short_band_split_override,
-    _wide_band_scene,
-    _wide_band_trial,
 )
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -23,31 +19,32 @@ from tests.montecarlo.brem.test_brem_photon_blocking import _segments
 _CUDA = pytest.mark.skipif(BACKEND.name != "cuda" or REAL != np.float32, reason="needs CUDA FP32")
 
 
-def test_trial_requires_exact_scene_and_packed_source():
-    def flags(offsets=(0, 16, 32, 496), unit=True, sorted_nodes=True):
-        packed = _PackedBandWeights(
-            np.ones(offsets[-1]), np.asarray(offsets, dtype=np.uint32), unit, sorted_nodes
-        )
+@pytest.mark.parametrize(
+    ("widths", "wide", "prefix"),
+    [
+        ((16, 16, 464), True, 2),
+        ((64, 32, 464), True, 0),
+        ((1, 32, 24, 300, 400), True, 3),
+        ((33, 32, 256), True, 0),
+        ((32, 33, 256), True, 0),
+        ((512,), True, 0),
+        ((16, 16, 255), False, 0),
+        ((32, 32), False, 0),
+        ((0, 32, 256), False, 0),
+    ],
+)
+def test_packed_source_layout_depends_only_on_work(widths, wide, prefix):
+    offsets = np.cumsum((0, *widths), dtype=np.uint32)
+
+    def flags(unit=True, sorted_nodes=True):
+        packed = _PackedBandWeights(np.ones(offsets[-1]), offsets, unit, sorted_nodes)
         return _prepare_primary_bands(packed, None, 1, True, lambda: None, band_dtype=np.float64)[
             3
         ][2:]
 
-    tungsten = (0, 64, 96, 560)
-    with pytest.raises(ValueError, match="unknown wide-band"):
-        with _wide_band_trial("other"):
-            pass
-    with _wide_band_trial("B10"):
-        assert flags()[-1] is None
-        with _wide_band_scene("Si"), _short_band_split_override():
-            assert flags() == (True, True, 14)
-            assert flags(unit=False)[-1] is None
-            assert flags(sorted_nodes=False)[-1] is None
-            assert flags(tungsten)[-1] is None
-            assert flags((0, 16, 32, 495))[-1] is None
-        with _wide_band_scene("W"):
-            assert flags(tungsten) == (True, False, 74)
-            assert flags()[-1] is None
-    assert flags() == (True,)
+    assert flags() == (True, wide, prefix)
+    assert flags(unit=False) == (True, False, 0)
+    assert flags(sorted_nodes=False) == (False, False, 0)
 
 
 def _cells(grid):
@@ -110,8 +107,17 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
 @pytest.mark.slow
 @pytest.mark.hardware
 @_CUDA
-@pytest.mark.parametrize(("symbol", "z", "widths"), [("Si", 14, (16, 16)), ("W", 74, (64, 32))])
-def test_cuda_trial_matches_ordered_rows_and_tail(monkeypatch, symbol, z, widths):
+@pytest.mark.parametrize(
+    ("symbol", "z", "widths"),
+    [
+        ("Si", 14, (16, 16, 464)),
+        ("W", 74, (64, 32, 464)),
+        ("C", 6, (17, 32, 300)),
+        ("C", 6, (33, 32, 256)),
+        ("C", 6, (16, 16, 64)),
+    ],
+)
+def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, widths):
     from pyrite.montecarlo.spectrum import brem_band_jit as band
     from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS
 
@@ -125,7 +131,7 @@ def test_cuda_trial_matches_ordered_rows_and_tail(monkeypatch, symbol, z, widths
     grids = [
         np.linspace(1e3, 16e3, widths[0]),
         np.linspace(17e3, 32e3, widths[1]),
-        np.linspace(33e3, 190e3, 464),
+        np.linspace(33e3, 190e3, widths[2]),
     ]
     rules = [(grid, np.ones_like(grid)) for grid in grids]
     rules[0][1][:-1] = 0.0
@@ -153,23 +159,23 @@ def test_cuda_trial_matches_ordered_rows_and_tail(monkeypatch, symbol, z, widths
             unit_transmission=True,
         )
 
-    with _short_band_split_override() if symbol == "Si" else nullcontext():
+    with monkeypatch.context() as control:
+        control.setattr(band, "_wide_launch_eligible", lambda *_: False)
         reference = run()
         expected = rows.copy()
-        assert reference[0, 0] == 0 < reference[1, 0]
-        assert np.all(reference[:4, 2] == 0) and np.all(reference[4:6, 2] > 0)
-        assert np.all(np.isfinite(reference)) and np.all(reference >= 0)
-        for variant in ("main", "B10", "B13", "B10_B13"):
-            with _wide_band_trial(variant) as hits, _wide_band_scene(symbol):
-                for _ in range(2):
-                    np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
-                    for result, ref in zip(rows, expected, strict=True):
-                        np.testing.assert_array_equal(result, ref)
-            assert hits == {
-                "split": 2 if symbol == "Si" else 0,
-                "ordinary": 2 if symbol == "Si" else 4,
-                "refused": 0,
-            }
-        with _wide_band_trial("B10_B13") as hits:
-            np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
-        assert hits == {"split": 0, "ordinary": 0, "refused": 2}
+    assert reference[0, 0] == 0 < reference[1, 0]
+    assert np.all(reference[:4, 2] == 0) and np.all(reference[4:6, 2] > 0)
+    assert np.all(np.isfinite(reference)) and np.all(reference >= 0)
+    # Direct scorer calls need neither a benchmark nor an observation context.
+    for _ in range(2):
+        np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
+        for result, ref in zip(rows, expected, strict=True):
+            np.testing.assert_array_equal(result, ref)
+    with _count_band_tiles() as counts:
+        np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
+    if widths[2] < 256:
+        assert counts == {"split": 0, "wide": 0, "fallback": 2}
+    elif max(widths[:2]) <= 32:
+        assert counts == {"split": 1, "wide": 1, "fallback": 0}
+    else:
+        assert counts == {"split": 0, "wide": 2, "fallback": 0}

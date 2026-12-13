@@ -564,21 +564,19 @@ def balanced_blocks(histories, block):
 #: (RTX 5080, Si 3 MeV / 1 mm, 11,657-history blocks): 2048 and 4096 MiB tie
 #: (76.3 vs 76.4 s warm); 2048 peaks at 12.8 GB of device use instead of 16.1.
 DEFAULT_FLUSH_MIB = 2048
-#: Calibrated CLEO mixed-precision point-cone caps (#2004, RTX 5080 job 22752)
-#: with a 2 GiB sink and 1024 rows per round. Explicit block or row limits win.
-CLEO_SINK_BLOCK_HISTORIES = {"si-3MeV-1mm": 328_495, "w-3MeV-100um": 42_951}
-#: Benchmark-only cone score generation. A missing field denotes the original launch.
-CONE_BAND_SCORING_MODEL = "cuda-fp32-short-band-split-v1"
+#: Generation of the packed source-band arithmetic and launch policy (#2040).
+CONE_BAND_SCORING_MODEL = "cuda-fp32-wide-source-bands-v2"
 
 
 def resolve_block(args, scene, spec):
-    """Use the measured larger block for the CLEO source-cone workload."""
+    """Use larger continuation passes when the row sink bounds retained storage."""
     if args.block:
         return args.block
-    tuned = CLEO_SINK_BLOCK_HISTORIES.get(scene["id"])
+    ordinary = scene_block(
+        scene, args.block_rows or spec["block_rows"], spec["max_block_histories"]
+    )
     if (
-        tuned
-        and not args.block_rows
+        not args.block_rows
         and not args.tables_only
         and args.flush_mib == DEFAULT_FLUSH_MIB
         and args.cone_mode == "point"
@@ -593,8 +591,14 @@ def resolve_block(args, scene, spec):
         # to a fresh CUDA context on the benchmark node (#2004).
         free, total = cp.cuda.runtime.memGetInfo()
         if total >= 15 * 1024**3 and free >= 14 * 1024**3:
-            return tuned
-    return scene_block(scene, args.block_rows or spec["block_rows"], spec["max_block_histories"])
+            # Bound both per-history state and estimated work by the two
+            # measured sink envelopes (#2004). Denser tracks use the smaller
+            # envelope. No material, energy or scene identifier is required.
+            rows = scene["rows_per_history"]
+            if rows <= 5490:
+                return 328_495
+            return max(ordinary, scene_block(scene, 42_951 * 8320, 42_951))
+    return ordinary
 
 
 def resolve_device_rows(args):
@@ -629,70 +633,15 @@ def resolve_device_rows(args):
     return device, flush
 
 
-def _use_cleo_short_bands(args, scene, bounds, cone, device_name):
-    return scene["id"] == "si-3MeV-1mm" and _cleo_band_scene(args, scene, bounds, cone, device_name)
-
-
-def _cleo_band_scene(args, scene, bounds, cone, device_name):
-    """Admit the measured source-cone request after resolving its device block."""
-    measured = {"si-3MeV-1mm": ("Si", 3000, 1000), "w-3MeV-100um": ("W", 3000, 100)}
-    return (
-        scene["id"] in measured
-        and (scene["material"], scene["energy_keV"], scene["thickness_um"]) == measured[scene["id"]]
-        and (args.estimator, args.tally, args.cone_mode) == ("continuous", "source", "point")
-        and (cone["center_deg"], cone["half_angle_deg"]) == (90, 10)
-        and (args.cone_energy_order or args.cone_order) == 8
-        and (args.transport_core, args.transport_precision) == ("cuda", "mixed")
-        and args.device_segments
-        and args.device_staging
-        and (args.block, args.flush_mib, args.rows_per_round)
-        == (CLEO_SINK_BLOCK_HISTORIES[scene["id"]], DEFAULT_FLUSH_MIB, 1024)
-        and (bounds["electron_cutoff_keV"], bounds["hard_photon_cutoff_eV"], args.max_de_frac)
-        == (10, 1000, 0.05)
-        and args.mixed_c1 is None
-        and args.inelastic_cutoff_ev is None
-        and device_name() == "NVIDIA GeForce RTX 5080"
-    )
-
-
-def _wide_band_request(run_request, material, *, enabled):
-    """Keep Si available for private trials. Only W passed full qualification."""
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _wide_band_scene, _wide_band_trial
-
-    if enabled and material != "W":
-        raise ValueError("--cleo-wide-bands requires the calibrated tungsten scene")
-    variant = "B10_B13"
+def _band_request(run_request):
+    """Record actual routes without influencing the scorer's choices."""
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _count_band_tiles
 
     def request(*args, **kwargs):
-        with _wide_band_scene(material):
-            if not enabled:
-                return run_request(*args, **kwargs)
-            with _wide_band_trial(variant) as tiles:
-                scores, wall, transport, work = run_request(*args, **kwargs)
-        if tiles["refused"] or not (tiles["split"] or tiles["ordinary"]):
-            raise RuntimeError(f"--cleo-wide-bands did not cover the full request: {tiles}")
-        work["wide_band_tiles"] = dict(tiles, variant=variant)
-        return scores, wall, transport, work
-
-    return request
-
-
-def _band_scoring_metadata(work):
-    if "wide_band_tiles" in work:
-        variant = work["wide_band_tiles"]["variant"].lower().replace("_", "-")
-        return {"band_scoring_model": f"cuda-fp32-cleo-{variant}-v1"}
-    if work.get("cone_band_tiles", {}).get("split", 0):
-        return {"band_scoring_model": CONE_BAND_SCORING_MODEL}
-    return {}
-
-
-def _short_band_request(run_request):
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _short_band_split_override
-
-    def request(*args, **kwargs):
-        with _short_band_split_override() as tiles:
+        with _count_band_tiles() as tiles:
             scores, wall, transport, work = run_request(*args, **kwargs)
-        work["cone_band_tiles"] = tiles
+        if tiles["wide"] or tiles["split"]:
+            work["cone_band_tiles"] = tiles
         return scores, wall, transport, work
 
     return request
@@ -1142,7 +1091,7 @@ def main():
         "--block",
         type=int,
         default=0,
-        help="histories per block; 0: calibrated block for the CLEO source cone or "
+        help="histories per block; 0: memory-checked block for a streaming point cone or "
         "block_rows / the scene's rows_per_history, capped at max_block_histories (scenes.json)",
     )
     parser.add_argument(
@@ -1336,20 +1285,8 @@ def main():
         help="source: cone yield at creation, unit transmission (#821); absorbing: "
         "narrow-beam escaping yield over the #1601 absorbing_cone",
     )
-    parser.add_argument(
-        "--cleo-wide-bands",
-        action="store_true",
-        help="opt in to shared brackets and warp reduction for 100 µm W "
-        "on calibrated 3 MeV RTX 5080 source-cone requests with automatic block sizing",
-    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.cleo_wide_bands and args.scene != "w-3MeV-100um":
-        parser.error("--cleo-wide-bands requires w-3MeV-100um")
-    if args.cleo_wide_bands and (
-        args.tables_only or args.capture_only or args.forward_request or args.forward_rule
-    ):
-        parser.error("--cleo-wide-bands requires a live CLEO cone scoring request")
     if args.tally == "absorbing" and (args.forward_request or args.forward_rule):
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
@@ -1484,7 +1421,6 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
-    explicit_block = bool(args.block or args.block_rows)
     args.block = resolve_block(args, scene, spec)
     args.block_rows = args.block_rows or spec["block_rows"]
     args.max_steps = args.max_steps or scene["max_steps"]
@@ -1826,19 +1762,7 @@ def main():
                 last_grids[f"nodes_{label}"] = grid_nodes[label]
         return scores, wall, transport_s, work
 
-    if not explicit_block and _use_cleo_short_bands(args, scene, bounds, cone, device_name):
-        request = _wide_band_request(_short_band_request(request), "Si", enabled=False)
-    elif (
-        not explicit_block
-        and scene["id"] == "w-3MeV-100um"
-        and _cleo_band_scene(args, scene, bounds, cone, device_name)
-    ):
-        request = _wide_band_request(request, "W", enabled=args.cleo_wide_bands)
-    elif args.cleo_wide_bands:
-        parser.error(
-            "--cleo-wide-bands needs a calibrated 3 MeV W source point cone "
-            "on RTX 5080 with mixed CUDA transport and automatic block sizing"
-        )
+    request = _band_request(request)
 
     from pyrite.perf._spectral_primary import (
         PYRITE_AUDIT_MAX,
@@ -1970,7 +1894,9 @@ def main():
             rtol=args.cone_rtol,
             chunk=args.chunk,
             adaptive_orders=ctx["orders"],
-            **_band_scoring_metadata(work),
+            **(
+                {"band_scoring_model": CONE_BAND_SCORING_MODEL} if "cone_band_tiles" in work else {}
+            ),
         ),
         audit=dict(
             forbidden="pyrite.montecarlo.spectrum.{cxr,lines} computations",

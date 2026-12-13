@@ -15,7 +15,7 @@ import numpy as np
 
 from .._cupy_jit import jit
 from ._brem_band_batch import DEFAULT_BAND_ROWS
-from ._brem_primary_bands import _WIDE_TRIAL, _record_short_band_tile
+from ._brem_primary_bands import _record_band_tile
 from .brem_jit_kernel import (
     F32_1E3,
     F32_MC2_EV,
@@ -286,18 +286,17 @@ def _bremslib_band_template(
 
 @cache
 def _band_kernel(
-    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, variant="main"
+    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, wide=False
 ):
-    warp_tail = variant in ("B13", "B10_B13")
     cell = FunctionType(
         _band_cell_scalar.__code__,
-        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=variant in ("B10", "B10_B13")),
+        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=wide),
     )
     namespace = dict(
         _bremslib_band_template.__globals__,
         _band_cell_scalar=jit.rawkernel(device=True)(cell),
-        _WARP_TAIL=warp_tail,
-        _LAST_STRIDE=np.uint32(16) if warp_tail else U32_ZERO,
+        _WARP_TAIL=wide,
+        _LAST_STRIDE=np.uint32(16) if wide else U32_ZERO,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
         _UNIT_TRANSMISSION=bool(unit_transmission),
@@ -381,10 +380,10 @@ def _group_primary_rows(row_sum, row_electron, out, n_bands):
     return group(row_sum, row_electron, out, n_bands)
 
 
-def _cleo_launch_eligible(n_bands, n_threads, unit_transmission, sorted_nodes):
-    """Shared device contract for the Si split and optional #2040 comparison."""
+def _wide_launch_eligible(n_threads, unit_transmission, sorted_nodes):
+    """Device conditions for the shared bracket and warp reduction."""
     return (
-        (n_bands, n_threads) == (3, 256)
+        n_threads == 256
         and not xp.cuda.runtime.is_hip
         and ROW_ACCUMULATION_DTYPE == np.float32
         and not _EVALUATE_ABSORBED
@@ -403,15 +402,13 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     fields and CXR never change.
     """
     n_rows = int(row_electron.size)
-    element = None
-    sorted_nodes = False
-    split_short_bands = False
+    sorted_nodes = wide = False
+    prefix = 0
     if isinstance(band_weights, tuple):
         band_weights, offsets, *flags = band_weights
         sorted_nodes = bool(flags and flags[0])
-        split_short_bands = len(flags) >= 2 and flags[1]
         if len(flags) == 3:
-            element = flags[2]
+            _, wide, prefix = flags
     else:
         offsets = xp.asarray([0, band_weights.size], dtype=np.uint32)
     n_bands = int(offsets.size) - 1
@@ -422,31 +419,22 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     unit_transmission = args[-1] == 0
     itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
     launch_bands = n_bands
-    trial = _WIDE_TRIAL.get()
-    eligible = (split_short_bands or trial is not None) and _cleo_launch_eligible(
-        n_bands, n_threads, unit_transmission, sorted_nodes
-    )
-    split = split_short_bands and n_rows == DEFAULT_BAND_ROWS and eligible
-    admitted = eligible and element is not None and arguments[20] == element
-    variant = trial[0] if trial is not None and admitted else "main"
+    wide = wide and _wide_launch_eligible(n_threads, unit_transmission, sorted_nodes)
+    # The extra launch is amortized on full tiles. Keep tails in one grid.
+    split = wide and prefix and n_rows >= DEFAULT_BAND_ROWS
     kernel = _band_kernel(
         ROW_ACCUMULATION_DTYPE,
         _EVALUATE_ABSORBED,
         unit_transmission=unit_transmission,
         sorted_nodes=sorted_nodes,
-        variant=variant,
+        wide=wide,
     )
     if split:
-        # The 256-thread tree adds only zeros above a warp for each 16-node
-        # band. The warp launch retains the tree for its contributing lanes.
-        kernel((n_rows, 2), (32,), args, shared_mem=32 * itemsize)
-        # Write the high band at its original offset with the original row
-        # stride and 256-thread tree. Both slices are device views.
-        args = (*before_rows, row_sum[2:], band_weights, offsets[2:], *after_offsets)
-        launch_bands = 1
+        # All lanes above 31 contribute zero in each short band. Retain
+        # the original row stride for the remaining bands via device views.
+        kernel((n_rows, prefix), (32,), args, shared_mem=32 * itemsize)
+        args = (*before_rows, row_sum[prefix:], band_weights, offsets[prefix:], *after_offsets)
+        launch_bands -= prefix
     kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
-    _record_short_band_tile(split=split)
-    if trial is not None:
-        key = "split" if split else "ordinary"
-        trial[1][key if admitted else "refused"] += 1
+    _record_band_tile("split" if split else "wide" if wide else "fallback")
     return _group_primary_rows(row_sum, row_electron, out, n_bands)
