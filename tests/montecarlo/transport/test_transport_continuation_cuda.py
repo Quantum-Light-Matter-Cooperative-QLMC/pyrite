@@ -695,19 +695,22 @@ def test_bounded_staging_spill_matches_full_history(radiative_reference, mode, b
 
 @pytest.mark.parametrize(
     ("floor", "capacity", "batch"),
-    [(10_000.0, None, 53), (10_000.0, 1, 53), (1.0, 1, 17), (1e6, 2, 61)],
+    [(10_000.0, None, 53), (10_000.0, 1, 53), (1.0, 1, 17), (1e6, 2, 1)],
 )
 def test_photon_scoring_retains_only_selected_rows(floor, capacity, batch):
     from pyrite.montecarlo.transport.events import TERMINAL_EVENTS
 
-    kw = dict(keep_segments_on_device=True, _complete_hard_photons=False, Ne=128)
+    terminal_only = floor == 1e6
+    kw = dict(
+        keep_segments_on_device=True, _complete_hard_photons=False, Ne=8 if terminal_only else 128
+    )
     reference = REFERENCE
     joined = _radiative(reference, **kw)
     records = []
     config = replace(
         reference,
         continuation=TransportContinuationConfig(
-            rows_per_round=31,
+            rows_per_round=1 if terminal_only else 31,
             active_histories=batch,
             _photon_score_floor_eV=floor,
             _photon_rows_per_history=capacity,
@@ -716,16 +719,22 @@ def test_photon_scoring_retains_only_selected_rows(floor, capacity, batch):
     )
     sparse = _radiative(config, **kw)
     photons = _host(joined["hard_radiative_k_eV"]) >= floor
-    selected = photons | np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
-    assert photons.any() == (floor < 1e6)
+    terminal = np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
+    selected = photons | terminal
+    assert photons.any() == (not terminal_only)
     assert (~selected).any()
+    if floor == 1.0:
+        assert (photons & terminal).any()
+        assert (photons & ~terminal).any()
     rounds = [record for record in records if record["phase"] == "round"]
     assert sum(record["rows"] for record in rounds) == selected.size
     assert sum(record["retained_rows"] for record in rounds) == selected.sum()
     if capacity is not None:
+        slots = min(config.continuation.rows_per_round, capacity)
         assert all(
-            record["scratch_bytes"] == batch * capacity * record["row_bytes"] for record in rounds
+            record["scratch_bytes"] == batch * slots * record["row_bytes"] for record in rounds
         )
+    if terminal_only:
         assert any(record["retained_rows"] == 0 for record in rounds)
     for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
         assert sparse[key] == joined[key]

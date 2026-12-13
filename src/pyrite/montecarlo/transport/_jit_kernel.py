@@ -35,6 +35,7 @@ from ._jit_device import (
     FACE_Z_MAX,
     FACE_Z_MIN,
     I8_BACKSCATTERED,
+    I8_CONE_KILLED,
     I8_CUTOFF_STOPPED,
     I8_GROOVE_OK,
     I8_NOT_ENTERED,
@@ -59,8 +60,10 @@ from ._jit_device import (
     _interp_mott_log_alpha,
     _rate_mott,
     _rate_sr,
+    _save_continuation,
     _searchsorted_right,
     _sr_energy_factor,
+    _store_segment_row,
     _stream_uniform,
     _urban_flight_key,
     _urban_sample_compound,
@@ -113,8 +116,6 @@ from ._jit_shell_device import (
 )
 
 F64_EV_PER_KEV = np.float64(1e3)
-# The CUDA continuation ABI reserves 6 for a suspended history.
-I8_CONE_KILLED = np.int8(7)
 
 
 # Switch globals bound to the `*_arg` parameters; see `_jit_kernel_variants`.
@@ -526,8 +527,7 @@ def _transport_kernel(
                     False, False, False, False, False,
                 )  # fmt: skip
 
-        # 3. Record the row. An electron that overflows `cap` keeps transporting
-        #    so `seg_count` reports the capacity the replay needs.
+        # 3. Integrate the loss and select the event at the end of this row.
         reference_dEds = _dEds_packed(
             L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV
         )
@@ -908,27 +908,15 @@ def _transport_kernel(
         if store_row:
             slot = local_electron_index * row_cap + row_index
             segment_offset = slot * I32_THREE
-            seg_dir[segment_offset] = direction_x
-            seg_dir[segment_offset + I32_ONE] = direction_y
-            seg_dir[segment_offset + I32_TWO] = direction_z
-            seg_mid[segment_offset] = position_x + F64_HALF * step_length_ang * direction_x
-            seg_mid[segment_offset + I32_ONE] = (
-                position_y + F64_HALF * step_length_ang * direction_y
-            )
-            seg_mid[segment_offset + I32_TWO] = (
-                position_z + F64_HALF * step_length_ang * direction_z
-            )
-            seg_len[slot] = step_length_ang
-            seg_E[slot] = energy_keV
-            seg_t0[slot] = clock[electron_index]
-            seg_id[slot] = electron_index
-            seg_lay[slot] = layer_index
+            _store_segment_row(
+                slot, segment_offset, step_length_ang, energy_model_code == I32_ONE,
+                position_x, position_y, position_z, direction_x, direction_y, direction_z,
+                energy_keV, clock[electron_index], electron_index, layer_index,
+                end_energy_keV, end_time_ang, flight_id, substep_id, segment_event,
+                seg_dir, seg_mid, seg_len, seg_E, seg_t0, seg_id, seg_lay,
+                seg_E_end, seg_t_end, seg_flight, seg_substep, seg_event,
+            )  # fmt: skip
             if energy_model_code == I32_ONE:
-                seg_E_end[slot] = end_energy_keV
-                seg_t_end[slot] = end_time_ang
-                seg_flight[slot] = flight_id
-                seg_substep[slot] = substep_id
-                seg_event[slot] = segment_event
                 if inelastic_on == I32_ONE:
                     seg_hard_W[slot] = hard_W_keV
                     seg_hard_ch[slot] = hard_code
@@ -1246,15 +1234,11 @@ def _transport_kernel(
         if cont_on == I32_ONE and running and step < max_steps and round_full:
             running = False
             exit_code[local_electron_index] = I8_SUSPENDED
-            cont_i32[electron_offset] = step
-            cont_i32[electron_offset + I32_ONE] = flight_id
-            cont_i32[electron_offset + I32_TWO] = substep_id
-            cont_u64[electron_offset] = elastic_draw_counter
-            cont_u64[electron_offset + I32_ONE] = hard_draw_counter
-            cont_u64[electron_offset + I32_TWO] = radiative_draw_counter
-            cont_f64[electron_offset] = elastic_optical_depth
-            cont_f64[electron_offset + I32_ONE] = hard_optical_depth
-            cont_f64[electron_offset + I32_TWO] = radiative_optical_depth
+            _save_continuation(
+                electron_offset, cont_i32, cont_u64, cont_f64, step, flight_id, substep_id,
+                elastic_draw_counter, hard_draw_counter, radiative_draw_counter,
+                elastic_optical_depth, hard_optical_depth, radiative_optical_depth,
+            )  # fmt: skip
             if grooved_on == I32_ONE:
                 cont_groove[electron_index, 0] = surface_events
                 cont_groove[electron_index, 1] = zero_surface_events
