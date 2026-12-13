@@ -5,8 +5,8 @@ device or host memory. Transport runs in whole-electron blocks; each block is
 scored as soon as it finishes and then released, so peak memory follows the
 block size rather than the electron count.
 
-Where the joined run fits, the default path is faster. Keep streaming off
-unless the default runs out of memory.
+Small blocks can increase runtime. Start with the default path
+and measure the tradeoff on your scene.
 
 ## Turn it on
 
@@ -36,6 +36,33 @@ result = pr.simulate(scene, numerics=numerics)
 `result` has the same fields, case and identity digest as the default run.
 Spectra agree with it to floating-point summation order; transport counts
 (backscatter and hit fractions, segment count) are exact.
+
+## Target a number of segments
+
+For fixed-count runs, choose the transport population separately from the
+scoring batch size. For example, to transport up to 4,096 electrons together
+and score about 5,000 segment rows at a time, use
+
+```python
+from pyrite.config import KernelTuning
+
+execution = KernelTuning(stream_block_electrons=4096, stream_block_segments=5000)
+```
+
+You can also pair `stream_block_segments` with `stream_memory_mib` to let
+the existing device budget determine transport sizes. The scoring target
+never changes the transport schedule. Smaller batches reduce scoring scratch
+but repeat setup and reduction work. Measure total runtime and peak memory
+on your scene before increasing the electron limit.
+
+The target applies to final spectrum scoring. Each batch keeps complete
+histories, so one long history can exceed it. The full transport block stays
+live until scoring finishes. Automatic reflection selection can also hold
+a prefix of blocks, and automatic grid resolution has its own memory needs.
+On CUDA, partitioning an oversized block reads electron IDs on the host.
+
+This experimental option excludes adaptive sampling, line roulette and
+cone splitting. It leaves case identity unchanged.
 
 ## Automatic line grids
 

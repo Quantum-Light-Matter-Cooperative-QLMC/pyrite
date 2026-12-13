@@ -441,6 +441,7 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
                 output = run_case_streamed(
                     case,
                     sizing,
+                    segment_target=resolved_numerics.execution.stream_block_segments,
                     transport_core=resolved_numerics.execution.transport_core,
                     spill=spill,
                 )

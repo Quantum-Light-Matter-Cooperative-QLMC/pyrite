@@ -175,6 +175,7 @@ class BlockSpectrumScorer:
         self.fallbacks = FallbackAudit(
             case.get("allow_physics_fallback", False), case.get("physics_fallbacks", ())
         )
+        self.segment_target = inputs.get("segment_target")
         self.row_recovery = RowScoringRecovery()
         self.escape_recovery = EscapeScoringRecovery()
         self._restage_continuum = False
@@ -218,6 +219,18 @@ class BlockSpectrumScorer:
 
         if self.report_block_work:
             _spectrum_work("block scoring", self.n_segments, "segment rows")
+        if self.segment_target and len(segs["L_ang"]) > self.segment_target:
+            from .electron_blocks import iter_sized_electron_blocks
+
+            # A failed later slice can trigger replay of the entire transport block.
+            state = self.snapshot()
+            try:
+                for part in iter_sized_electron_blocks(segs, lambda: self.segment_target):
+                    self._add(part)
+            except Exception:
+                self.restore(state)
+                raise
+            return
         if self.line_screen is not None and self.line_screen.split_primary:
             from .split_line_roulette import split_stream_transaction
 
@@ -601,6 +614,7 @@ def run_case_streamed(
     transport_core: str = "auto",
     spill: Any = None,
     checkpoint_dir: Any = None,
+    segment_target: int | None = None,
 ) -> dict[str, Any]:
     """Opt-in live streamed form of :func:`.run_case` for additive spectra (#611).
 
@@ -626,6 +640,10 @@ def run_case_streamed(
     streams make that the population the retained adaptive route scores;
     ``adaptive_sampling`` is the monitor's record.
 
+    ``segment_target`` subdivides final scoring into whole-history batches
+    independently of transport. It requires fixed counts without cone splitting
+    or line roulette. The checkpoint commit unit remains a transport block.
+
     ``checkpoint_dir`` enables private block restart; the environment variable
     ``PYRITE_STREAM_CHECKPOINT_DIR`` supplies its default. Repeating the same
     request resumes committed blocks of the adaptive, bounded-grid and scoring
@@ -636,6 +654,16 @@ def run_case_streamed(
 
     Validation: adaptive-sample-size-stopping
     """
+    if segment_target is not None:
+        if type(segment_target) is not int or segment_target <= 0:
+            raise ValueError("stream_block_segments must be a positive integer")
+        if any(
+            case.get(k) is not None for k in ("adaptive_precision", "line_roulette", "cone_split")
+        ):
+            raise ValueError(
+                "stream_block_segments requires fixed counts without roulette or cone splitting"
+            )
+
     reason = streaming_refusal(case, live=True)
     if reason is not None:
         raise ValueError(f"cannot stream this case's spectra: {reason}")
@@ -656,11 +684,15 @@ def run_case_streamed(
                 case, block_electrons, transport_core=transport_core, spill=spill
             )
         return score_fixed_streamed(
-            case, block_electrons, transport_core=transport_core, spill=spill
+            case,
+            block_electrons,
+            transport_core=transport_core,
+            spill=spill,
+            segment_target=segment_target,
         )
 
 
-def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
+def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None, segment_target=None):
     """Stream a fixed-count ``case`` (the fixed route of :func:`run_case_streamed`).
 
     A defaulted ``resonance-population`` axis that its audit refuses is
@@ -699,6 +731,7 @@ def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
                 E_brem=E_brem,
                 n_hat=n_hat,
                 groove=groove,
+                segment_target=segment_target,
                 Ne_lines=case["Ne"],
                 Ne_brem=case["Ne_brem"],
             )
@@ -752,7 +785,8 @@ def _score_streamed_pass(case, inputs, block_electrons, transport_core, grid_rec
 
         owner = SnapshotState(lambda: (scorer.snapshot(), line_coverage), restore)
         # Immutable scoring inputs stay staged for the pass, not per block (#2012).
-        with case_constants_scope(), checkpoint_pass((case, inputs["E_grid"]), "scoring", owner):
+        identity = (case, inputs["E_grid"], inputs.get("segment_target"))
+        with case_constants_scope(), checkpoint_pass(identity, "scoring", owner):
             tp = _transport_case(
                 case,
                 transport_core=transport_core,
