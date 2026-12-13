@@ -408,7 +408,11 @@ source estimator.
 Generate distinct Geant4 11.4.2 TestEm5 Penelope macros with `--feedback` and
 `--no-feedback` (stacking mode 0 or 3). Use the same complete atomic
 de-excitation settings in both, with PIXE enabled to include charged-impact
-vacancies. The production range cut is 1 nm, with a 10 nm sensitivity arm.
+vacancies. The production range cut is 1 nm, with a 300 nm charged-production sensitivity
+arm selected from the cut conversion alone in job 22975. In tungsten, 300 nm
+raises the e− and e+ production thresholds to 2.268 and 2.215 keV while the
+gamma threshold stays at 990 eV and the charged tracking cutoff stays at
+10 keV. The 10 nm setting is retained for replay of the original pilot.
 Record the converted cuts per species and material. Range cuts are production
 thresholds. Both macros set `lowestElectronEnergy 10 keV` separately from
 the range cuts. Verify the effective e± tracking setting in the reference log
@@ -472,6 +476,16 @@ pixi run --locked python checks/photon_full_track/coupled_shower.py \
   --geant4-on reference-on.json.gz --geant4-off reference-off.json.gz
 ```
 
-This pilot has no coupled anchor or retained cross-code evidence. The
-electron-driven production case and named-filter case follow the contiguous
-incident-photon comparison.
+Job 22930 retained 1,000 histories per arm in `coupled-pilot-results/`.
+With feedback on, direct transmission was 733/1,000 in PyRITE and 735/1,000
+in Geant4. The 504–520 keV count was 6 versus 5 in reflection and 7 versus 4
+in transmission. These are raw pilot counts. The thinner continuum gates
+had only 2–4 Geant4 hits, and no aperture gate qualified. Geant4's per-block
+energy residual was at most 8.1 μeV over ten 4 MeV histories with feedback on.
+PyRITE resolved every history and its internal ledger closed. The 10 nm
+diagnostic converted to the same 990 eV gamma and e± production thresholds
+as 1 nm, so it supplies no cut-sensitivity evidence.
+
+There is no coupled anchor yet. The effective cut study, qualifying
+incident-photon comparison, electron-driven production case and named-filter
+case remain open.

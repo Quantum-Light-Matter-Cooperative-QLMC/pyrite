@@ -703,9 +703,9 @@ def test_coupled_macro_changes_only_stacking_and_declared_cut(coupled_shower):
     macro = coupled_shower["macro"]
     enabled = macro(100, 204801, True, 1)
     disabled = macro(100, 204801, False, 1)
-    sensitivity = macro(100, 204801, True, 10)
+    sensitivity = macro(100, 204801, True, 300)
     assert enabled.replace("killSecondaries 0", "killSecondaries 3") == disabled
-    assert enabled.replace("/run/setCut 1 nm", "/run/setCut 10 nm") == sensitivity
+    assert enabled.replace("/run/setCut 1 nm", "/run/setCut 300 nm") == sensitivity
     assert "/gun/energy 4 MeV" in enabled
     assert "/process/em/auger true" in enabled
     assert "/process/em/pixe true" in enabled
@@ -798,3 +798,33 @@ def test_coupled_reference_energy_blocks_require_all_primaries(coupled_shower):
         reduce(deposited + "\nDEP 99 0", history, energy, 100)
     with pytest.raises(ValueError, match="duplicated"):
         reduce(deposited + charged + "\nCHG 99 3 0 0", history, energy, 100)
+
+
+def test_coupled_pilot_replays_without_qualifying_any_gate(coupled_shower):
+    root = BENCH / "coupled-pilot-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for filename, digest in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / filename).read_bytes()).hexdigest() == digest
+
+    def arm(name):
+        return [json.loads(gzip.decompress((root / f"{name}.json.gz").read_bytes()))]
+
+    geant_on = arm("geant4-on")
+    report = coupled_shower["compare"](
+        arm("pyrite-on"), arm("pyrite-off"), geant_on, arm("geant4-off")
+    )
+    expected = json.loads((root / "report.json").read_text())
+    for name, gate in report["gates"].items():
+        previous = expected["gates"][name]
+        for key in ("qualified", "pass_", "reference_counts"):
+            assert gate[key] == previous[key]
+        for key in ("pyrite", "geant4", "sigma", "limit"):
+            assert gate[key] == pytest.approx(previous[key], rel=1e-13)
+    for aperture, value in report["sensitivity"].items():
+        previous = expected["sensitivity"][aperture]
+        assert value["pass_"] == previous["pass_"]
+        for key in ("pyrite", "geant4"):
+            assert value[key] == pytest.approx(previous[key], rel=1e-13)
+    assert not report["pass_"]
+    assert not any(gate["qualified"] for gate in report["gates"].values())
+    assert max(map(abs, geant_on[0]["energy_eV"]["unaccounted_eV"])) < 1e-5

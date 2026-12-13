@@ -21,6 +21,7 @@ BLOCKS = 100
 EDGES_EV = (1_000, 10_000, 100_000, 504_000, 520_000, 1_000_000, 4_100_000)
 SOURCE_MM = -1e-6
 MIN_REFERENCE_COUNTS = 1_000
+PRODUCTION_CUTS_NM = (1, 10, 300)
 GATES = (
     ("direct-transmission", "T", "direct", 5, 0.02),
     ("mid-continuum-transmission", "T", "redist", 2, 0.10),
@@ -32,8 +33,8 @@ GATES = (
 
 def macro(events: int, seed: int, feedback: bool, production_cut_nm: int) -> str:
     """Geant4 11.4.2 Penelope arm, with a separate charged-stacking control."""
-    if events < 1 or seed < 1 or production_cut_nm not in (1, 10):
-        raise ValueError("positive events and seed and a 1 or 10 nm production cut are required")
+    if events < 1 or seed < 1 or production_cut_nm not in PRODUCTION_CUTS_NM:
+        raise ValueError("positive events and seed and a supported production cut are required")
     return f"""/control/verbose 0
 /run/verbose 0
 /run/numberOfThreads 1
@@ -371,7 +372,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--feedback", action=argparse.BooleanOptionalAction, required=True)
     parser.add_argument("--first-history", type=int, default=0)
-    parser.add_argument("--production-cut-nm", type=int, choices=(1, 10), default=1)
+    parser.add_argument("--production-cut-nm", type=int, choices=PRODUCTION_CUTS_NM, default=1)
     parser.add_argument("--log", type=Path)
     args = parser.parse_args()
     if args.engine == "macro":

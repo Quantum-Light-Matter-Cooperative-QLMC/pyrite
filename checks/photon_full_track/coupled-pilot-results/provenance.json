@@ -1,0 +1,39 @@
+{
+  "build_artifact_sha256": {
+    "EventAction.cc": "bf483642214c6433aec66233fe8ec0cb507328993d934d1657e08bb38c8d9957",
+    "TestEm5": "d58b8024708add5b51b9ca90abfbf890d4e27e853f56fa47ac67e3b9c7843596",
+    "TrackingAction.cc": "25158a9e3b8c55e7ed5e11de2b457a082e9daedb790f879d51375ffc991f6aec"
+  },
+  "committed_record_sha256": {
+    "geant4-off.json.gz": "e16242d556918a0ccb149b0658d08368a226333d20fdd4c68a10a974abd7b649",
+    "geant4-on.json.gz": "585166cea685dcb84a7348b49c85fea011865c745712952e248e8603696daa07",
+    "geant4-wide-cut.json.gz": "f02314b75393700604dcc16ccd5be7511734e9e75ecd70b1de0105b2e501f813",
+    "pyrite-off.json.gz": "ec1a38d4c756982da233cff538feff205b813f155784bf969ee53b49a5ea150d",
+    "pyrite-on.json.gz": "5f881a7d462c29eaa52adb6e8e983ac99359861d23d9f46f28ea7f938d0d1bd1",
+    "report.json": "7dbb42db87bea83871411404e611a79049d609d4ad5144f5952b70b08b4fe04a"
+  },
+  "events_per_arm": 1000,
+  "geant4_source_commit": "8cc04f65977807f1848da7b958c421cd5e162f26",
+  "geant4_version": "11.4.2 (Penelope) / EMLOW 8.8",
+  "issue": 2048,
+  "pilot_only": true,
+  "raw_reference_log_sha256": {
+    "geant4-off.log.gz": "2b65eb9aef3f207bbd0eebe3d6396e986d2e3cc6d73ce6fc858e9208bf8a6a02",
+    "geant4-on.log.gz": "e0239cf8464b45da9f10be90b0628b909a5c5f1330768e9a1a6a1632019b1acd",
+    "geant4-wide-cut.log.gz": "ceda34d4cfa59932ef3dffd00c4146367f374c6f57db286e61c509bcdbd88101"
+  },
+  "raw_remote_dir": "~/runs/2048/22930",
+  "scheduler": {
+    "elapsed_s": 194,
+    "exit_code": "0:0",
+    "host": "qlmc-queen",
+    "job": 22930,
+    "partition": "cpu-dedicated",
+    "requested_cpus": 4,
+    "requested_mem_GiB": 8,
+    "state": "COMPLETED"
+  },
+  "schema": "photon-coupled-pilot-evidence.v1",
+  "submitted_script_sha256": "e240cf29611ec4a81b6de2d26da85b00795e65e837124eb063211f7c3963ea63",
+  "tested_commit": "37debcef0c5b5bf7db7025f7a4814d6b9762e149"
+}
