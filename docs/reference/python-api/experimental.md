@@ -60,6 +60,25 @@ parameters, and is separate from `OptimizationStudy`. See
    pyrite.phases.SimulationProgress
 ```
 
+## Strain ensembles
+
+See the [experimental materials contract](../experimental-api.md) for assumptions and units.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.experimental.materials.LatticeStrain
+   pyrite.experimental.materials.QuasiStaticDistribution
+   pyrite.experimental.materials.LineEnsemble
+   pyrite.experimental.materials.line_energy_ensemble
+   pyrite.experimental.materials.strained_catalog
+   pyrite.experimental.materials.strained_planar_profile
+   pyrite.experimental.materials.PlanarEnsemble
+   pyrite.experimental.materials.planar_strain_ensemble
+```
+
 ## Photon aperture interfaces
 
 The governed `pyrite.experimental.observations` namespace exposes the bounded
