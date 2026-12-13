@@ -696,7 +696,7 @@ def _band_request(run_request):
     def request(*args, **kwargs):
         with _count_band_tiles() as tiles:
             scores, wall, transport, work = run_request(*args, **kwargs)
-        if tiles["standard"] or tiles["split"] or tiles["warp"]:
+        if any(count for route, count in tiles.items() if route != "fallback"):
             work["cone_band_tiles"] = tiles
         return scores, wall, transport, work
 

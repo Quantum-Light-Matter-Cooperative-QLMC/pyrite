@@ -44,6 +44,7 @@ _SORTED_NODES = False
 
 _SHARED_BRACKET = False
 _WARP_TAIL = False
+_ALL_BANDS = False
 _WARP_SIZE = np.uint32(32)
 _WARP_MASK = np.uint32(0xFFFFFFFF)
 _LAST_STRIDE = U32_ZERO
@@ -197,96 +198,113 @@ def _bremslib_band_template(
     n_energies,
     n_layers,
 ):
-    """One block per escaped row; configurable photon/shared reduction dtype.
+    """Reduce the photon nodes of an escaped row into one or more bands.
 
     Validation: bremslib-angular-model, dielectric-suppression
     """
     line_id = jit.blockIdx.x
-    band = jit.blockIdx.y
     thread_idx = jit.threadIdx.x
     n_threads = jit.blockDim.x
-    spectrum_sum = _ACCUM_REAL(0.0)
     incident_keV = kinetic_energies_keV[line_id]
     incident_eV = incident_keV * F32_1E3
     dielectric_scale_squared = F32_ZERO
     if plasma_eV > F32_ZERO:
         dielectric_scale = (F32_ONE + incident_eV / F32_MC2_EV) * plasma_eV
         dielectric_scale_squared = dielectric_scale * dielectric_scale
-    energy_index = band_offsets[band] + thread_idx
-    while energy_index < band_offsets[band + 1]:
-        photon_eV = energies_eV[energy_index]
-        if _SORTED_NODES and bremslib_available[line_id] > F32_ZERO:
-            # Each lane owns increasing indices. Keep k == T, as in the cell scorer.
-            if photon_eV > incident_eV:
-                break
-        transmission = F32_ONE
-        if not _UNIT_TRANSMISSION:
-            transmission = _transmission_scalar(
-                path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
-            )
-        # With a finite cross section, a zero transmission makes the cell an
-        # exact signed zero, which never changes ``spectrum_sum`` (it starts at
-        # +0); skip its cross section. A non-finite table value in such a cell
-        # no longer poisons the row (inf * 0 = NaN) once skipped.
-        if _EVALUATE_ABSORBED or transmission != F32_ZERO:
-            weighted_cross_section = _band_cell_scalar(
-                incident_keV,
-                photon_eV,
-                energy_index,
-                line_id,
-                incident_momenta[line_id],
-                bethe_heitler_prefactor[line_id],
-                eedl_weight[line_id],
-                eedl_lower_panel[line_id],
-                eedl_panel_fraction[line_id],
-                eedl_available[line_id],
-                panel_probability,
-                bremslib_weight[line_id],
-                bremslib_lower_top[line_id],
-                bremslib_upper_top[line_id],
-                bremslib_energy_fraction[line_id],
-                bremslib_available[line_id],
-                bremslib_lower_values,
-                bremslib_upper_values,
-                nominal_ratio,
-                n_energies,
-                atomic_number,
-                plasma_eV,
-                dielectric_scale_squared,
-            )
-            spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
-                band_weights[energy_index]
-            )
-        energy_index += n_threads
-
+    row_bremslib_available = bremslib_available[line_id]
+    row_bremslib_weight = bremslib_weight[line_id]
+    row_bremslib_lower_top = bremslib_lower_top[line_id]
+    row_bremslib_upper_top = bremslib_upper_top[line_id]
+    row_bremslib_energy_fraction = bremslib_energy_fraction[line_id]
     shared = jit.shared_memory(_ACCUM_REAL, None)
-    shared[thread_idx] = spectrum_sum
-    jit.syncthreads()
-    stride = n_threads // U32_TWO
-    while stride > _LAST_STRIDE:
-        if thread_idx < stride:
-            shared[thread_idx] += shared[thread_idx + stride]
+    if _ALL_BANDS:
+        band_count = n_bands
+    else:
+        band_count = U32_ONE
+    for band_offset in range(band_count):
+        band = jit.blockIdx.y + np.uint32(band_offset)
+        spectrum_sum = _ACCUM_REAL(0.0)
+        energy_index = band_offsets[band] + thread_idx
+        while energy_index < band_offsets[band + 1]:
+            photon_eV = energies_eV[energy_index]
+            if _SORTED_NODES and row_bremslib_available > F32_ZERO:
+                # Each lane owns increasing indices. Keep k == T, as in the cell scorer.
+                if photon_eV > incident_eV:
+                    break
+            transmission = F32_ONE
+            if not _UNIT_TRANSMISSION:
+                transmission = _transmission_scalar(
+                    path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
+                )
+            # With a finite cross section, a zero transmission makes the cell an
+            # exact signed zero, which never changes ``spectrum_sum`` (it starts at
+            # +0); skip its cross section. A non-finite table value in such a cell
+            # no longer poisons the row (inf * 0 = NaN) once skipped.
+            if _EVALUATE_ABSORBED or transmission != F32_ZERO:
+                weighted_cross_section = _band_cell_scalar(
+                    incident_keV,
+                    photon_eV,
+                    energy_index,
+                    line_id,
+                    incident_momenta[line_id],
+                    bethe_heitler_prefactor[line_id],
+                    eedl_weight[line_id],
+                    eedl_lower_panel[line_id],
+                    eedl_panel_fraction[line_id],
+                    eedl_available[line_id],
+                    panel_probability,
+                    row_bremslib_weight,
+                    row_bremslib_lower_top,
+                    row_bremslib_upper_top,
+                    row_bremslib_energy_fraction,
+                    row_bremslib_available,
+                    bremslib_lower_values,
+                    bremslib_upper_values,
+                    nominal_ratio,
+                    n_energies,
+                    atomic_number,
+                    plasma_eV,
+                    dielectric_scale_squared,
+                )
+                spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
+                    band_weights[energy_index]
+                )
+            energy_index += n_threads
+
+        shared[thread_idx] = spectrum_sum
         jit.syncthreads()
-        stride //= U32_TWO
-    if _WARP_TAIL:
-        # Keep the exact halving tree. The first warp has all 32 inputs after
-        # the last block barrier, including for the #2028 single-warp launch.
-        if thread_idx < _WARP_SIZE:
-            value = shared[thread_idx]
-            value += jit.shfl_down_sync(_WARP_MASK, value, 16)
-            value += jit.shfl_down_sync(_WARP_MASK, value, 8)
-            value += jit.shfl_down_sync(_WARP_MASK, value, 4)
-            value += jit.shfl_down_sync(_WARP_MASK, value, 2)
-            value += jit.shfl_down_sync(_WARP_MASK, value, 1)
-            if thread_idx == U32_ZERO:
-                row_sum[line_id * n_bands + band] = value
-    elif thread_idx == U32_ZERO:
-        row_sum[line_id * n_bands + band] = shared[U32_ZERO]
+        stride = n_threads // U32_TWO
+        while stride > _LAST_STRIDE:
+            if thread_idx < stride:
+                shared[thread_idx] += shared[thread_idx + stride]
+            jit.syncthreads()
+            stride //= U32_TWO
+        if _WARP_TAIL:
+            # After the last block barrier, the first warp alone reads
+            # shared[0:32] and writes those slots again on the next band.
+            # Other warps can start the next band without a trailing barrier.
+            if thread_idx < _WARP_SIZE:
+                value = shared[thread_idx]
+                value += jit.shfl_down_sync(_WARP_MASK, value, 16)
+                value += jit.shfl_down_sync(_WARP_MASK, value, 8)
+                value += jit.shfl_down_sync(_WARP_MASK, value, 4)
+                value += jit.shfl_down_sync(_WARP_MASK, value, 2)
+                value += jit.shfl_down_sync(_WARP_MASK, value, 1)
+                if thread_idx == U32_ZERO:
+                    row_sum[line_id * n_bands + band] = value
+        elif thread_idx == U32_ZERO:
+            row_sum[line_id * n_bands + band] = shared[U32_ZERO]
 
 
 @cache
 def _band_kernel(
-    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, optimized=False
+    dtype,
+    evaluate_absorbed=False,
+    unit_transmission=False,
+    sorted_nodes=False,
+    *,
+    optimized=False,
+    all_bands=False,
 ):
     cell = FunctionType(
         _band_cell_scalar.__code__,
@@ -296,6 +314,7 @@ def _band_kernel(
         _bremslib_band_template.__globals__,
         _band_cell_scalar=jit.rawkernel(device=True)(cell),
         _WARP_TAIL=optimized,
+        _ALL_BANDS=all_bands,
         _LAST_STRIDE=np.uint32(16) if optimized else U32_ZERO,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
@@ -423,7 +442,12 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     # All-short grids need only one launch even on a tail. For mixed
     # grids, amortize the second launch only on full tiles.
     route = "standard" if optimized else "fallback"
-    if optimized and prefix == n_bands:
+    if optimized and not prefix and n_bands > 1:
+        # The first band already needs a full block. Use the same 256 lanes
+        # for every band and reuse the row setup across their reductions.
+        launch_bands = 1
+        route = "all_bands"
+    elif optimized and prefix == n_bands:
         n_threads = 32
         route = "warp"
     elif optimized and prefix and n_rows >= DEFAULT_BAND_ROWS:
@@ -434,6 +458,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         unit_transmission=unit_transmission,
         sorted_nodes=sorted_nodes,
         optimized=optimized,
+        all_bands=route == "all_bands",
     )
     if route == "split":
         # All lanes above 31 contribute zero in each short band. Retain
