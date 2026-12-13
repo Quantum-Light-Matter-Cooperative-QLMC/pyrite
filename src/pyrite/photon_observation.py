@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
-    from .photon_pixels import PhotonPixelTally
     from .photon_transport import PhotonContinuumObservation
+    from .results.photon_pixels import PhotonPixelTally
     from .results.quantified_aperture import QuantifiedApertureSpectrum
 
 SCHEMA = "pyrite.photon-continuum-tally.v1"

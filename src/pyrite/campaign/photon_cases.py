@@ -1,6 +1,6 @@
 """Lower opt-in physical photon observations into replayable Case records."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 
 def resolve_photon_transport(scene, case, numerics=None):
@@ -31,6 +31,22 @@ def resolve_photon_transport(scene, case, numerics=None):
         from ..photon_pixels import PIXEL_MODEL, pixel_shape
 
         pixels = {"model": PIXEL_MODEL, "shape": list(detector.pixels.shape)}
+        if scene.acquisition is not None:
+            from ..instrument.acquisition import MAX_NATIVE_REPORTING_BINS, electron_count
+
+            pixels["acquisition"] = {
+                "response": "ideal-photon-counter.v1",
+                "settings": asdict(scene.acquisition),
+                "rep_rate_hz": scene.beam.rep_rate_hz,
+                "bunch_charge_pc": scene.beam.bunch_charge_pc,
+            }
+            if len(scene.acquisition.measured_edges_eV) - 1 > MAX_NATIVE_REPORTING_BINS:
+                raise ValueError("photon acquisition exceeds 65,536 reporting bins")
+            electron_count(
+                scene.acquisition,
+                rep_rate_hz=scene.beam.rep_rate_hz,
+                bunch_charge_pc=scene.beam.bunch_charge_pc,
+            )
         pixel_shape(pixels, len(selection.edges_eV) - 1)
         context["pixel_scoring"] = pixels
     source_digest = case_content_key(case, xsgen_tables=case_table_markers(case))

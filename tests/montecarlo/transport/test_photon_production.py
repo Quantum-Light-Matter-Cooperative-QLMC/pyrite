@@ -153,19 +153,36 @@ def test_real_primary_transport_and_aperture_are_replayed_once(
         np.testing.assert_array_equal(
             tally.pixels.counts_per_primary, other.pixels.counts_per_primary
         )
+        for key in ("pixel_acquisition_index", "pixel_acquisition_per_primary"):
+            np.testing.assert_array_equal(
+                output["photon_aperture"]["arrays"][key], replay["photon_aperture"]["arrays"][key]
+            )
     else:
         assert tally.pixels is None and other.pixels is None
     with pytest.raises(TrajectoryArtifactError, match=r"photon_transport|every segment|bounded"):
         stream_spectrum_from_artifact(path)
 
 
-@pytest.mark.parametrize("pixelated", [False, True])
+@pytest.mark.parametrize("mode", ["aperture", "pixelated", "expected", "poisson"])
 def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
-    monkeypatch, synthetic_si_tables, pixelated
+    monkeypatch, synthetic_si_tables, mode
 ):
     from pyrite import api
+    from pyrite.instrument import Acquisition
     from pyrite.montecarlo.runner import case_tables
 
+    pixelated = mode != "aperture"
+    acquisition = (
+        Acquisition(
+            exposure_s=1,
+            measured_edges_eV=(2000, 5000, 11000),
+            hit_threshold_eV=3000,
+            mode=mode,
+            seed=341 if mode == "poisson" else None,
+        )
+        if mode in ("expected", "poisson")
+        else None
+    )
     monkeypatch.setattr(case_tables, "case_table_markers", lambda case: {"bremslib:Si": "0" * 64})
     monkeypatch.setattr(photon, "case_table_markers", case_tables.case_table_markers)
     scene = pr.Scene(
@@ -177,7 +194,9 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
             pr.detectors.PlanarPose((0, 0, 10)),
             size_mm=(1.0, 1.0),
             pixels=pr.detectors.PixelGrid((2, 3), (0.5, 1 / 3)) if pixelated else None,
+            response=pr.detectors.IdealPhotonCounter() if acquisition else None,
         ),
+        acquisition=acquisition,
         physics=pr.Physics(
             elastic_model="mott",
             inelastic_model="continuous",
@@ -239,12 +258,37 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
 
     monkeypatch.setattr(photon, "score_photon_aperture", score)
     result = api.simulate(
-        scene.beam, scene.target, scene.detector, physics=scene.physics, numerics=scene.numerics
+        scene.beam,
+        scene.target,
+        scene.detector,
+        physics=scene.physics,
+        numerics=scene.numerics,
+        acquisition=acquisition,
     )
     assert calls == ["primary"] and scores == ["aperture"]
     assert result.aperture.n_primaries == 3
     assert result.aperture.n_proposals == 32
     assert (result.aperture.pixels is not None) == pixelated
+    if acquisition is not None:
+        from pyrite.instrument.acquisition import electron_count
+
+        assert result.aperture.pixels is not None
+        scale = electron_count(
+            acquisition,
+            rep_rate_hz=scene.beam.rep_rate_hz,
+            bunch_charge_pc=scene.beam.bunch_charge_pc,
+        )
+        batch = result.aperture.pixels.acquire([[1, 1], [0, 0], [1, 2], [0, 1]])
+        np.testing.assert_allclose(
+            batch.expected, np.array([[0, 0], [0, 0], [0, 12], [0, 0]]) * scale / 3
+        )
+        np.testing.assert_allclose(batch.below_cut_expected, np.array([0, 8, 0, 0]) * scale / 3)
+        np.testing.assert_allclose(batch.overflow_expected, np.array([4, 0, 0, 0]) * scale / 3)
+        assert not batch.underflow_expected.any()
+        assert (batch.realized is not None) == (mode == "poisson")
+        np.testing.assert_array_equal(
+            batch.counts[2:3], result.aperture.pixels.acquire([[1, 2]]).counts
+        )
     np.testing.assert_array_equal(result.brem.density, [2.0, 2.0])
     assert result.brem.normalization == "observation-average"
     np.testing.assert_allclose(result.aperture_dataframe()["total_counts"], [8 / 3, 12 / 3])
@@ -289,7 +333,16 @@ def _pixelate(selected):
     previous = selected.case.photon_transport
     context = {
         **selected.context,
-        "pixel_scoring": {"model": "ordinary-hit-pixels.v1", "shape": [2, 3]},
+        "pixel_scoring": {
+            "model": "ordinary-hit-pixels.v1",
+            "shape": [2, 3],
+            "acquisition": {
+                "response": "ideal-photon-counter.v1",
+                "settings": {"exposure_s": 2.0, "measured_edges_eV": [3000.0, 10000.0]},
+                "rep_rate_hz": 2.0,
+                "bunch_charge_pc": elementary_charge * 1e12,
+            },
+        },
     }
     record = photon.photon_case_record(selected.base, previous["source_identity_digest"], context)
     assert record["source_identity_digest"] == previous["source_identity_digest"]
@@ -371,6 +424,10 @@ def test_checkpoint_component_cas_and_unit_views_preserve_aperture(
         np.testing.assert_allclose(
             tally.pixels.counts_per_primary, np.array([[8, 0], [4, 0], [0, 12]]) / n
         )
+        batch = tally.pixels.acquire([[0, 0], [1, 1], [1, 2]])
+        np.testing.assert_allclose(batch.underflow_expected, [32 / n, 0, 0])
+        np.testing.assert_allclose(batch.overflow_expected, [0, 16 / n, 0])
+        np.testing.assert_allclose(batch.expected[:, 0], [0, 0, 48 / n])
     else:
         assert tally.pixels is None
     np.testing.assert_allclose(table["total"], [8 / (n * 2000), 12 / (n * 7000)], rtol=1e-14)

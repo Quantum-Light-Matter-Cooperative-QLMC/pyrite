@@ -348,7 +348,29 @@ def score_acquisition(
         raise ValueError("accepted_density must have shape (n_pixel, n_energy)")
 
     native = detector.native_score(np.asarray(energy_eV), density)
-    registered, underflow, overflow, below_cut = _partition_native(native, acquisition)
+    return _finish_acquisition(
+        _partition_native(native, acquisition),
+        acquisition,
+        rep_rate_hz=rep_rate_hz,
+        bunch_charge_pc=bunch_charge_pc,
+        observation_digest=digest,
+        coordinates=resolved_coordinates,
+        component=component,
+    )
+
+
+def _finish_acquisition(
+    partition,
+    acquisition: Acquisition,
+    *,
+    rep_rate_hz: float,
+    bunch_charge_pc: float,
+    observation_digest: str,
+    coordinates: np.ndarray,
+    component: str,
+) -> AcquisitionBatch:
+    """Apply exposure and coordinate-stable realization to partitioned event mass."""
+    registered, underflow, overflow, below_cut = partition
     scale = electron_count(
         acquisition,
         rep_rate_hz=rep_rate_hz,
@@ -366,7 +388,7 @@ def score_acquisition(
         underflow_realized = np.empty(expected.shape[0], dtype=np.int64)
         overflow_realized = np.empty(expected.shape[0], dtype=np.int64)
         below_cut_realized = np.empty(expected.shape[0], dtype=np.int64)
-        for index, (row, column) in enumerate(resolved_coordinates.tolist()):
+        for index, (row, column) in enumerate(coordinates.tolist()):
             means = np.concatenate(
                 (
                     [
@@ -377,14 +399,16 @@ def score_acquisition(
                     expected[index],
                 )
             )
-            draw = _coordinate_rng(digest, acquisition.seed, row, column, component).poisson(means)
+            draw = _coordinate_rng(
+                observation_digest, acquisition.seed, row, column, component
+            ).poisson(means)
             underflow_realized[index] = draw[0]
             overflow_realized[index] = draw[1]
             below_cut_realized[index] = draw[2]
             realized[index] = draw[3:]
 
     return AcquisitionBatch(
-        coordinates=resolved_coordinates,
+        coordinates=coordinates,
         measured_edges_eV=np.asarray(acquisition.measured_edges_eV),
         expected=expected,
         underflow_expected=underflow_expected,
@@ -395,7 +419,7 @@ def score_acquisition(
         overflow_realized=overflow_realized,
         below_cut_realized=below_cut_realized,
         components=(component,),
-        observation_digest=digest,
+        observation_digest=observation_digest,
     )
 
 

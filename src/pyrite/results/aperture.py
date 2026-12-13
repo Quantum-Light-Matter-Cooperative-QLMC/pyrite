@@ -12,7 +12,7 @@ from ..photon_event_observation import SCHEMA as EVENT_SCHEMA
 from ..photon_event_observation import _validate as _validate_events
 from ..photon_observation import _ARRAYS, PhotonContinuumTally, _checksum, _validate
 from ..photon_observation import SCHEMA as CONTINUUM_SCHEMA
-from ..photon_pixels import pixels_from_payload
+from .photon_pixels import pixels_from_payload
 
 if TYPE_CHECKING:
     import polars as pl

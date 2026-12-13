@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .photon_events import PhotonEventObservation
-    from .photon_pixels import PhotonPixelTally
+    from .results.photon_pixels import PhotonPixelTally
     from .results.quantified_aperture import QuantifiedApertureSpectrum
 
 SCHEMA = "pyrite.photon-event-tally.v1"
@@ -165,9 +165,11 @@ def _validate_budget(metadata, arrays):
     component, n = metadata["source_component"], metadata["n_primaries"]
     expected = {*_REQUIRED, *(_BUDGET if component == "characteristic" else ())}
     if "pixel_scoring" in metadata["provenance"]:
-        from .photon_pixels import PIXEL_ARRAYS
+        from .photon_pixels import ACQUISITION_ARRAYS, PIXEL_ARRAYS
 
         expected.update(PIXEL_ARRAYS)
+        if "acquisition" in metadata["provenance"]["pixel_scoring"]:
+            expected.update(ACQUISITION_ARRAYS)
     if set(arrays) != expected:
         raise ValueError("event component and relaxation budget members disagree")
     for name in (_LOCAL, _TRACKED, *(_BUDGET if component == "characteristic" else ())):

@@ -343,7 +343,7 @@ def score_photon_aperture(case, transport):
                     if context["backend"] == "cuda"
                     else "experimental CPU reference; full-track validation remains open"
                 ),
-                "no primary charged scene re-entry, time-dependent scoring or pixel response",
+                "no primary charged scene re-entry or time-dependent scoring",
             ],
         },
     )
@@ -351,17 +351,17 @@ def score_photon_aperture(case, transport):
         observation, SCHEMA if config.source == "brem" else EVENT_SCHEMA
     )
     if "pixel_scoring" in context:
-        from ...photon_pixels import pixels_from_payload, score_pixels
+        from ...photon_pixels import score_pixels, validate_pixels
 
         arrays.update(
             score_pixels(
                 score,
                 context["aperture"],
-                tuple(context["pixel_scoring"]["shape"]),
+                context["pixel_scoring"],
                 _direct_exits(score.histories.exits),
             )
         )
-        pixels_from_payload(metadata, arrays)
+        validate_pixels(metadata, arrays)
     if config.source == "brem":
         _validate(metadata, arrays)
     else:

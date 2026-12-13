@@ -66,6 +66,15 @@ The pixel observation adds its layout to the observation identity and is carried
 by the same checkpoint component, CAS and full trajectory replay as the
 aperture tally.
 
+For a pixelated detector with an explicit `IdealPhotonCounter` response, pass
+an `Acquisition` with explicit measured edges. Use
+`result.aperture.pixels.acquire([(row, column)])` to read an
+`AcquisitionBatch`. Registered bins and the underflow, overflow and below-cut
+channels use each hit's measured energy. The ideal response preserves that
+energy, and the acquisition uses the existing exposure normalization and
+coordinate-keyed Poisson realization. Transport already follows the filters.
+The acquisition settings and beam normalization are stored with the tally.
+
 The ordinary directional spectra, and their per-sr units remain separate. Their characteristic/continuum families are alternative
 views of contributions also represented by an aperture observation. No method
 sums those views. Primary transport runs once; both scoring routes reuse its
@@ -97,8 +106,8 @@ pins or a material/composition mismatch before primary transport.
 Preparing a selected case checks the source snapshot and installed pins before
 primary transport or output capture. Changing the resolved Case after lowering
 requires lowering the Scene again. Unsupported backends, grooves,
-channeling, TR, adaptive/block transport, sweeps, explicit angular scorers and
-acquisition requests are refused. The scalar Python API is the selection boundary in this slice;
+channeling, TR, adaptive/block transport, sweeps, explicit angular scorers, native reporting grids and
+nonideal detector responses are refused. The scalar Python API is the selection boundary in this slice;
 catalog/CLI configuration and remote scheduling are not added.
 
 ## CUDA execution
