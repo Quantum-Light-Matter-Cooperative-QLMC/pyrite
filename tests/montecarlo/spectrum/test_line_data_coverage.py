@@ -175,7 +175,9 @@ def test_runner_directions_and_checkpoint_reuse_retain_coverage(monkeypatch, tmp
     segs.update(n_backscattered=0, n_missed=0, layer=np.zeros(1, dtype=int))
     tp = _runner_tp(segs)
     tp["n_hat"] = np.array([0.0, 0.0, 1.0])
+    # A single slab: Bragg-geometry diffraction reads these toward either face.
     case = {**_runner_case(), "E0_keV": 50_000.0}
+    case.update(composition=[("C", 0.11)], thickness_ang=1000.0)
     monkeypatch.setattr(
         runner, "_brem_wide_from_segments", lambda *a, **k: np.zeros_like(tp["E_grid"])
     )
