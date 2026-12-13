@@ -417,7 +417,9 @@ _COMPLETION_MAX_PHOTONS = 128
 _COMPLETION_MAX_ANGLE_ROWS = 32_768
 
 
-def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms):
+def _complete_hard_radiative_chunk(
+    staged, incident, energy, incoming, uniforms, *, schiff_angles=False
+):
     """Complete one element's photons using the scalar DDCS/CDF arithmetic.
 
     All arithmetic uses host binary64. For each photon the theta nodes,
@@ -441,6 +443,41 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
     if np.any((uniforms < 0.0) | (uniforms >= 1.0)):
         raise ValueError("angle uniforms must be in [0, 1)")
 
+    if schiff_angles:
+        polar = np.empty(n)
+        for i in range(n):
+            law = angular_transfer(staged.table, incident[i] / 1e6, energy[i] / incident[i])
+            anchor = _sample_polar(law.anchor_rad, law.anchor_density_sr, uniforms[i, 0])
+            polar[i] = law.polar_rad(anchor)
+    else:
+        polar = _bremslib_polar_chunk(staged, incident, energy, uniforms, theta)
+    reference = np.where(
+        (np.abs(incoming[:, 0]) < 0.9)[:, None],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+    )
+    transverse = np.cross(incoming, reference)
+    # np.linalg.norm(transverse, axis=1) changes the reduction kernel vs the
+    # scalar three-vector np.linalg.norm on some NumPy/BLAS builds (1 ULP).
+    # Keep only these tiny norms scalar; all cross products, angles and momenta
+    # are still vectorized, preserving the pre-batch vector bit pattern.
+    transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
+    other = np.cross(incoming, transverse)
+    phi = 2.0 * np.pi * uniforms[:, 1]
+    photon_direction = np.cos(polar)[:, None] * incoming + np.sin(polar)[:, None] * (
+        np.cos(phi)[:, None] * transverse + np.sin(phi)[:, None] * other
+    )
+    remaining = incident - energy
+    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
+    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
+    target_momentum = (
+        p_in[:, None] * incoming - energy[:, None] * photon_direction - p_out[:, None] * incoming
+    )
+    return photon_direction, target_momentum
+
+
+def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+    n = energy.size
     # A row of the BremsLib evaluator represents one emission angle.
     # Flatten photon-major, preserving each scalar call's theta order. Unlike
     # evaluate_bremslib(..., energy), the rows evaluator does not accidentally
@@ -491,31 +528,7 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
         take_low = partial < target
         low = np.where(take_low, mid, low)
         high = np.where(take_low, high, mid)
-    polar = 0.5 * (low + high)
-
-    reference = np.where(
-        (np.abs(incoming[:, 0]) < 0.9)[:, None],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-    )
-    transverse = np.cross(incoming, reference)
-    # np.linalg.norm(transverse, axis=1) changes the reduction kernel vs the
-    # scalar three-vector np.linalg.norm on some NumPy/BLAS builds (1 ULP).
-    # Keep only these tiny norms scalar; all cross products, angles and momenta
-    # are still vectorized, preserving the pre-batch vector bit pattern.
-    transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
-    other = np.cross(incoming, transverse)
-    phi = 2.0 * np.pi * uniforms[:, 1]
-    photon_direction = np.cos(polar)[:, None] * incoming + np.sin(polar)[:, None] * (
-        np.cos(phi)[:, None] * transverse + np.sin(phi)[:, None] * other
-    )
-    remaining = incident - energy
-    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
-    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
-    target_momentum = (
-        p_in[:, None] * incoming - energy[:, None] * photon_direction - p_out[:, None] * incoming
-    )
-    return photon_direction, target_momentum
+    return 0.5 * (low + high)
 
 
 def _lazy_zeros(rows: int) -> np.ndarray:
@@ -547,7 +560,9 @@ def _device_module(array):
     return cupy
 
 
-def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=None) -> None:
+def complete_hard_radiative_events(
+    segments, tables, seed: int, *, track_keys=None, schiff_angles=False
+) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
     Draw (polar, azimuth) in canonical positive-photon row order, then group
@@ -565,7 +580,10 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     identical inputs, tables and RNG keys, both completed fields match the
     host-row result bit for bit and remain host arrays.
 
-    Validation: bremslib-radiative-partition
+    With schiff_angles enabled, only pre-emission energies above 100 MeV
+    use the high-energy transfer. Uniforms retain their original row order.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
     from ..._device_access import require_device_access
     from ._scorer_host_claims import (
@@ -615,19 +633,25 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
             1,
             min(_COMPLETION_MAX_PHOTONS, _COMPLETION_MAX_ANGLE_ROWS // staged.table.theta_rad.size),
         )
-        for start in range(0, selected.size, max_photons):
-            offsets = selected[start : start + max_photons]
-            admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
-            completed, target = _complete_hard_radiative_chunk(
-                staged,
-                incident[offsets],
-                photon_energy[offsets],
-                incoming[offsets],
-                uniforms[offsets],
-            )
-            rows = photon_rows[offsets]
-            directions[rows] = completed
-            momenta[rows] = target
+        groups = [(selected, False)]
+        if schiff_angles:
+            above = incident[selected] > 1e8
+            groups = [(selected[~above], False), (selected[above], True)]
+        for group, transferred in groups:
+            for start in range(0, group.size, max_photons):
+                offsets = group[start : start + max_photons]
+                admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
+                completed, target = _complete_hard_radiative_chunk(
+                    staged,
+                    incident[offsets],
+                    photon_energy[offsets],
+                    incoming[offsets],
+                    uniforms[offsets],
+                    schiff_angles=transferred,
+                )
+                rows = photon_rows[offsets]
+                directions[rows] = completed
+                momenta[rows] = target
     segments["hard_radiative_direction"] = directions
     segments["hard_radiative_target_momentum_eV_c"] = momenta
 
