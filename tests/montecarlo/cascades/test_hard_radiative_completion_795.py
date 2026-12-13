@@ -250,3 +250,17 @@ def test_mixed_source_completion_uses_pre_emission_energy_and_original_uniforms(
         np.testing.assert_array_equal(
             segments["hard_radiative_target_momentum_eV_c"][i], expected.target_momentum_eV_c
         )
+
+
+def test_explicit_photon_keys_preserve_directions_after_row_selection():
+    tables = _tables()
+    segments = _case([14, 74, 14, 74])
+    rows = np.flatnonzero(segments["hard_radiative_k_eV"] > 0.0)
+    keys = np.array([133, 391, 905, 397], dtype=np.uint64)
+    selected = np.array([2, 0])
+    subset = {name: column[rows[selected]] for name, column in segments.items()}
+    rad.complete_hard_radiative_events(segments, tables, 0, photon_keys=keys)
+    rad.complete_hard_radiative_events(subset, tables, 1, photon_keys=keys[selected])
+    np.testing.assert_array_equal(
+        segments["hard_radiative_direction"][rows[selected]], subset["hard_radiative_direction"]
+    )

@@ -561,7 +561,7 @@ def _device_module(array):
 
 
 def complete_hard_radiative_events(
-    segments, tables, seed: int, *, track_keys=None, schiff_angles=False
+    segments, tables, seed: int, *, track_keys=None, photon_keys=None, schiff_angles=False
 ) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
@@ -571,7 +571,9 @@ def complete_hard_radiative_events(
     ``track_keys[electron_id]`` and the photon's ordinal among that track's
     positive-photon rows in (flight, substep) order, so a photon's direction
     is independent of row, block and generation order. Lineage-keyed draws
-    ignore ``seed``. Each call stages its own element tables, and non-photon
+    ignore the seed. Explicit photon keys address the selected positive rows in
+    input order, independently of which other events were retained, and
+    cannot be combined with track keys. Each call stages its own element tables, and non-photon
     rows retain the two zero-vector result fields.
 
     BremsLib DDCS interpolation, sampling and recoil use NumPy binary64,
@@ -611,7 +613,13 @@ def complete_hard_radiative_events(
 
     directions = _lazy_zeros(energies.size)
     momenta = _lazy_zeros(energies.size)
-    if track_keys is None:
+    if photon_keys is not None:
+        if track_keys is not None or np.shape(photon_keys) != photon_rows.shape:
+            raise ValueError("explicit photon keys require one key per positive photon row")
+        from .lineage import keyed_uniforms
+
+        uniforms = keyed_uniforms(photon_keys, 2)
+    elif track_keys is None:
         rng = np.random.default_rng(int(seed) ^ 0xD6023FEA38B57C29)
         # Shape (N, 2) consumes exactly the same consecutive MT/PCG uniform
         # words as the former two scalar random() calls per photon (even N=0).

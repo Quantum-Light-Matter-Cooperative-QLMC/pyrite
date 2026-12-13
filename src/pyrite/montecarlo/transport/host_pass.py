@@ -867,6 +867,7 @@ def _run_per_electron(t, *, lut):
         "keys": t.transport_keys,
         "on_batch": p.transport_progress,
     }
+    _validate_photon_row_retention(t, options["config"], lut)
     options["config"] = _with_row_sink(t, options["config"], core_xp, lut)
     if lut:
         lut_tables = (t.transport_lut.n_el, s.L_top, s.L_bot, t.transport_lut, e.E_keV)
@@ -904,6 +905,35 @@ def _run_per_electron(t, *, lut):
         )
     vacuum = getattr(core, "vacuum", lambda: _NO_VACUUM)()
     return _CoreOutcome(*counts, seg_xp, vacuum, split_record)
+
+
+def _validate_photon_row_retention(t, config, lut):
+    p, c = t.inputs, t.controls
+    requested = p.per_electron_config.continuation
+    floor = None if requested is None else requested._photon_score_floor_eV
+    if floor is None:
+        return
+    if not np.isfinite(floor) or floor <= 0.0:
+        raise ValueError("a photon retention floor must be finite and positive")
+    unsupported = (
+        config.continuation is None,
+        c.transport_core != "cuda",
+        lut,
+        p.energy_model != "midpoint",
+        not c.radiative_mode,
+        c.shell_mode,
+        not p.keep_segments_on_device,
+        p._complete_hard_photons,
+        p._secondary is not None,
+        p._cone_split is not None,
+        p.groove is not None,
+        requested._row_sink is not None,
+    )
+    if any(unsupported):
+        raise ValueError(
+            "photon row retention requires device-resident exact CUDA midpoint primary "
+            "continuation with radiative transport and deferred direction completion"
+        )
 
 
 def _with_row_sink(t, config, core_xp, lut):

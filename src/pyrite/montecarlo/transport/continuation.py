@@ -46,6 +46,7 @@ from .cores import (
     EXIT_STEP_LIMITED,
     EXIT_TRANSMITTED,
 )
+from .events import EVENT_CUTOFF, EVENT_EXIT_TOP
 from .host_memory import admit_host_allocation
 
 # Kernel exit code of a history that reached its launch's row quantum.
@@ -140,6 +141,8 @@ class TransportContinuationConfig:
     staging_budget_bytes: int | None = None
     on_round: Callable[[dict[str, Any]], None] | None = None
     _row_sink: Callable[[tuple, int], None] | None = None
+    # Keep only terminal rows and hard radiative rows at or above this energy.
+    _photon_score_floor_eV: float | None = None
 
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
@@ -434,6 +437,34 @@ def _gather_index(xp, counts, quantum):
     return rows
 
 
+def _round_row_selection(xp, scratch, counts, quantum, photon_floor):
+    """Select occupied slots and return their per-lane retained counts."""
+    if photon_floor is None:
+        return _gather_index(xp, counts, quantum), counts
+
+    # Midpoint event column and the final radiative (energy, atomic number)
+    # pair follow the schema in batching._alloc_batch_scratch.
+    n_lanes = counts.size
+    slots = n_lanes * quantum
+    event = scratch[11][:slots].reshape(n_lanes, quantum)
+    energy = scratch[-2][:slots].reshape(n_lanes, quantum)
+    selected = (energy >= photon_floor) | ((event >= EVENT_EXIT_TOP) & (event <= EVENT_CUTOFF))
+    selected &= xp.arange(quantum)[None, :] < counts[:, None]
+    index = xp.flatnonzero(selected)
+    return index, xp.bincount(index // quantum, minlength=n_lanes)
+
+
+def _stage_round(xp, scratch, counts, quantum, floor, retained, to_host):
+    """Stage projected rows and return the physical and retained lane counts."""
+    index, selected_counts = _round_row_selection(xp, scratch, counts, quantum, floor)
+    # Frozen rows keep seven columns; the kernel still takes empty end fields.
+    gathered = tuple(column[index] if column.shape[0] else column for column in scratch)
+    retained.append(gathered, lanes=counts.size)
+    physical = to_host(counts).astype(np.int64)
+    selected = physical if floor is None else to_host(selected_counts)
+    return physical, selected, int(index.size)
+
+
 def _canonical_runs(chunks, rows_total):
     """``(destination, source, length)`` of every lane run, chunk by chunk.
 
@@ -654,7 +685,7 @@ def _drive_continuation_rounds(
     tallies = dict.fromkeys(_TALLIED, 0)
     active = pending[:n_active]
     next_pending = active.size
-    nseg = rounds = 0
+    nseg = generated_rows = rounds = 0
     from ..runner import _nsys_pop, _nsys_push
 
     while active.size:
@@ -676,22 +707,26 @@ def _drive_continuation_rounds(
         _nsys_pop()
         # The first device read in the stage range is also the launch's sync.
         _nsys_push("pyrite.transport.continuation.stage")
-        index = _gather_index(xp, seg_count[:m], cap)
-        # Frozen rows keep seven columns; the kernel still takes the empty end fields.
-        gathered = tuple(a[index] if a.shape[0] else a for a in scratch[: len(out_bufs)])
-        nseg += int(index.size)
-        del index
-        retained.append(gathered, lanes=m)
-        del gathered
-        counts = to_host(seg_count[:m]).astype(np.int64)
+        counts, kept, staged = _stage_round(
+            xp,
+            scratch[: len(out_bufs)],
+            seg_count[:m],
+            cap,
+            cont._photon_score_floor_eV,
+            retained,
+            to_host,
+        )
+        nseg += staged
         codes = to_host(exit_code[:m])
         if vacuum is not None:
             vacuum.retain(active, codes)
         _nsys_pop()
-        if nseg > max_segments:
+        round_rows = int(counts.sum())
+        generated_rows += round_rows
+        if generated_rows > max_segments:
             raise RuntimeError("segment buffer exhausted")
-        staged_chunks.append((active.copy(), counts))
-        rows_total[active] += counts
+        staged_chunks.append((active.copy(), kept))
+        rows_total[active] += kept
         if retained.full():  # never without a sink
             _flush_rounds(xp, retained, staged_chunks, Ne, scratch[: len(out_bufs)], sink)
         rounds += 1
@@ -723,7 +758,7 @@ def _drive_continuation_rounds(
                 {
                     "phase": "round",
                     **record,
-                    "rows": int(counts.sum()),
+                    "rows": round_rows,
                     "max_rows": int(counts.max()),
                     "finished": int(finished.sum()),
                     "refilled": int(refill.size),
