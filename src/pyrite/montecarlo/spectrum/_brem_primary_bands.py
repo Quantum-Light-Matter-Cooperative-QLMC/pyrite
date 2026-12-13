@@ -15,7 +15,7 @@ _BAND_TILES: ContextVar[dict[str, int] | None] = ContextVar("band_tiles", defaul
 @contextmanager
 def _count_band_tiles():
     """Collect actual CUDA launch routes for one request."""
-    counts = {"split": 0, "wide": 0, "fallback": 0}
+    counts = {"split": 0, "warp": 0, "standard": 0, "fallback": 0}
     token = _BAND_TILES.set(counts)
     try:
         yield counts
@@ -30,10 +30,10 @@ def _record_band_tile(route):
 
 
 def _source_band_layout(weights):
-    """Return (wide, leading warp-sized bands) without reading device offsets.
+    """Return source eligibility and leading warp-sized bands from host offsets.
 
-    A wide band fills at least one 256-thread block. Split only a group
-    of short leading bands so one extra launch serves multiple bands.
+    Only bands with at most 32 nodes can drop the upper lanes without
+    changing the FP32 summation order. Other bands retain the full block.
     """
     if not (
         weights.unit_transmission
@@ -50,10 +50,8 @@ def _source_band_layout(weights):
         or np.any(widths <= 0)
     ):
         return False, 0
-    if widths.max() < 256:
-        return False, 0
-    leading = int(np.argmax(widths > 32))
-    return True, leading if leading >= 2 else 0
+    longer = np.flatnonzero(widths > 32)
+    return True, int(longer[0]) if longer.size else widths.size
 
 
 def _fused_band_launch(band_q, host_weights):

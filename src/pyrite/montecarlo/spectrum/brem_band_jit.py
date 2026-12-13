@@ -286,17 +286,17 @@ def _bremslib_band_template(
 
 @cache
 def _band_kernel(
-    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, wide=False
+    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, optimized=False
 ):
     cell = FunctionType(
         _band_cell_scalar.__code__,
-        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=wide),
+        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=optimized),
     )
     namespace = dict(
         _bremslib_band_template.__globals__,
         _band_cell_scalar=jit.rawkernel(device=True)(cell),
-        _WARP_TAIL=wide,
-        _LAST_STRIDE=np.uint32(16) if wide else U32_ZERO,
+        _WARP_TAIL=optimized,
+        _LAST_STRIDE=np.uint32(16) if optimized else U32_ZERO,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
         _UNIT_TRANSMISSION=bool(unit_transmission),
@@ -380,7 +380,7 @@ def _group_primary_rows(row_sum, row_electron, out, n_bands):
     return group(row_sum, row_electron, out, n_bands)
 
 
-def _wide_launch_eligible(n_threads, unit_transmission, sorted_nodes):
+def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
     """Device conditions for the shared bracket and warp reduction."""
     return (
         n_threads == 256
@@ -402,13 +402,13 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     fields and CXR never change.
     """
     n_rows = int(row_electron.size)
-    sorted_nodes = wide = False
+    sorted_nodes = optimized = False
     prefix = 0
     if isinstance(band_weights, tuple):
         band_weights, offsets, *flags = band_weights
         sorted_nodes = bool(flags and flags[0])
         if len(flags) == 3:
-            _, wide, prefix = flags
+            _, optimized, prefix = flags
     else:
         offsets = xp.asarray([0, band_weights.size], dtype=np.uint32)
     n_bands = int(offsets.size) - 1
@@ -419,22 +419,28 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     unit_transmission = args[-1] == 0
     itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
     launch_bands = n_bands
-    wide = wide and _wide_launch_eligible(n_threads, unit_transmission, sorted_nodes)
-    # The extra launch is amortized on full tiles. Keep tails in one grid.
-    split = wide and prefix and n_rows >= DEFAULT_BAND_ROWS
+    optimized = optimized and _source_launch_eligible(n_threads, unit_transmission, sorted_nodes)
+    # All-short grids need only one launch even on a tail. For mixed
+    # grids, amortize the second launch only on full tiles.
+    route = "standard" if optimized else "fallback"
+    if optimized and prefix == n_bands:
+        n_threads = 32
+        route = "warp"
+    elif optimized and prefix and n_rows >= DEFAULT_BAND_ROWS:
+        route = "split"
     kernel = _band_kernel(
         ROW_ACCUMULATION_DTYPE,
         _EVALUATE_ABSORBED,
         unit_transmission=unit_transmission,
         sorted_nodes=sorted_nodes,
-        wide=wide,
+        optimized=optimized,
     )
-    if split:
+    if route == "split":
         # All lanes above 31 contribute zero in each short band. Retain
         # the original row stride for the remaining bands via device views.
         kernel((n_rows, prefix), (32,), args, shared_mem=32 * itemsize)
         args = (*before_rows, row_sum[prefix:], band_weights, offsets[prefix:], *after_offsets)
         launch_bands -= prefix
     kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
-    _record_band_tile("split" if split else "wide" if wide else "fallback")
+    _record_band_tile(route)
     return _group_primary_rows(row_sum, row_electron, out, n_bands)

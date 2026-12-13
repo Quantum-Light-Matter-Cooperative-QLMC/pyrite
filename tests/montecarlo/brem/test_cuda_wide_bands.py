@@ -20,20 +20,22 @@ _CUDA = pytest.mark.skipif(BACKEND.name != "cuda" or REAL != np.float32, reason=
 
 
 @pytest.mark.parametrize(
-    ("widths", "wide", "prefix"),
+    ("widths", "eligible", "prefix"),
     [
         ((16, 16, 464), True, 2),
         ((64, 32, 464), True, 0),
         ((1, 32, 24, 300, 400), True, 3),
         ((33, 32, 256), True, 0),
-        ((32, 33, 256), True, 0),
+        ((32, 33, 256), True, 1),
         ((512,), True, 0),
-        ((16, 16, 255), False, 0),
-        ((32, 32), False, 0),
+        ((16, 16, 255), True, 2),
+        ((32, 32), True, 2),
+        ((16,), True, 1),
+        ((48,), True, 0),
         ((0, 32, 256), False, 0),
     ],
 )
-def test_packed_source_layout_depends_only_on_work(widths, wide, prefix):
+def test_packed_source_layout_depends_only_on_work(widths, eligible, prefix):
     offsets = np.cumsum((0, *widths), dtype=np.uint32)
 
     def flags(unit=True, sorted_nodes=True):
@@ -42,7 +44,7 @@ def test_packed_source_layout_depends_only_on_work(widths, wide, prefix):
             3
         ][2:]
 
-    assert flags() == (True, wide, prefix)
+    assert flags() == (True, eligible, prefix)
     assert flags(unit=False) == (True, False, 0)
     assert flags(sorted_nodes=False) == (False, False, 0)
 
@@ -115,6 +117,8 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
         ("C", 6, (17, 32, 300)),
         ("C", 6, (33, 32, 256)),
         ("C", 6, (16, 16, 64)),
+        ("C", 6, (16, 16, 32)),
+        ("C", 6, (32, 33, 144)),
     ],
 )
 def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, widths):
@@ -160,7 +164,7 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         )
 
     with monkeypatch.context() as control:
-        control.setattr(band, "_wide_launch_eligible", lambda *_: False)
+        control.setattr(band, "_source_launch_eligible", lambda *_: False)
         reference = run()
         expected = rows.copy()
     assert reference[0, 0] == 0 < reference[1, 0]
@@ -173,9 +177,27 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
             np.testing.assert_array_equal(result, ref)
     with _count_band_tiles() as counts:
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
-    if widths[2] < 256:
-        assert counts == {"split": 0, "wide": 0, "fallback": 2}
-    elif max(widths[:2]) <= 32:
-        assert counts == {"split": 1, "wide": 1, "fallback": 0}
+    if max(widths) <= 32:
+        assert counts == {"split": 0, "warp": 2, "standard": 0, "fallback": 0}
+    elif widths[0] <= 32:
+        assert counts == {"split": 1, "warp": 0, "standard": 1, "fallback": 0}
     else:
-        assert counts == {"split": 0, "wide": 2, "fallback": 0}
+        assert counts == {"split": 0, "warp": 0, "standard": 2, "fallback": 0}
+
+
+@pytest.mark.hardware
+@_CUDA
+def test_source_launch_requires_supported_device_and_arithmetic(monkeypatch):
+    from pyrite.montecarlo.spectrum import brem_band_jit as band
+
+    eligible = band._source_launch_eligible
+    assert eligible(256, True, True)
+    assert not eligible(128, True, True)
+    assert not eligible(256, False, True)
+    assert not eligible(256, True, False)
+    with monkeypatch.context() as control:
+        control.setattr(band, "_EVALUATE_ABSORBED", True)
+        assert not eligible(256, True, True)
+    with monkeypatch.context() as control:
+        control.setattr(band, "ROW_ACCUMULATION_DTYPE", np.float64)
+        assert not eligible(256, True, True)

@@ -117,9 +117,7 @@ def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_band
         chunk=1000,
     )
     monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")
-    with monkeypatch.context() as control:
-        control.setattr(brem_band_jit, "_wide_launch_eligible", lambda *_: False)
-        reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
 
     def forbidden(*args, **kwargs):
         pytest.fail("source bands evaluated escape geometry or attenuation")
@@ -190,14 +188,14 @@ def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, t
     monkeypatch.setattr(brem_band_jit, "_group_primary_rows", capture_rows)
     monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")
     with monkeypatch.context() as control:
-        control.setattr(brem_band_jit, "_wide_launch_eligible", lambda *_: False)
+        control.setattr(brem_band_jit, "_source_launch_eligible", lambda *_: False)
         reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
     assert launches == [((DEFAULT_BAND_ROWS, 3), (256,)), ((1, 3), (256,))]
     reference_rows, rows[:] = list(rows), []
     launches.clear()
     with _count_band_tiles() as tiles:
         candidate = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
-    assert tiles == {"split": 1, "wide": 1, "fallback": 0}
+    assert tiles == {"split": 1, "warp": 0, "standard": 1, "fallback": 0}
     assert launches == [
         ((DEFAULT_BAND_ROWS, 2), (32,)),
         ((DEFAULT_BAND_ROWS, 1), (256,)),

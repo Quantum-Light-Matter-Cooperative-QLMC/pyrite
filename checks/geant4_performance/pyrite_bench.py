@@ -565,7 +565,7 @@ def balanced_blocks(histories, block):
 #: (76.3 vs 76.4 s warm); 2048 peaks at 12.8 GB of device use instead of 16.1.
 DEFAULT_FLUSH_MIB = 2048
 #: Generation of the packed source-band arithmetic and launch policy (#2040).
-CONE_BAND_SCORING_MODEL = "cuda-fp32-wide-source-bands-v2"
+CONE_BAND_SCORING_MODEL = "cuda-fp32-packed-source-bands-v2"
 
 
 def resolve_block(args, scene, spec):
@@ -640,7 +640,7 @@ def _band_request(run_request):
     def request(*args, **kwargs):
         with _count_band_tiles() as tiles:
             scores, wall, transport, work = run_request(*args, **kwargs)
-        if tiles["wide"] or tiles["split"]:
+        if tiles["standard"] or tiles["split"] or tiles["warp"]:
             work["cone_band_tiles"] = tiles
         return scores, wall, transport, work
 

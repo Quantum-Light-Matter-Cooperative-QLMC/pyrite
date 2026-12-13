@@ -219,10 +219,15 @@ def test_band_accounting_reports_actual_launches_per_request():
         return {}, 0.0, 0.0, {}
 
     request = BENCH["_band_request"](run)
-    assert request("split", "wide", "fallback")[-1] == {
-        "cone_band_tiles": {"split": 1, "wide": 1, "fallback": 1}
+    assert request("split", "standard", "fallback")[-1] == {
+        "cone_band_tiles": {"split": 1, "warp": 0, "standard": 1, "fallback": 1}
     }
-    assert request("wide")[-1]["cone_band_tiles"] == {"split": 0, "wide": 1, "fallback": 0}
+    assert request("standard")[-1]["cone_band_tiles"] == {
+        "split": 0,
+        "warp": 0,
+        "standard": 1,
+        "fallback": 0,
+    }
     assert request("fallback")[-1] == {}
     assert run("split")[-1] == {}
 
