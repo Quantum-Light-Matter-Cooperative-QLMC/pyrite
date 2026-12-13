@@ -41,6 +41,7 @@ positron-annihilation-at-rest
 elsepa-muffin-tin-inputs
 elsepa-vendor-reference
 high-energy-elastic
+high-energy-slab
 inelastic-angular-deflection
 penelope-shell-oscillators
 penelope-shell-oscillators-verification

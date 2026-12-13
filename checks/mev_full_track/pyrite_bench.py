@@ -4,6 +4,9 @@ Usage:
   pyrite_bench.py CASE NE FIRST_BATCH OUT_NPZ [--elastic-npz TABLE_NPZ]
                   [--transport-core per-electron|lockstep]
 
+Use --transport-core highenergy for the separate #440 CPU reference at
+300 or 1000 MeV. It has no atomic-electron deflection.
+
 Runs the production transport stack on one case of ``make_macros.CASES``:
 ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib
 radiative loss at a 1 keV hard cutoff (dielectric suppression on, as in every
@@ -69,7 +72,73 @@ def _composition(target):
     return key, key, rho * AVOGADRO / A / 1e24
 
 
+def _high_energy_case(case, ne, first_batch):
+    """Separate validation driver with the same reduction schema. Validation: high-energy-slab"""
+    from pyrite.validation.high_energy_slab import benchmark_slab, track
+
+    cases = {f"{t}_{e}mev": (t, e * 1e6) for t in TARGETS for e in (300, 1000)}
+    target, initial = cases[case]
+    _, element, _ = _composition(target)
+    thickness = TARGETS[target][3]
+    slab = benchmark_slab(element, initial)
+    track_um = np.zeros(TRACK_BINS)
+    fate, exits, cosines = [], [], []
+    photons = []
+    t0 = time.perf_counter()
+    for start in range(0, ne, BATCH):
+        seed = 44000 + first_batch + start // BATCH
+        rng = np.random.default_rng(seed)
+        for i in range(start, min(ne, start + BATCH)):
+            h = track(slab, initial, thickness, rng, track_um=track_um)
+            balance = h.terminal_eV + h.continuous_eV + sum(k for _, k, _ in h.photons)
+            if not np.isclose(balance, initial, rtol=1e-10, atol=1e-4):
+                raise RuntimeError(f"primary {i} failed energy closure")
+            fate.append(h.fate)
+            exits.append(0.0 if h.fate == 2 else h.terminal_eV)
+            cosines.append(h.cos_exit)
+            photons.extend((i, t, k, c) for t, k, c in h.photons)
+    primary, t, k, c = np.asarray(photons).reshape(-1, 4).T
+    return dict(
+        fate=np.array(fate, dtype=np.int8),
+        E_exit_eV=np.array(exits),
+        cos_exit=np.array(cosines),
+        photon_primary=primary.astype(np.int64),
+        photon_T_eV=t,
+        photon_k_eV=k,
+        photon_cos=c,
+        track_length_um=track_um,
+        track_edges_keV=np.linspace(0, initial / 1e3, TRACK_BINS + 1),
+        meta=json.dumps(
+            dict(
+                case=case,
+                Ne=ne,
+                first_batch=first_batch,
+                density_per_ang3=slab.density_ang3,
+                thickness_ang=thickness,
+                sbethe="extended-electron-10GeV",
+                elsepa="joined-HEBORN-10-per-decade",
+                transport_core="highenergy",
+                bremslib=slab.brem.key,
+                radiative=dict(
+                    plasma_energy_eV_by_layer=[slab.plasma_eV],
+                    radiation_length_ang=slab.radiation_length_ang,
+                    model="SB-Migdal-Schiff",
+                    cutoff_eV=1000.0,
+                ),
+                runtime_s=time.perf_counter() - t0,
+            ),
+            default=str,
+        ),
+    )
+
+
 def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electron"):
+    if transport_core == "highenergy":
+        if elastic_npz is not None or ne <= 0 or first_batch < 0:
+            raise ValueError(
+                "highenergy requires a positive count, nonnegative first batch and native elastic panels"
+            )
+        return _high_energy_case(case, ne, first_batch)
     resolved = resolve_transport_core(transport_core, BATCH)
     if resolved != transport_core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
         raise RuntimeError(f"requested core {transport_core!r} resolves to {resolved!r}")

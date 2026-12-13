@@ -136,6 +136,9 @@ Optional validation-only adapters for external crystallography/scattering compar
 Shared on-demand SHA-256-verified download of external validation-only reference files; neither the files nor their fetch are part of production runs.
 - Public: `read_pinned`. Deps: stdlib only.
 
+## `validation/high_energy_slab.py`
+Single-element FP64 CPU benchmark reference above 100 MeV. `benchmark_slab` joins generated and released inputs, `track` scores primary escape and photon emission for `checks/mev_full_track/`. Ledger `high-energy-slab`.
+
 ## `validation/brem_angular.py`
 Validation-only Schiff (Koch–Motz 2BS) photon angular density and enclosed-flux-angle comparison with the BremsLib double-differential tables. Driven by `checks/brem_angular_comparison.py`; ledger `bremslib-angular-schiff`.
 - Public: `schiff_density`, `enclosed_angle`, `compare_angular_shape`. Deps: `montecarlo.spectrum.brem_bremslib`.

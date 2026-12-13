@@ -158,3 +158,29 @@ the box's workspace store (#654). These gave near-isotropic scattering, so
 95 % of 1 MeV electrons backscattered from 10 µm Si. The stubs were
 quarantined and the verified tables restored before job 1775. No result here
 comes from the stubs.
+
+## Experimental 300 MeV and 1 GeV comparison (#440)
+
+The four high-energy cases use the same targets, footprint, observables,
+cuts and statistical gates. They exercise the [CPU slab reference](../../docs/validation/beam-transport/high-energy-slab.md).
+It uses analogue ELSEPA, continuous SBETHE, a 0.5% continuous-loss cap,
+dielectric suppression throughout, and Seltzer–Berger with bulk Migdal
+suppression and experimental angular transfer above 100 MeV. It omits
+the production Kawrakow angular correction. Batch seeds are 44000 plus
+the zero-based batch number. The isolated diagnostic folds the vacuum
+energy law through Geant4 tracks. The implementation diagnostic folds
+the suppressed law through PyRITE tracks. Neither validates photon angles.
+
+Use the pinned remote deployment and its preflight. The CPU job needs
+a Fortran compiler, installed SBETHE database, ELSEPA and BremsLib
+tables, and the pinned Seltzer–Berger spectrum. In a fresh staging
+directory run `make_macros.py --high-energy` via the project runner.
+List the four resulting macros in `cases.txt`. Run the patched TestEm5
+array with indices 1–4. For PyRITE use `TRANSPORT_CORE=highenergy` and
+indices 1–40 for `run_pyrite.sbatch`. Each case has ten 10,000-primary
+shards, with first batch 200 times the zero-based shard number.
+
+Pass `--variant highenergy` to each of the three `compare.py` modes
+(`reduce-geant4`, `reduce-pyrite`, `compare`). Missing cases, incomplete
+shard ranges and counts other than 100,000 fail the high-energy checks.
+Legacy invocations retain their original energy grid and seeds.

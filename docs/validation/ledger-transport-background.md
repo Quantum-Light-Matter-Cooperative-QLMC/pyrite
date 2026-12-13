@@ -2,6 +2,16 @@
 
 Part of the [physics validation ledger](physics-validation-ledger.md). See the [validation methodology](methodology.md) for the status lifecycle and the [domain inventories](domain-inventories.md) for a claim-by-claim index.
 
+## `high-energy-slab`
+
+- **Claim:** The single-element FP64 reference transports a primary using a hard-photon clock across elastic flights, frozen continuous stopping and hard rate per loss interval, and an elastic rate refreshed per flight.
+- **Code:** `validation/high_energy_slab.py::{track,_advance,join_elastic,benchmark_slab,Slab.partition}`
+- **Source:** [Exponential flights](#electron-transport), [elastic law](#elsepa-elastic-sampling), [energy partition](#seltzer-berger-partition), [conditional angles](#high-energy-brem-angular).
+- **Status:** rederived
+- **Checks:** Constant-loss handoff, analytic hard clock with and without elastic events, side exit, seed replay, energy and track-length closure, Si/W emission histories at 300 MeV and 1 and 10 GeV.
+- **Anchor:** `tests/montecarlo/transport/test_high_energy_slab.py`
+- **Notes:** [Independent derivation](beam-transport/high-energy-slab.md). 1 cm square face, 0.5% continuous-loss cap, primary only. No production, step-convergence or Geant4 agreement claim.
+
 ## `high-energy-elastic`
 
 - **Claim:** Experimental neutral-atom electron panels above 100 MeV through 10 GeV retain ELSEPA's native DCS and use its screened finite-nucleus integrand to resolve the forward peak. The piecewise-linear angular distribution reproduces the total and normalized first transport cross sections within 1% at generated nodes.

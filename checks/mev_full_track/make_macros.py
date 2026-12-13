@@ -9,6 +9,8 @@ range cut), and every secondary killed at creation without depositing energy
 is its continuous loss.
 """
 
+import argparse
+
 #: case -> (TestEm5 material, thickness, energy MeV); events per case below.
 CASES = {
     f"{el}_{e}mev": (mat, thick, float(e))
@@ -18,9 +20,21 @@ CASES = {
 EVENTS = 100_000
 
 if __name__ == "__main__":
-    for i, (name, (material, thickness, energy)) in enumerate(CASES.items()):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--high-energy", action="store_true")
+    high = parser.parse_args().high_energy
+    cases = CASES
+    if high:
+        cases = {
+            f"{el}_{e}mev": (mat, thick, float(e))
+            for el, mat, thick in (("w", "Tungsten", "100 um"), ("si", "Silicon", "1 mm"))
+            for e in (300, 1000)
+        }
+    for i, (name, (material, thickness, energy)) in enumerate(
+        cases.items(), start=len(CASES) if high else 0
+    ):
         with open(f"{name}.mac", "w") as f:
-            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #439 MeV full-track reference.
+            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #{440 if high else 439} MeV full-track reference.
 # {energy:g} MeV e- pencil beam on {thickness} {material}; primary only.
 /control/verbose 0
 /run/verbose 0
