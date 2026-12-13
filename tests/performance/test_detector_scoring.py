@@ -559,6 +559,32 @@ def test_cuda_escape_piece_transmission_matches_array_path():
         xp.testing.assert_array_equal(actual, reference)
 
 
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA arc contraction parity")
+@pytest.mark.parametrize("per_row", [False, True])
+def test_cuda_packed_arc_survival_matches_array_path(per_row):
+    from pyrite._backend import xp
+    from pyrite.perf._escape_relative import (
+        _arc_survival,
+        _packed_arc_survival,
+        _stage_arc_geometry,
+    )
+
+    rng = np.random.default_rng(172)
+    arcs = []
+    for region, live in enumerate((np.array([0, 2]), np.array([1, 2, 3]))):
+        n_phi = 8 * (region + 1)
+        weights = np.full((live.size, 2, n_phi), 1 / n_phi)
+        owners = np.repeat(np.arange(weights.size), 2)
+        lengths = rng.uniform(0, 80, (2, owners.size))
+        arcs.append((region, live, (owners, np.full(owners.size, 0.5), *lengths), weights))
+    geometry = _stage_arc_geometry(xp, arcs)
+    mu = xp.geomspace(1e-9, 1, 96).reshape(4, 24) if per_row else xp.geomspace(1e-9, 1, 24)
+    expected = _arc_survival(xp, geometry, 4, 2, mu).get()
+    actual = _packed_arc_survival(xp, geometry, 4, 2, mu).get()
+    np.testing.assert_array_equal(actual == 0, expected == 0)
+    np.testing.assert_allclose(actual, expected, rtol=3e-15, atol=0)
+
+
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
 @pytest.mark.parametrize(("workload", "dielectric"), [("C", False), ("D", False), ("D", True)])

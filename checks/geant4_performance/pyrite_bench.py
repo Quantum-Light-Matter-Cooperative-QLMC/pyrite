@@ -299,10 +299,11 @@ def continuous_cone_scores(r, n, cone, ctx):
 
 def check_forward_stages(rule):
     """Reject a rule that cannot score its workload, before any transport."""
-    from pyrite.perf.detector_scoring import effective_photon_endpoint
+    from pyrite.perf.detector_scoring import effective_photon_endpoint, validate_escape_route
 
     workload = rule.get("workload", "CD")
     escape_frame = rule.get("escape_angular_frame", "lab")
+    validate_escape_route(rule.get("escape_route", "legacy"), workload, escape_frame)
     tile = rule.get("escape_angle_tile")
     if "D" in workload and escape_frame == "lab" and (type(tile) is not int or tile <= 0):
         raise ValueError("the forward request requires a positive integer escape_angle_tile")
