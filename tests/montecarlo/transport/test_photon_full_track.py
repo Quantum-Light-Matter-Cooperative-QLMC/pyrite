@@ -692,11 +692,16 @@ def coupled_shower(comparison):
 
     compare = ModuleType("compare")
     compare.__dict__.update(comparison)
-    with patch.dict(sys.modules, {"cases": module("cases.py", "cases"), "compare": compare}):
-        escape = module("annihilation_escape.py", "annihilation_escape")
-        pyrite = module("pyrite_bench.py", "pyrite_bench")
-        with patch.dict(sys.modules, {"annihilation_escape": escape, "pyrite_bench": pyrite}):
-            return runpy.run_path(str(BENCH / "coupled_shower.py"))
+    with pytest.MonkeyPatch.context() as imports:
+        imports.setitem(sys.modules, "cases", module("cases.py", "cases"))
+        imports.setitem(sys.modules, "compare", compare)
+        imports.setitem(
+            sys.modules,
+            "annihilation_escape",
+            module("annihilation_escape.py", "annihilation_escape"),
+        )
+        imports.setitem(sys.modules, "pyrite_bench", module("pyrite_bench.py", "pyrite_bench"))
+        return runpy.run_path(str(BENCH / "coupled_shower.py"))
 
 
 def test_coupled_macro_changes_only_stacking_and_declared_cut(coupled_shower):
@@ -883,19 +888,26 @@ def test_coupled_annihilation_tag_follows_scattered_photon_only(coupled_shower):
     np.testing.assert_array_equal(tagged, [True, False, False])
 
 
-def test_electron_reference_reduces_only_matching_filter_run(coupled_shower, comparison, tmp_path):
+@pytest.fixture(scope="module")
+def electron_shower(coupled_shower, comparison):
     cases = ModuleType("cases")
     cases.__dict__.update(runpy.run_path(str(BENCH / "cases.py")))
     compare = ModuleType("compare")
     compare.__dict__.update(comparison)
     coupled = ModuleType("coupled_shower")
     coupled.__dict__.update(coupled_shower)
-    with patch.dict(sys.modules, {"cases": cases, "compare": compare, "coupled_shower": coupled}):
+    with pytest.MonkeyPatch.context() as imports:
+        imports.setitem(sys.modules, "cases", cases)
+        imports.setitem(sys.modules, "compare", compare)
+        imports.setitem(sys.modules, "coupled_shower", coupled)
         escape = ModuleType("annihilation_escape")
         escape.__dict__.update(runpy.run_path(str(BENCH / "annihilation_escape.py")))
-        with patch.dict(sys.modules, {"annihilation_escape": escape}):
-            check = runpy.run_path(str(BENCH / "electron_shower.py"))
+        imports.setitem(sys.modules, "annihilation_escape", escape)
+        return runpy.run_path(str(BENCH / "electron_shower.py"))
 
+
+def test_electron_reference_reduces_only_matching_filter_run(electron_shower, tmp_path):
+    check = electron_shower
     macro = check["macro"](100, 204861, True)
     assert "/gun/particle e-" in macro and "/process/em/lowestElectronEnergy 1 keV" in macro
     assert "/process/eLoss/fluct false" in macro
@@ -913,3 +925,56 @@ def test_electron_reference_reduces_only_matching_filter_run(coupled_shower, com
     assert reference["apertures"]["T"]["redist"][-1][3] == 1
     with pytest.raises(ValueError, match="filter geometry"):
         check["reduce_geant4"](path, 100, 204861, True)
+
+
+def test_electron_feedback_difference_uses_paired_blocks(electron_shower):
+    edges = electron_shower["EDGES_EV"]
+
+    def pyrite_arm(feedback):
+        return [
+            dict(
+                seed=seed,
+                schema="photon-coupled-electron-pilot.v1",
+                filtered=False,
+                feedback=feedback,
+                edges_eV=edges,
+                events=10,
+                proposals=600,
+                directional_nodes=64,
+                source_identity=f"source-{seed}",
+                direct_per_primary=[0, 0, 0, 0, 0, 0.1],
+                redistributed_per_primary=[0, 0, base + int(feedback) * 0.25, 0, 0, 0],
+            )
+            for seed, base in [(100, 0.0), (200, 0.5)]
+        ]
+
+    def reference_arm(feedback):
+        return [
+            dict(
+                seed=seed,
+                schema="photon-coupled-electron-reference.v1",
+                filtered=False,
+                feedback=feedback,
+                edges_eV=edges,
+                events=100,
+                apertures={
+                    "T": {
+                        "direct": [[0, 0, 0, 0, 0, 1]] * 100,
+                        "redist": [[0, 0, int(feedback), 0, 0, 0]] * 100,
+                    },
+                },
+            )
+            for seed in [300 + int(feedback), 400 + int(feedback)]
+        ]
+
+    on, off = pyrite_arm(True), pyrite_arm(False)
+    geant_on, geant_off = reference_arm(True), reference_arm(False)
+    compare = electron_shower["compare"]
+    report = compare(on, off[::-1], geant_on, geant_off, filtered=False)
+    assert report["windows"][2]["pyrite_feedback_delta"] == (0.25, 0.0)
+    assert report["windows"][2]["geant4_feedback_delta"] == (1.0, 0.0)
+    assert report["pyrite_histories"] == 20
+    assert report["geant4_histories"] == 200
+    off[0]["source_identity"] = "wrong"
+    with pytest.raises(ValueError, match="source identity"):
+        compare(on, off, geant_on, geant_off, filtered=False)

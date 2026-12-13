@@ -539,3 +539,23 @@ direct category. The PyRITE estimator's weighted emission samples leave its
 primary loss budget untouched. Compare per-primary aperture yields and compare
 feedback effects within each engine. Source model and charged-secondary
 production differences need adjudication before defining a qualifying gate.
+
+Job 23064 completed both feedback arms with and without the named plate.
+Each arm used 8 PyRITE primaries and 1,280 proposals against 1,000 Geant4
+primaries. Both Geant4 builds captured the selected photon lineage. The
+named W plate passed its Geant4 overlap check. Every PyRITE arm preserved
+the same primary source identity. The smoke records are retained under
+`coupled-electron-smoke-results/`. These populations exercise the paths
+and provide no quantitative acceptance decision.
+
+For sizing, `electron_shower.py compare` takes two or more independently
+seeded shards per arm. Within each PyRITE seed it compares feedback on and
+off using a shared source identity, exposure and photon proposal budget.
+It reports the complete and paired-difference standard errors, in photons
+per primary. Geant4 arms use independent seeds and retain all history
+blocks. The command reports each frozen histogram bin and their aggregate
+above 100 keV. This is a sizing report. Pass
+`--directional-nodes 64` consistently across newly generated PyRITE arms
+to control work in the separate legacy directional scorer. The two-primary
+seeded fixture returned identical aperture bin integrals with the default
+and the 64-node directional grid.
