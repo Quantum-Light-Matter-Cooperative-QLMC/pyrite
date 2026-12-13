@@ -10,6 +10,7 @@ is its continuous loss.
 """
 
 import argparse
+from pathlib import Path
 
 #: case -> (TestEm5 material, thickness, energy MeV); events per case below.
 CASES = {
@@ -19,10 +20,46 @@ CASES = {
 }
 EVENTS = 100_000
 
+
+def egs_inputs(histories):
+    """PEGSless monoenergetic slabs for the EGSnrc v2026 control.
+
+    Electron bounds include the pinned engine's rest energy in MeV.
+    Photon production starts at 1 keV and tracking stops above the beam.
+    """
+    template = (Path(__file__).parent / "egsnrc/slab.egsinp.in").read_text()
+    rest = 0.51099896430969238
+    for i, (element, density, depth) in enumerate((("W", 19.3, 0.01), ("Si", 2.329, 0.1))):
+        for j, energy in enumerate((300, 1000)):
+            case = f"{element.lower()}_{energy}mev"
+            yield (
+                case,
+                template.format(
+                    element=element,
+                    density=density,
+                    depth=depth,
+                    histories=histories,
+                    cutoff=rest + 0.010,
+                    upper=rest + energy + 0.010,
+                    photon_stop=energy + 0.010,
+                    kinetic_mev=energy,
+                    seed=101 + 2 * i + j,
+                ),
+            )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--high-energy", action="store_true")
-    high = parser.parse_args().high_energy
+    parser.add_argument("--egsnrc", type=int, metavar="HISTORIES")
+    args = parser.parse_args()
+    high = args.high_energy
+    if args.egsnrc is not None:
+        if not high or args.egsnrc <= 0:
+            parser.error("--egsnrc requires --high-energy and positive histories")
+        for name, deck in egs_inputs(args.egsnrc):
+            Path(name + ".egsinp").write_text(deck)
+        raise SystemExit(0)
     cases = CASES
     if high:
         cases = {

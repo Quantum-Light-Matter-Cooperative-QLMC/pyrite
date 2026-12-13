@@ -184,3 +184,29 @@ Pass `--variant highenergy` to each of the three `compare.py` modes
 (`reduce-geant4`, `reduce-pyrite`, `compare`). Missing cases, incomplete
 shard ranges and counts other than 100,000 fail the high-energy checks.
 Legacy invocations retain their original energy grid and seeds.
+
+### EGSnrc primary reference
+
+The standalone AGPL-3.0-or-later scorer in `egsnrc/` adapts the #1897
+application (commit `3e96d9dc6`) to record the primary exit cosine. It
+communicates via text files. Use EGSnrc v2026 at
+`bd49a47aae3938f49f4100b8e018091861408b19` with the egs++ libraries
+built by `HEN_HOUSE/scripts/configure`. Set `HEN_HOUSE`, `EGS_CONFIG`
+and a private `EGS_HOME` with trailing slash on the directory paths.
+
+```bash
+mkdir -p "${EGS_HOME}pyrite_slab" "${EGS_HOME}bin/linux"
+cp checks/mev_full_track/egsnrc/{Makefile,pyrite_slab.cpp} "${EGS_HOME}pyrite_slab/"
+cp "${HEN_HOUSE}user_codes/egs_app/array_sizes.h" "${EGS_HOME}pyrite_slab/"
+make -C "${EGS_HOME}pyrite_slab"
+export EGS_SLAB_BINARY="${EGS_HOME}bin/linux/pyrite_slab"
+```
+
+Use `make_macros.py --high-energy --egsnrc 100000` via the project
+runner in a staging directory. Each lab task uses its own fresh
+`EGS_HOME` and runs `bash egsnrc/run.sh CASE.egsinp`. The deck uses
+PEGSless material data, spin effects, PRESTA-II, a large exact-boundary
+skin, unrestricted collision stopping and discrete Bethe–Heitler
+bremsstrahlung with Koch–Motz angular sampling. The 10 keV electron stop
+is specified as a total energy. The 1 keV photon production threshold
+is separate from the above-beam photon transport cutoff.
