@@ -878,6 +878,88 @@ def validate_radiative_args(
     return True
 
 
+def validate_candidate_radiative_args(p, radiative_mode, shell_mode):
+    """Admit the exact continuous-loss electron candidate."""
+    if p._electron_radiative_layers is not None and (
+        not radiative_mode
+        or p.radiative_moments != "exact"
+        or p.transport_precision != "fp64"
+        or p.straggling
+        or p.mixed_elastic is not None
+        or shell_mode
+    ):
+        raise ValueError(
+            "candidate radiative banks require exact FP64 radiative moments "
+            "and detailed elastic transport with continuous collision stopping"
+        )
+
+
+def _pack_electron_banks(layers, compositions, minimum_eV, maximum_eV):
+    """Put upper rows after all physical layers, preserving both sets of knots."""
+    if len(layers) != len(compositions):
+        raise ValueError("candidate radiative banks require one entry per physical layer")
+    for layer, composition in zip(layers, compositions, strict=True):
+        expected_z = [TRANSPORT_ELEMENTS[symbol]["Z"] for symbol, _ in composition]
+        expected_density = [float(density) * 1e24 for _, density in composition]
+        if not (
+            layer.minimum_eV <= minimum_eV <= maximum_eV <= layer.maximum_eV
+            and np.array_equal(layer.lower[2][0], expected_z)
+            and np.array_equal(layer.lower[3][0], expected_density)
+        ):
+            raise ValueError(
+                "candidate radiative banks do not cover the layer composition and energies"
+            )
+    banks = [layer.lower for layer in layers] + [layer.upper for layer in layers]
+    fields = list(zip(*banks, strict=True))
+    elements, incident, reduced = (
+        max(bank[field].shape[axis] for bank in banks) for field, axis in ((2, 1), (4, 2), (5, 2))
+    )
+    # Duplicate a native interior knot and its ordinate to equalize strides.
+    # Integrators skip coincident breakpoints. The tip stays in the last slot.
+    if any(bank[5].shape[-1] < 3 for bank in banks):
+        raise ValueError("candidate radiative banks need at least three reduced-energy knots")
+    for field in (5, 7):
+        fields[field] = tuple(
+            np.take(
+                array,
+                np.r_[
+                    0, np.ones(reduced - array.shape[-1], dtype=int), np.arange(1, array.shape[-1])
+                ],
+                axis=-1,
+            )
+            for array in fields[field]
+        )
+    shapes = (
+        (),
+        (elements,),
+        (elements,),
+        (elements,),
+        (elements, incident),
+        (elements, reduced),
+        (elements, incident),
+        (elements, incident, reduced),
+        (),
+    )
+    return tuple(
+        np.concatenate(
+            [
+                np.pad(
+                    array,
+                    (
+                        (0, 0),
+                        *(
+                            (0, width - size)
+                            for width, size in zip(shape, array.shape[1:], strict=True)
+                        ),
+                    ),
+                )
+                for array in arrays
+            ]
+        )
+        for shape, arrays in zip(shapes, fields, strict=True)
+    )
+
+
 def radiative_core_args(
     compositions,
     tables,
@@ -890,6 +972,7 @@ def radiative_core_args(
     *,
     moment_mode="exact",
     moment_policy=None,
+    electron_layers=None,
 ) -> tuple:
     """Transport ``radiative_args``: stream keys, cutoff, physical and moment tables.
 
@@ -905,8 +988,12 @@ def radiative_core_args(
     maximum_eV = float(np.max(energies_keV)) * 1e3
     # Ter--Mikaelian suppression is on for every coupled run so the model has
     # no step in beam energy; at low gamma it reaches only k ~ hbar*omega_p.
-    packed = pack_radiative_layer_tables(
-        compositions, tables, min_cutoff_eV, maximum_eV, dielectric=True
+    packed = (
+        pack_radiative_layer_tables(
+            compositions, tables, min_cutoff_eV, maximum_eV, dielectric=True
+        )
+        if electron_layers is None
+        else _pack_electron_banks(electron_layers, compositions, min_cutoff_eV, maximum_eV)
     )
     if moment_mode == "table":
         from .radiative_moment_transport import pack_transport_moments
@@ -932,6 +1019,7 @@ def add_radiative_result_fields(
     *,
     complete=True,
     track_keys=None,
+    schiff_angles=False,
 ) -> None:
     """Attach photon rows, their completed kinematics, and the mode's identity.
 
@@ -942,12 +1030,14 @@ def add_radiative_result_fields(
     result["hard_radiative_k_eV"] = photon_k_eV
     result["hard_radiative_Z"] = photon_Z
     if complete:
-        complete_hard_radiative_events(result, tables, seed, track_keys=track_keys)
+        complete_hard_radiative_events(
+            result, tables, seed, track_keys=track_keys, schiff_angles=schiff_angles
+        )
     plasma = np.asarray(
         [] if plasma_energy_eV_by_layer is None else plasma_energy_eV_by_layer, dtype=float
     )
     result["radiative"] = {
-        "model": "bremslib-soft-hard",
+        "model": "bremslib-seltzer-berger-candidate" if schiff_angles else "bremslib-soft-hard",
         **(
             {
                 "dielectric_model": "ter-mikaelian-v1",

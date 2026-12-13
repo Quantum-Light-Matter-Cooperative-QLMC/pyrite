@@ -78,6 +78,7 @@ def _simulate_trajectories(
     _cone_split=None,
     _radiative_moment_policy=None,
     mixed_elastic=None,
+    _electron_radiative_layers=None,
 ):
     """
     Transport Ne electrons of energy E0_keV [keV] into a slab 0<=z<=thickness.
@@ -462,6 +463,12 @@ def _simulate_trajectories(
     )
     if not _complete_hard_photons and (pair_production_model, positron_transport) != (None, False):
         raise ValueError("pair conversion needs completed hard-photon directions")
+    if _electron_radiative_layers is not None and (
+        (secondary_threshold_eV, pair_production_model, positron_transport) != (None, None, False)
+        or _secondary is not None
+        or _cone_split is not None
+    ):
+        raise ValueError("candidate radiative banks require primary electron transport")
     # Every parameter, named once: the cascade re-enters this function with
     # exactly these inputs, never host-side locals.
     inputs = TransportInputs(
@@ -525,6 +532,7 @@ def _simulate_trajectories(
         _complete_hard_photons=_complete_hard_photons,
         _cone_split=_cone_split,
         mixed_elastic=mixed_elastic,
+        _electron_radiative_layers=_electron_radiative_layers,
     )
     from .cone_split import ConeSplit
 

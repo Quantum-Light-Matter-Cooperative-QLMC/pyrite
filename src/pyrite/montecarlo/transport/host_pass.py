@@ -66,7 +66,7 @@ from .fixed_buffers import (
 )
 from .grooved_batches import CudaGroovedVacuumCore, GroovedVacuumCore
 from .hard_inelastic import hard_keys_from_stream_keys, validate_inelastic_args
-from .hard_radiative import validate_radiative_args
+from .hard_radiative import validate_candidate_radiative_args, validate_radiative_args
 from .host_memory import GrowingHostRows, admit_host_allocation
 from .kinematics import _sample_bunch_offsets, stream_keys
 from .layer_tables import build_layer_tables
@@ -352,6 +352,7 @@ def _validated_controls(p, launch, electron_start):
         keep_segments_on_device=p.keep_segments_on_device,
         cascade=p._secondary is not None,
     )
+    validate_candidate_radiative_args(p, radiative_mode, shell_mode)
     from .radiative_moment_transport import validate_moment_policy
 
     validate_moment_policy(p._radiative_moment_policy, p.radiative_moments, radiative_mode)
@@ -529,6 +530,7 @@ def _sample_entry(p, c, stack, launch, electron_start):
             electron_start,
             moment_mode=p.radiative_moments,
             moment_policy=p._radiative_moment_policy,
+            electron_layers=p._electron_radiative_layers,
         )
         if launch is not None:
             radiative_args = (launch.radiative_keys,) + radiative_args[1:]
@@ -1221,6 +1223,7 @@ def _add_optional_fields(t, o, rows, result):
             p.seed if p._secondary is None else p._secondary.photon_seed,
             t.radiative_args[-1][: len(c.layers)],
             complete=p._complete_hard_photons,
+            schiff_angles=p._electron_radiative_layers is not None,
             track_keys=(
                 t.transport_keys if p._secondary is not None and p._secondary.lineage else None
             ),

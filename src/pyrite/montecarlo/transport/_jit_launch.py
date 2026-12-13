@@ -384,7 +384,7 @@ def run_transport_kernel(
     inelastic_on = bool(inelastic_args)
     shell_arguments = _shell_kernel_args(inelastic_args if inelastic_on else None, segments[12:15])
     radiative_segments = segments[15:17] if inelastic_on else segments[12:14]
-    radiative_arguments = _radiative_kernel_args(radiative_args, radiative_segments)
+    radiative_arguments = _radiative_kernel_args(radiative_args, radiative_segments, n_layers)
     n_threads = int(config.nthreads)
     if n_threads not in (32, 64, 128, 256, 512, 1024):
         raise ValueError("nthreads must be one of 32, 64, 128, 256, 512, 1024")
@@ -629,7 +629,7 @@ def _shell_kernel_args(inelastic_args, hard_segments):
     )
 
 
-def _radiative_kernel_args(radiative_args, photon_segments):
+def _radiative_kernel_args(radiative_args, photon_segments, n_layers):
     """Flattened coupled radiative kernel arguments, or inert placeholders."""
     if radiative_args is None:
         dummy_float64 = xp.zeros(1, dtype=xp.float64)
@@ -668,7 +668,7 @@ def _radiative_kernel_args(radiative_args, photon_segments):
     ) = radiative_args
     seg_rad_k, seg_rad_Z = photon_segments
     return (
-        np.int32(1),
+        np.int32(2 if element_counts.size == 2 * n_layers else 1),
         keys,
         np.float64(cutoff_eV),
         element_counts.astype(xp.int32, copy=False),
