@@ -228,3 +228,27 @@ def test_only_decks_that_inherit_state_record_process_per_energy():
     assert ElsepaDeck.free_atom(74, [1.0e3], nuclear_model=1).model_record()[flag] is True
     assert flag not in ElsepaDeck.free_atom(2, [1.0e3]).model_record()
     assert flag not in ElsepaDeck.free_atom(74, [1.0e3]).model_record()
+
+
+@pytest.mark.parametrize("energy", [1e8, 1.01e10])
+def test_high_energy_panels_refuse_outside_experimental_range(energy):
+    from pyrite.xsgen.elsepa.high_energy import high_energy_panels
+
+    with pytest.raises(ValueError, match="100 MeV"):
+        high_energy_panels(14, [energy])
+
+
+def test_high_energy_moments_check_rate_and_normalized_deflection_separately():
+    from pyrite.xsgen.elsepa.high_energy import _check_moments
+
+    mu = np.array([0.0, 0.03, 1.0])
+    total = 1e-18
+    isotropic = np.full_like(mu, total / (4 * np.pi))
+    _check_moments(mu, isotropic, total, total, 3e8)
+    # D proportional to 1 + mu has the same total after scaling, but
+    # <1-cos(theta)> = 2 (1/2 + 1/3) / (1 + 1/2) = 10/9.
+    tilted = isotropic * (1 + mu) / 1.5
+    _check_moments(mu, tilted, total, total * 10 / 9, 3e8)
+    for row in (tilted, 2 * isotropic):
+        with pytest.raises(ValueError, match="moment closure"):
+            _check_moments(mu, row, total, total, 3e8)

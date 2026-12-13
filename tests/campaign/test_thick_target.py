@@ -56,10 +56,11 @@ def _case(thickness_ang, E0_keV=30_000.0, tilt_deg=0.0):
     }
 
 
-def test_thick_tungsten_at_mev_warns_and_names_the_photon_transport_issue():
+@pytest.mark.parametrize("energy_keV", [30_000, 300_000, 1_000_000, 10_000_000])
+def test_thick_tungsten_at_mev_warns_and_names_the_photon_transport_issue(energy_keV):
     x0_ang = 0.3504e8  # W, PDG 0.3504 cm
     with pytest.warns(ThickTargetWarning, match="#341"):
-        warn_thick_target(_case(0.2 * x0_ang))
+        warn_thick_target(_case(0.2 * x0_ang, E0_keV=energy_keV))
 
 
 def test_thin_targets_and_sub_threshold_beams_stay_quiet():

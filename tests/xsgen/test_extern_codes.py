@@ -763,3 +763,68 @@ def test_elsepa_muffin_tin_silicon_keeps_transport_and_cuts_the_total(monkeypatc
     assert np.all(muffin["absorption_cm2"] > 0.0)
     integral = 4.0 * np.pi * np.trapezoid(muffin["dcs_cm2_sr"], muffin["mu"], axis=1)
     np.testing.assert_allclose(integral, muffin["total_elastic_cm2"], rtol=2e-3)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("z", [14, 74])
+def test_high_energy_elastic(z):
+    """Vendor HEBORN vs the refined sampler, including the unresolved forward peak."""
+    from pyrite.xsgen.elsepa.high_energy import _check_moments, high_energy_panels
+
+    source = _elsepa()
+    energies = (3e8, 1e9, 3e9, 1e10)
+    native = run_panels(build(source, "elscata"), source, ElsepaDeck.free_atom(z, energies))
+    table = high_energy_panels(z, energies, source_path=source.root)
+    np.testing.assert_array_equal(table["energy_eV"], energies)
+    mu = table["mu"]
+    for i, panel in enumerate(native):
+        # The printed DCS and vendor quadratures must survive verbatim.
+        np.testing.assert_array_equal(mu[np.searchsorted(mu, panel.mu)], panel.mu)
+        np.testing.assert_array_equal(
+            table["dcs_cm2_sr"][i, np.searchsorted(mu, panel.mu)], panel.dcs_cm2_sr
+        )
+        assert table["transport1_cm2"][i] == panel.transport1_cm2
+        assert table["total_elastic_cm2"][i] == panel.total_elastic_cm2
+        if panel.energy_ev >= 3e9:
+            with pytest.raises(ValueError, match="moment closure"):
+                _check_moments(
+                    panel.mu,
+                    panel.dcs_cm2_sr,
+                    panel.total_elastic_cm2,
+                    panel.transport1_cm2,
+                    panel.energy_ev,
+                )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("z", "density", "excitation", "collision"),
+    [
+        (14, 2.33, 173.0, [2.099, 2.183, 2.222, 2.275]),
+        (74, 19.3, 727.0, [1.576, 1.645, 1.677, 1.720]),
+    ],
+)
+def test_extended_sbethe_electron_stopping(z, density, excitation, collision):
+    """NIST ESTAR CLOSS in MeV cm²/g, Si and W, using the existing 2% collision gate.
+
+    https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html
+    Standard materials 014 and 074, additional energies 1000, 3000, 5000,
+    10000 MeV, retrieved 2026-12-13. Validation: sbethe-corrected-stopping
+    """
+    from pyrite.xsgen.sbethe.high_energy import high_energy_stopping
+
+    source = _sbethe()
+    deck = SbetheDeck(
+        name="probe", composition={z: 1.0}, density_g_cm3=density, mean_excitation_eV=excitation
+    )
+    original = _real_sbethe_stopping(deck.composition, density, excitation)
+    extended = high_energy_stopping(deck, source_path=source.root)
+    n = len(original.energy_ev)
+    np.testing.assert_array_equal(extended.energy_ev[:n], original.energy_ev)
+    np.testing.assert_array_equal(
+        extended.stopping_mev_cm2_per_g[:n], original.stopping_mev_cm2_per_g
+    )
+    energies = [1e9, 3e9, 5e9, 1e10]
+    indices = np.searchsorted(extended.energy_ev, energies)
+    np.testing.assert_array_equal(extended.energy_ev[indices], energies)
+    np.testing.assert_allclose(extended.stopping_mev_cm2_per_g[indices], collision, rtol=0.02)
