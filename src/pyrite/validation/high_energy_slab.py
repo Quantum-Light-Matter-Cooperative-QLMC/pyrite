@@ -237,9 +237,10 @@ def benchmark_slab(element: str, maximum_eV: float) -> Slab:
     from ..montecarlo.transport.scattering import pack_elsepa_tables
     from ..xsgen.bremslib.tables import load_bremsstrahlung_tables
     from ..xsgen.elsepa.catalog import resolve_layer_tables
-    from ..xsgen.elsepa.high_energy import high_energy_panels
+    from ..xsgen.elsepa.high_energy import high_energy_panels, high_energy_request
     from ..xsgen.sbethe.deck import SbetheDeck
     from ..xsgen.sbethe.high_energy import high_energy_stopping
+    from ..xsgen.store import resolve
     from .brem_sources import load_seltzer_berger
 
     if not _SWITCH < maximum_eV <= 1e10:
@@ -257,7 +258,8 @@ def benchmark_slab(element: str, maximum_eV: float) -> Slab:
     sb = load_seltzer_berger()
     low = resolve_layer_tables([(element, density)])[0].arrays
     nodes = np.geomspace(_SWITCH, maximum_eV, 1 + int(np.ceil(10 * np.log10(maximum_eV / _SWITCH))))
-    high = high_energy_panels(z, nodes[1:])
+    candidate = resolve(high_energy_request(z, nodes[1:]).key)
+    high = candidate.arrays() if candidate is not None else high_energy_panels(z, nodes[1:])
     packed = pack_elsepa_tables([[join_elastic(low, high)]], [[density * 1e24]])
     deck = SbetheDeck(
         name=element, composition={z: 1.0}, density_g_cm3=rho, mean_excitation_eV=excitation

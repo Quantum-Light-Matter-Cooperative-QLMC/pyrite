@@ -767,14 +767,20 @@ def test_elsepa_muffin_tin_silicon_keeps_transport_and_cuts_the_total(monkeypatc
 
 @pytest.mark.slow
 @pytest.mark.parametrize("z", [14, 74])
-def test_high_energy_elastic(z):
+def test_high_energy_elastic(z, tmp_path, monkeypatch):
     """Vendor HEBORN vs the refined sampler, including the unresolved forward peak."""
-    from pyrite.xsgen.elsepa.high_energy import _check_moments, high_energy_panels
+    from pyrite.xsgen.elsepa.high_energy import _check_moments, generate_high_energy_element
 
     source = _elsepa()
     energies = (3e8, 1e9, 3e9, 1e10)
     native = run_panels(build(source, "elscata"), source, ElsepaDeck.free_atom(z, energies))
-    table = high_energy_panels(z, energies, source_path=source.root)
+    monkeypatch.setattr("pyrite.xsgen.store.user_table_dir", lambda: tmp_path / "user")
+    monkeypatch.setattr("pyrite.xsgen.store.packaged_table_dir", lambda: tmp_path / "packaged")
+    first = generate_high_energy_element(z, energies, source_path=source.root)
+    cached = generate_high_energy_element(z, energies, source_path=source.root)
+    assert first.generated and not cached.generated
+    assert first.table.key == cached.table.key
+    table = cached.table.arrays()
     np.testing.assert_array_equal(table["energy_eV"], energies)
     mu = table["mu"]
     for i, panel in enumerate(native):
@@ -804,14 +810,16 @@ def test_high_energy_elastic(z):
         (74, 19.3, 727.0, [1.576, 1.645, 1.677, 1.720]),
     ],
 )
-def test_extended_sbethe_electron_stopping(z, density, excitation, collision):
+def test_extended_sbethe_electron_stopping(
+    z, density, excitation, collision, tmp_path, monkeypatch
+):
     """NIST ESTAR CLOSS in MeV cm²/g, Si and W, using the existing 2% collision gate.
 
     https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html
     Standard materials 014 and 074, additional energies 1000, 3000, 5000,
     10000 MeV, retrieved 2026-12-13. Validation: sbethe-corrected-stopping
     """
-    from pyrite.xsgen.sbethe.high_energy import high_energy_stopping
+    from pyrite.xsgen.sbethe.high_energy import generate_extended_material, high_energy_stopping
 
     source = _sbethe()
     deck = SbetheDeck(
@@ -819,6 +827,15 @@ def test_extended_sbethe_electron_stopping(z, density, excitation, collision):
     )
     original = _real_sbethe_stopping(deck.composition, density, excitation)
     extended = high_energy_stopping(deck, source_path=source.root)
+    monkeypatch.setattr("pyrite.xsgen.store.user_table_dir", lambda: tmp_path / "user")
+    candidate = generate_extended_material(deck, source_path=source.root)
+    assert candidate.generated
+    assert not generate_extended_material(deck, source_path=source.root).generated
+    arrays = candidate.table.arrays()
+    np.testing.assert_array_equal(
+        arrays["stopping_eV_per_angstrom"], extended.stopping_ev_per_angstrom
+    )
+    assert arrays["integrated_energy_eV"][-1] >= 1e10
     n = len(original.energy_ev)
     np.testing.assert_array_equal(extended.energy_ev[:n], original.energy_ev)
     np.testing.assert_array_equal(

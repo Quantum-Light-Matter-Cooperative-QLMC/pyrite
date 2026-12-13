@@ -9,6 +9,7 @@ Validation: high-energy-elastic
 """
 
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,8 +17,10 @@ import numpy as np
 
 from .._run import run_program
 from ..sources import ProgramSpec, ResolvedSource, resolve_source
-from ..toolchain import build
+from ..store import resolve, store
+from ..toolchain import build, find_toolchain
 from .deck import ElsepaDeck
+from .generate import GenerationResult, element_request
 from .parse import _BORN_ABOVE_EV, parse_dcs
 
 # HEBORN leaves MOM=2 in CDCSHE after its quadratures. MOM=0 returns the
@@ -42,6 +45,9 @@ _DRIVER = """\
    20 CLOSE(9)
       END
 """
+
+
+_REFINEMENT = (1e-17, 1e-2, 601)
 
 
 def _build_driver(source: ResolvedSource) -> Path:
@@ -93,7 +99,7 @@ def high_energy_panels(z: int, energies_ev, *, source_path=None) -> dict[str, np
         raise ValueError("expected electron energies above 100 MeV through 10 GeV")
     source = resolve_source("elsepa", source_path)
     binary = _build_driver(source)
-    extra = np.geomspace(1e-17, 1e-2, 601)
+    extra = np.geomspace(*_REFINEMENT)
     grid = "".join(f"{x:.17e}\n" for x in extra)
     panels = []
     mu = np.empty(0)
@@ -123,3 +129,37 @@ def high_energy_panels(z: int, energies_ev, *, source_path=None) -> dict[str, np
         "transport1_cm2": np.array([p.transport1_cm2 for p in panels]),
         "dcs_cm2_sr": np.stack(rows),
     }
+
+
+def high_energy_request(z: int, energies_ev, *, source_path=None):
+    """Key refined panels separately from native-grid free-atom tables."""
+    request, _ = element_request(z, energies_ev, source_path=source_path)
+    return replace(
+        request,
+        quantity="elastic_dcs_heborn_refined",
+        model={
+            **request.model,
+            "driver_sha256": sha256(_DRIVER.encode("ascii")).hexdigest(),
+            "extra_mu_geomspace": list(_REFINEMENT),
+        },
+    )
+
+
+def generate_high_energy_element(z: int, energies_ev, *, source_path=None) -> GenerationResult:
+    """Resolve or generate a refined electron table under its own candidate key."""
+    energies_ev = tuple(energies_ev)
+    request = high_energy_request(z, energies_ev, source_path=source_path)
+    existing = resolve(request.key)
+    if existing is not None:
+        return GenerationResult(existing, generated=False)
+
+    source = resolve_source("elsepa", source_path)
+    arrays = high_energy_panels(z, energies_ev, source_path=source.root)
+    table = store(
+        request,
+        arrays,
+        compiler=find_toolchain().version,
+        source_origin=source.origin,
+        upstream=source.spec.upstream,
+    )
+    return GenerationResult(table, generated=True)
