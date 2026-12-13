@@ -165,3 +165,67 @@ def test_bulk_tungsten_suppresses_photon_counts_more_than_energy():
     assert joint.total_stopping_cs_eV_cm2 / base.total_stopping_cs_eV_cm2 == pytest.approx(
         0.99894, rel=1e-4
     )
+
+
+@pytest.mark.parametrize(
+    ("symbol", "plasma", "length"), [("Si", 31.05, 9.37e8), ("W", 80.3, 3.504e7)]
+)
+@pytest.mark.parametrize(
+    "device", [False, pytest.param(True, marks=(pytest.mark.hardware, pytest.mark.slow), id="cuda")]
+)
+def test_upper_branch_kernel_panels(symbol, plasma, length, device):
+    from pyrite.montecarlo.transport._jit_radiative import (
+        radiative_moments_scalar,
+        sample_hard_photon_energy_scalar,
+    )
+    from pyrite.validation.brem_sources import SeltzerBergerUnavailableError, load_seltzer_berger
+    from pyrite.validation.high_energy_radiative import upper_branch_panels
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    try:
+        sb = load_seltzer_berger()
+        low = load_bremsstrahlung_tables([symbol])[symbol]
+    except (TableNotFoundError, SeltzerBergerUnavailableError) as exc:
+        pytest.skip(str(exc))
+    # Bracket each held-out T by +/- 0.025 decade. Reserve 0.5% of the
+    # full-track budget for the incident and reduced-energy interpolation.
+    energies = np.array([3e8, 1e9])
+    nodes = np.sort(np.r_[energies * 10**-0.025, energies * 10**0.025])
+    packed = upper_branch_panels(low, sb, nodes, plasma, length)
+    for energy in energies:
+        cutoff = 1e4
+        direct = build_radiative_partition(
+            low,
+            energy,
+            cutoff,
+            seltzer_berger=sb,
+            plasma_energy_eV=plasma,
+            radiation_length_ang=length,
+        )
+        args = (*packed, low.atomic_number, energy, cutoff)
+        moments = radiative_moments_scalar(*args, plasma)
+        np.testing.assert_allclose(
+            moments,
+            [
+                direct.soft_stopping_cs_eV_cm2,
+                direct.hard_rate_cs_cm2,
+                direct.hard_stopping_cs_eV_cm2,
+            ],
+            rtol=0.005,
+            atol=0,
+        )
+        quantiles = (0.02, 0.5, 0.98)
+        if device:
+            from tests.montecarlo.cascades.test_dielectric_radiative_cuda import _run_atom_cases
+
+            cuda_rows = _run_atom_cases(
+                packed, low.atomic_number, [(energy, cutoff, plasma, u) for u in quantiles]
+            )
+        for i, u in enumerate(quantiles):
+            sampled = sample_hard_photon_energy_scalar(*args, u, plasma)
+            np.testing.assert_allclose(sampled, direct.sample_photon_energy(u), rtol=0.005, atol=0)
+            if device:
+                np.testing.assert_allclose(
+                    cuda_rows[i], [moments[0], moments[1], sampled], rtol=3e-7, atol=0
+                )

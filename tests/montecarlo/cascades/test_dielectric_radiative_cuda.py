@@ -37,7 +37,7 @@ from tests.helpers.bremslib import synthetic_bremslib_arrays  # noqa: E402
 
 
 @jit.rawkernel()
-def _probe_atom(incident, nominal, top, chi, energies, cutoffs, plasma, uniforms, n_cases, out):
+def _probe_atom(incident, nominal, top, chi, energies, cutoffs, plasma, uniforms, z, n_cases, out):
     i = jit.grid(1)
     if i >= n_cases:
         return
@@ -54,7 +54,7 @@ def _probe_atom(incident, nominal, top, chi, energies, cutoffs, plasma, uniforms
         np.int32(incident.size),
         np.int32(nominal.size),
         np.int32(incident.size),
-        np.float64(14.0),
+        z,
         energy,
         cutoff,
         ep,
@@ -69,7 +69,7 @@ def _probe_atom(incident, nominal, top, chi, energies, cutoffs, plasma, uniforms
         np.int32(incident.size),
         np.int32(nominal.size),
         np.int32(incident.size),
-        np.float64(14.0),
+        z,
         energy,
         cutoff,
         ep,
@@ -83,7 +83,7 @@ def _probe_atom(incident, nominal, top, chi, energies, cutoffs, plasma, uniforms
         np.int32(incident.size),
         np.int32(nominal.size),
         np.int32(incident.size),
-        np.float64(14.0),
+        z,
         energy,
         cutoff,
         uniforms[i],
@@ -165,6 +165,27 @@ def tables():
     }
 
 
+def _run_atom_cases(packed, z, cases):
+    incident, nominal, top, chi = packed
+    inputs = np.asarray(cases, dtype=np.float64)
+    out = cupy.empty(3 * len(cases), dtype=cupy.float64)
+    _probe_atom(
+        (1,),
+        (128,),
+        (
+            cupy.asarray(incident),
+            cupy.asarray(nominal),
+            cupy.asarray(top),
+            cupy.asarray(chi.reshape(-1)),
+            *(cupy.asarray(inputs[:, i]) for i in range(4)),
+            np.float64(z),
+            np.int32(len(cases)),
+            out,
+        ),
+    )
+    return cupy.asnumpy(out).reshape(-1, 3)
+
+
 def test_cuda_dielectric_atom_moments_and_quantiles(tables):
     table = tables["Si"]
     cases = [
@@ -178,22 +199,7 @@ def test_cuda_dielectric_atom_moments_and_quantiles(tables):
     nominal = table.nominal_reduced_energy
     top = table.top_reduced_energy
     chi = table.scaled_sdcs_mb
-    inputs = np.asarray(cases, dtype=np.float64)
-    out = cupy.empty(3 * len(cases), dtype=cupy.float64)
-    _probe_atom(
-        (1,),
-        (128,),
-        (
-            cupy.asarray(incident),
-            cupy.asarray(nominal),
-            cupy.asarray(top),
-            cupy.asarray(chi.reshape(-1)),
-            *(cupy.asarray(inputs[:, i]) for i in range(4)),
-            np.int32(len(cases)),
-            out,
-        ),
-    )
-    actual = cupy.asnumpy(out).reshape(-1, 3)
+    actual = _run_atom_cases((incident, nominal, top, chi), 14, cases)
     for i, (energy, cutoff, plasma, uniform) in enumerate(cases):
         expected = radiative_moments_scalar(incident, nominal, top, chi, 14, energy, cutoff, plasma)
         sampled = sample_hard_photon_energy_scalar(
