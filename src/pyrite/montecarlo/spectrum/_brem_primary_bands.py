@@ -13,6 +13,51 @@ _SPLIT_SHORT_BANDS: ContextVar[dict[str, int] | None] = ContextVar(
 )
 
 
+_WIDE_TRIAL: ContextVar[tuple[str, dict[str, int]] | None] = ContextVar(
+    "bremslib_wide_trial", default=None
+)
+_WIDE_MATERIAL: ContextVar[str | None] = ContextVar("bremslib_wide_material", default=None)
+
+
+@contextmanager
+def _wide_band_trial(variant):
+    """Select a #2040 qualification arm. Only the CLEO driver admits a scene."""
+    if variant not in ("main", "B10", "B13", "B10_B13"):
+        raise ValueError(f"unknown wide-band trial {variant!r}")
+    counts = {"split": 0, "ordinary": 0, "refused": 0}
+    token = _WIDE_TRIAL.set((variant, counts))
+    try:
+        yield counts
+    finally:
+        _WIDE_TRIAL.reset(token)
+
+
+@contextmanager
+def _wide_band_scene(material):
+    """Limit the trial to the benchmark's calibrated CUDA point-source requests."""
+    token = _WIDE_MATERIAL.set(material)
+    try:
+        yield
+    finally:
+        _WIDE_MATERIAL.reset(token)
+
+
+def _wide_band_element(weights):
+    # Offsets are available on the host here. Avoid a device read per launch.
+    if not (
+        weights.sorted_nodes
+        and weights.unit_transmission
+        and isinstance(weights.offsets, np.ndarray)
+    ):
+        return None
+    material = _WIDE_MATERIAL.get()
+    if material == "Si" and np.array_equal(weights.offsets, (0, 16, 32, 496)):
+        return 14
+    if material == "W" and np.array_equal(weights.offsets, (0, 64, 96, 560)):
+        return 74
+    return None
+
+
 @contextmanager
 def _short_band_split_override():
     """Try the measured short-band launch and count the actual band tiles (#2028)."""
@@ -72,6 +117,8 @@ def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids, *, band_d
             and np.array_equal(weights.offsets, (0, 16, 32, 496))
         ):
             launch = (*launch, True)
+        if _WIDE_TRIAL.get() is not None:
+            launch = (*launch[:3], len(launch) == 4, _wide_band_element(weights))
         out = xp.zeros((n_electrons, weights.offsets.size - 1), dtype=band_dtype)
         return None, row_electron, None, launch, out
     band_q = xp.asarray(weights, dtype=REAL)

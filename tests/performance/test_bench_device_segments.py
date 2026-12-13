@@ -246,6 +246,20 @@ def test_short_bands_require_the_calibrated_live_cleo_request(
         inelastic_cutoff_ev=None,
     )
     vars(args).update(overrides)
+    w = next(s for s in spec["scenes"] if s["id"] == "w-3MeV-100um")
+    if scene_overrides:
+        w = w | {"thickness_um": 1000}
+    tungsten = SimpleNamespace(**(vars(args) | {"block": 42_951} | overrides))
+    assert (
+        BENCH["_cleo_band_scene"](
+            tungsten,
+            w,
+            spec["bounds"] | bounds_overrides,
+            spec["cone"] | cone_overrides,
+            lambda: device,
+        )
+        is admitted
+    )
     assert (
         BENCH["_use_cleo_short_bands"](
             args,

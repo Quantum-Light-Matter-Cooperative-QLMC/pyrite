@@ -630,10 +630,15 @@ def resolve_device_rows(args):
 
 
 def _use_cleo_short_bands(args, scene, bounds, cone, device_name):
+    return scene["id"] == "si-3MeV-1mm" and _cleo_band_scene(args, scene, bounds, cone, device_name)
+
+
+def _cleo_band_scene(args, scene, bounds, cone, device_name):
     """Admit the measured source-cone request after resolving its device block."""
+    measured = {"si-3MeV-1mm": ("Si", 3000, 1000), "w-3MeV-100um": ("W", 3000, 100)}
     return (
-        scene["id"] == "si-3MeV-1mm"
-        and (scene["material"], scene["energy_keV"], scene["thickness_um"]) == ("Si", 3000, 1000)
+        scene["id"] in measured
+        and (scene["material"], scene["energy_keV"], scene["thickness_um"]) == measured[scene["id"]]
         and (args.estimator, args.tally, args.cone_mode) == ("continuous", "source", "point")
         and (cone["center_deg"], cone["half_angle_deg"]) == (90, 10)
         and (args.cone_energy_order or args.cone_order) == 8
@@ -648,6 +653,16 @@ def _use_cleo_short_bands(args, scene, bounds, cone, device_name):
         and args.inelastic_cutoff_ev is None
         and device_name() == "NVIDIA GeForce RTX 5080"
     )
+
+
+def _wide_band_request(run_request, material):
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _wide_band_scene
+
+    def request(*args, **kwargs):
+        with _wide_band_scene(material):
+            return run_request(*args, **kwargs)
+
+    return request
 
 
 def _short_band_request(run_request):
@@ -1779,7 +1794,13 @@ def main():
         return scores, wall, transport_s, work
 
     if not explicit_block and _use_cleo_short_bands(args, scene, bounds, cone, device_name):
-        request = _short_band_request(request)
+        request = _wide_band_request(_short_band_request(request), "Si")
+    elif (
+        not explicit_block
+        and scene["id"] == "w-3MeV-100um"
+        and _cleo_band_scene(args, scene, bounds, cone, device_name)
+    ):
+        request = _wide_band_request(request, "W")
 
     from pyrite.perf._spectral_primary import (
         PYRITE_AUDIT_MAX,
