@@ -83,3 +83,33 @@ PYRITE photon 4 0.100
     a = adapter["seed_pair"]("test/creation", "b0")
     assert a == adapter["seed_pair"]("test/creation", "b0")
     assert a != adapter["seed_pair"]("test/creation", "b1")
+
+
+@pytest.mark.parametrize(("model", "flag"), [("BH", 0), ("NIST", 1)])
+def test_brems_model_input_native_audit_and_population_identity(adapter, model, flag):
+    request = adapter["resolve"]("tungsten", "B")
+    seed = (42, 150)
+    script = adapter["engine_input"](request, {"count": 8}, seed, 0.05, model)
+    assert f"Brems cross sections = {model}" in script
+    ecut = adapter["total_mev"](10)
+    log = f"""PYRITE audit {adapter["REST_MEV"]} {ecut} 0.001 {
+        request["scene"]["density_g_cm3"]
+    } 0.1 1 {flag} 1 0
+PYRITE transport {ecut} 0.11 0.05 1000000 1 0
+initial seeds = 42 150
+iunrst: 3
+iaprim: 0
+Brems cross sections    {model}
+Brems angular sampling    KM
+Atomic relaxations    Off
+Number of electron CH steps: 0
+estar::egsEstar: Formula is W with fraction 183.85
+"""
+    assert adapter["audit"](log, request, seed, 0.05, model)["brems_cross_sections"] == model
+    other_model = "NIST" if model == "BH" else "BH"
+    with pytest.raises(ValueError, match="differs from pinned controls"):
+        adapter["audit"](log, request, seed, 0.05, other_model)
+    make_population = adapter["make_population"]
+    bh = make_population(request, {}, 0.05, 8, 1, "test/brems")
+    nist = make_population(request, {"brems_cross_sections": "NIST"}, 0.05, 8, 1, "test/brems")
+    assert bh["scene"] != nist["scene"]

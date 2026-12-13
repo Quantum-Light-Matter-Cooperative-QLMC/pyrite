@@ -668,9 +668,12 @@ The electron cutoff is 10 keV kinetic. Both ECUT and AE are specified as
 electron total energy in MeV using the effective EGSnrc rest energy.
 Unrestricted collisional stopping with restricted radiative stopping
 (`IUNRST=3`) suppresses Møller events while retaining discrete bremsstrahlung.
-Electron impact ionization and atomic relaxation are off. EGSnrc uses
-Bethe–Heitler bremsstrahlung with the Koch–Motz controls, with AP at 1 keV.
-This differs from the Geant4 Seltzer–Berger/2BS and PyRITE BremsLib models.
+Electron impact ionization and atomic relaxation are off. Both EGSnrc cross-section
+settings use Koch–Motz angular sampling and a 1 keV AP. The original BH pilot
+uses Bethe–Heitler cross sections.
+Use `--brems-cross-sections NIST` for the Perlmutter companion arm. The NIST
+selection changes the runtime identity and is checked against the native
+cross-section flag and logged model. The original smokes use the BH default.
 A photon cutoff above the beam endpoint suppresses photon transport. A B
 score reads the new photon from the stack after the bremsstrahlung event,
 before the cutoff discards it. One terminal row per incident primary fixes
@@ -695,11 +698,15 @@ retains radiative recoil and records one electron terminal state per
 history. Workload B tallies explicit BremsLib hard photons at creation over
 4π before any photon transport. The 1 keV hard separator matches the B score
 floor. The engine records retain their independent stream identities.
+The PyRITE command below reproduces the existing pilot stream. Reuse its
+verified records for the EGSnrc site comparison.
 
 ```bash
 # Point this at the verified Geant4 assembled archive.
 geant4_records=/absolute/path/to/assembled-21746
-pilot_root=scratch/issue-1897/pilot
+site_run_id=choose-a-fresh-site-run-id
+pilot_root="scratch/issue-1897/$site_run_id"
+site_namespace="1897/$site_run_id"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1
 
 for material in silicon tungsten; do
@@ -711,7 +718,8 @@ for material in silicon tungsten; do
       pixi run --locked python checks/equal_precision/egsnrc_adapter.py \
         "$material" "$workload" --source "$egsnrc_root" --config "$EGS_CONFIG" \
         --binary "${EGS_HOME}bin/linux/pyrite_slab" --histories 10000 --batches 3 \
-        --estepe "$estepe" --namespace "1897/ab/$name/$estepe" \
+        --brems-cross-sections NIST --estepe "$estepe" \
+        --namespace "$site_namespace/$name/nist/$estepe" \
         --output "$pilot_root/egsnrc-$estepe/$name" || exit
     done
   done

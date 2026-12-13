@@ -39,6 +39,7 @@ TRANSMITTED_ENERGY = "transmitted_energy_keV"
 SOURCE_FIELDS = ("source_count", "source_energy_keV")
 SOURCE_TOTALS = ("source_yield", "source_energy")
 SKIN = 1_000_000
+BREMS_CROSS_SECTIONS = {"BH": 0, "NIST": 1}
 
 
 def resolve(material, workload):
@@ -61,7 +62,7 @@ def seed_pair(namespace, stream):
     return 1 + quotient % 31_327, 1 + remainder
 
 
-def engine_input(request, shard, seed, estepe):
+def engine_input(request, shard, seed, estepe, brems="BH"):
     scene, geometry = request["scene"], request["geometry"]
     half_x = geometry["width_x_mm"] / 20
     half_y = geometry["width_y_mm"] / 20
@@ -136,7 +137,7 @@ pyrite score creation = {int(request["workload"] == "B")}
     Skin depth for BCA = {SKIN}
     Electron-step algorithm = PRESTA_II
     Spin effects = On
-    Brems cross sections = BH
+    Brems cross sections = {brems}
     Brems angular sampling = KM
     Electron Impact Ionization = Off
     Atomic relaxations = Off
@@ -223,12 +224,22 @@ def event_scores(log, request, count):
     return {}, dict(zip(SOURCE_FIELDS, (photons, energies), strict=True))
 
 
-def audit(log, request, seed, estepe):
+def audit(log, request, seed, estepe, brems="BH"):
     """Refuse threshold, material, RNG or transport-control drift in readback."""
     scene = request["scene"]
     ecut = total_mev(request["physics"]["electron_tracking_cutoff_keV"])
     expected = [
-        (REST_MEV, ecut, 0.001, scene["density_g_cm3"], scene["energy_keV"] / 1000, 1, 0, 1, 0),
+        (
+            REST_MEV,
+            ecut,
+            0.001,
+            scene["density_g_cm3"],
+            scene["energy_keV"] / 1000,
+            1,
+            BREMS_CROSS_SECTIONS[brems],
+            1,
+            0,
+        ),
         (ecut, (scene["energy_keV"] + 10) / 1000, estepe, SKIN, 1, 0),
     ]
     actual = []
@@ -244,6 +255,7 @@ def audit(log, request, seed, estepe):
     log_checks = {
         "iunrst": r"^\s*iunrst:\s*3\s*$",
         "iaprim": r"^\s*iaprim:\s*0\s*$",
+        "brems_cross_sections": rf"^Brems cross sections +{brems}\s*$",
         "brems_angular": r"^Brems angular sampling +KM\s*$",
         "atomic_relaxations": r"^Atomic relaxations +Off\s*$",
         "condensed_history_steps": r"^Number of electron CH steps:\s*0\s*$",
@@ -263,6 +275,7 @@ def audit(log, request, seed, estepe):
         seeds=seed,
         atomic_weight_g_mol=float(materials[0][1]),
         condensed_history_steps=0,
+        brems_cross_sections=brems,
     )
 
 
@@ -297,10 +310,10 @@ def write_json(path, payload):
     path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n")
 
 
-def run_shard(out, binary, source, config, request, population, shard, seed, estepe):
+def run_shard(out, binary, source, config, request, population, shard, seed, estepe, brems):
     app = out / shard["id"] / "pyrite_slab"
     app.mkdir(parents=True)
-    (app / "request.egsinp").write_text(engine_input(request, shard, seed, estepe))
+    (app / "request.egsinp").write_text(engine_input(request, shard, seed, estepe, brems))
     command = [
         str(binary),
         "-a",
@@ -323,7 +336,7 @@ def run_shard(out, binary, source, config, request, population, shard, seed, est
         subprocess.run(command, cwd=app, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     elapsed = time.perf_counter() - start
     log = (app / "run.log").read_text()
-    controls = audit(log, request, seed, estepe)
+    controls = audit(log, request, seed, estepe, brems)
     exact, fine = event_scores(log, request, shard["count"])
     block = reduce_block(population, shard["id"], shard["start"], exact=exact, fine=fine)
     evidence = finish_shard(population, shard["id"], [block])
@@ -354,12 +367,22 @@ def main():
     parser.add_argument("--histories", type=int, default=1000, help="histories per batch")
     parser.add_argument("--batches", type=int, default=3)
     parser.add_argument("--estepe", type=float, choices=(0.05, 0.025), default=0.05)
+    parser.add_argument(
+        "--brems-cross-sections",
+        choices=BREMS_CROSS_SECTIONS,
+        default="BH",
+        help="use NIST for the campaign or BH to reproduce the original pilot",
+    )
     args = parser.parse_args()
     if not 2 <= args.histories <= 10_000 or not 1 <= args.batches <= 3:
         parser.error("bounded check requires 2–10000 histories per batch and 1–3 batches")
 
     source, binary, config = (path.resolve() for path in (args.source, args.binary, args.config))
     runtime = runtime_identity(source, binary, config)
+    brems = args.brems_cross_sections
+    if brems != "BH":
+        # Historical BH runtimes encode the default by omission.
+        runtime["brems_cross_sections"] = brems
     request = resolve(args.material, args.workload)
     population = make_population(
         request, runtime, args.estepe, args.histories, args.batches, args.namespace
@@ -373,7 +396,7 @@ def main():
     write_json(out / "runtime.json", runtime)
     write_json(out / "population.json", population)
     shards = [
-        run_shard(out, binary, source, config, request, population, shard, seed, args.estepe)
+        run_shard(out, binary, source, config, request, population, shard, seed, args.estepe, brems)
         for shard, seed in zip(population["shards"], seeds, strict=True)
     ]
     evidence = spectral_comparison_record(population, shards=shards)
