@@ -43,6 +43,7 @@ bremslib-high-energy-extension
 dielectric-suppression
 seltzer-berger-partition
 lpm-suppression
+high-energy-brem-angular
 dtr-two-beam-boundary
 dtr-transported-current
 line-tr-phase-reconciliation

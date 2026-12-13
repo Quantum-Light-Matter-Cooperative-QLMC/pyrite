@@ -190,13 +190,23 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/cascades/test_radiative_moments.py`
 - **Notes:** Issue #788. Fresh-context derivation matches the interpolation equations and host component scope. Released Si/W/mixed-layer float64 component qualification passed on RTX 5080, SLURM 2637 (2026-10-29, source `592aa34f`): 10 keV–100 MeV, 1/10 keV photon cutoffs, two refinement levels, 8191 held-out and 65,536 additional probe energies; maximum component error 0.249924 of its mixed budget. Same-table CPU/CUDA and exact CPU/CUDA moment parity pass; two hardware regressions pass. Warm GPU moment microbenchmarks are 9.52–22.34 times faster at the default budget, with 0.205–0.227 s preparation for three layers. Production-path reruns (2026-11-05, src `9c4b6f45`): CPU held-out jobs 3926–3929 pass 32/32 binary-fraction comparisons; CUDA jobs 3913/3930 screen 30 pass/66 unresolved/0 fail; CUDA benchmark jobs 3914/3931 measure median exact/table core-wall ratios of 2.43–4.83 and complete-request ratios of 1.07–1.39 at matched histories. Same-table CPU(FP64)/CUDA(mixed) job 3934 against 3926–3928: identical persisted tables, 0 failures, table×core difference-in-differences 44 pass/52 unresolved. Fresh #978 qualification (CPU 21929 and CUDA 21930, revision `b4a9a8ea3431`) gave 32 passes, 64 unresolved and 0 failures. The 32 CUDA binary comparisons pass at 0.002 absolute fraction. Hard count and hard-photon energy remain unresolved at 1% on both cores under the admitted bounds; no equal-precision speedup claim follows. [Independent verification and complete measurements](radiation-physics/radiative-moment-interpolation.md).
 
+## `high-energy-brem-angular`
+
+- **Claim:** The experimental host sampler transfers a normalized BremsLib angular law by photon aberration and a finite-fraction Schiff ratio, preserving the sampled Seltzer–Berger energy.
+- **Code:** `montecarlo/transport/high_energy_angles.py::{angular_transfer,_aberrate,_schiff_ratio,AngularTransfer.polar_rad,AngularTransfer.density_sr}`; `montecarlo/transport/hard_radiative.py::{sample_hard_radiative_photon,hard_radiative_photon_at_energy,_sample_polar}`
+- **Source:** [Koch–Motz Table I, 2BS](#bremslib-angular-schiff), longitudinal photon boost, [855 MeV Si comparison, Fig. 11](https://arxiv.org/pdf/1307.6771#page=36).
+- **Status:** anchored
+- **Checks:** Isotropic quantiles, polar Jacobian, 2BS ratio, normalization through 10 GeV, momentum balance, held-out Si/W rows and soft Si cones.
+- **Anchor:** `tests/montecarlo/cascades/test_high_energy_angles.py`
+- **Notes:** [Independent derivation and limits](radiation-physics/high-energy-brem-angular.md). No measured GeV accuracy or suppression-dependent angular redistribution claim.
+
 ## `seltzer-berger-partition`
 
 - **Claim:** The experimental host partition uses the direct Seltzer–Berger electron spectrum above 100 MeV through 10 GeV. Its soft and hard energy losses sum to the full first moment, and its hard energy sampler inverts the same rate integral.
 - **Code:** `_seltzer_berger_table.py::SeltzerBergerTable.chi`; `montecarlo/transport/hard_radiative.py::{build_radiative_partition,_seltzer_berger_partition,_partition_cells,RadiativePartition.sample_photon_energy}`
 - **Source:** Seltzer and Berger (1986), [scaled spectrum and data provenance](#brem-source-comparison), [dielectric cell integrals](#dielectric-suppression).
 - **Status:** anchored
-- **Checks:** For constant scaled spectrum, analytic vacuum and dielectric moments and inverse CDF, log-log interpolation at a geometric midpoint, the all-soft limit, coverage refusals, exact 100 MeV source choice and rejection of angular sampling. Si/W vacuum first moments agree with ESTAR within 1% for three cutoffs at 300 MeV and 1, 3 and 10 GeV. The 100 MeV switch uses the 6% first-moment comparison budget from #439.
+- **Checks:** For constant scaled spectrum, analytic vacuum and dielectric moments and inverse CDF, log-log interpolation at a geometric midpoint, the all-soft limit, coverage refusals, exact 100 MeV source choice and rejection of implicit angular sampling. Si/W vacuum first moments agree with ESTAR within 1% for three cutoffs at 300 MeV and 1, 3 and 10 GeV. The 100 MeV switch uses the 6% first-moment comparison budget from #439.
 - **Anchor:** `tests/montecarlo/cascades/test_seltzer_berger_partition.py`
 - **Notes:** [Energy partition](../physics/radiation-physics/hard-bremsstrahlung-events.md#experimental-high-energy-partition). [Independent derivation](radiation-physics/seltzer-berger-partition.md). No extra electron–electron factor, angular distribution or production transport claim. The optional LPM correction has its own row.
 

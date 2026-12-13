@@ -30,6 +30,7 @@ from ._host_array_claims import (
     require_supported_host_allocation,
 )
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
+from .high_energy_angles import angular_transfer
 from .lpm import refine_lpm_spectrum
 
 HARD_RADIATIVE_COMPLETION_MODEL = "host-fp64-v1"
@@ -62,9 +63,13 @@ def _cell_moments(
 
 @dataclass(frozen=True, slots=True)
 class _SeltzerBergerAtom:
-    """Energy-only source. Cannot supply photon directions."""
+    """Seltzer–Berger energy source with a separate BremsLib angular anchor."""
 
-    atomic_number: int
+    anchor: BremsLibBremsstrahlungTable
+
+    @property
+    def atomic_number(self) -> int:
+        return self.anchor.atomic_number
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +151,7 @@ def build_radiative_partition(
     Supply ``seltzer_berger`` to use its total electron-atom spectrum above
     100 MeV for the same Z. Supply the layer's radiation length in
     angstroms for bulk LPM suppression on that branch. Seltzer–Berger
-    covers energy only and cannot complete an angular event.
+    supplies only energies. Angular transfer is a separate opt-in.
 
     The parent scaled SDCS is linearly interpolated in reduced photon energy.
     Its dielectric-corrected moments are integrated analytically, *not* by
@@ -166,7 +171,7 @@ def build_radiative_partition(
         raise ValueError("radiative cutoff cannot exceed incident energy")
     if energy > 1e8 and seltzer_berger is not None:
         return _seltzer_berger_partition(
-            seltzer_berger, table.atomic_number, energy, cutoff, plasma, radiation_length_ang
+            seltzer_berger, table, energy, cutoff, plasma, radiation_length_ang
         )
     if radiation_length_ang is not None:
         raise ValueError("LPM requires the Seltzer-Berger partition above 100 MeV")
@@ -204,7 +209,7 @@ def build_radiative_partition(
     return _partition_cells(table, energy, cutoff, plasma, photon_grid, chi)
 
 
-def _seltzer_berger_partition(table, z, energy, cutoff, plasma, radiation_length_ang):
+def _seltzer_berger_partition(table, anchor, energy, cutoff, plasma, radiation_length_ang):
     """Seltzer & Berger (1986), scaled cross section in BREME.DAT.
 
     For a neutral atom chi = beta² k (d sigma/dk) / Z² in mb, including
@@ -215,6 +220,7 @@ def _seltzer_berger_partition(table, z, energy, cutoff, plasma, radiation_length
 
     Validation: seltzer-berger-partition, lpm-suppression
     """
+    z = anchor.atomic_number
     values = table.chi(z, energy / 1e6)
     nodes = energy * table.kappa
     if radiation_length_ang is not None:
@@ -222,7 +228,7 @@ def _seltzer_berger_partition(table, z, energy, cutoff, plasma, radiation_length
     grid = np.union1d(nodes, [cutoff])
     beta2 = 1.0 - (1.0 + energy / _ELECTRON_REST_EV) ** -2
     chi = np.interp(grid, nodes, values) / beta2
-    return _partition_cells(_SeltzerBergerAtom(z), energy, cutoff, plasma, grid, chi)
+    return _partition_cells(_SeltzerBergerAtom(anchor), energy, cutoff, plasma, grid, chi)
 
 
 def _partition_cells(table, energy, cutoff, plasma, photon_grid, chi):
@@ -272,6 +278,8 @@ def sample_hard_radiative_photon(
     energy_uniform: float,
     angle_uniform: float,
     azimuth_uniform: float,
+    *,
+    schiff_angles: bool = False,
 ) -> HardRadiativePhoton:
     """Sample photon direction from the parent DDCS and account for momentum.
 
@@ -281,10 +289,11 @@ def sample_hard_radiative_photon(
     angular distribution. Photon propagation and downstream absorption are
     outside this host-side event contract.
 
-    Validation: bremslib-radiative-partition
+    Above 100 MeV, explicitly request the experimental Schiff transfer
+    with ``schiff_angles=True``. BremsLib partitions keep their native law.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
-    if isinstance(partition.table, _SeltzerBergerAtom):
-        raise ValueError("Seltzer-Berger energy partition has no validated angular model")
     energy = partition.sample_photon_energy(energy_uniform)
     return hard_radiative_photon_at_energy(
         partition.table,
@@ -293,24 +302,28 @@ def sample_hard_radiative_photon(
         electron_direction,
         angle_uniform,
         azimuth_uniform,
+        schiff_angles=schiff_angles,
     )
 
 
 def hard_radiative_photon_at_energy(
-    table: BremsLibBremsstrahlungTable,
+    table: BremsLibBremsstrahlungTable | _SeltzerBergerAtom,
     incident_energy_eV: float,
     photon_energy_eV: float,
     electron_direction: np.ndarray,
     angle_uniform: float,
     azimuth_uniform: float,
     *,
+    schiff_angles: bool = False,
     _staged_table: _StagedBremsLib | None = None,
 ) -> HardRadiativePhoton:
     """Complete a sampled transport photon with its conditional BremsLib angle.
 
-    The energy has already been drawn from the same table's hard SDCS. The
-    angular CDF integrates its DDCS at that energy, and an independent uniform
-    azimuth completes the photon direction. Validation: bremslib-radiative-partition.
+    The conditional angular law is independent of the sampled azimuth.
+    For a Seltzer–Berger event, draw in the anchor frame before mapping
+    to the laboratory polar angle.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
     """
     if not 0.0 <= angle_uniform < 1.0 or not 0.0 <= azimuth_uniform < 1.0:
         raise ValueError("angle uniforms must be in [0, 1)")
@@ -325,13 +338,41 @@ def hard_radiative_photon_at_energy(
         or not np.isclose(np.linalg.norm(incoming), 1.0, atol=1e-10)
     ):
         raise ValueError("electron_direction must be a finite unit vector")
-    theta = np.asarray(table.theta_rad, dtype=float)
-    staged = stage_bremslib_table(table) if _staged_table is None else _staged_table
-    state = bremslib_segment_state(staged, np.full(theta.size, incident / 1e3), np.cos(theta))
-    # The CDF is scale-free: FP32 cells in millibarn keep backward tip angles
-    # out of the subnormal range (#1019); binary64 keeps cm², bit-for-bit.
-    unit = _cell_unit_cm2(staged)
-    ddcs = BACKEND.to_cpu(evaluate_bremslib(staged, state, [energy], unit_cm2=unit))[:, 0]
+    if isinstance(table, _SeltzerBergerAtom):
+        if not schiff_angles:
+            raise ValueError("Seltzer-Berger needs an explicit angular model")
+        law = angular_transfer(table.anchor, incident / 1e6, energy / incident)
+        polar = law.polar_rad(_sample_polar(law.anchor_rad, law.anchor_density_sr, angle_uniform))
+    else:
+        theta = np.asarray(table.theta_rad, dtype=float)
+        staged = stage_bremslib_table(table) if _staged_table is None else _staged_table
+        state = bremslib_segment_state(staged, np.full(theta.size, incident / 1e3), np.cos(theta))
+        # The CDF is scale-free: FP32 cells in millibarn keep backward tip angles
+        # out of the subnormal range (#1019); binary64 keeps cm², bit-for-bit.
+        unit = _cell_unit_cm2(staged)
+        ddcs = BACKEND.to_cpu(evaluate_bremslib(staged, state, [energy], unit_cm2=unit))[:, 0]
+        polar = _sample_polar(theta, ddcs, angle_uniform)
+    reference = np.array([1.0, 0.0, 0.0]) if abs(incoming[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    transverse = np.cross(incoming, reference)
+    transverse /= np.linalg.norm(transverse)
+    other = np.cross(incoming, transverse)
+    phi = 2.0 * np.pi * azimuth_uniform
+    photon_direction = np.cos(polar) * incoming + np.sin(polar) * (
+        np.cos(phi) * transverse + np.sin(phi) * other
+    )
+    remaining = incident - energy
+    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
+    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
+    electron_out = incoming.copy()
+    target_momentum = p_in * incoming - energy * photon_direction - p_out * electron_out
+    return HardRadiativePhoton(energy, photon_direction, remaining, electron_out, target_momentum)
+
+
+def _sample_polar(theta, ddcs, angle_uniform):
+    """Invert the linear-in-angle density on the unboosted BremsLib grid.
+
+    Validation: bremslib-radiative-partition, high-energy-brem-angular
+    """
     # Exact integral of each linear-in-theta cell; the same rule normalizes DDCS.
     widths = np.diff(theta)
     a, b = theta[:-1], theta[1:]
@@ -366,21 +407,7 @@ def hard_radiative_photon_at_energy(
             low = mid
         else:
             high = mid
-    polar = 0.5 * (low + high)
-    reference = np.array([1.0, 0.0, 0.0]) if abs(incoming[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    transverse = np.cross(incoming, reference)
-    transverse /= np.linalg.norm(transverse)
-    other = np.cross(incoming, transverse)
-    phi = 2.0 * np.pi * azimuth_uniform
-    photon_direction = np.cos(polar) * incoming + np.sin(polar) * (
-        np.cos(phi) * transverse + np.sin(phi) * other
-    )
-    remaining = incident - energy
-    p_in = np.sqrt(incident * (incident + 2.0 * _ELECTRON_REST_EV))
-    p_out = np.sqrt(remaining * (remaining + 2.0 * _ELECTRON_REST_EV))
-    electron_out = incoming.copy()
-    target_momentum = p_in * incoming - energy * photon_direction - p_out * electron_out
-    return HardRadiativePhoton(energy, photon_direction, remaining, electron_out, target_momentum)
+    return 0.5 * (low + high)
 
 
 # Limit simultaneous angle rows, including backends that expand a row into

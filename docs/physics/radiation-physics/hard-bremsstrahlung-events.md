@@ -38,9 +38,13 @@ $$
 
 The vacuum limit gives a log-uniform hard photon energy for constant
 $\chi$. With plasma energy supplied, the same dielectric factor enters
-both moments and the inverse CDF. The result supports energy sampling
-only. Asking for a direction raises an error. Production transport still
-requires a validated angular law and integration with the transport cores.
+both moments and the inverse CDF. By default the high-energy partition
+provides energy sampling only. To draw a direction in the experimental
+host sampler, pass `schiff_angles=True` to `sample_hard_radiative_photon`.
+This transfers the 100 MeV BremsLib angular shape at fixed photon
+fraction and leaves the sampled energy unchanged. See the
+[angular checks and limits](../../validation/radiation-physics/high-energy-brem-angular.md)
+before using it. Production transport retains its 100 MeV ceiling.
 Validation: [seltzer-berger-partition](../../validation/ledger-transport-background.md#seltzer-berger-partition).
 
 Supplying the layer's `radiation_length_ang` enables bulk LPM suppression
