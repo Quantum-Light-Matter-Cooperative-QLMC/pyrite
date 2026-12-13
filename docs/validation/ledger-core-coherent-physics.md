@@ -66,14 +66,14 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `cherenkov-optical-escape`
 
-- **Claim:** For a prescribed local Frank–Tamm cone in a homogeneous weak-loss rectangular slab, a real-index Snell/Fresnel interface after Beer–Lambert attenuation partitions each ray into first-pass escape, absorption and retained reflection. A finite downstream rectangle collects the transmitted rays that intersect it, integrated with their incident cone-azimuth measure.
-- **Code:** `montecarlo/spectrum/_cherenkov_slab.py`
+- **Claim:** For a prescribed local Frank–Tamm cone in a homogeneous weak-loss rectangular slab, a real-index Snell/Fresnel interface after Beer–Lambert attenuation partitions each ray into first-pass escape, absorption and retained reflection. A finite downstream rectangle collects the transmitted rays that intersect it, integrated with their incident cone-azimuth measure. Transport-row tallies sum these fractions weighted by the cell-integrated Frank–Tamm source.
+- **Code:** `montecarlo/spectrum/_cherenkov_slab.py`, `montecarlo/spectrum/_cherenkov_slab_tracks.py`
 - **Source:** The bulk cone of `frank-tamm-homogeneous-dielectric`; [Fresnel amplitude and normal-flux factors](https://www.rp-photonics.com/fresnel_equations.html); [Potylitsyn (2024)](https://doi.org/10.61011/EOS.2024.02.58444.5385-23), Eqs. (7), (10), (13) and Figs. 4 and 8 for finite-track comparisons.
 - **Status:** unverified
-- **Assumptions:** Rays start at one prescribed bulk emission point in a passive, isotropic, nonmagnetic slab with vacuum faces. The continuous cone must reach a flat face before any sidewall. Only bulk attenuation uses the imaginary index. The first-pass retained tally includes TIR and Fresnel reflection; later paths and boundary-field formation are outside the operator.
-- **Checks:** Normal and Brewster s/p powers, Snell angles, absorption and first-pass closure on either face, critical incidence and TIR, a sidewall missed by sampled azimuths, finite-aperture ring/strip overlap and a tilted detector plane.
+- **Assumptions:** Rays start at local bulk emission points on straight midpoint rows with linear kinetic energy in a passive, isotropic, nonmagnetic slab with vacuum faces. The continuous cone must reach a flat face before any sidewall. Only bulk attenuation uses the imaginary index. The first-pass retained tally includes TIR and Fresnel reflection; later paths and boundary-field formation are outside the operator.
+- **Checks:** Normal and Brewster s/p powers, Snell angles, absorption and first-pass closure on either face, critical incidence and TIR, a sidewall missed by sampled azimuths, finite-aperture ring/strip overlap and a tilted detector plane. The track checks cover threshold splitting, both slab faces, normalization, disjoint history additivity and native silica transport.
 - **Anchor:** Pending fresh-context verification and the finite-distance detector comparison. Independent source-overlap and existing planar-stack field comparisons, including matched far-field apertures, are in `tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py`. Preliminary comparisons in `tests/montecarlo/spectrum/test_cherenkov_slab.py`: normal and inclined forward-hemisphere cases differ from Potylitsyn's published yields by −0.76% and +8.2%, respectively; the matched normal far-field annulus exposes unresolved formation error.
-- **Notes:** Issue #692 stage 3. [Author comparison and evidence limits](radiation-physics/cherenkov-optical-escape.md). No production validity gate or transport integration follows from these tests.
+- **Notes:** Issue #692 stage 3. [Author comparison and evidence limits](radiation-physics/cherenkov-optical-escape.md). Native-history aperture comparison gives a local-ray excess above a factor of eight in a 1 µm slab. The release gate remains open.
 
 ## `optical-finite-boundary-field`
 

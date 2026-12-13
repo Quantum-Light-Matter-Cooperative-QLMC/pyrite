@@ -335,6 +335,34 @@ def _piecewise_direct_amplitude(nx, ny, *, index, energy_eV, steps):
     the same reciprocal transmitted wave as in _slab_photon_density. Keep
     absolute time and position through each bend or speed change.
     """
+    legs = []
+    position = np.zeros(3)
+    ct = 0.0
+    for beta, tilt, dz in steps:
+        direction = np.array([np.sin(tilt), 0.0, np.cos(tilt)])
+        length = dz / direction[2]
+        position = position + direction * length
+        ct += length / beta
+        legs.append((direction, position, ct, length, length / beta))
+    return _reciprocal_current_overlap(
+        nx, ny, index=index, energy_eV=energy_eV, thickness=position[2], legs=legs
+    )[0]
+
+
+def _current_projection(direction, hx, hy, rho, axial):
+    ux, uy, uz = direction
+    return np.stack((-ux * hy + uy * hx, ux * hx + uy * hy - uz * rho / axial), axis=-1)
+
+
+def _reciprocal_current_overlap(nx, ny, *, index, energy_eV, thickness, legs, vacuum_betas=None):
+    """Direct and optionally complete field for a continuous arbitrary 3D crossing.
+
+    Each interior leg gives its direction, end point, end clock ct,
+    arclength and clock increment c*dt (all distances mm). Inside the leg
+    the reference approximates ct as linear in arclength. When entrance
+    and exit beta are supplied, extend straight vacuum paths from the
+    boundary states and include both reflectors of the slab.
+    """
     rho = np.hypot(nx, ny)
     vacuum_z = np.sqrt((1 - rho) * (1 + rho))
     film_z = np.sqrt(index**2 - rho**2 + 0j)
@@ -345,22 +373,47 @@ def _piecewise_direct_amplitude(nx, ny, *, index, energy_eV, steps):
     enter = 2 * y0 / (y0 + y1)
     incident_e = np.stack((np.ones_like(rho), vacuum_z), axis=-1)
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
-    thickness = sum(dz for _, _, dz in steps)
-    amplitude = np.zeros((*rho.shape, 2), dtype=complex)
-    x, z, ct = 0.0, 0.0, 0.0
-    for beta, tilt, dz in steps:
-        ux, uz = np.sin(tilt), np.cos(tilt)
-        length = dz / uz
-        x += ux * length
-        z += dz
-        ct += length / beta
-        phase = k * ((ct - nx * x) + film_z * (thickness - z))
-        mismatch = k * (nx * ux + film_z * uz - 1 / beta)
-        overlap = np.exp(1j * phase) * _integrated_wave(mismatch * length, length)
-        projection = np.stack((-ux * hy, ux * hx - uz * rho / film_z), axis=-1)
-        amplitude += projection * overlap[..., None]
-    scale = _ALPHA * k**2 / (4 * np.pi**2 * energy_eV)
-    return np.sqrt(scale) * incident_e * enter * amplitude
+
+    def transverse_phase(point, ct):
+        return ct - nx * point[0] - ny * point[1]
+
+    def inside(axial):
+        amplitude = np.zeros((*rho.shape, 2), dtype=complex)
+        for direction, end, ct, length, delta_ct in legs:
+            ux, uy, uz = direction
+            phase = k * (transverse_phase(end, ct) + film_z * thickness - axial * end[2])
+            mismatch = k * ((nx * ux + ny * uy + axial * uz) * length - delta_ct)
+            overlap = np.exp(1j * phase) * _integrated_wave(mismatch, length)
+            amplitude += _current_projection(direction, hx, hy, rho, axial) * overlap[..., None]
+        return amplitude
+
+    scale = np.sqrt(_ALPHA * k**2 / (4 * np.pi**2 * energy_eV)) * incident_e
+    direct = enter * inside(film_z)
+    if vacuum_betas is None:
+        return scale * direct, None
+
+    internal_r = (y1 - y0) / (y1 + y0)
+    transit = np.exp(1j * k * film_z * thickness)[..., None]
+    cavity = 1 - (internal_r * transit) ** 2
+    transmitted = enter * (1 + internal_r) * transit / cavity
+    reflected = -internal_r + internal_r * transmitted * transit
+
+    start_u, first_end, first_ct, length, delta_ct = legs[0]
+    end_u, end, ct, _, _ = legs[-1]
+    initial_phase = transverse_phase(first_end - length * start_u, first_ct - delta_ct)
+    final_phase = transverse_phase(end, ct)
+
+    def outside(direction, beta, phase, axial):
+        ux, uy, uz = direction
+        mismatch = k * (1 / beta - nx * ux - ny * uy - axial * uz)
+        integral = np.exp(1j * k * phase) / (1j * mismatch)
+        return _current_projection(direction, hx, hy, rho, axial) * integral[..., None]
+
+    complete = (direct + enter * internal_r * inside(-film_z)) / cavity
+    complete += transmitted * outside(start_u, vacuum_betas[0], initial_phase, vacuum_z)
+    complete -= outside(end_u, vacuum_betas[1], final_phase, vacuum_z)
+    complete -= reflected * outside(end_u, vacuum_betas[1], final_phase, -vacuum_z)
+    return scale * direct, scale * complete
 
 
 def test_piecewise_reciprocal_field_matches_straight_reference_with_absorption():
@@ -371,6 +424,31 @@ def test_piecewise_reciprocal_field_matches_straight_reference_with_absorption()
     steps = [(0.8, 0.2, 0.11), (0.8, 0.2, 0.29)]
     split = np.abs(_piecewise_direct_amplitude(nx, ny, steps=steps, **params)) ** 2
     np.testing.assert_allclose(split, direct, rtol=2e-11, atol=2e-17)
+
+
+def test_complete_piecewise_crossing_matches_straight_reference():
+    nx = np.array([-0.77, -0.2, 0.0, 0.13, 0.61])
+    ny = np.array([0.07, -0.4, 0.12, 0.05, 0.0])
+    index, beta, tilt, thickness = 1.46 + 2e-5j, 0.8, 0.2, 0.4
+    direction = np.array([np.sin(tilt), 0.0, np.cos(tilt)])
+    length = thickness / direction[2]
+    fractions = (0.35, 0.65)
+    legs = [
+        (
+            direction,
+            length * position * direction,
+            length * position / beta,
+            fraction * length,
+            fraction * length / beta,
+        )
+        for position, fraction in zip(np.cumsum(fractions), fractions, strict=True)
+    ]
+    params = dict(index=index, energy_eV=2.0)
+    expected = _slab_photon_density(nx, ny, beta=beta, tilt=tilt, thickness_mm=thickness, **params)
+    amplitudes = _reciprocal_current_overlap(
+        nx, ny, thickness=thickness, legs=legs, vacuum_betas=(beta, beta), **params
+    )
+    np.testing.assert_allclose(np.abs(amplitudes) ** 2, expected, rtol=2e-10, atol=2e-16)
 
 
 @pytest.mark.parametrize("thickness_mm", [0.02, 0.5])

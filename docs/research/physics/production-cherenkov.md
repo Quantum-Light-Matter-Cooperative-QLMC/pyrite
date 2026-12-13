@@ -271,9 +271,11 @@ and observations remain open.
 The internal first-pass operator propagates a prescribed local bulk cone to a
 flat face. It checks the entire cone for sidewall hits before sampling
 azimuth, tracks loss and retained reflection, and can test rays against a
-finite downstream rectangle. Its output describes one emission point and
-one photon energy. Transported histories and detector calibration have yet
-to be connected.
+finite downstream rectangle. An internal CPU scorer integrates these
+outcomes over midpoint transport rows and reports source, first-pass loss,
+escape and uncalibrated aperture counts per incident primary. The validation
+record documents the numerical refinement and the matched native-history
+comparison.
 
 [Finite-slab comparisons](../../validation/radiation-physics/cherenkov-optical-escape.md)
 show that formation error depends on the aperture as well as the slab

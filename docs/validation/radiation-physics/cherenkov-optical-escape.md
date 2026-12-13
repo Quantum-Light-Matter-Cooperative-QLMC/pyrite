@@ -1,6 +1,6 @@
 # Cherenkov first-pass optical escape
 
-This author-prepared record covers the internal point-cone ray operator
+This author-prepared record covers the internal point-cone ray operator and its integration over transported tracks
 (Validation: `cherenkov-optical-escape`). The claim awaits a fresh-context
 review and finite-slab validation over the production domain.
 
@@ -257,3 +257,64 @@ or detector distance alone. An applicability envelope still needs a
 declared error tolerance, angular and spatial acceptance, velocity
 variation within the formation region, and comparison on actual
 transport histories. The optical-escape claim remains unverified.
+
+## First-pass accumulation on native transport histories
+
+The CPU comparison uses the [track-integrated source](cherenkov-track-integration.md).
+At each photon energy, it divides the emitting part of a midpoint transport
+row into arclength cells. Each midpoint samples one cone with the optical
+fractions integrated over azimuth. The weight is the exact linear-gamma
+Frank–Tamm integral over that cell in photons/eV. Its sum over cells gives
+the whole-row source. Dividing all tallies by the incident primary count
+preserves the normalization when a history emits zero photons.
+
+The full-cone sidewall constraint is linear in ray direction for fixed
+emission position, and linear in emission position for fixed direction.
+The widest cone encloses narrower cones within its convex positive span.
+Testing the widest cone at both ends of the emitting interval therefore
+certifies the sidewall constraints throughout that interval. This proof
+allows conservative refusals for shrinking cones. The proof governs
+geometric ray escape. Formation and the numerical error of an aperture
+integral require separate evidence.
+
+The reciprocal comparison extends the direct and reflected interior fields
+to arbitrary three-dimensional straight legs. Each leg starts from its
+stored position, and the clock advances continuously through elastic
+deflections. For length $\ell$ and linear $\gamma$ with endpoints
+$\gamma_0,\gamma_1$, the leg clock increment is
+
+$$
+c\Delta t = \ell\,
+\frac{\gamma_0+\gamma_1}{\sqrt{\gamma_0^2-1}+\sqrt{\gamma_1^2-1}} .
+$$
+
+This follows by integrating $1/\beta=\gamma/\sqrt{\gamma^2-1}$ over
+the leg and rationalizing the difference of endpoint momenta. The
+constant-speed limit is $\ell/\beta$. Subdividing the legs resolves the
+clock within each row. The complete field includes the two straight vacuum
+extensions at the entry and exit states, transmission through the slab,
+and the series of internal reflections. The polarization-resolved result
+recovers the straight-crossing expression for a split inclined track.
+
+The matched test uses six native 230 keV electrons at normal mean incidence
+in 2.20 g/cm³ fused silica, with FP64 screened-Rutherford transport and seed
+11. All six exit the downstream face of a 4 mm × 4 mm × 1 µm slab. It scores
+2 eV photons in a 40 mm × 64 mm rectangle centered 40 mm off axis and 100 mm
+downstream. The field integral uses the corresponding far-field angular
+rectangle. The in-slab offset is negligible relative to the aperture in
+this comparison. The azimuth refinements agree within 1%, and the
+refinements of the field integral and clock agree within 0.03%.
+
+| Calculation | Photons/(eV incident primary) |
+| --- | ---: |
+| First-pass local rays | $7.783\times10^{-4}$ |
+| Direct reciprocal field | $9.379\times10^{-5}$ |
+| Complete reciprocal field | $9.554\times10^{-5}$ |
+
+The local tally is 8.30 times the direct result and 8.15 times the complete
+result. This excludes the tested regime from a local-source production
+envelope even though the rays clear the slab and the numerical integrals
+converge. The field comparison assumes lateral translational invariance and
+measures the far-field aperture before detector response. Establishing a
+production envelope still requires a native-history regime with quantified
+agreement and fresh-context verification.

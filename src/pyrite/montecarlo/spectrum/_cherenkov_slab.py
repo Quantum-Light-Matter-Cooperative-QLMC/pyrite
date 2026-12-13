@@ -55,6 +55,30 @@ def _slab_point(value: object, size_mm: np.ndarray) -> np.ndarray:
     return point
 
 
+def _slab_size(value: tuple[float, float, float]) -> np.ndarray:
+    size = np.asarray(value, dtype=float)
+    if size.shape != (3,) or np.any(~np.isfinite(size) | (size <= 0)):
+        raise ValueError("Cherenkov slab width, height and thickness must be finite and positive")
+    return size
+
+
+def _cone_axes(
+    velocity_direction: np.ndarray, beta: float, index: float
+) -> tuple[np.ndarray, float, float, np.ndarray]:
+    """Unit track direction, opening cosine/sine and azimuth basis for the local cone."""
+    u = np.asarray(velocity_direction, dtype=float)
+    if u.shape != (3,) or not np.isclose(np.linalg.norm(u), 1, rtol=0, atol=1e-7):
+        raise ValueError("Cherenkov velocity direction must be a unit 3-vector")
+    if not 0 < beta < 1 or beta * index <= 1:
+        raise ValueError("Cherenkov first-pass tracing requires an above-threshold speed beta < 1")
+    u = u / np.linalg.norm(u)
+    c = 1 / (beta * index)
+    sn = np.sqrt((1 - c) * (1 + c))
+    a = np.cross(u, np.eye(3)[np.argmin(np.abs(u))])
+    a /= np.linalg.norm(a)
+    return u, c, sn, np.column_stack((a, np.cross(u, a)))
+
+
 def _cone_face(
     point: np.ndarray, size_mm: np.ndarray, center: np.ndarray, transverse: np.ndarray
 ) -> tuple[bool, float]:
@@ -140,14 +164,8 @@ def _first_pass_cone(
 
     Validation: cherenkov-optical-escape
     """
-    size = np.asarray(size_mm, dtype=float)
-    if size.shape != (3,) or np.any(~np.isfinite(size) | (size <= 0)):
-        raise ValueError("Cherenkov slab width, height and thickness must be finite and positive")
+    size = _slab_size(size_mm)
     point = _slab_point(point_mm, size)
-    u = np.asarray(velocity_direction, dtype=float)
-    if u.shape != (3,) or not np.isclose(np.linalg.norm(u), 1, rtol=0, atol=1e-7):
-        raise ValueError("Cherenkov velocity direction must be a unit 3-vector")
-    u = u / np.linalg.norm(u)
     phi = np.asarray(azimuth_rad, dtype=float)
     if phi.ndim != 1 or not np.all(np.isfinite(phi)):
         raise ValueError("Cherenkov cone azimuths must be a finite vector in radians")
@@ -155,13 +173,7 @@ def _first_pass_cone(
         raise ValueError("Cherenkov cone energy lies outside the bound photon band")
     epsilon = medium.response.epsilon(energy_eV)
     n = float(gated_refractive_index(energy_eV, epsilon, max_loss_tangent=medium.max_loss_tangent))
-    if not 0 < beta < 1 or beta * n <= 1:
-        raise ValueError("Cherenkov first-pass tracing requires an above-threshold speed beta < 1")
-    c = 1 / (beta * n)
-    sn = np.sqrt((1 - c) * (1 + c))
-    a = np.cross(u, np.eye(3)[np.argmin(np.abs(u))])
-    a /= np.linalg.norm(a)
-    basis = np.column_stack((a, np.cross(u, a)))
+    u, c, sn, basis = _cone_axes(velocity_direction, beta, n)
     downstream, distance = _cone_face(point, size, c * u, sn * basis)
 
     q = np.column_stack((np.cos(phi), np.sin(phi))) @ basis.T
@@ -184,6 +196,20 @@ def _first_pass_cone(
     )
 
 
+def _check_downstream_rectangle(
+    pose: PlanarPose, size_mm: tuple[float, float], exit_z_mm: float
+) -> None:
+    """Validate that the full aperture lies in the downstream half-space."""
+    size = np.asarray(size_mm, dtype=float)
+    if size.shape != (2,) or np.any(~np.isfinite(size) | (size <= 0)):
+        raise ValueError("Cherenkov aperture width and height must be finite and positive")
+    center = np.asarray(pose.center_mm)
+    x_axis, y_axis = np.asarray(pose.x_axis), np.asarray(pose.y_axis)
+    minimum_z = center[2] - (size @ np.abs([x_axis[2], y_axis[2]])) / 2
+    if minimum_z < exit_z_mm or pose.normal[2] <= 0:
+        raise ValueError("Cherenkov aperture must face and lie wholly beyond the downstream face")
+
+
 def _downstream_rectangle_hits(
     rays: _FirstPassRays,
     pose: PlanarPose,
@@ -201,14 +227,9 @@ def _downstream_rectangle_hits(
 
     Validation: cherenkov-optical-escape
     """
-    size = np.asarray(size_mm, dtype=float)
-    if size.shape != (2,) or np.any(~np.isfinite(size) | (size <= 0)):
-        raise ValueError("Cherenkov aperture width and height must be finite and positive")
+    _check_downstream_rectangle(pose, size_mm, exit_z_mm)
     center = np.asarray(pose.center_mm)
     x_axis, y_axis = np.asarray(pose.x_axis), np.asarray(pose.y_axis)
-    minimum_z = center[2] - (size @ np.abs([x_axis[2], y_axis[2]])) / 2
-    if minimum_z < exit_z_mm or pose.normal[2] <= 0:
-        raise ValueError("Cherenkov aperture must face and lie wholly beyond the downstream face")
     delta = center - rays.face_mm
     forward = rays.vacuum_direction @ pose.normal
     distance = (delta @ pose.normal) / np.where(forward > 0, forward, 1)
@@ -217,6 +238,6 @@ def _downstream_rectangle_hits(
         rays.downstream
         & (forward > 0)
         & (distance >= 0)
-        & (np.abs(local @ x_axis) <= size[0] / 2)
-        & (np.abs(local @ y_axis) <= size[1] / 2)
+        & (np.abs(local @ x_axis) <= size_mm[0] / 2)
+        & (np.abs(local @ y_axis) <= size_mm[1] / 2)
     )
