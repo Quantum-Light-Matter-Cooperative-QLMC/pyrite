@@ -386,22 +386,23 @@ def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
     from ._relative_ddcs import weighted_relative_ddcs
 
     n_rows, n_basis, n_energy = survival.shape
-    grid = nodes[None, :] if nodes.ndim == 1 else xp.repeat(nodes, n_basis, axis=0)
+    cuda = xp is not np and BACKEND.name == "cuda"
+    grid = nodes[None, :] if nodes.ndim == 1 else nodes
+    if cuda and nodes.ndim == 2:
+        grid = xp.repeat(nodes, n_basis, axis=0)
     yield_ = xp.zeros((n_rows, n_energy), dtype=xp.float64)
     for element, _ in comp:
         column_density, state = states[element]
-        if xp is not np and BACKEND.name == "cuda":
+        if cuda:
             weighted = weighted_relative_ddcs(staged[element], state, grid, survival, plasma)
         else:
-            cells = _evaluate(staged[element], state, grid)
+            cells = _evaluate(staged[element], state, grid, n_basis=n_basis)
             if plasma:
-                cells *= dielectric_scoring_factor(
-                    state.incident_energy_keV,
-                    grid[0] if nodes.ndim == 1 else grid,
-                    plasma,
-                    array_module=xp,
+                factor = dielectric_scoring_factor(
+                    state.incident_energy_keV[::n_basis], grid, plasma, array_module=xp
                 )
-            weighted = cells.reshape(survival.shape) * survival
+                cells *= factor[:, None, :]
+            weighted = cells * survival
         yield_ += column_density[:, None] * xp.sum(weighted, axis=1)
     return yield_
 

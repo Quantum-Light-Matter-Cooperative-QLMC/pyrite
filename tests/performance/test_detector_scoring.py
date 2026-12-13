@@ -370,6 +370,42 @@ def test_box_escape_pieces_match_production_geometry_for_one_direction():
             np.testing.assert_allclose(got, np.reshape(want, got.shape), rtol=1e-12, atol=1e-9)
 
 
+@pytest.mark.parametrize("per_row", [False, True])
+def test_relative_escape_shares_energy_lookup_across_basis(monkeypatch, per_row):
+    from pyrite.montecarlo.spectrum import brem_bremslib as br
+    from pyrite.perf._escape_relative import _relative_yield
+
+    _, kwargs = _relative_escape_rows()
+    table = br.stage_bremslib_table(kwargs["bremslib_tables"]["W"], array_module=np)
+    energy = np.array([64.0, 85.0])
+    weights = np.zeros((2, 3, table.theta_rad.size))
+    weights[:, np.arange(3), [0, 20, 60]] = 1.0
+    state = br._integrated_bremslib_segment_state(table, energy, weights)
+    # Exercise interior knots, the moving top knot, and the kinematic cutoff.
+    nodes = np.array([1000.0, 6400.0, 63950.0, 63999.0, 64000.0, 64001.0])
+    if per_row:
+        nodes = np.stack([nodes, nodes + 21000.0])
+    survival = np.linspace(0.1, 1.0, 36).reshape(2, 3, 6)
+    grid = np.repeat(nodes, 3, axis=0) if per_row else nodes[None, :]
+    cells = br._evaluate(table, state, grid)
+    cells *= br.dielectric_scoring_factor(state.incident_energy_keV, grid, 80.0, array_module=np)
+    expected = np.sum(cells.reshape(survival.shape) * survival, axis=1)
+
+    searches = []
+    search = np.searchsorted
+
+    def record(knots, values, **kwargs):
+        searches.append(values.size)
+        return search(knots, values, **kwargs)
+
+    monkeypatch.setattr(np, "searchsorted", record)
+    actual = _relative_yield(
+        np, kwargs["composition"], {"W": table}, {"W": (np.ones(2), state)}, survival, nodes, 80.0
+    )
+    np.testing.assert_array_equal(actual, expected)
+    assert searches == [expected.size]
+
+
 def test_relative_escape_stages_only_required_pieces_per_region():
     from pyrite.perf._escape_relative import _stage_arc_geometry
 
