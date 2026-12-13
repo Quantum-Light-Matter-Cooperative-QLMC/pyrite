@@ -370,6 +370,41 @@ def test_box_escape_pieces_match_production_geometry_for_one_direction():
             np.testing.assert_allclose(got, np.reshape(want, got.shape), rtol=1e-12, atol=1e-9)
 
 
+def test_relative_escape_stages_only_required_pieces_per_region():
+    from pyrite.perf._escape_relative import _stage_arc_geometry
+
+    # Two directions per arc. Only the last direction switches exit face.
+    live = np.array([0])
+    weights = np.full((1, 1, 2), 0.5)
+    single = (np.array([0, 1]), [1, 1], [3, 4], [2, 3])
+    mixed = (np.array([0, 1, 1]), [1, 0.25, 0.75], [3, 4, 3], [2, 3, 5])
+    arcs = [(0, live, single, weights), (1, live, mixed, weights)]
+    (_, first, _), (_, second, _) = _stage_arc_geometry(np, arcs)
+    np.testing.assert_array_equal(first, [[[1, 1]], [[3, 4]], [[2, 3]]])
+    np.testing.assert_array_equal(
+        second, [[[1, 0.25], [0, 0.75]], [[3, 4], [0, 3]], [[2, 3], [0, 5]]]
+    )
+
+
+def test_relative_escape_interpolates_only_accepted_panels(monkeypatch):
+    from pyrite.perf import _escape_relative
+
+    lagrange = _escape_relative._lagrange
+    sizes = []
+
+    def record(nodes, x):
+        sizes.append(x.size)
+        return lagrange(nodes, x)
+
+    monkeypatch.setattr(_escape_relative, "_lagrange", record)
+    # On axis, a hemisphere covers exactly two of four polar panels.
+    knots = np.linspace(0, math.pi, 5)
+    weights = _escape_relative._basis_weights(knots, np.array([1.0]), math.pi / 2, 8, 3)
+    assert sum(sizes) == 2 * 8
+    assert weights.sum() == pytest.approx(2 * math.pi, rel=1e-13)
+    np.testing.assert_array_equal(weights[..., 3:], 0.0)
+
+
 @pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
 def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypatch):
     import pyrite.materials.attenuation as attenuation
@@ -490,15 +525,22 @@ def test_cuda_escape_piece_transmission_matches_array_path():
 
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
-@pytest.mark.parametrize("workload", ["C", "D"])
+@pytest.mark.parametrize(("workload", "dielectric"), [("C", False), ("D", False), ("D", True)])
 def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
-    monkeypatch, workload, photon_endpoint
+    monkeypatch, workload, dielectric, photon_endpoint
 ):
     from pyrite import _backend
+    from pyrite.materials import MediumSpec
+    from pyrite.materials.attenuation import plasma_energy_eV
     from pyrite.montecarlo.spectrum import _ordered_bincount
     from pyrite.perf import _escape_relative
 
     rows, kwargs = _relative_escape_rows()
+    if dielectric:
+        plasma = plasma_energy_eV(MediumSpec("synthetic", tuple(kwargs["composition"])))
+        rows["radiative"].update(
+            dielectric_model="ter-mikaelian-v1", plasma_energy_eV_by_layer=(plasma,)
+        )
     rows["Ne"] += 1  # Preserve a primary with no scoring rows.
     rows["E_keV"][:2] = [64.0, 85.0]  # Endpoints bracket the W K edge.
     kwargs.update(
