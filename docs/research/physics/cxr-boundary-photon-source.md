@@ -1,7 +1,7 @@
-# PXR/CBS boundary photon source: first evaluation slice (#411)
+# PXR/CBS boundary photon source: flight sampling and boundary limits (#411)
 
-**Status:** Research contract and synthetic normalization probe, not a CXR
-sampler, photon-transport handoff, or physics validation. Prepared against
+**Status:** Research contract and escaped-yield pilot, not a physical CXR
+sampler, photon-transport handoff, or physics validation. The first slice used
 `main` at `e7a9c84f` (2026-11-09). No production defaults, spectral outputs,
 validation statuses, or photon-tracker admissions change. This is the
 reference-surface branch of [#411](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/411),
@@ -118,6 +118,93 @@ and respect [ADR-0020](../../adr/0020-photon-transport-source-and-scoring.md).
 The current [#341 photon tracker](photon-scene-handoff.md) supports opt-in
 physical-aperture scoring for **other** source types; this page does not
 claim that it can consume CXR events or preserve their polarization.
+
+## Sampling a completed flight before discarding its rows
+
+The [#2073 driver](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2073)
+can discard most electron steps when scoring hard bremsstrahlung. CXR has
+support even on flights without such an event. Evaluate the CXR contribution
+**before** that filter. For constant velocity at resonance the formation
+amplitude scales with duration, hence peak intensity scales with duration
+squared (Validation: finite-time-lineshape). Two independent half-flight
+intensities would give only half the peak. A local rate proportional to
+length cannot reproduce this spectral observable in general.
+
+### First-moment estimator
+
+For one primary, let $s_{fjk}$ be the existing combined, flight-incoherent
+escaped density of complete flight $f$ in direction $j$ at energy midpoint
+$k$, multiplied by bin width in eV. Its units are photons/sr. For positive
+solid-angle weights $a_j$, set $A=\sum_j a_j$ and $S_{fj}=\sum_k s_{fjk}$.
+Keep the flight with probability $p$ before any spectral evaluation.
+On survival draw one direction with probability $a_j/A$, evaluate only
+that spectrum and skip zero mass. Draw one energy bin with probability
+$s_{fjk}/S_{fj}$ and record weight $A S_{fj}/p$. For each cell,
+
+$$
+ p\frac{a_j}{A}\frac{s_{fjk}}{S_{fj}}\frac{A S_{fj}}{p}
+ = a_j s_{fjk}.
+$$
+
+For independent flight streams the variance of total band weight is
+$\sum_f[(A/p)\sum_j a_j S_{fj}^2-(\sum_j a_j S_{fj})^2]$.
+Thinning reduces evaluations and increases variance. The count of retained
+records has no physical multiplicity interpretation. In particular a mean
+spectrum alone cannot distinguish Poisson emission from other count laws.
+No positions, polarization states, incident electron debits, secondary
+photons or extra escape factors enter this estimator.
+
+### CPU pilot
+
+Run `pixi run --locked python checks/cxr_flight_sampling_411.py` on CPU.
+The fixture uses the first four unsplit flights of one lockstep primary
+(seed 411, midpoint energy, uncoupled radiation) in the tilted h-BN slab
+below. It uses the catalog reflections, 5,000 midpoint bins of 0.25 eV
+from 250 to 1500 eV and a full-sphere product rule in sample coordinates
+(Gauss–Legendre polar cosine, uniform azimuth). The disk and plate are
+absent. Each grid gets a warm-up and five alternating FP64 timings with
+$p=1$, Philox seeds 41101–41105 keyed by flight. Times exclude transport,
+flight slicing and the separate exhaustive check. Peak RSS for the whole
+command including the check was 283224 KiB.
+
+| Directions | Prefix photons | Weighted energy (eV) | Conditional SD (photons) | Full median [range] ms | Sample median [range] ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1.31733e-6 | 8.994e-4 | 6.024e-7 | 19.90 [19.77, 21.23] | 9.62 [9.54, 10.09] |
+| 32 | 1.06404e-6 | 7.475e-4 | 6.244e-7 | 82.71 [78.26, 84.26] | 9.64 [9.50, 10.47] |
+| 128 | 9.71778e-7 | 6.940e-4 | 5.764e-7 | 318.78 [310.74, 523.23] | 9.92 [8.64, 12.19] |
+
+Summing the individual flight spectra with the quadrature weights matched
+`mc_cxr_spectrum_solid_angle` in each bin at relative tolerance $10^{-10}$
+on these grids. This checks the mean algebra against the same physical
+kernel. A separate trial with 1 eV `bin-mean` on eight directions differed
+by up to $7.2\times10^{-15}$ photons per bin between separate and batched
+calls with the default host Fourier reduction. The same 1 eV comparison
+passed with the dense host evaluator (`bin_reduction_override("auto")`),
+which yielded 1.317327e-6 photons. The timings above use midpoint scoring
+throughout to avoid mixing reduction methods.
+
+The 32 to 128 direction change is about 9%. Angular convergence is open.
+Even ignoring grid error, 10% relative standard error for the 128-direction
+band sum requires about 36 independent passes on this fixed prefix, roughly
+357 ms at the measured median. Full quadrature wins that comparison.
+Neither electron population uncertainty nor detector precision was measured.
+The energy moment covers only the escaped band of this prefix and cannot
+bound the total recoil.
+
+### Driver decision
+
+Keep the direct bremsstrahlung path unchanged. A future opt-in implementation
+would key a separate stream by run seed, global primary and physical flight,
+carry the sampled direction and unfinished formation across yields, then
+commit at most one weighted record per flight for this estimator. Reserve
+capacity for coincident terminal and hard-photon records or resume with a
+pending record exactly once. Test forced yields against full rows. Current
+sparse records alone cannot recover discarded flights. The pilot rejects
+substeps and uses one primary only. Before CUDA integration, compare a
+resonance-aware proposal with full scoring at matched uncertainty. Physical
+events additionally require an intrinsic emission law, a propagation model
+and a validated stopping partition. The reference-surface analysis
+remains relevant for finite-distance observables.
 
 ## Fixed benchmark for the next derived source
 
