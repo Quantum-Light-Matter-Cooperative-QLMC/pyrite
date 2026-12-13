@@ -144,9 +144,9 @@ def test_pxr_strain_and_tilt_levers(catalog):
         assert slope == pytest.approx(-1.0 / np.tan(np.radians(90.0 - tilt_deg)), rel=1e-3)
 
 
-def _pure_stretch_ratio(catalog, hkl, strain, tilt_deg, azim_deg):
+def _pure_stretch_ratio(catalog, hkl, strain, tilt_deg, azim_deg, crystal=SI):
     """Classical line ratio for ``g -> F^-1 g`` in the unstrained sample frame."""
-    spec = catalog.crystals[SI]
+    spec = catalog.crystals[crystal]
     lattice = spec.lattice
     frame = _orientation_R(lattice, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
     g, _ = reciprocal_g_vector(hkl, lattice)
@@ -184,14 +184,48 @@ def test_biaxial_film_strain_is_a_pure_stretch_in_the_sample_frame(catalog, hkl)
     assert ens.mean_eV / ens.aligned_eV == pytest.approx(expected, rel=1e-10)
 
 
-def test_biaxial_line_ensemble_refuses_a_normal_oblique_to_the_cut(catalog):
-    # (111) is neither along nor normal to the (440) cut: the slab normal would rotate.
+@pytest.mark.parametrize(
+    ("normal", "hkl", "lever"),
+    [
+        ((0, 1, 0), (1, 1, 1), 0.2578),
+        ((0, 1, 0), (3, 1, 1), -0.5801),
+        ((0, 1, 1), (1, 1, 1), -0.9990),
+    ],
+)
+def test_biaxial_in_plane_normal_on_a_reciprocal_axis_cut(catalog, normal, hkl, lever):
+    # Diamond (400) cut: the old roll probe could be the cut normal itself (#1340 re-verification).
+    strain = LatticeStrain.biaxial(1e-3, normal, poisson_ratio=0.28)
+    g, _ = _sample_g(catalog, "diamond", hkl)
+    azim = float(np.degrees(np.arctan2(g[1], g[0]))) + 90.0
+    ens = line_energy_ensemble(
+        "diamond",
+        16.92e6,
+        strain=QuasiStaticDistribution(strain.strain),
+        strain_mode=strain,
+        hkl=hkl,
+        tilt_deg=45.0,
+        tilt_azim_deg=azim,
+        theta_obs_deg=90.0,
+        catalog=catalog,
+        recoil=False,
+    )
+    ratio = ens.mean_eV / ens.aligned_eV
+    assert ratio == pytest.approx(
+        _pure_stretch_ratio(catalog, hkl, strain, 45.0, azim, crystal="diamond"), rel=1e-10
+    )
+    assert (ratio - 1) / strain.strain == pytest.approx(lever, abs=1e-3)
+
+
+@pytest.mark.parametrize("normal", [(1, 1, 1), (1, 0, 0), (2, 1, 0)])
+def test_biaxial_line_ensemble_refuses_a_normal_oblique_to_the_cut(catalog, normal):
+    # Neither along nor normal to the (440) cut: the slab normal would rotate.
+    # (100) and (210) leave a single roll probe untouched, so the cut itself is checked.
     with pytest.raises(ValueError, match="slab normal"):
         line_energy_ensemble(
             SI,
             16.92e6,
             strain=QuasiStaticDistribution(1e-3),
-            strain_mode=LatticeStrain.biaxial(0.0, (1, 1, 1), poisson_ratio=0.28),
+            strain_mode=LatticeStrain.biaxial(0.0, normal, poisson_ratio=0.28),
             hkl=(2, 2, 0),
             catalog=catalog,
         )

@@ -364,3 +364,331 @@ therefore exact only for a converged, mirror-symmetric solver.
   in `line_energy_ensemble` (#1340 verification)". Once fixed and re-verified,
   `rederived`. Add the unstrained TDS/absorption number density to the
   assumptions. Never `signed-off`.
+
+## Re-verification at 83a312f9f
+
+Fresh context, commit `83a312f9fce1c7fcaf8f98902576744069028d48` (branch
+`issue-1340-strain-ensemble`). The commit says it fixes the biaxial rebuild
+roll. Probes are in ignored `scratch/reverify_1340_*.py`.
+
+### Code delta since the first verification
+
+`e6427dee4` is the pre-rebase twin of `0113066b2`. `git range-diff` shows the
+two differ only in generated status-summary counts, so the code verified at
+`e6427dee4` is the code at `0113066b2`. `git diff 0113066b2 83a312f9f --stat`
+touches `src/pyrite/materials/strain.py` (+86/−),
+`src/pyrite/montecarlo/channeling/strain.py` (a docstring line only),
+`tests/materials/test_strain_ensemble.py` and docs. In `strain.py` the change
+is limited to three things: the new `_deformation` and `_biaxial_roll_deg`
+helpers, the roll applied to both azimuths in `line_energy_ensemble`, and
+docstrings. `QuasiStaticDistribution`, the isotropic branch of
+`strain_lattice`, `strained_catalog`, `strained_planar_profile` and
+`planar_strain_ensemble` are unchanged. The earlier findings for quadrature,
+the CBS and PXR levers, the zero-strain and zero-amplitude limits and the
+planar plumbing therefore carry over without being re-derived here.
+
+### Independent expectation for biaxial film strain
+
+Take $\hat{\mathbf s}$ as the cut normal, with the mount carrying
+$\hat{\mathbf s}$ onto sample $+z$. Let $\hat{\mathbf n}$ be the biaxial
+normal, with either $\hat{\mathbf n}\parallel\hat{\mathbf s}$ or
+$\hat{\mathbf n}\perp\hat{\mathbf s}$. In both cases $\hat{\mathbf s}$ is an
+eigenvector of the symmetric $F$, so a pure stretch keeps the unstrained mount
+and maps $\mathbf g\to F^{-1}\mathbf g$. To first order,
+
+$$
+F^{-1}\mathbf g\simeq(1-\varepsilon)\mathbf g+(\varepsilon-\varepsilon_n)(\hat{\mathbf n}\cdot\mathbf g)\hat{\mathbf n}.
+$$
+
+In the classical root $E\propto\lvert\hat{\mathbf u}\cdot\mathbf g\rvert$,
+taken at fixed beam and detector, this gives
+
+$$
+\frac{d\ln E}{d\varepsilon}=-1+\frac{(\hat{\mathbf n}\cdot\mathbf g)(\hat{\mathbf u}\cdot\hat{\mathbf n})}{\hat{\mathbf u}\cdot\mathbf g}\,\frac{1+\nu}{1-\nu}.
+$$
+
+Consider a film ($\hat{\mathbf n}=\hat{\mathbf s}$) with the tilt azimuth at
+$+90^\circ$ from the in-plane part $\mathbf g_\perp$. Then
+$\hat{\mathbf u}\cdot\mathbf g=(\hat{\mathbf s}\cdot\mathbf g)\cos T$ and
+$\hat{\mathbf u}\cdot\hat{\mathbf s}=\cos T$, so the ratio is 1 and
+
+$$
+\boxed{\frac{d\ln E}{d\varepsilon}=-1+\frac{1+\nu}{1-\nu}=+0.7778\quad(\nu=0.28)}
+$$
+
+for every reflection and every tilt angle. A spurious roll $\delta\phi$ about
+$\hat{\mathbf s}$ adds $\lvert\mathbf g_\perp\rvert\sin T\,\delta\phi/(\hat{\mathbf u}\cdot\mathbf g)$.
+For Si (111) at $T=45^\circ$ and $\delta\phi=0.889\varepsilon$ that is
+$-0.629$, which reproduces the earlier uncorrected $+0.150$.
+
+The undo rule follows from the tilt convention in `photon_energies`: a
+rotation $T$ about $\mathbf k=(-\sin a,\cos a,0)$, so
+$M(a)=R_z(a)R_y(T)R_z(-a)$. If $\mathbf g_{\rm code}=R_z(\delta)\mathbf g_{\rm pure}$, then
+
+$$
+M(a+\delta)R_z(\delta)=R_z(\delta)M(a),
+$$
+
+so the lab vector is $R_z(\delta)$ times the pure-stretch lab vector. Shifting
+the tilt azimuth by $+\delta$ restores the beam projection exactly. Shifting
+the detector azimuth by $+\delta$ restores $\mathbf g\cdot\hat{\mathbf n}_{\rm obs}$,
+which enters only through the recoil term. That is what
+`line_energy_ensemble` does (`strain.py:459` and the `lines` helper).
+
+### Numerical comparison
+
+The reference uses only the catalogue lattice constant. It builds its own
+cubic reciprocal basis, its own Rodrigues mount of the cut normal onto $+z$,
+its own $F$, and its own classical and recoil roots, the recoil root
+transcribed from Shi et al. Eq. (6) as quoted in the `photon_energies`
+docstring. Neither the anchor test's helper nor any implementation geometry
+helper is used. Si (111) absolute aligned energies agree with
+`photon_energies` to $4\times10^{-16}$ (classical) and $2\times10^{-16}$
+(recoil).
+
+| Case (Si, (440) cut, $T=45^\circ$, $\theta_{\rm obs}=90^\circ$, $\varepsilon=10^{-3}$) | code $d\ln E/d\varepsilon$ | reference |
+|---|---|---|
+| film, (111), azimuth $\mathbf g_\perp+90^\circ$, classical | $+0.778383$ | $+0.778383$ |
+| film, (311), same | $+0.778383$ | $+0.778383$ |
+| film, (111), recoil, $\phi_{\rm obs}=25^\circ$ | $+0.778305$ | $+0.778305$ |
+| film, (311), recoil | $+0.778195$ | $+0.778195$ |
+| film, (400)/(220)/(331)/(113)/(422), classical | $+0.778383$ each | $+0.778383$ each |
+| normal $\perp$ cut: (001), (111) / (311) | $-0.999001$ / $-0.485914$ | $-0.999001$ / $-0.485914$ |
+| normal $\perp$ cut: $(1\bar10)$, (311) | $-1.512088$ | $-1.512088$ |
+| normal $\perp$ cut: $(1\bar12)$, (111) / (311) | $-1.591462$ / $-0.656943$ | $-1.591462$ / $-0.656943$ |
+
+The finite-difference value $0.778383$ is the first-order $0.777778$ plus the
+$O(\varepsilon)$ term. The full film sweep covered 7 reflections, tilt
+azimuths $\mathbf g_\perp+\{90^\circ,0^\circ,180^\circ,37^\circ,-61^\circ\}$,
+$\varepsilon\in\{10^{-3},-5\times10^{-4},10^{-5}\}$, and both the classical
+and recoil roots. The largest residual was
+$\lvert r_{\rm code}-r_{\rm ref}\rvert/\lvert r_{\rm ref}-1\rvert=1.1\times10^{-9}$.
+The fix is correct for the film case and for in-plane normals on this cut.
+
+Refusal: biaxial normals (111) and (100) on the (440) cut are oblique, and
+both raise `ValueError` ("... slab normal (cut)"). At zero strain the
+oblique-normal path is never reached (`is_zero` short-circuit), so an
+amplitude-0 oblique ensemble returns the aligned line instead of raising.
+That is harmless.
+
+Isotropic: (111), (311) and (220) at an arbitrary azimuth give
+$r(1+\varepsilon)-1\le2.2\times10^{-16}$.
+
+Limits: with amplitude 0 the ensemble has one node with energy equal to the
+direct `photon_energies` call, bitwise, for isotropic and biaxial modes. The
+aligned value is bitwise equal in every case. The roll is exactly `0.0` at
+zero strain, and adding `0.0` to an azimuth is the identity, so the fix
+leaves the $\varepsilon\to0$ and $a\to0$ paths bitwise unchanged. (The middle
+node of an odd-$n$ arcsine rule is $6\times10^{-20}$, not exactly 0, so that
+member takes the strained path. That affects only rounding.)
+
+### Discrepancy: roll probe degenerates on reciprocal-axis cuts
+
+The undo is correct only if the roll is measured accurately.
+`_biaxial_roll_deg` (`src/pyrite/materials/strain.py:179-180`) chooses its
+probe as the reciprocal axis most perpendicular to the **biaxial normal**
+$\hat{\mathbf n}$. The angle it then measures is the azimuth of that probe
+about the **cut normal** $\hat{\mathbf s}$ (`strain.py:189-190`). Suppose the
+normal is perpendicular to the cut and the cut is itself a reciprocal axis:
+(100)-type cubic cuts (diamond (400), and the `al`/`au`/`gaas`/`lif`/`ni`/...
+(100) entries) or (001) hexagonal cuts. The selected probe can then be the
+cut normal. Its in-plane projection is pure rounding, so `arctan2` returns a
+meaningless angle. The magnitude check at `strain.py:185-188` passes, because
+both vectors lie on $+z$.
+
+Diamond (400) cut, $T=45^\circ$, azimuth $\mathbf g_\perp+90^\circ$,
+classical, $\varepsilon=10^{-3}$:
+
+| biaxial normal | true roll (in-plane probe) | `_biaxial_roll_deg` | (111) code / ref $d\ln E/d\varepsilon$ | (311) code / ref |
+|---|---|---|---|---|
+| (010) | $0$ ($F$ diagonal in the construction frame) | $0.1019^\circ$ | $+2.7736$ / $+0.2578$ | $+0.2585$ / $-0.5801$ |
+| (011) | $0.0509^\circ$ ($=0.889\varepsilon$ rad) | $0.1018^\circ$ | $+0.2567$ / $-0.9990$ | $-0.5804$ / $-0.9990$ |
+| (001) | $0$ | $\le7\times10^{-15}$ deg | $-2.2558$ / $-2.2558$ | $-1.4179$ / $-1.4179$ |
+| (400) (film) | — | — | $+0.778383$ / $+0.778383$ | $+0.778383$ / $+0.778383$ |
+
+The same wrong roll appears for $\varepsilon=10^{-4}$ and $-10^{-3}$ (it
+scales with $\varepsilon$). The error is $O(1)$ in the strain lever and
+raises no error. The docstring and ledger assumptions explicitly allow a
+normal "normal to" the cut, so this is a supported input. The film case
+($\hat{\mathbf n}=\hat{\mathbf s}$) on these cuts is unaffected, because the
+probe then lies in the plane. No ledgered number is affected: every ledgered
+check uses the Si (440) cut, where the probe is always in the plane. The
+first divergent quantity is the probe selection: it should maximise the
+in-plane component relative to $\hat{\mathbf s}$, for example
+$\lVert\mathbf g\times\hat{\mathbf s}\rVert$ with
+$\hat{\mathbf s}$ from `surface_hkl`, not
+$\lVert\mathbf g\times\hat{\mathbf n}\rVert$. Suggested pin: diamond (400)
+with `LatticeStrain.biaxial(1e-3, (0, 1, 0), 0.28)`, (111), azimuth
+$\mathbf g_\perp+90^\circ$, against the pure-stretch reference
+($+0.2578$ per unit $\varepsilon$ at $\varepsilon=10^{-3}$).
+
+### Anchor coverage for `anchored`
+
+All 15 tests in `tests/materials/test_strain_ensemble.py` and
+`tests/montecarlo/channeling/test_planar_strain_ensemble.py` pass at this
+commit.
+
+- $a\to0$:
+  `test_zero_amplitude_ensemble_is_the_aligned_line` asserts
+  `mean_eV == aligned_eV == direct`, bitwise, and
+  `test_zero_amplitude_and_zero_strain_reproduce_the_aligned_spectrum` asserts
+  `np.array_equal` on the planar spectrum.
+- $\varepsilon\to0$:
+  `strain_lattice(lattice, LatticeStrain(0.0)) == (lattice, 1.0)`,
+  `strained_catalog(..., LatticeStrain(0.0)) is catalog`, and
+  `test_zero_strain_planar_profile_is_bitwise`. The last compares
+  `potential_eV` and `period_ang` only; the earlier record checked every field.
+- CBS against analytic $\delta E/E$:
+  `test_cbs_tilt_shift_matches_analytic_cot_psi` pins Si (004) at
+  $\psi=5$ mrad, $\delta\psi=10^{-4}$, to
+  $\sin(\psi+\delta\psi)/\sin\psi-1$ within $10^{-10}$, and that value to
+  $\delta\psi\cot\psi$ within $10^{-4}$. The expected values are analytic.
+- Biaxial roll: `test_biaxial_film_strain_is_a_pure_stretch_in_the_sample_frame`
+  is correct, and agrees with the fully independent reference above. Its
+  reference helper reuses `_orientation_R` and `reciprocal_g_vector`, and it
+  covers only the film normal on the (440) cut, so it cannot detect the probe
+  degeneracy.
+
+The acceptance anchors for `anchored` ($a\to0$, $\varepsilon\to0$, one CBS
+shift against analytic $\delta E/E$) are present and green.
+
+### Re-verification adjudication
+
+- **Claim**: `strain-quasi-static-ensemble`:
+  `materials/strain.py::{..., line_energy_ensemble}` (new helper
+  `_biaxial_roll_deg`) and the #1058 note §1, §3–§5.
+- **Filters**: units pass. Limits pass ($a\to0$ and $\varepsilon\to0$
+  bitwise, isotropic exact). Signs and conventions pass for the roll undo
+  ($M(a+\delta)R_z(\delta)=R_z(\delta)M(a)$). The roll *measurement* fails
+  for an in-plane biaxial normal on a reciprocal-axis cut.
+- **Re-derivation**: the biaxial film result **matches** ($+0.7778$ per unit
+  $\varepsilon$, every reflection, residual $\le1.1\times10^{-9}$ of the
+  shift, classical and recoil), as do in-plane normals on the (440) cut. It
+  **differs** in `_biaxial_roll_deg`'s probe choice (`strain.py:179-180`):
+  maximising $\lVert\mathbf g\times\hat{\mathbf n}\rVert$ instead of the
+  in-plane component about the cut gives an $O(\varepsilon)$ spurious roll
+  and an $O(1)$ wrong strain lever. Example: diamond (400) with normal (010),
+  where (111) gives $+2.774$ against $+0.258$.
+- **Verdict**: `discrepancy`. It is narrower than at `e6427dee4`: the film
+  case reported there is fixed, and every ledgered number and acceptance
+  anchor holds. What remains is a declared-supported branch (normal
+  perpendicular to a reciprocal-axis cut) that returns wrong energies without
+  raising.
+- **Suggested ledger change**: keep `Status: unverified` (or `discrepancy`).
+  Notes: "re-verification at `83a312f9f`: film roll fixed; `_biaxial_roll_deg`
+  probe degenerates for an in-plane biaxial normal on a reciprocal-axis cut
+  (diamond (400) + (010))". After the probe fix and a diamond (400)/(010) pin,
+  `anchored` is supported. Alternatively, restrict the assumptions to
+  $\hat{\mathbf n}\parallel$ cut and refuse in-plane normals. Never
+  `signed-off`.
+
+### Addendum: probe fix (uncommitted worktree diff on `83a312f9f`)
+
+The lead's diff changes the roll probe in `_biaxial_roll_deg`
+(`src/pyrite/materials/strain.py:178-182`). It now takes the reciprocal axis
+with the largest in-plane part in the unstrained sample frame,
+`argmax hypot((frame0 @ g)[:2])`. It also adds
+`test_biaxial_in_plane_normal_on_a_reciprocal_axis_cut` (diamond (400)).
+
+**Roll measurement: fixed.** The three reciprocal axes span space, so at most
+one of them lies along $+z$. The chosen probe therefore has an in-plane part of
+order $\lvert\mathbf g\rvert$. $F^{-1}$ maps the slab plane onto itself, so
+that part stays nonzero. I reran the independent probes:
+
+- Si (440) sweep: worst residual $1.1\times10^{-9}$ of the shift, as before.
+- Diamond (400), normal (010): roll $\le10^{-30}$ deg (true value 0). Levers
+  are $+0.257799$ and $-0.580068$, equal to the reference.
+- Diamond (400), normal (011): roll $0.050924^\circ$, which is the true
+  $0.889\varepsilon$. Both levers are $-0.999001$, equal to the reference.
+- The film case is unchanged at $+0.778383$.
+- 18/18 anchor tests pass.
+
+**Remaining discrepancy: incomplete oblique-normal refusal.** The
+along-or-perpendicular test (`strain.py:185-188`) compares only the one probe
+vector. If the probe is an eigenvector of $F$ (parallel or perpendicular to
+$\hat{\mathbf n}$), pure and rebuilt probes agree in $z$ and in in-plane
+length, even when $\hat{\mathbf n}$ is oblique to the cut. In that case the
+slab normal itself rotates under $F^{-1}$, and the azimuth undo is
+meaningless. On the Si (440) cut the new probe is always $\mathbf c^*$, so any
+oblique normal with $l=0$ escapes refusal:
+
+| normal on Si (440) | refused at `83a312f9f` | refused with fix | code $d\ln E/d\varepsilon$, (111) / (311) | fixed-mount $F^{-1}\mathbf g$, (111) / (311) |
+|---|---|---|---|---|
+| (100) | yes | **no** | $-0.1099$ / $+0.5226$ | $-0.9990$ / $-0.4356$ |
+| (010) | yes | **no** | $-0.1099$ / $-1.2548$ | $+0.7784$ / $-0.2981$ |
+| (210) | **no** | **no** | $+0.6008$ / $+1.0824$ | $+0.0674$ / $+0.5081$ |
+| (111), (101) | yes | yes | — | — |
+
+The setup matches the earlier table: $T=45^\circ$, azimuth
+$\mathbf g_\perp+90^\circ$, classical, $\varepsilon=10^{-3}$. The returned
+values match neither the fixed-mount reference nor the claim. (210) already
+slipped through at `83a312f9f`. The fix newly lets (100) and (010) through. The
+existing refusal test uses (111), which is still refused, so CI stays green.
+
+The first divergent quantity is the obliquity criterion: it is inferred from a
+single probe instead of being tested on the slab normal. Suggested fix:
+refuse unless
+$\lvert\hat{\mathbf n}\cdot\hat{\mathbf s}\rvert\in\{0,1\}$ to tolerance,
+with $\hat{\mathbf s}$ from `surface_hkl`. Equivalently, refuse unless
+$F\hat{\mathbf s}\parallel\hat{\mathbf s}$. Suggested pin: Si (440) with
+biaxial normals (100) and (210) must raise.
+
+**Verdict after the addendum: `discrepancy`.** The roll measurement is now
+correct for every along-cut and in-plane normal tested, and every ledgered
+number and acceptance anchor holds. Supported inputs are correct. The
+remaining defect is that some unsupported oblique normals are accepted and
+return wrong energies without raising. It is a guard defect, not a physics
+defect. Once the guard is tested on $\hat{\mathbf n}\cdot\hat{\mathbf s}$ and
+pinned, this record supports `anchored`. Never `signed-off`.
+
+### Final addendum: cut-normal guard (uncommitted worktree diff on `83a312f9f`)
+
+`_biaxial_roll_deg` now tests the cut directly. It forms the Cartesian cosine
+$c=\lvert\hat{\mathbf n}\cdot\hat{\mathbf s}\rvert$ between the reciprocal
+vectors of `normal_hkl` and `surface_hkl`, and raises unless
+$\min(c,1-c)\le10^{-9}$. It also raises when there is no declared cut. The
+earlier single-probe check remains as a secondary guard. This is the criterion
+derived above ($\hat{\mathbf s}$ an eigenvector of $F$). Using reciprocal
+vectors makes it valid for non-orthogonal cells too.
+
+Reran the independent probes on the current diff:
+
+- **Oblique normals now raise.** (100), (010), (111), (101) and (210) on the
+  Si (440) cut are all refused.
+- **Allowed normals are unchanged.** In-plane normals (001), $(1\bar10)$ and
+  $(1\bar12)$ on (440) are still accepted and equal the reference (for
+  example (311) with $(1\bar10)$: $-1.512088$ in both). The Si (440) film
+  sweep worst residual is $1.08\times10^{-9}$ of the shift. Diamond (400)
+  normals (400), (010) and (011) equal the reference: $+0.778383$;
+  $+0.257799$ / $-0.580068$; $-0.999001$.
+- **Limits are still bitwise.** For $a=0$ and $\varepsilon\to0$, isotropic and
+  biaxial, the ensemble equals the direct call bit for bit.
+- **No catalog crystal loses support.** None declares `beam_uvw` without
+  `surface_hkl`, so the new no-cut refusal removes no catalog case.
+- **Tests:** 20/20 tests pass in the two anchor files.
+
+Minor note, not a discrepancy: the tolerance is asymmetric. On the "normal to
+the cut" side, $c\le10^{-9}$ allows $10^{-9}$ rad. On the "along the cut"
+side, $1-c\le10^{-9}$ allows $\theta\le\sqrt{2\times10^{-9}}\approx4.5\times10^{-5}$
+rad. Integer Miller indices on catalog cells do not reach that window, so it
+has no practical effect. A symmetric angle test would be tidier.
+
+**Final verdict: `verified` (supports `anchored`).** The independent
+re-derivation matches the implementation for the following:
+
+- quadrature (carried over, code unchanged);
+- isotropic strain;
+- biaxial film and in-plane normals, under both the classical and recoil
+  roots, with the rebuild roll undone through the tilt and detector azimuths;
+- refusal of oblique normals;
+- the CBS and PXR levers;
+- the planar plumbing;
+- bitwise $a\to0$ and $\varepsilon\to0$ limits.
+
+The acceptance anchors are present and green: $a\to0$, $\varepsilon\to0$, and
+the CBS shift against analytic $\delta E/E$. So are the new biaxial pins
+(Si (440) film, diamond (400) in-plane normals, oblique refusal). This verdict
+applies to the worktree diff as reviewed; it must be committed unchanged for
+the verdict to carry. Suggested ledger change: `Status: anchored` once that
+diff lands. Extend Notes with the re-verification outcome, and extend Checks
+with the diamond (400) and oblique-refusal pins. Never `signed-off`.

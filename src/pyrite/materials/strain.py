@@ -173,11 +173,18 @@ def _biaxial_roll_deg(base: MaterialCatalog, crystal_key: str, strain: LatticeSt
     lattice1, _ = strain_lattice(lattice0, strain)
     frame0 = _orientation_R(lattice0, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
     frame1 = _orientation_R(lattice1, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
-    if frame0 is None or frame1 is None:
+    if frame0 is None or frame1 is None or spec.surface_hkl is None:
         raise ValueError("biaxial line ensembles need a crystal with a declared cut")
-    normal, _ = reciprocal_g_vector(strain.normal_hkl, lattice0)
+    normal, normal_mag = reciprocal_g_vector(strain.normal_hkl, lattice0)
+    cut, cut_mag = reciprocal_g_vector(spec.surface_hkl, lattice0)
+    cosine = abs(float(np.dot(normal, cut))) / (normal_mag * cut_mag)
+    if min(cosine, 1.0 - cosine) > 1e-9:
+        raise ValueError("biaxial normal_hkl must lie along or normal to the slab normal (cut)")
+    # The roll is an azimuth about the slab normal (+z of the sample frame), so
+    # the probe must have the largest in-plane part there. ``F`` keeps the slab
+    # plane invariant, so ``F^-1`` keeps that part non-zero.
     probes = [reciprocal_g_vector(h, lattice0)[0] for h in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
-    index = int(np.argmax([np.linalg.norm(np.cross(g, normal)) for g in probes]))
+    index = int(np.argmax([np.hypot(*(frame0 @ g)[:2]) for g in probes]))
     hkl = tuple(int(i == index) for i in range(3))
     pure = frame0 @ np.linalg.solve(_deformation(lattice0, strain), probes[index])
     code = frame1 @ reciprocal_g_vector(hkl, lattice1)[0]
