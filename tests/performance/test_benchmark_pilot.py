@@ -1,6 +1,7 @@
 """Check deterministic #1661 plans and fail-closed shard resume."""
 
 import json
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -170,3 +171,74 @@ def test_preview_checks_pinned_runtime_and_geant4_inventory(monkeypatch, tmp_pat
     with pytest.raises(SystemExit, match="2"):
         PILOT["main"]()
     assert "staged Geant4 SHA256SUMS mismatch" in capsys.readouterr().err
+
+
+def _staged_wrapper(tmp_path, *, headers):
+    """Stage a deployment, runtime prefix and stub Slurm tools for a wrapper run."""
+    import hashlib
+    import shutil
+
+    deploy = tmp_path / "deploy"
+    (deploy / "checks").mkdir(parents=True)
+    shutil.copytree(HARNESS, deploy / "checks/geant4_performance")
+    (deploy / "preflight").write_text("#!/bin/sh\nexit 0\n")
+    (deploy / "pixi.lock").write_text("lock\n")
+    (deploy / ".pyrite-sync").write_text("{}\n")
+    prefix = tmp_path / "runtime/env"
+    (prefix / "bin").mkdir(parents=True)
+    python = prefix / "bin/python"
+    python.write_text("#!/bin/sh\nexit 0\n")
+    if headers:
+        include = prefix / f"targets/{os.uname().machine}-linux/include"
+        include.mkdir(parents=True)
+        (include / "cuda_runtime.h").write_text("")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    seen = tmp_path / "srun-env.txt"
+    (tools / "srun").write_text(f'#!/bin/sh\necho "$CONDA_PREFIX" > "{seen}"\n')
+    for name in ("lscpu", "scontrol"):
+        (tools / name).write_text("#!/bin/sh\nexit 0\n")
+    for path in [deploy / "preflight", python, *tools.iterdir()]:
+        path.chmod(0o755)
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text("{}\n")
+    env = {
+        "PATH": f"{tools}:/usr/bin:/bin",
+        "SLURM_SUBMIT_DIR": str(deploy),
+        "SLURM_CPUS_PER_TASK": "2",
+        "SLURM_JOB_ID": "1",
+        "SLURM_ARRAY_TASK_ID": "0",
+        "CODE_SHA": "a" * 40,
+        "PYRITE_PILOT_ENV": "runtime-nvidia",
+        "PYRITE_PILOT_PYTHON": str(python),
+        "PYRITE_PILOT_LOCK_SHA256": hashlib.sha256(b"lock\n").hexdigest(),
+        "PYRITE_SPECTRAL_RUNTIME_RECEIPT": str(receipt),
+        "PYRITE_SPECTRAL_GPU_CLASS": "a100-40",
+    }
+    return deploy, prefix, seen, env
+
+
+@pytest.mark.parametrize("headers", [True, False])
+@pytest.mark.parametrize("wrapper", ["spectral-campaign.sbatch", "benchmark-pilot.sbatch"])
+def test_cuda_wrappers_expose_staged_toolkit_to_cupy(tmp_path, wrapper, headers):
+    # Job 22850: an unactivated runtime-nvidia interpreter left CONDA_PREFIX unset,
+    # so CuPy could not find the staged CUDA headers for its first JIT kernel.
+    import subprocess
+
+    deploy, prefix, seen, env = _staged_wrapper(tmp_path, headers=headers)
+    script = deploy / "checks/geant4_performance" / wrapper
+    args = (
+        [str(tmp_path / "attempt"), "pyrite-cuda", "scene"]
+        if wrapper == "spectral-campaign.sbatch"
+        else [str(tmp_path / "plan.json"), "-"]
+    )
+    run = subprocess.run(
+        ["bash", str(script), *args], cwd=deploy, env=env, capture_output=True, text=True
+    )
+    if headers:
+        assert run.returncode == 0, run.stderr
+        assert seen.read_text().strip() == str(prefix)
+    else:
+        assert run.returncode != 0
+        assert "No CUDA headers under staged runtime" in run.stderr
+        assert not seen.exists()

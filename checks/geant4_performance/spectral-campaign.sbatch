@@ -63,6 +63,14 @@ PY
             *) echo "Unknown spectral GPU class $PYRITE_SPECTRAL_GPU_CLASS" >&2; exit 2 ;;
         esac
         [[ "$PYRITE_PILOT_ENV" == runtime-nvidia ]]
+        # The staged interpreter runs unactivated. Conda-packaged CuPy finds the
+        # runtime's CUDA headers only through CONDA_PREFIX (job 22850).
+        export CONDA_PREFIX
+        CONDA_PREFIX=$(dirname "$(dirname "$PYRITE_PILOT_PYTHON")")
+        if [[ ! -f "$CONDA_PREFIX/targets/$(uname -m)-linux/include/cuda_runtime.h" ]]; then
+            echo "No CUDA headers under staged runtime $CONDA_PREFIX" >&2
+            exit 1
+        fi
         export PYRITE_MC_BACKEND=cuda
         adapter=( "$check_dir/pyrite_bench.py" --transport-core cuda --transport-precision fp64 )
         ;;
