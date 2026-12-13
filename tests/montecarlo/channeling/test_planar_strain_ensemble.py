@@ -67,3 +67,20 @@ def test_tilt_ensemble_is_weighted_member_mean_and_strain_redshifts_lines():
     dlnE = (centroid(strained.spectrum) / centroid(aligned.spectrum) - 1) / 1e-3
     # Harmonic estimate d ln E / d eps = -3/2 plus a form-factor slope (#1058: -1.4 to -1.7).
     assert -2.0 < dlnE < -1.2
+
+
+def test_biaxial_normal_oblique_to_the_planes_is_refused():
+    # (001) film normal, (011) planes: the plane normal rotates under the strain.
+    with pytest.raises(ValueError, match="plane normal"):
+        planar_strain_ensemble(
+            "silicon",
+            (0, 1, 1),
+            E_KIN,
+            1000.0,
+            GRID,
+            0.0,
+            strain=QuasiStaticDistribution(1e-3),
+            strain_mode=LatticeStrain.biaxial(0.0, (0, 0, 1), poisson_ratio=0.28),
+            solver_factory=_factory,
+            **KW,
+        )

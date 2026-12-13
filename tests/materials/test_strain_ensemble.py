@@ -14,6 +14,7 @@ from pyrite.materials.crystal import CRYSTALS, _orientation_R, reciprocal_g_vect
 from pyrite.materials.emission import _sample_g, photon_energies
 from pyrite.materials.strain import (
     LatticeStrain,
+    LineEnsemble,
     QuasiStaticDistribution,
     line_energy_ensemble,
     strain_lattice,
@@ -242,6 +243,24 @@ def test_zero_amplitude_ensemble_is_the_aligned_line(catalog):
     grid = np.linspace(direct - 50, direct + 50, 2001)
     shape = ens.spectrum(grid, 5.0)
     assert np.trapezoid(shape, grid) == pytest.approx(1.0, rel=1e-6)
+
+
+def test_ensemble_without_a_resonance_reports_nan():
+    ens = LineEnsemble(
+        np.zeros(1), np.ones(1), np.zeros(1), np.ones(1), np.full((1, 1), np.nan), np.nan
+    )
+    assert ens.lost_weight == 1.0
+    assert np.isnan(ens.mean_eV) and np.isnan(ens.rms_eV)
+    assert np.all(np.isnan(ens.spectrum(np.array([1e3, 2e3]), 5.0)))
+
+
+@pytest.mark.parametrize("crystal", ["hopg", "mos2"])
+def test_basal_biaxial_strain_keeps_uniaxial_thermal_rows(crystal):
+    strain = LatticeStrain.biaxial(1e-3, (1, 0, 0), poisson_ratio=0.28)
+    strained = strained_planar_profile(crystal, (0, 0, 1), strain)
+    ref = planar_profile(crystal, (0, 0, 1))
+    assert strained.thermal_projected
+    assert strained.period_ang / ref.period_ang == pytest.approx(1.001, rel=1e-12)
 
 
 def test_strain_validation():

@@ -38,6 +38,7 @@ Tilt and strain are taken as independent, so the weights form an outer product.
 - Fractional coordinates are fixed (no internal relaxation). Thermal $B$ factors and bonding-charge corrections keep their unstrained values. The planar TDS kernel's site densities and the exit-absorption composition also read the unstrained catalog, a relative error of $-3\varepsilon$ for isotropic strain. Elastic anisotropy enters only through the user-supplied normal ratio.
 - Tilt and strain are independent. A single travelling wave locks them together; for that case, build the joint ensemble by hand from members.
 - A biaxially strained cell is rebuilt in the canonical `general` frame. That adds a rigid roll about the cut normal, which `line_energy_ensemble` undoes by shifting the tilt and detector azimuths. Its biaxial normal must therefore lie along or perpendicular to the cut; an oblique normal, which would rotate the slab, is refused. `strained_catalog` alone keeps the roll.
+- `planar_strain_ensemble` takes no beam geometry, so with nonzero strain its biaxial normal must lie along or perpendicular to the channeling-plane normal. An oblique normal rotates the planes, which would shift the entry incidence, and is refused.
 - `even_tilt` relies on a symmetric well *and* a converged solver: a truncated Bloch basis (`max_order`, `n_cells`) breaks the $\pm\delta\psi$ symmetry at the percent level.
 - Kinematic, single-reflection CBS/PXR lines with constant intensity across the ensemble. Dynamical diffraction, extinction relief and acoustic satellites ([note §2](../../research/physics/strain-acoustic-modulation-1058.md#2-displaced-lattice-satellites-and-the-quasi-static-limit)) are excluded; satellites carry the same second moment as the arcsine tilt ensemble when they are unresolved.
 - Not modelled: time-dependent crystals, depth-dependent strain (superlattices), and CLI or campaign exposure.
@@ -84,6 +85,7 @@ cr = planar_strain_ensemble(
     tilt=QuasiStaticDistribution(0.0, 4.7e-4),
     n_tilt=4,
     even_tilt=True,
+    strain=QuasiStaticDistribution(1e-4),  # DC film strain; strain_mode sets only its geometry
     strain_mode=LatticeStrain.biaxial(0.0, (1, 1, 0), poisson_ratio=0.28),
     divergence_rad=2e-4,
     absorption=False,

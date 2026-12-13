@@ -323,7 +323,8 @@ def _normal_b_factors(crystal, lattice, g_vec, elements, temperature_K):
             covariances[el] = b_factors[el] / (8.0 * np.pi**2) * np.eye(3)
             continue
         if c_axis is None:
-            if not _is_hexagonal(lattice):
+            # Judged on the unstrained cell: a basal-plane biaxial strain breaks a == b.
+            if not _is_hexagonal(CRYSTALS[crystal]["lattice"]):
                 raise ChannelingDataError(f"{crystal}: uniaxial thermal rows need a hexagonal cell")
             c_axis = _direct_lattice_vectors(lattice)[2]
             cos2_c = float(

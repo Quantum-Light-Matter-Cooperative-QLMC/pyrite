@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from ...materials.crystal import CRYSTALS, reciprocal_g_vector
 from ...materials.strain import LatticeStrain, QuasiStaticDistribution, strained_planar_profile
 from .density import DensityMatrixSolver
 from .emission import ChannelingSpectrum, channeling_spectrum
@@ -68,6 +69,21 @@ def _default_solver(profile, kinetic_eV: float) -> DensityMatrixSolver:
     return DensityMatrixSolver(profile, kinetic_eV, kernel)
 
 
+def _check_plane_normal(crystal: str, hkl, mode: LatticeStrain) -> None:
+    """Refuse a biaxial mode that rotates the normal of ``hkl``.
+
+    That rotation would shift the entry incidence by an amount that depends on
+    the beam geometry, which the planar ensemble does not take.
+    """
+    assert mode.normal_hkl is not None
+    lattice = CRYSTALS[crystal]["lattice"]
+    axis, axis_mag = reciprocal_g_vector(mode.normal_hkl, lattice)
+    plane, plane_mag = reciprocal_g_vector(hkl, lattice)
+    cosine = abs(float(np.dot(axis, plane))) / (axis_mag * plane_mag)
+    if min(cosine, 1.0 - cosine) > 1e-9:
+        raise ValueError("biaxial normal_hkl must lie along or normal to the plane normal of hkl")
+
+
 def planar_strain_ensemble(
     crystal: str,
     hkl,
@@ -100,7 +116,9 @@ def planar_strain_ensemble(
         Distributions of local entrance tilt [rad] (added to
         ``incidence_rad``) and lattice strain; ``None`` is none.
     strain_mode
-        Strain geometry (default isotropic); its own ``strain`` is ignored.
+        Strain geometry (default isotropic); its own ``strain`` is ignored. With
+        nonzero strain, a biaxial normal must lie along or perpendicular to the
+        normal of ``hkl``; an oblique one rotates the planes and is refused.
     n_tilt, n_strain
         Quadrature evaluations per variable.
     even_tilt
@@ -122,6 +140,8 @@ def planar_strain_ensemble(
     mode = LatticeStrain(0.0) if strain_mode is None else strain_mode
     tilt_nodes, tilt_w = (tilt or QuasiStaticDistribution()).nodes(n_tilt, even=even_tilt)
     strain_nodes, strain_w = (strain or QuasiStaticDistribution()).nodes(n_strain)
+    if mode.normal_hkl is not None and np.any(strain_nodes):
+        _check_plane_normal(crystal, hkl, mode)
     columns = []
     for eps in strain_nodes:
         profile = strained_planar_profile(crystal, hkl, mode.with_strain(eps), temperature_K)

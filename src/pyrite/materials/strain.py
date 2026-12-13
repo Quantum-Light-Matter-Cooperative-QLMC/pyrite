@@ -336,7 +336,7 @@ class LineEnsemble:
     ``energies_eV[i, j]`` is the line at tilt node ``i`` and strain node ``j``;
     ``weights`` is their outer product. ``aligned_eV`` is the unperturbed line.
     NaN members (no resonance) carry ``lost_weight`` and are excluded from the
-    moments and :meth:`spectrum`.
+    moments and :meth:`spectrum`; if every member is NaN, those are NaN too.
     """
 
     tilt_rad: NDArray
@@ -357,6 +357,8 @@ class LineEnsemble:
     def _finite(self):
         ok = np.isfinite(self.energies_eV)
         w = self.weights[ok]
+        if w.size == 0:
+            return np.array([np.nan]), np.array([1.0])
         return self.energies_eV[ok], w / w.sum()
 
     @property
