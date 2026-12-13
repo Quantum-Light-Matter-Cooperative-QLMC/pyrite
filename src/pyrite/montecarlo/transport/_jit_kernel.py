@@ -902,7 +902,7 @@ def _transport_kernel(
             row_cap = photon_cap
             row_index = local_photon_count
             store_row = rad_k_eV >= photon_floor or (
-                events.EVENT_EXIT_TOP <= segment_event <= events.EVENT_CUTOFF
+                segment_event >= events.EVENT_EXIT_TOP and segment_event <= events.EVENT_CUTOFF
             )
             local_photon_count += np.int32(store_row)
         if store_row:
