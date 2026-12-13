@@ -320,3 +320,44 @@ def test_cuda_continuous_scoring_defaults_to_flushed_device_rows(overrides, expe
 def test_unsupported_device_row_controls_are_refused(overrides):
     with pytest.raises(ValueError, match=r"requires --transport-core cuda|--flush-mib needs"):
         BENCH["resolve_device_rows"](device_args(**overrides))
+
+
+def test_wide_band_request_selects_only_measured_variant():
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _WIDE_MATERIAL, _WIDE_TRIAL
+
+    def run():
+        assert _WIDE_MATERIAL.get() == "W"
+        if trial := _WIDE_TRIAL.get():
+            assert trial[0] == "B10_B13"
+            trial[1]["ordinary"] += 1
+        return {}, 0.0, 0.0, {}
+
+    wrap = BENCH["_wide_band_request"]
+    metadata = BENCH["_band_scoring_metadata"]
+    assert wrap(run, "W", enabled=False)()[-1] == {}
+    with pytest.raises(ValueError, match="tungsten"):
+        wrap(run, "Si", enabled=True)
+    request = wrap(run, "W", enabled=True)
+    for _ in range(2):
+        work = request()[-1]
+        assert work["wide_band_tiles"] == dict(variant="B10_B13", ordinary=1, split=0, refused=0)
+        assert metadata(work) == {"band_scoring_model": "cuda-fp32-cleo-b10-b13-v1"}
+    assert _WIDE_TRIAL.get() is _WIDE_MATERIAL.get() is None
+    assert metadata({}) == {}
+    assert metadata({"cone_band_tiles": {"split": 1}}) == {
+        "band_scoring_model": BENCH["CONE_BAND_SCORING_MODEL"]
+    }
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_wide_band_request_rejects_missing_or_partial_execution(partial):
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _WIDE_TRIAL
+
+    def run():
+        if partial:
+            _WIDE_TRIAL.get()[1].update(ordinary=1, refused=1)
+        return {}, 0.0, 0.0, {}
+
+    with pytest.raises(RuntimeError, match="did not cover"):
+        BENCH["_wide_band_request"](run, "W", enabled=True)()
+    assert _WIDE_TRIAL.get() is None

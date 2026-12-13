@@ -655,14 +655,35 @@ def _cleo_band_scene(args, scene, bounds, cone, device_name):
     )
 
 
-def _wide_band_request(run_request, material):
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _wide_band_scene
+def _wide_band_request(run_request, material, *, enabled):
+    """Keep Si available for private trials. Only W passed full qualification."""
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _wide_band_scene, _wide_band_trial
+
+    if enabled and material != "W":
+        raise ValueError("--cleo-wide-bands requires the calibrated tungsten scene")
+    variant = "B10_B13"
 
     def request(*args, **kwargs):
         with _wide_band_scene(material):
-            return run_request(*args, **kwargs)
+            if not enabled:
+                return run_request(*args, **kwargs)
+            with _wide_band_trial(variant) as tiles:
+                scores, wall, transport, work = run_request(*args, **kwargs)
+        if tiles["refused"] or not (tiles["split"] or tiles["ordinary"]):
+            raise RuntimeError(f"--cleo-wide-bands did not cover the full request: {tiles}")
+        work["wide_band_tiles"] = dict(tiles, variant=variant)
+        return scores, wall, transport, work
 
     return request
+
+
+def _band_scoring_metadata(work):
+    if "wide_band_tiles" in work:
+        variant = work["wide_band_tiles"]["variant"].lower().replace("_", "-")
+        return {"band_scoring_model": f"cuda-fp32-cleo-{variant}-v1"}
+    if work.get("cone_band_tiles", {}).get("split", 0):
+        return {"band_scoring_model": CONE_BAND_SCORING_MODEL}
+    return {}
 
 
 def _short_band_request(run_request):
@@ -1315,8 +1336,20 @@ def main():
         help="source: cone yield at creation, unit transmission (#821); absorbing: "
         "narrow-beam escaping yield over the #1601 absorbing_cone",
     )
+    parser.add_argument(
+        "--cleo-wide-bands",
+        action="store_true",
+        help="opt in to shared brackets and warp reduction for 100 µm W "
+        "on calibrated 3 MeV RTX 5080 source-cone requests with automatic block sizing",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.cleo_wide_bands and args.scene != "w-3MeV-100um":
+        parser.error("--cleo-wide-bands requires w-3MeV-100um")
+    if args.cleo_wide_bands and (
+        args.tables_only or args.capture_only or args.forward_request or args.forward_rule
+    ):
+        parser.error("--cleo-wide-bands requires a live CLEO cone scoring request")
     if args.tally == "absorbing" and (args.forward_request or args.forward_rule):
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
@@ -1794,13 +1827,18 @@ def main():
         return scores, wall, transport_s, work
 
     if not explicit_block and _use_cleo_short_bands(args, scene, bounds, cone, device_name):
-        request = _wide_band_request(_short_band_request(request), "Si")
+        request = _wide_band_request(_short_band_request(request), "Si", enabled=False)
     elif (
         not explicit_block
         and scene["id"] == "w-3MeV-100um"
         and _cleo_band_scene(args, scene, bounds, cone, device_name)
     ):
-        request = _wide_band_request(request, "W")
+        request = _wide_band_request(request, "W", enabled=args.cleo_wide_bands)
+    elif args.cleo_wide_bands:
+        parser.error(
+            "--cleo-wide-bands needs a calibrated 3 MeV W source point cone "
+            "on RTX 5080 with mixed CUDA transport and automatic block sizing"
+        )
 
     from pyrite.perf._spectral_primary import (
         PYRITE_AUDIT_MAX,
@@ -1919,7 +1957,6 @@ def main():
         np.savez_compressed(npz, **scores)
     if last_grids:
         np.savez_compressed(args.output.with_suffix(".grid.npz"), **last_grids)
-    used_short_bands = work.get("cone_band_tiles", {}).get("split", 0)
     record = dict(
         schema="pyrite.geant4-performance.sample.v1",
         engine="pyrite-cuda" if cp is not None else "pyrite-cpu",
@@ -1933,7 +1970,7 @@ def main():
             rtol=args.cone_rtol,
             chunk=args.chunk,
             adaptive_orders=ctx["orders"],
-            **({"band_scoring_model": CONE_BAND_SCORING_MODEL} if used_short_bands else {}),
+            **_band_scoring_metadata(work),
         ),
         audit=dict(
             forbidden="pyrite.montecarlo.spectrum.{cxr,lines} computations",
