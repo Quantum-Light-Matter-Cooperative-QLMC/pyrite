@@ -64,6 +64,36 @@ On CUDA, partitioning an oversized block reads electron IDs on the host.
 This experimental option excludes adaptive sampling, line roulette and
 cone splitting. It leaves case identity unchanged.
 
+## Tune transport and scoring independently
+
+To let transport adapt to observed memory use and scoring adapt to throughput,
+supply a memory target in MiB and set `stream_block_segments="auto"`.
+
+```python
+from pyrite.config import KernelTuning
+
+execution = KernelTuning(stream_memory_mib=8192, stream_block_segments="auto")
+```
+
+Choose a budget that fits your device. On CPU the memory target guides
+transport sizing without imposing a hard limit on process memory. To fix the
+transport population instead, replace `stream_memory_mib` with
+`stream_block_electrons`. Neither mode adjusts the requested sample count.
+
+Scoring starts at 5,000 rows on CPU or 524,288 on accelerators. For blocks
+large enough to try twice that size, it skips one warm-up batch and compares
+the starting size, double and half on successive batches. Each contributes
+to the result once. Batches below 90% of the target or over it do not count
+toward the comparison. After three measurements per size, the tuner keeps
+the lowest median time per row if it improves on the starting size by more
+than 5%. Otherwise it keeps the starting size. Small runs may finish during
+the search. The choice lasts for this scoring pass.
+
+Timing varies with system load. For repeatable batch boundaries, set an
+integer target. A timed search can change floating-point summation order
+and can be slower than a good fixed setting.
+
+
 ## Automatic line grids
 
 Without explicit `energy_bins`, the line grid is resolved automatically from

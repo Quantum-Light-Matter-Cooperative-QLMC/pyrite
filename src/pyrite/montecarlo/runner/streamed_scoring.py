@@ -24,7 +24,8 @@ directions inside each block, since conversion consumes them.
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import replace
-from typing import Any
+from time import perf_counter
+from typing import Any, Literal
 
 import numpy as np
 
@@ -160,6 +161,7 @@ class BlockSpectrumScorer:
         from .emission_adapters import select_emission
         from .lattice_share import continuum_case
         from .line_roulette import line_screen_for
+        from .stream_sizing import ScoringBatchTuner
         from .streamed_recovery import EscapeScoringRecovery, RowScoringRecovery
 
         self.case = _streaming_case(case)
@@ -175,7 +177,9 @@ class BlockSpectrumScorer:
         self.fallbacks = FallbackAudit(
             case.get("allow_physics_fallback", False), case.get("physics_fallbacks", ())
         )
-        self.segment_target = inputs.get("segment_target")
+        target = inputs.get("segment_target")
+        self.tuner = ScoringBatchTuner.for_backend() if target == "auto" else None
+        self.segment_target = target
         self.row_recovery = RowScoringRecovery()
         self.escape_recovery = EscapeScoringRecovery()
         self._restage_continuum = False
@@ -219,17 +223,9 @@ class BlockSpectrumScorer:
 
         if self.report_block_work:
             _spectrum_work("block scoring", self.n_segments, "segment rows")
-        if self.segment_target and len(segs["L_ang"]) > self.segment_target:
-            from .electron_blocks import iter_sized_electron_blocks
-
-            # A failed later slice can trigger replay of the entire transport block.
-            state = self.snapshot()
-            try:
-                for part in iter_sized_electron_blocks(segs, lambda: self.segment_target):
-                    self._add(part)
-            except Exception:
-                self.restore(state)
-                raise
+        target = (self.tuner.chosen or self.tuner.seed) if self.tuner else self.segment_target
+        if target and len(segs["L_ang"]) > target:
+            self._score_batches(segs, target)
             return
         if self.line_screen is not None and self.line_screen.split_primary:
             from .split_line_roulette import split_stream_transaction
@@ -238,6 +234,30 @@ class BlockSpectrumScorer:
                 self._add(segs)
         else:
             self._add(segs)
+
+    def _score_batches(self, segs, target):
+        from .electron_blocks import iter_sized_electron_blocks
+
+        # A failed later slice can trigger replay of the entire transport block.
+        state = self.snapshot()
+        tuner = self.tuner if len(segs["L_ang"]) >= 2 * target else None
+
+        def batch_rows():
+            return tuner.target if tuner is not None else target
+
+        try:
+            for part in iter_sized_electron_blocks(segs, batch_rows):
+                if tuner is None or tuner.chosen:
+                    self._add(part)
+                    continue
+                start = perf_counter()
+                self._add(part)
+                tuner = tuner.observe(len(part["L_ang"]), perf_counter() - start)
+            if tuner is not None:
+                self.tuner = tuner
+        except Exception:
+            self.restore(state)
+            raise
 
     def _add(self, segs: Mapping[str, Any]) -> None:
         from . import _segments_on_device
@@ -393,6 +413,7 @@ class BlockSpectrumScorer:
             self.fallbacks.snapshot(),
             None if self.split is None else self.split.snapshot(),
             copy_sink(self.pruning),
+            self.tuner,
         )
 
     def restore(self, state) -> None:
@@ -404,6 +425,8 @@ class BlockSpectrumScorer:
         from .electron_blocks import restore_audit
 
         state = tuple(state)
+        if len(state) > 8:
+            self.tuner = state[8]
         pruning = state[7] if len(state) > 7 else new_sink()
         totals, segments, layers, audit, diffracted, fallbacks, split = state[:7]
         self.pruning = copy_sink(pruning)
@@ -547,6 +570,10 @@ class BlockSpectrumScorer:
             crystal=case["crystal"],
             E0_keV=case["E0_keV"],
         )
+        if self.tuner is not None:
+            out["_stream_scoring_tuning"] = dict(
+                rows=self.tuner.chosen or self.tuner.seed, samples=len(self.tuner.costs)
+            )
         if case.get("channeling") is not None:
             from .channeling_emission import rescore_channeling_spectrum
 
@@ -614,7 +641,7 @@ def run_case_streamed(
     transport_core: str = "auto",
     spill: Any = None,
     checkpoint_dir: Any = None,
-    segment_target: int | None = None,
+    segment_target: int | Literal["auto"] | None = None,
 ) -> dict[str, Any]:
     """Opt-in live streamed form of :func:`.run_case` for additive spectra (#611).
 
@@ -641,7 +668,8 @@ def run_case_streamed(
     ``adaptive_sampling`` is the monitor's record.
 
     ``segment_target`` subdivides final scoring into whole-history batches
-    independently of transport. It requires fixed counts without cone splitting
+    independently of transport. ``"auto"`` times completed batches and chooses
+    a target per run. It requires fixed counts without cone splitting
     or line roulette. The checkpoint commit unit remains a transport block.
 
     ``checkpoint_dir`` enables private block restart; the environment variable
@@ -655,8 +683,8 @@ def run_case_streamed(
     Validation: adaptive-sample-size-stopping
     """
     if segment_target is not None:
-        if type(segment_target) is not int or segment_target <= 0:
-            raise ValueError("stream_block_segments must be a positive integer")
+        if segment_target != "auto" and (type(segment_target) is not int or segment_target <= 0):
+            raise ValueError("stream_block_segments must be a positive integer or auto")
         if any(
             case.get(k) is not None for k in ("adaptive_precision", "line_roulette", "cone_split")
         ):

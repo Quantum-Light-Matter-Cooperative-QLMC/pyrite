@@ -69,7 +69,7 @@ def test_block_stays_out_of_case_identity_and_pickles():
     assert case_content_key(plain) == case_content_key(streamed)
 
 
-@pytest.mark.parametrize(("block", "segments"), [(5, None), (100, None), (16, 12)])
+@pytest.mark.parametrize(("block", "segments"), [(5, None), (100, None), (16, 12), (16, "auto")])
 def test_streamed_simulate_matches_the_default(block, segments):
     reference = pr.simulate(_scene(), numerics=_numerics())
     streamed = pr.simulate(_scene(), numerics=_numerics(block, segments=segments))
@@ -160,7 +160,7 @@ def test_memory_target_refused_outside_simulate():
         )
 
 
-@pytest.mark.parametrize("segments", [None, 12])
+@pytest.mark.parametrize("segments", [None, 12, "auto"])
 def test_memory_target_matches_the_default(segments):
     reference = pr.simulate(_scene(), numerics=_numerics())
     streamed = pr.simulate(_scene(), numerics=_memory_numerics(64, segments))
@@ -299,3 +299,9 @@ def test_scoring_target_keeps_transport_population(monkeypatch):
     pr.simulate(_scene(), numerics=_numerics(16, segments=12))
     assert starts == [0]
     assert len(batches) > 1
+
+
+@pytest.mark.parametrize("invalid", ["adaptive", False, -1, 5.5])
+def test_invalid_scoring_target(invalid):
+    with pytest.raises(ValueError, match="stream_block_segments"):
+        cfg.KernelTuning(stream_block_electrons=16, stream_block_segments=invalid)
