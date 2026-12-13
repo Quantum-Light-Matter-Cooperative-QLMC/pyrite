@@ -18,7 +18,7 @@ class PhotonTransport:
     ``n_samples=None``. Counts use the original incident-electron population.
     ``seed=None`` uses the resolved Case seed. Cutoffs/ceiling are in eV.
 
-    CPU/CUDA, ideal unpixelated physical detectors and fixed populations only.
+    CPU/CUDA, ideal physical detectors and fixed populations only.
     Charged feedback follows target and named catalog filter materials across
     vacuum gaps and re-entry; source primary transport stays target-only.
     The bounded reference models do not certify full-track MeV validation or

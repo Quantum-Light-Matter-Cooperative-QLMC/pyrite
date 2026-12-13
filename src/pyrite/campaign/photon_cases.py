@@ -27,5 +27,11 @@ def resolve_photon_transport(scene, case, numerics=None):
         numerics.execution.transport_core,
         box_materials=[plate.material for plate in scene.filter_plates],
     )
+    if detector.pixels is not None:
+        from ..photon_pixels import PIXEL_MODEL, pixel_shape
+
+        pixels = {"model": PIXEL_MODEL, "shape": list(detector.pixels.shape)}
+        pixel_shape(pixels, len(selection.edges_eV) - 1)
+        context["pixel_scoring"] = pixels
     source_digest = case_content_key(case, xsgen_tables=case_table_markers(case))
     return replace(case, photon_transport=photon_case_record(case, source_digest, context))

@@ -97,7 +97,10 @@ def test_legacy_mott_source_digest_survives_explicit_decoding(selected):
 
 
 @pytest.mark.slow
-def test_real_primary_transport_and_aperture_are_replayed_once(selected, monkeypatch, tmp_path):
+@pytest.mark.parametrize("pixelated", [False, True])
+def test_real_primary_transport_and_aperture_are_replayed_once(
+    selected, monkeypatch, tmp_path, pixelated
+):
     from pyrite.montecarlo.runner import case_tables
     from pyrite.montecarlo.runner.artifacts import (
         spectrum_from_artifact,
@@ -110,6 +113,8 @@ def test_real_primary_transport_and_aperture_are_replayed_once(selected, monkeyp
     )
 
     monkeypatch.setattr(case_tables, "case_table_markers", photon.case_table_markers)
+    if pixelated:
+        _pixelate(selected)
     capture = TrajectoryCapture(str(tmp_path))
     path = capture.path_for(selected.case)
     calls = []
@@ -141,12 +146,22 @@ def test_real_primary_transport_and_aperture_are_replayed_once(selected, monkeyp
     other = aperture_from_payload(replay["photon_aperture"])
     np.testing.assert_array_equal(tally.total_per_primary_eV, other.total_per_primary_eV)
     assert tally.observation_identity_digest == other.observation_identity_digest
+    if pixelated:
+        assert tally.pixels is not None and other.pixels is not None
+        assert tally.pixels.shape == (2, 3)
+        np.testing.assert_array_equal(tally.pixels.index, other.pixels.index)
+        np.testing.assert_array_equal(
+            tally.pixels.counts_per_primary, other.pixels.counts_per_primary
+        )
+    else:
+        assert tally.pixels is None and other.pixels is None
     with pytest.raises(TrajectoryArtifactError, match=r"photon_transport|every segment|bounded"):
         stream_spectrum_from_artifact(path)
 
 
+@pytest.mark.parametrize("pixelated", [False, True])
 def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
-    monkeypatch, synthetic_si_tables
+    monkeypatch, synthetic_si_tables, pixelated
 ):
     from pyrite import api
     from pyrite.montecarlo.runner import case_tables
@@ -158,7 +173,11 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
             energy_keV=40.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
         ),
         pr.geometry.Slab("silicon", thickness_ang=100.0, tilt_deg=5.0, width=None, height=None),
-        pr.detectors.PlanarDetector(pr.detectors.PlanarPose((0, 0, 10)), size_mm=(1.0, 1.0)),
+        pr.detectors.PlanarDetector(
+            pr.detectors.PlanarPose((0, 0, 10)),
+            size_mm=(1.0, 1.0),
+            pixels=pr.detectors.PixelGrid((2, 3), (0.5, 1 / 3)) if pixelated else None,
+        ),
         physics=pr.Physics(
             elastic_model="mott",
             inelastic_model="continuous",
@@ -225,6 +244,7 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
     assert calls == ["primary"] and scores == ["aperture"]
     assert result.aperture.n_primaries == 3
     assert result.aperture.n_proposals == 32
+    assert (result.aperture.pixels is not None) == pixelated
     np.testing.assert_array_equal(result.brem.density, [2.0, 2.0])
     assert result.brem.normalization == "observation-average"
     np.testing.assert_allclose(result.aperture_dataframe()["total_counts"], [8 / 3, 12 / 3])
@@ -265,16 +285,33 @@ def test_data_pin_change_refuses_before_primary_transport(selected, monkeypatch)
         runner.run_case(selected.case, transport_core="lockstep")
 
 
+def _pixelate(selected):
+    previous = selected.case.photon_transport
+    context = {
+        **selected.context,
+        "pixel_scoring": {"model": "ordinary-hit-pixels.v1", "shape": [2, 3]},
+    }
+    record = photon.photon_case_record(selected.base, previous["source_identity_digest"], context)
+    assert record["source_identity_digest"] == previous["source_identity_digest"]
+    assert record["observation_identity_digest"] != previous["observation_identity_digest"]
+    selected.case = replace(selected.base, photon_transport=record)
+
+
 def _controlled_payload(selected, monkeypatch):
     """Analytic weighted ordinary hits, unequal bin widths, and one unbinned hit."""
     from pyrite.montecarlo.runner.photon_emission import PhotonContinuumScore, _score_exits
 
+    pixelated = selected.case.photon_transport["identity"].get("pixel_scoring")
+    aperture = selected.case.photon_transport["identity"]["aperture"]
+    w, h = aperture["half_width_ang"], aperture["half_height_ang"]
     histories = SimpleNamespace(
         exits=dict(
+            local_ang=np.array([[-w, -h], [w, h], [0, 0]]),
             energy_eV=np.array([2000.0, 5000.0, 11000.0]),
             weight=np.array([8.0, 12.0, 4.0]),
             detected=np.ones(3, dtype=bool),
-            generation=np.array([0, 1, 0]),
+            generation=np.zeros(3, dtype=int) if pixelated else np.array([0, 1, 0]),
+            round=np.array([0, 1, 0]),
         )
     )
 
@@ -300,12 +337,17 @@ def _controlled_payload(selected, monkeypatch):
     return photon.score_photon_aperture(selected.case, dict(segs=segments))
 
 
-def test_checkpoint_component_cas_and_unit_views_preserve_aperture(selected, monkeypatch, tmp_path):
+@pytest.mark.parametrize("pixelated", [False, True])
+def test_checkpoint_component_cas_and_unit_views_preserve_aperture(
+    selected, monkeypatch, tmp_path, pixelated
+):
     from pyrite.checkpoints import _checkpoint_io
     from pyrite.checkpoints import _checkpoint_store as store
     from pyrite.checkpoints.persistence import _cas_payload_from_record
     from pyrite.results.store import store_result
 
+    if pixelated:
+        _pixelate(selected)
     payload = _controlled_payload(selected, monkeypatch)
     grid = np.array([1500.0, 2000.0])
     output = dict(E_grid=grid, spec=np.ones(2), brem=np.zeros(2), eta=1.0, photon_aperture=payload)
@@ -322,6 +364,15 @@ def test_checkpoint_component_cas_and_unit_views_preserve_aperture(selected, mon
     n = selected.case.Ne_brem
     np.testing.assert_allclose(table["total_counts"], [8 / n, 12 / n], rtol=1e-14)
     assert tally.unbinned_detected_per_primary == 4 / n
+    if pixelated:
+        assert tally.pixels is not None
+        assert tally.pixels.shape == (2, 3)
+        np.testing.assert_array_equal(tally.pixels.index, [[0, 0, 0], [1, 1, 2], [1, 2, 1]])
+        np.testing.assert_allclose(
+            tally.pixels.counts_per_primary, np.array([[8, 0], [4, 0], [0, 12]]) / n
+        )
+    else:
+        assert tally.pixels is None
     np.testing.assert_allclose(table["total"], [8 / (n * 2000), 12 / (n * 7000)], rtol=1e-14)
     current = aperture_dataframe(tally, current_nA=2.0)
     np.testing.assert_allclose(

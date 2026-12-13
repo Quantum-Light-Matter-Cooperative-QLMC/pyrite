@@ -19,10 +19,12 @@ if TYPE_CHECKING:
     from pyrite.photon_observation import PhotonContinuumTally as PhotonContinuumTally
     from pyrite.photon_observation import load_photon_continuum as load_photon_continuum
     from pyrite.photon_observation import save_photon_continuum as save_photon_continuum
+    from pyrite.photon_pixels import PhotonPixelTally as PhotonPixelTally
     from pyrite.photon_transport import PhotonContinuumObservation as PhotonContinuumObservation
     from pyrite.photon_transport import simulate_photon_continuum as simulate_photon_continuum
 
 _EXPORTS = {
+    "PhotonPixelTally": ("pyrite.photon_pixels", "PhotonPixelTally"),
     "PhotonContinuumObservation": ("pyrite.photon_transport", "PhotonContinuumObservation"),
     "simulate_photon_continuum": ("pyrite.photon_transport", "simulate_photon_continuum"),
     "PhotonContinuumTally": ("pyrite.photon_observation", "PhotonContinuumTally"),
@@ -37,6 +39,7 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "PhotonPixelTally",
     "PhotonContinuumObservation",
     "simulate_photon_continuum",
     "PhotonContinuumTally",

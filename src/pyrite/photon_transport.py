@@ -142,7 +142,11 @@ def _preflight_scene(scene, *, allow_cuda=False):
     detector = scene.detector
     if not isinstance(detector, PlanarDetector):
         raise ValueError("photon ordinary hits require a physical PlanarDetector")
-    if detector.pixels is not None or detector.response is not None or detector.scorer is not None:
+    from .observations.spec import _explicit_scorer
+
+    if detector.response is not None or _explicit_scorer(detector):
+        raise ValueError("transported photons require an ideal detector without angular sampling")
+    if detector.pixels is not None and not allow_cuda:
         raise ValueError("photon reference supports an unpixelated, ideal detector only")
     if scene.acquisition is not None:
         raise ValueError("photon reference does not support acquisition response")

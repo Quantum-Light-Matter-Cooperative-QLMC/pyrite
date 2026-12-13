@@ -71,6 +71,13 @@ def _edges(edges_eV) -> np.ndarray:
     return edges.copy()
 
 
+def _direct_exits(exits):
+    direct = np.asarray(exits["generation"]) == 0
+    if "round" in exits:
+        direct &= np.asarray(exits["round"]) == 0
+    return direct
+
+
 def _score_exits(histories, edges: np.ndarray, n_primaries: int):
     """Split ordinary physical aperture hits, using one common normalization.
 
@@ -89,9 +96,7 @@ def _score_exits(histories, edges: np.ndarray, n_primaries: int):
     hit = np.asarray(exits["detected"], dtype=bool)
     energy = np.asarray(exits["energy_eV"], dtype=float)
     weight = np.asarray(exits["weight"], dtype=float)
-    direct = hit & (np.asarray(exits["generation"]) == 0)
-    if "round" in exits:
-        direct &= np.asarray(exits["round"]) == 0
+    direct = hit & _direct_exits(exits)
     norm = n_primaries * np.diff(edges)
     total = detected_spectrum(histories, edges, n_primaries)
     direct_counts = _weighted_photon_counts(energy[direct], weight[direct], edges)

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .photon_events import PhotonEventObservation
+    from .photon_pixels import PhotonPixelTally
     from .results.quantified_aperture import QuantifiedApertureSpectrum
 
 SCHEMA = "pyrite.photon-event-tally.v1"
@@ -83,6 +84,8 @@ class PhotonEventTally:
     tracked_source_energy_eV: np.ndarray
     relaxation: PhotonRelaxationBudget | None
 
+    pixels: PhotonPixelTally | None = None
+
     def quantify(self) -> QuantifiedApertureSpectrum:
         """Return an independent aperture histogram without altering event budgets."""
         from .results.quantified_aperture import QuantifiedApertureSpectrum
@@ -133,6 +136,8 @@ def _validate_identity(metadata, arrays):
     }
     if "execution" in provenance:
         payload["execution"] = provenance["execution"]
+    if "pixel_scoring" in provenance:
+        payload["pixel_scoring"] = provenance["pixel_scoring"]
     digest = hashlib.sha256(_json(payload).encode()).hexdigest()
     if (
         payload["schema"] != "pyrite.photon-event-observation.v1"
@@ -159,6 +164,10 @@ def _validate_identity(metadata, arrays):
 def _validate_budget(metadata, arrays):
     component, n = metadata["source_component"], metadata["n_primaries"]
     expected = {*_REQUIRED, *(_BUDGET if component == "characteristic" else ())}
+    if "pixel_scoring" in metadata["provenance"]:
+        from .photon_pixels import PIXEL_ARRAYS
+
+        expected.update(PIXEL_ARRAYS)
     if set(arrays) != expected:
         raise ValueError("event component and relaxation budget members disagree")
     for name in (_LOCAL, _TRACKED, *(_BUDGET if component == "characteristic" else ())):

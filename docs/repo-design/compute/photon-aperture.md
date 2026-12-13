@@ -27,8 +27,8 @@ counts = result.aperture_dataframe()
 flux = result.aperture_dataframe(current_nA=1.0)
 ```
 
-The detector must be physical, ideal and unpixelated, without a scorer or
-acquisition. The selected source is either weighted continuous `brem`, physical
+The detector must be physical and ideal. Production scoring accepts an optional
+`PixelGrid` and uses the exact tracked intersection on its face. The selected source is either weighted continuous `brem`, physical
 `characteristic`, or physical `annihilation`. A continuous source requires
 positive `n_samples`; event sources require `n_samples=None`. Event sources
 require equal positive line/continuum primary populations, shell-soft-hard
@@ -54,6 +54,17 @@ No solid angle, detector response, second filter attenuation, or proposal
 normalization is applied. Out-of-bin detections remain separately available
 on the tally. Event tallies retain sub-cutoff source energy and characteristic
 relaxation budgets.
+
+With a pixel grid, `Result.aperture.pixels` holds sparse `(row, column, energy_bin)`
+indices and two columns of yield in photons per original incident electron.
+The columns give direct and redistributed counts. Row and column zero are on
+the negative local y and x sides. Interior boundaries belong to the pixel
+on the positive side. The outer edges belong to the boundary pixels. The
+energy index after the last bin holds out-of-band hits. Summing over all pixels
+recovers the same aperture spectra after division by the energy bin widths.
+The pixel observation adds its layout to the observation identity and is carried
+by the same checkpoint component, CAS and full trajectory replay as the
+aperture tally.
 
 The ordinary directional spectra, and their per-sr units remain separate. Their characteristic/continuum families are alternative
 views of contributions also represented by an aperture observation. No method
@@ -86,10 +97,9 @@ pins or a material/composition mismatch before primary transport.
 Preparing a selected case checks the source snapshot and installed pins before
 primary transport or output capture. Changing the resolved Case after lowering
 requires lowering the Scene again. Unsupported backends, grooves,
-channeling, TR, adaptive/block transport, sweeps and pixel/acquisition requests
-are refused. Catalog and CLI selection lower one local scene through the
-same resolver as the Python API. Configuration and output examples are in
-[Campaign configuration](../../reference/campaign-configuration.md#photon-aperture-transport).
+channeling, TR, adaptive/block transport, sweeps, explicit angular scorers and
+acquisition requests are refused. The scalar Python API is the selection boundary in this slice;
+catalog/CLI configuration and remote scheduling are not added.
 
 ## CUDA execution
 
@@ -150,7 +160,7 @@ are refused. Ordinary full slim/archive paths preserve it, and directional
 float32 slimming leaves the checked aperture payload at its original dtype.
 
 Independent thick-target W/Si, alloy fluorescence and 511 keV full-track
-comparisons, pixel observables and generalized charged navigation remain open.
+comparisons and generalized charged navigation remain open.
 
 ## Standalone CUDA first flights
 

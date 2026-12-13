@@ -18,11 +18,12 @@ from ..._photon_support import (
     _sample_segments,
     _scene_feedback,
 )
+from ..._util.hashing import canonical_json_digest
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV
 from ..trajectories import _recorded_case_matches, case_digest
 from ..transport.photon_histories import PhotonAperture, PhotonBox
 from .case_tables import _case_bremslib_tables, case_table_markers
-from .photon_emission import score_bremslib_continuum, score_photon_sources
+from .photon_emission import _direct_exits, score_bremslib_continuum, score_photon_sources
 
 MODEL = CPU_MODEL  # historical CPU record; CUDA records have their own enabled-only model
 
@@ -168,6 +169,14 @@ def prepare_source(
 
 
 def observation_identity(case, source_digest, context):
+    digest, payload = _aperture_identity(case, source_digest, context)
+    if "pixel_scoring" in context:
+        payload["pixel_scoring"] = context["pixel_scoring"]
+        digest = canonical_json_digest(payload)
+    return digest, payload
+
+
+def _aperture_identity(case, source_digest, context):
     """Use the reference observation identity and original data/table pins."""
     config = context["selection"]
     common = dict(
@@ -258,6 +267,12 @@ def prepare_photon_case(case, transport_core=None):
         transport_core,
         box_materials=feedback.get("box_materials"),
     )
+    if "pixel_scoring" in identity:
+        from ...photon_pixels import pixel_shape
+
+        pixels = identity["pixel_scoring"]
+        pixel_shape(pixels, len(config.edges_eV) - 1)
+        context["pixel_scoring"] = pixels
     digest, expected = observation_identity(source_case, record["source_identity_digest"], context)
     if digest != record["observation_identity_digest"] or expected != identity:
         raise ValueError("photon transport identity or data pins changed")
@@ -335,6 +350,18 @@ def score_photon_aperture(case, transport):
     metadata, arrays = _tally_payload(
         observation, SCHEMA if config.source == "brem" else EVENT_SCHEMA
     )
+    if "pixel_scoring" in context:
+        from ...photon_pixels import pixels_from_payload, score_pixels
+
+        arrays.update(
+            score_pixels(
+                score,
+                context["aperture"],
+                tuple(context["pixel_scoring"]["shape"]),
+                _direct_exits(score.histories.exits),
+            )
+        )
+        pixels_from_payload(metadata, arrays)
     if config.source == "brem":
         _validate(metadata, arrays)
     else:

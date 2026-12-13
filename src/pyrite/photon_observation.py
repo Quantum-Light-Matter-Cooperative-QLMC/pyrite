@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
+    from .photon_pixels import PhotonPixelTally
     from .photon_transport import PhotonContinuumObservation
     from .results.quantified_aperture import QuantifiedApertureSpectrum
 
@@ -62,6 +63,8 @@ class PhotonContinuumTally:
     observation_identity_digest: str
     provenance: dict[str, Any]
 
+    pixels: PhotonPixelTally | None = None
+
     def quantify(self) -> QuantifiedApertureSpectrum:
         """Return an independent, aperture-integrated binned Pint spectrum."""
         from .results.quantified_aperture import QuantifiedApertureSpectrum
@@ -90,6 +93,8 @@ def _validate_identity(metadata: dict, arrays: dict[str, np.ndarray]) -> None:
         payload["charged_feedback"] = provenance["charged_feedback"]
     if "execution" in provenance:
         payload["execution"] = provenance["execution"]
+    if "pixel_scoring" in provenance:
+        payload["pixel_scoring"] = provenance["pixel_scoring"]
     digest = hashlib.sha256(_json(payload).encode()).hexdigest()
     if (
         payload["schema"] != "pyrite.photon-continuum-observation.v1"
