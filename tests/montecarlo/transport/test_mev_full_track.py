@@ -180,3 +180,43 @@ def test_production_transport_meets_geant4_gates(case):
         mean, se = result[name]
         floored = (mean, max(se, scale * reference[name][1]))
         assert _gate(floored, reference[name]), (name, floored, reference[name])
+
+
+def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch):
+    import runpy
+
+    check = runpy.run_path(str(BENCH / "compare.py"))
+    reduce = check["reduce_pyrite"]
+    monkeypatch.setitem(reduce.__globals__, "RESULTS", tmp_path)
+    case = "w_300mev"
+    cases = {case: check["HIGH_CASES"][case]}
+    with pytest.raises(ValueError, match="ten high-energy shards"):
+        reduce(tmp_path, "highenergy", cases)
+    for i in range(10):
+        meta = dict(
+            case=case,
+            Ne=10000,
+            first_batch=200 * i,
+            transport_core="highenergy",
+            runtime_s=i + 1.0,
+            sbethe="sb",
+            elsepa="el",
+            bremslib="b",
+            density_per_ang3=0.06,
+            thickness_ang=1e6,
+            radiative=dict(cutoff_eV=1000 if i < 9 else 2000),
+        )
+        np.savez(
+            tmp_path / f"{case}_highenergy_{i}.npz",
+            meta=json.dumps(meta),
+            fate=np.zeros(10000, dtype=np.int8),
+            E_exit_eV=np.full(10000, 2.9e8),
+            cos_exit=np.ones(10000),
+            photon_primary=np.array([], dtype=int),
+            photon_k_eV=np.array([]),
+            track_length_um=np.zeros(1000),
+            track_edges_keV=np.linspace(0, 3e5, 1001),
+        )
+    with pytest.raises(ValueError, match="physics metadata"):
+        reduce(tmp_path, "highenergy", cases)
+    assert not (tmp_path / f"{case}_highenergy.json").exists()

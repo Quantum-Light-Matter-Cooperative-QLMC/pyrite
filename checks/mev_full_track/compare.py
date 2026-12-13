@@ -198,10 +198,17 @@ def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
                 if case in HIGH_CASES and (
                     meta["case"] != case
                     or meta["first_batch"] != 200 * shard
+                    or meta["Ne"] != 10000
+                    or not np.array_equal(d["track_edges_keV"], np.linspace(0, E0 * 1e3, 1001))
                     or d["fate"].size != 10000
                     or meta["transport_core"] != "highenergy"
                 ):
                     raise ValueError(f"{path}: wrong high-energy shard or batch range")
+                if case in HIGH_CASES and metas:
+                    varying = {"first_batch", "runtime_s"}
+                    keys = (set(meta) | set(metas[0])) - varying
+                    if any(meta.get(k) != metas[0].get(k) for k in keys):
+                        raise ValueError(f"{path}: inconsistent physics metadata")
                 metas.append(meta)
         fate, E_exit, cos_exit, ph_primary, ph_k = (
             np.concatenate(c) for c in zip(*parts, strict=True)
