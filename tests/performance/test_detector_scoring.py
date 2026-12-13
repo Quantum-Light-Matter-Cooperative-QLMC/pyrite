@@ -422,6 +422,76 @@ def test_relative_escape_stages_only_required_pieces_per_region():
     )
 
 
+@pytest.mark.parametrize("tau", [0.0, 1.5, 3.0])
+def test_downstream_slab_isotropic_matches_lab_integral(tau):
+    from pyrite.perf._escape_relative import _arc_survival, _stage_arc_geometry
+    from pyrite.perf._escape_slab import SLAB_ORDER, _slab_basis, slab_arc_geometry
+
+    half_angle = math.pi / 6
+    tilts = np.cos(np.radians([0, 20, 30, 70, 150, 179]))
+    depths = np.broadcast_to(np.array([[0.25], [1.0]]), (2, tilts.size))
+    arcs = _stage_arc_geometry(np, slab_arc_geometry(depths, half_angle))
+    survival = _arc_survival(np, arcs, tilts.size, SLAB_ORDER, np.array([tau]))[..., 0]
+    knots = np.linspace(0, math.pi, 17)
+    weights = _slab_basis(knots, tilts, half_angle, 16).sum(axis=2)
+    integrated = np.sum(weights * survival, axis=1)
+
+    # Isotropy leaves an independent product quadrature in lab cosine and depth.
+    nodes, q = np.polynomial.legendre.leggauss(32)
+    span = 1.0 - math.cos(half_angle)
+    cosines = 1.0 - 0.5 * span * (1.0 - nodes)
+    line = 0.25 + 0.375 * (1.0 + nodes)
+    reference = 0.5 * math.pi * span * (q @ np.exp(-tau * line[:, None] / cosines) @ q)
+    np.testing.assert_allclose(integrated, reference, rtol=6e-6, atol=0)
+
+
+def test_downstream_slab_guard_checks_side_face_and_optical_depth():
+    from pyrite.perf._escape_slab import _downstream_depths
+
+    segments = dict(
+        thickness_ang=10.0,
+        crystal_width_ang=12.0,
+        crystal_height_ang=12.0,
+        r_mid=np.array([[0.0, 0.0, 4.0], [5.0, 0.0, 4.0]]),
+        L_ang=np.full(2, 2.0),
+        v_hat=np.array([[0.0, 0.0, 1.0]] * 2),
+    )
+    axis = np.array([0.0, 0.0, 1.0])
+    angle = math.pi / 6
+    depths = _downstream_depths(segments, np.array([0]), axis, angle, 0.4)
+    np.testing.assert_array_equal(depths, [[7.0], [5.0]])
+    assert _downstream_depths(segments, np.array([0, 1]), axis, angle, 0.4) is None
+    assert _downstream_depths(segments, np.array([0]), axis, angle, 0.5) is None
+    assert _downstream_depths(segments, np.array([0]), axis, 0.1, 0.4) is None
+
+
+def test_downstream_slab_replay_uses_guarded_route(monkeypatch):
+    from pyrite.perf import _escape_slab
+    from pyrite.perf.detector_scoring import replay_cone_spectrum
+
+    segments, kwargs = _relative_escape_rows()
+    kwargs.update(
+        angular_order=12, survival_order=12, workload="D", escape_angular_frame="electron-relative"
+    )
+    packed = replay_cone_spectrum(segments, **kwargs, escape_route="packed")
+    # One-row tiles exercise admission and side-exit fallback in the same request.
+    kwargs["chunk"] = 1
+    original = _escape_slab._downstream_depths
+    admissions = []
+
+    def record(*args):
+        result = original(*args)
+        admissions.append(result is not None)
+        return result
+
+    monkeypatch.setattr(_escape_slab, "_downstream_depths", record)
+    slab = replay_cone_spectrum(segments, **kwargs, escape_route="slab")
+    assert any(admissions) and not all(admissions)
+    for name, output in slab.items():
+        np.testing.assert_array_equal(output == 0, packed[name] == 0)
+        np.testing.assert_allclose(output, packed[name], rtol=2e-4, atol=0)
+
+
 def test_relative_escape_interpolates_only_accepted_panels(monkeypatch):
     from pyrite.perf import _escape_relative
 
@@ -557,6 +627,33 @@ def test_cuda_escape_piece_transmission_matches_array_path():
         reference = fraction * mean_transmission(start * mu, end * mu, xp=xp)
         actual = _cuda_piece_transmission()(fraction, start, end, mu)
         xp.testing.assert_array_equal(actual, reference)
+
+
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA arc contraction parity")
+@pytest.mark.parametrize("per_row", [False, True])
+def test_cuda_packed_arc_survival_matches_array_path(per_row):
+    from pyrite._backend import xp
+    from pyrite.perf._escape_relative import (
+        _arc_survival,
+        _packed_arc_survival,
+        _stage_arc_geometry,
+    )
+
+    rng = np.random.default_rng(172)
+    arcs = []
+    for region, live in enumerate((np.array([0, 2]), np.array([1, 2, 3]))):
+        n_phi = 8 * (region + 1)
+        weights = np.full((live.size, 2, n_phi), 1 / n_phi)
+        owners = np.repeat(np.arange(weights.size), 2)
+        lengths = rng.uniform(0, 80, (2, owners.size))
+        arcs.append((region, live, (owners, np.full(owners.size, 0.5), *lengths), weights))
+    geometry = _stage_arc_geometry(xp, arcs)
+    shape = (4, 24) if per_row else (24,)
+    mu = xp.asarray(np.geomspace(1e-9, 1, math.prod(shape)).reshape(shape))
+    expected = _arc_survival(xp, geometry, 4, 2, mu).get()
+    actual = _packed_arc_survival(xp, geometry, 4, 2, mu).get()
+    np.testing.assert_array_equal(actual == 0, expected == 0)
+    np.testing.assert_allclose(actual, expected, rtol=3e-15, atol=0)
 
 
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")

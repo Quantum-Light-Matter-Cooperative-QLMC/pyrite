@@ -299,10 +299,11 @@ def continuous_cone_scores(r, n, cone, ctx):
 
 def check_forward_stages(rule):
     """Reject a rule that cannot score its workload, before any transport."""
-    from pyrite.perf.detector_scoring import effective_photon_endpoint
+    from pyrite.perf.detector_scoring import effective_photon_endpoint, validate_escape_route
 
     workload = rule.get("workload", "CD")
     escape_frame = rule.get("escape_angular_frame", "lab")
+    validate_escape_route(rule.get("escape_route", "legacy"), workload, escape_frame)
     tile = rule.get("escape_angle_tile")
     if "D" in workload and escape_frame == "lab" and (type(tile) is not int or tile <= 0):
         raise ValueError("the forward request requires a positive integer escape_angle_tile")
@@ -1203,6 +1204,25 @@ def main():
     parser.add_argument(
         "--forward-request", type=Path, help="resolved #1660 C or D request for the chosen scene"
     )
+    parser.add_argument("--forward-discrete", action="store_true", help="unit-weight D photons")
+    parser.add_argument(
+        "--discrete-add-angle",
+        type=float,
+        action="append",
+        default=[],
+        help="additional cone half-angle in degrees, scored on the same primaries",
+    )
+    parser.add_argument(
+        "--discrete-split-draws",
+        type=int,
+        default=0,
+        help="uniform-in-cone directions per sampled photon and cone (0: analog)",
+    )
+    parser.add_argument(
+        "--discrete-retain-all",
+        action="store_true",
+        help="keep the full electron rows for a sparse-retention timing or parity control",
+    )
     parser.add_argument(
         "--forward-pool",
         choices=["clear", "persistent"],
@@ -1354,9 +1374,31 @@ def main():
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
         )
+    if args.forward_discrete:
+        if (
+            args.forward_request is None
+            or args.forward_rule is not None
+            or args.transport_core != "cuda"
+            or args.estimator != "discrete"
+            or args.capture_tracks is not None
+            or args.tables_only
+            or args.population is not None
+            or args.spectrum_step_ev
+            or args.spectrum_geometric_nodes
+            or args.discrete_split_draws < 0
+            or any(not 0 < angle <= 90 for angle in args.discrete_add_angle)
+        ):
+            parser.error(
+                "--forward-discrete requires a D request and ordinary discrete CUDA transport"
+            )
+        args.device_segments = "on"
+    elif args.discrete_add_angle or args.discrete_retain_all or args.discrete_split_draws:
+        parser.error("discrete angle and retention controls need --forward-discrete")
     forward_request = None
     if args.forward_request is not None:
-        if args.forward_rule is None and not (args.capture_only or args.tables_only):
+        if args.forward_rule is None and not (
+            args.capture_only or args.tables_only or args.forward_discrete
+        ):
             parser.error("--forward-request needs --forward-rule, --capture-only or --tables-only")
         if any(
             value is not None
@@ -1371,6 +1413,8 @@ def main():
         ):
             parser.error("--forward-request supplies its own cutoff and scattering controls")
         forward_request = load_forward_request(args.forward_request, args.scene)
+        if args.forward_discrete and forward_request["workload"] != "D":
+            parser.error("--forward-discrete needs workload D")
     forward = None
     forward_rule_sha256 = None
     if args.forward_rule is not None:
@@ -1526,6 +1570,18 @@ def main():
         select_stopping_table,
     )
 
+    discrete = None
+    if args.forward_discrete:
+        from discrete_forward import DiscreteForward
+
+        discrete = DiscreteForward(
+            forward_request,
+            args.discrete_add_angle,
+            comp,
+            brem,
+            args.discrete_split_draws,
+        )
+
     entries = select_elastic_tables(entries, args.elsepa_level, args.elsepa_table)
     stopping = select_stopping_table(stopping, args.sbethe_table)
     table_audit = benchmark_table_audit(
@@ -1644,6 +1700,9 @@ def main():
             rows_per_round=args.rows_per_round,
             device_staging=args.device_staging,
             on_round=on_round,
+            _photon_score_floor_eV=(
+                discrete.floor_eV if discrete is not None and not args.discrete_retain_all else None
+            ),
         ),
     )
     log = Messages()
@@ -1677,6 +1736,7 @@ def main():
         # ELSEPA bypasses the LUT anyway; explicit so `auto` cannot fall back on it.
         transport_lut_config=TransportLUTConfig(enabled=False),
         keep_segments_on_device=args.device_segments,
+        _complete_hard_photons=discrete is None,
     )
     if (args.mixed_c1 is None) != (args.mixed_c2 is None):
         parser.error("--mixed-c1 and --mixed-c2 go together")
@@ -1764,6 +1824,8 @@ def main():
         free(request=True)
         sync()
         t0 = time.perf_counter()
+        if discrete is not None:
+            discrete.start(seed)
         transport_s = scoring_s = 0.0
         grids = {label: dict(seconds=0.0, density_sum=None, chunks=set()) for label in grid_nodes}
         for offset, n in balanced_blocks(histories, args.block):
@@ -1785,7 +1847,7 @@ def main():
             if sink is not None:
                 block = sink.finish()
                 flushes.append(sink.flushes)
-            elif reducer is not None:
+            elif reducer is not None or discrete is not None:
                 block = {}
             else:
                 block = block_scores(r, n, kwargs["E0_keV"])
@@ -1799,6 +1861,8 @@ def main():
             elif not args.capture_only and args.estimator == "continuous":
                 if sink is None:  # a row sink scored the cone flush by flush
                     block |= cone_block(r, n)
+            elif discrete is not None:
+                discrete.block(r, offset, n)
             elif not args.capture_only:
                 block |= discrete_cone_scores(host_segments(r), n, cone)
             sync()
@@ -1960,12 +2024,18 @@ def main():
     # A replay launches more rows than are retained, so the bound still holds.
     full_tail = any("full-history" in m for m in work["schedule"])
     launched, retained = work["launched_rows"], work["retained_rows"]
-    if work["launches"] and (launched > retained or (not full_tail and launched != retained)):
+    sparse = discrete is not None and not args.discrete_retain_all
+    expected_rows = (
+        launched >= retained
+        if sparse
+        else launched <= retained and (full_tail or launched == retained)
+    )
+    if work["launches"] and not expected_rows:
         raise RuntimeError(f"replayed rows detected: {work}")
     capture_record = None if capture is None else capture.finish()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     npz = args.output.with_suffix(".npz")
-    if reducer is None:
+    if reducer is None and discrete is None:
         np.savez_compressed(npz, **scores)
     if last_grids:
         np.savez_compressed(args.output.with_suffix(".grid.npz"), **last_grids)
@@ -2088,7 +2158,17 @@ def main():
         )
     if forward_request is not None:
         record["forward_request"] = forward_request
-    if reducer is None:
+    if discrete is not None:
+        if discrete.n != args.histories:
+            raise RuntimeError("discrete score population did not match the transport")
+        record.update(
+            schema="pyrite.forward-discrete.d.v2",
+            estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
+            row_retention="photon-and-terminal" if sparse else "all",
+            purpose="profiling",
+            discrete_forward=discrete.record(),
+        )
+    elif reducer is None:
         record["raw_scores_sha256"] = file_sha256(npz)
     else:
         from pyrite._util.io import atomic_write_text

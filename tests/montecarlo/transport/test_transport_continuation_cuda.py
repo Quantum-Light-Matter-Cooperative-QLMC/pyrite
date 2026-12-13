@@ -689,3 +689,42 @@ def test_bounded_staging_spill_matches_full_history(radiative_reference, mode, b
         assert all(r["spilled_round"] == 0 for r in assembly)
     elif budget is None:
         assert all(r["staged"] for r in assembly)
+
+
+def test_photon_scoring_retains_only_selected_rows():
+    from pyrite.montecarlo.transport.events import TERMINAL_EVENTS
+
+    kw = dict(keep_segments_on_device=True, _complete_hard_photons=False, Ne=128)
+    reference = _continued(17, 73)
+    joined = _radiative(reference, **kw)
+    floor = 10_000.0
+    records = []
+    config = replace(
+        reference,
+        continuation=TransportContinuationConfig(
+            rows_per_round=31,
+            active_histories=53,
+            _photon_score_floor_eV=floor,
+            on_round=records.append,
+        ),
+    )
+    sparse = _radiative(config, **kw)
+    photons = _host(joined["hard_radiative_k_eV"]) >= floor
+    selected = photons | np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
+    assert photons.any() and (~selected).any()
+    assert sum(record["rows"] for record in records if record["phase"] == "round") == selected.size
+    for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
+        assert sparse[key] == joined[key]
+    for key in (
+        "electron_id",
+        "flight_id",
+        "substep_id",
+        "event_kind",
+        "r_mid",
+        "v_hat",
+        "L_ang",
+        "E_end_keV",
+        "hard_radiative_k_eV",
+        "hard_radiative_Z",
+    ):
+        np.testing.assert_array_equal(_host(sparse[key]), _host(joined[key])[selected], err_msg=key)

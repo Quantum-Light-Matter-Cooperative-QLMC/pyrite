@@ -213,6 +213,14 @@ def _endpoint_panels(rule, bands, order):
     return endpoint_panels(bands, order) if rule == "row-clipped" and bands else None
 
 
+def validate_escape_route(route, workload, frame):
+    """Keep experimental D algorithms explicit in the replay rule."""
+    if route not in ("legacy", "packed", "slab"):
+        raise ValueError(f"unknown relative escape route: {route!r}")
+    if route != "legacy" and ("D" not in workload or frame != "electron-relative"):
+        raise ValueError("the escape route requires electron-relative D scoring")
+
+
 def replay_cone_spectrum(
     segments: Mapping[str, Any],
     *,
@@ -233,6 +241,7 @@ def replay_cone_spectrum(
     escape_angular_frame: Literal["lab", "electron-relative"] = "lab",
     survival_order: int | None = None,
     photon_endpoint: Literal["shared", "row-clipped"] | None = None,
+    escape_route: Literal["legacy", "packed", "slab"] = "legacy",
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -261,6 +270,7 @@ def replay_cone_spectrum(
     from ._escape_relative import score_escape_relative
     from ._source_cone import score_source_cone
 
+    validate_escape_route(escape_route, workload, escape_angular_frame)
     stages = _admit_spectral_replay(
         source_angular_frame, escape_angle_tile, workload, escape_angular_frame
     )
@@ -289,6 +299,7 @@ def replay_cone_spectrum(
     absorption_edges = absorption_edges_keV(comp)
     bands = _spectral_bands(edges, energy_keV, score_floor_eV, absorption_edges)
     rules = _spectral_rules(bands, energy_order)
+    energy_bounds = (1e3 * bands[0][1][0][0], 1e3 * bands[-1][1][-1][1]) if bands else None
     endpoint = _endpoint_panels(endpoint_rule, bands, energy_order)
     point_score = partial(
         mc_coupled_brem_spectrum,
@@ -326,6 +337,8 @@ def replay_cone_spectrum(
                 scores,
                 (angular_order, survival_order or angular_order, photon_tile, chunk),
                 endpoint=endpoint,
+                escape_route=escape_route,
+                energy_bounds_eV=energy_bounds,
             )
         if "escape" in absorbers and escape_angle_tile is not None:
             score_escape_cone(

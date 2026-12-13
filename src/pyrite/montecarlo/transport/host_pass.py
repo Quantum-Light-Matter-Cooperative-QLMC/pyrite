@@ -3,8 +3,7 @@
 Stages run in the historical order -- validate controls, build layer tables,
 sample the entrance state, prepare lookup/stopping inputs, allocate row
 buffers, dispatch one core, assemble the result -- so arrays, dtypes, row
-order, RNG streams and error precedence match the former single function.
-Accelerator modules stay lazily imported.
+order, RNG streams and error precedence stay stable. Accelerators load lazily.
 
 Validation: sbethe-corrected-stopping
 """
@@ -17,6 +16,7 @@ import numpy as np
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..geometry import validate_transverse_dimensions
+from ._continuation_photons import _validate_photon_row_retention
 from ._host_array_claims import (
     copy_host_array,
     copy_host_arrays,
@@ -867,6 +867,7 @@ def _run_per_electron(t, *, lut):
         "keys": t.transport_keys,
         "on_batch": p.transport_progress,
     }
+    _validate_photon_row_retention(t, options["config"], lut)
     options["config"] = _with_row_sink(t, options["config"], core_xp, lut)
     if lut:
         lut_tables = (t.transport_lut.n_el, s.L_top, s.L_bot, t.transport_lut, e.E_keV)

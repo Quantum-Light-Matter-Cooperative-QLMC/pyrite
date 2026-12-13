@@ -236,6 +236,7 @@ def _source_4pi_settings(parser, args):
                 args.source_angular_frame,
                 args.escape_angle_tile,
                 args.escape_angular_frame,
+                args.escape_route,
                 args.survival_order,
                 args.photon_endpoint,
                 args.workload,
@@ -271,6 +272,7 @@ def spectral_settings(parser, args):
             args.source_angular_frame,
             args.escape_angle_tile,
             args.escape_angular_frame,
+            args.escape_route,
             args.survival_order,
             args.photon_endpoint,
             args.score_floor_ev,
@@ -289,7 +291,21 @@ def spectral_settings(parser, args):
         args.survival_order < 1 or args.escape_angular_frame != "electron-relative"
     ):
         parser.error("--survival-order needs a positive value and an electron-relative D frame")
-    from pyrite.perf.detector_scoring import effective_photon_endpoint, spectral_bin_edges
+    from pyrite.perf.detector_scoring import (
+        effective_photon_endpoint,
+        spectral_bin_edges,
+        validate_escape_route,
+    )
+
+    if args.escape_route is not None:
+        try:
+            validate_escape_route(
+                args.escape_route,
+                args.workload or "CD",
+                args.escape_angular_frame or "lab",
+            )
+        except ValueError as error:
+            parser.error(f"--escape-route: {error}")
 
     try:
         endpoint = effective_photon_endpoint(
@@ -319,6 +335,8 @@ def spectral_settings(parser, args):
     )
     if args.workload is not None:
         settings["workload"] = args.workload
+    if args.escape_route is not None:
+        settings["escape_route"] = args.escape_route
     return settings
 
 
@@ -384,6 +402,11 @@ def main():
         "--survival-order",
         type=int,
         help="electron-relative D survival nodes per ring region (default: angular order)",
+    )
+    parser.add_argument(
+        "--escape-route",
+        choices=["legacy", "packed", "slab"],
+        help="electron-relative D implementation (default: legacy)",
     )
     parser.add_argument(
         "--photon-endpoint",

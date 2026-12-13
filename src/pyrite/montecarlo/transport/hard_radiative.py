@@ -476,7 +476,8 @@ def _complete_hard_radiative_chunk(
     return photon_direction, target_momentum
 
 
-def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+def _bremslib_angular_grid(staged, incident, energy, theta):
+    """Tabulated DDCS and exact solid-angle masses for its linear polar cells."""
     n = energy.size
     # A row of the BremsLib evaluator represents one emission angle.
     # Flatten photon-major, preserving each scalar call's theta order. Unlike
@@ -500,6 +501,13 @@ def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
             + np.diff(ddcs, axis=1) / widths * (np.sin(b) - np.sin(a) - widths * np.cos(b))
         )
     )
+    return ddcs, cell_mass
+
+
+def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
+    n = energy.size
+    ddcs, cell_mass = _bremslib_angular_grid(staged, incident, energy, theta)
+    widths = np.diff(theta)
     cumulative = np.cumsum(cell_mass, axis=1)
     if np.any(~np.isfinite(cumulative[:, -1]) | (cumulative[:, -1] <= 0.0)):
         raise ValueError("BremsLib DDCS has no positive angular integral")
@@ -512,7 +520,7 @@ def _bremslib_polar_chunk(staged, incident, energy, uniforms, theta):
     target -= np.where(cell > 0, cumulative[row, np.maximum(cell - 1, 0)], 0.0)
     low, high = theta[cell].copy(), theta[cell + 1].copy()
     left, right = ddcs[row, cell], ddcs[row, cell + 1]
-    left_theta, width = a[cell], widths[cell]
+    left_theta, width = theta[cell], widths[cell]
     for _ in range(52):
         mid = 0.5 * (low + high)
         partial = (
@@ -561,7 +569,7 @@ def _device_module(array):
 
 
 def complete_hard_radiative_events(
-    segments, tables, seed: int, *, track_keys=None, schiff_angles=False
+    segments, tables, seed: int, *, track_keys=None, photon_keys=None, schiff_angles=False
 ) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
@@ -571,7 +579,9 @@ def complete_hard_radiative_events(
     ``track_keys[electron_id]`` and the photon's ordinal among that track's
     positive-photon rows in (flight, substep) order, so a photon's direction
     is independent of row, block and generation order. Lineage-keyed draws
-    ignore ``seed``. Each call stages its own element tables, and non-photon
+    ignore the seed. Explicit photon keys address the selected positive rows in
+    input order, independently of which other events were retained, and
+    cannot be combined with track keys. Each call stages its own element tables, and non-photon
     rows retain the two zero-vector result fields.
 
     BremsLib DDCS interpolation, sampling and recoil use NumPy binary64,
@@ -611,7 +621,13 @@ def complete_hard_radiative_events(
 
     directions = _lazy_zeros(energies.size)
     momenta = _lazy_zeros(energies.size)
-    if track_keys is None:
+    if photon_keys is not None:
+        if track_keys is not None or np.shape(photon_keys) != photon_rows.shape:
+            raise ValueError("explicit photon keys require one key per positive photon row")
+        from .lineage import keyed_uniforms
+
+        uniforms = keyed_uniforms(photon_keys, 2)
+    elif track_keys is None:
         rng = np.random.default_rng(int(seed) ^ 0xD6023FEA38B57C29)
         # Shape (N, 2) consumes exactly the same consecutive MT/PCG uniform
         # words as the former two scalar random() calls per photon (even N=0).
