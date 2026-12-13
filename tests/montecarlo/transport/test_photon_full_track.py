@@ -1063,10 +1063,15 @@ def test_electron_contiguous_gates_require_signal_and_agreement(electron_shower)
         geant4_feedback_delta=(0.00025, 0.00002),
     )
     report = dict(
-        filtered=False, pyrite_histories=768, geant4_histories=2_400_000, windows=[broad, peak]
+        filtered=False,
+        pyrite_histories=768,
+        geant4_histories=2_400_000,
+        geant4_control_histories=2_400_000,
+        windows=[broad, peak],
     )
     qualify = electron_shower["qualify_contiguous"]
     assert qualify(report)["pass_"]
+    assert not qualify(dict(report, geant4_control_histories=300_000))["exposure"]
     peak["pyrite_feedback_delta"] = (0.00001, 0.00003)
     assert not qualify(report)["pass_"]
     peak["pyrite_feedback_delta"] = (0.0005, 0.00003)

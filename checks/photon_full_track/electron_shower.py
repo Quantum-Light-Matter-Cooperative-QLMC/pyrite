@@ -239,6 +239,7 @@ def compare(pyrite_on, pyrite_off, geant4_on, geant4_off, *, filtered):
         filtered=filtered,
         pyrite_histories=int(pn.sum()),
         geant4_histories=int(gn.sum()),
+        geant4_control_histories=int(g0n.sum()),
         units="photons per incident electron",
         windows=report,
     )
@@ -253,7 +254,7 @@ def qualify_contiguous(report):
     peak = windows[504_000, 520_000]
     exposure = (
         report["pyrite_histories"] >= 768
-        and report["geant4_histories"] >= 2_400_000
+        and min(report["geant4_histories"], report["geant4_control_histories"]) >= 2_400_000
         and peak["geant4_redistributed_counts"] >= 1000
     )
     gates = {
