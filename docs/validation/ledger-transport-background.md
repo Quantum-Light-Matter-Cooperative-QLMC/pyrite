@@ -195,10 +195,20 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Claim:** The experimental host partition uses the direct Seltzer–Berger electron spectrum above 100 MeV through 10 GeV. Its soft and hard energy losses sum to the full first moment, and its hard energy sampler inverts the same rate integral.
 - **Code:** `_seltzer_berger_table.py::SeltzerBergerTable.chi`; `montecarlo/transport/hard_radiative.py::{build_radiative_partition,_seltzer_berger_partition,_partition_cells,RadiativePartition.sample_photon_energy}`
 - **Source:** Seltzer and Berger (1986), [scaled spectrum and data provenance](#brem-source-comparison), [dielectric cell integrals](#dielectric-suppression).
-- **Status:** filtered
+- **Status:** anchored
 - **Checks:** For constant scaled spectrum, analytic vacuum and dielectric moments and inverse CDF, log-log interpolation at a geometric midpoint, the all-soft limit, coverage refusals, exact 100 MeV source choice and rejection of angular sampling. Si/W vacuum first moments agree with ESTAR within 1% for three cutoffs at 300 MeV and 1, 3 and 10 GeV. The 100 MeV switch uses the 6% first-moment comparison budget from #439.
 - **Anchor:** `tests/montecarlo/cascades/test_seltzer_berger_partition.py`
-- **Notes:** [Energy partition](../physics/radiation-physics/hard-bremsstrahlung-events.md#experimental-high-energy-partition). No extra electron–electron factor, angular distribution, LPM effect or production transport claim. Independent verification pending.
+- **Notes:** [Energy partition](../physics/radiation-physics/hard-bremsstrahlung-events.md#experimental-high-energy-partition). [Independent derivation](radiation-physics/seltzer-berger-partition.md). No extra electron–electron factor, angular distribution or production transport claim. The optional LPM correction has its own row.
+
+## `lpm-suppression`
+
+- **Claim:** The experimental bulk host partition applies a capped ratio of Migdal's spectrum to its unsuppressed limit to the full Seltzer–Berger energy distribution. The dielectric shift acts on both spin functions. The dielectric cross-section factor enters the integration once.
+- **Code:** `montecarlo/transport/lpm.py::{_migdal_functions,_lpm_factor,refine_lpm_spectrum}`; `montecarlo/transport/hard_radiative.py::_seltzer_berger_partition`
+- **Source:** [Klein (1999)](https://arxiv.org/pdf/hep-ph/9802442), Eqs. 31, 72–76, 80, 82, 84, with the [Geant4 overlap prescription](https://geant4.web.cern.ch/documentation/pipelines/master/prm_html/PhysicsReferenceManual/electromagnetic/electron_incident/bremsstrahlung/ebrem.html).
+- **Status:** anchored
+- **Checks:** 7.7 TeV/cm scale, direct Migdal integrals, weak and square-root limits, finite-plasma infrared limit, implicit scattering parameter and overlap quadrature. Hard rate and loss agree with independent grid integration within 0.01% in the overlap test. Quantiles recover the remaining hard rate.
+- **Anchor:** `tests/montecarlo/cascades/test_lpm.py`, `tests/montecarlo/cascades/test_seltzer_berger_partition.py`
+- **Notes:** [Independent derivation](radiation-physics/lpm-suppression.md). Complete screening, homogeneous amorphous bulk only. The cap and extension to the entire tabulated spectrum are approximations. No angular, finite-target, GPU or full-track claim.
 
 ## `bremslib-radiative-partition`
 

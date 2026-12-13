@@ -41,6 +41,8 @@ bremslib-angular-schiff
 bremslib-electron-electron
 bremslib-high-energy-extension
 dielectric-suppression
+seltzer-berger-partition
+lpm-suppression
 dtr-two-beam-boundary
 dtr-transported-current
 line-tr-phase-reconciliation

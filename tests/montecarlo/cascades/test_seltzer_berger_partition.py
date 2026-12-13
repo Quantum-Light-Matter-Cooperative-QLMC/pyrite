@@ -90,3 +90,78 @@ def test_installed_spectrum_handoff_and_partition(symbol, mass, estar):
             np.testing.assert_allclose(loss * 6.02214076e23 / mass / 1e6, reference, rtol=0.01)
             assert np.all(p.hard_cell_cs_cm2 >= 0)
             assert cutoff <= p.sample_photon_energy(0.5) <= energy
+
+
+def test_lpm_hard_rate_and_energy_sampling_share_one_spectrum(tables):
+    low, sb = tables
+    # A short X0 makes the suppressed region appreciable. No plasma here,
+    # so the small-k spectrum is proportional to 1/sqrt(k).
+    options = dict(seltzer_berger=sb, radiation_length_ang=3.504e7)
+    energy = 1e10
+    reference = build_radiative_partition(low, energy, 1e3, seltzer_berger=sb)
+    p = build_radiative_partition(low, energy, 1e3, **options)
+    assert p.hard_rate_cs_cm2 < reference.hard_rate_cs_cm2
+    assert p.soft_stopping_cs_eV_cm2 < reference.soft_stopping_cs_eV_cm2
+    assert p.total_stopping_cs_eV_cm2 < reference.total_stopping_cs_eV_cm2
+    for u in (0.03, 0.5, 0.95):
+        photon = p.sample_photon_energy(u)
+        upper = build_radiative_partition(low, energy, photon, **options)
+        np.testing.assert_allclose(upper.hard_rate_cs_cm2, (1 - u) * p.hard_rate_cs_cm2, rtol=1e-11)
+        np.testing.assert_allclose(
+            upper.total_stopping_cs_eV_cm2, p.total_stopping_cs_eV_cm2, rtol=1e-12
+        )
+
+
+def test_lpm_dielectric_overlap_in_partition(tables):
+    from pyrite.montecarlo.transport.lpm import _LPM_EV_PER_ANG, _lpm_factor
+
+    low, sb = tables
+    energy, plasma, length, cutoff = 1e10, 80.3, 3.504e7, 1e6
+    p = build_radiative_partition(
+        low, energy, cutoff, seltzer_berger=sb, radiation_length_ang=length, plasma_energy_eV=plasma
+    )
+    # Integrate independently on a fine log-k grid. For this constant chi,
+    # d sigma/d log k is proportional to the combined suppression factor.
+    total = energy + 510998.95
+    gamma = total / 510998.95
+    scale = 6**2 * 8e-27 / (1 - gamma**-2)
+    k = np.geomspace(cutoff, energy, 40001)
+    suppression = _lpm_factor(k, total, 6, length * _LPM_EV_PER_ANG, plasma)
+    spectrum = suppression / (1 + (gamma * plasma / k) ** 2)
+    # 128 nodes per decade give a fractional step ~0.018 and O(step²)
+    # linear interpolation error. Require 0.01% on both moments.
+    np.testing.assert_allclose(
+        p.hard_rate_cs_cm2, scale * np.trapezoid(spectrum, np.log(k)), rtol=1e-4
+    )
+    np.testing.assert_allclose(
+        p.hard_stopping_cs_eV_cm2, scale * np.trapezoid(spectrum, k), rtol=1e-4
+    )
+    with pytest.raises(ValueError, match="LPM requires"):
+        build_radiative_partition(
+            low, 60000.0, 1000.0, radiation_length_ang=length, seltzer_berger=sb
+        )
+
+
+def test_bulk_tungsten_suppresses_photon_counts_more_than_energy():
+    from pyrite.materials.radiation_length import radiation_length_ang
+    from pyrite.validation.brem_sources import SeltzerBergerUnavailableError, load_seltzer_berger
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    try:
+        sb = load_seltzer_berger()
+        tungsten = load_bremsstrahlung_tables(["W"])["W"]
+    except (TableNotFoundError, SeltzerBergerUnavailableError) as exc:
+        pytest.skip(str(exc))
+
+    # W, 19.3 g/cm³. This pins the model, not an experimental uncertainty.
+    x0 = radiation_length_ang([("W", 19.3 * 0.602214076 / 183.84)])
+    plasma = 28.816 * np.sqrt(19.3 * 74 / 183.84)
+    options = dict(seltzer_berger=sb, plasma_energy_eV=plasma)
+    base = build_radiative_partition(tungsten, 1e10, 1e3, **options)
+    joint = build_radiative_partition(tungsten, 1e10, 1e3, radiation_length_ang=x0, **options)
+    # Same numerical budget as the independent log-grid moment test.
+    assert joint.hard_rate_cs_cm2 / base.hard_rate_cs_cm2 == pytest.approx(0.91470, rel=1e-4)
+    assert joint.total_stopping_cs_eV_cm2 / base.total_stopping_cs_eV_cm2 == pytest.approx(
+        0.99894, rel=1e-4
+    )

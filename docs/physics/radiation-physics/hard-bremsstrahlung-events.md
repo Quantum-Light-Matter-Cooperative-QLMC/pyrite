@@ -40,8 +40,20 @@ The vacuum limit gives a log-uniform hard photon energy for constant
 $\chi$. With plasma energy supplied, the same dielectric factor enters
 both moments and the inverse CDF. The result supports energy sampling
 only. Asking for a direction raises an error. Production transport still
-requires a validated angular law and LPM suppression above 100 MeV.
+requires a validated angular law and integration with the transport cores.
 Validation: [seltzer-berger-partition](../../validation/ledger-transport-background.md#seltzer-berger-partition).
+
+Supplying the layer's `radiation_length_ang` enables bulk LPM suppression
+on the high-energy branch. Multiple scattering and dielectric polarization
+both shorten the photon formation length. The host evaluates the Migdal
+spin functions at the dielectric-shifted argument and refines the scaled
+spectrum before splitting it at the cutoff. The dielectric factor in the
+equation above still enters once. For 10 GeV electrons in homogeneous
+tungsten at 19.3 g/cm³ with plasma energy 80.3 eV, this lowers the model
+rate above 1 keV by 8.53% and the total radiative first moment by 0.11%
+relative to dielectric suppression alone. These are bulk predictions,
+with no finite-foil or interface terms.
+Validation: [lpm-suppression](../../validation/radiation-physics/lpm-suppression.md).
 
 ## What a hard photon changes
 

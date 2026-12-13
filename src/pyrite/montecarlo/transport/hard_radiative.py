@@ -30,6 +30,7 @@ from ._host_array_claims import (
     require_supported_host_allocation,
 )
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
+from .lpm import refine_lpm_spectrum
 
 HARD_RADIATIVE_COMPLETION_MODEL = "host-fp64-v1"
 
@@ -88,7 +89,7 @@ class RadiativePartition:
     plasma_energy_eV: float = 0.0
 
     def sample_photon_energy(self, uniform: float) -> float:
-        """Sample a hard photon from the exact piecewise-linear SDCS CDF.
+        """Sample a hard photon from the CDF of the piecewise-linear scaled spectrum.
 
         Validation: bremslib-radiative-partition, seltzer-berger-partition
         """
@@ -138,12 +139,14 @@ def build_radiative_partition(
     *,
     plasma_energy_eV: float = 0.0,
     seltzer_berger: SeltzerBergerTable | None = None,
+    radiation_length_ang: float | None = None,
 ) -> RadiativePartition:
     """Split the electron SDCS at positive ``kc`` with optional dielectric suppression.
 
     Supply ``seltzer_berger`` to use its total electron-atom spectrum above
-    100 MeV for the same Z. This host calculation covers energy only, with
-    no LPM effect. It cannot complete an angular event.
+    100 MeV for the same Z. Supply the layer's radiation length in
+    angstroms for bulk LPM suppression on that branch. Seltzer–Berger
+    covers energy only and cannot complete an angular event.
 
     The parent scaled SDCS is linearly interpolated in reduced photon energy.
     Its dielectric-corrected moments are integrated analytically, *not* by
@@ -163,8 +166,10 @@ def build_radiative_partition(
         raise ValueError("radiative cutoff cannot exceed incident energy")
     if energy > 1e8 and seltzer_berger is not None:
         return _seltzer_berger_partition(
-            seltzer_berger, table.atomic_number, energy, cutoff, plasma
+            seltzer_berger, table.atomic_number, energy, cutoff, plasma, radiation_length_ang
         )
+    if radiation_length_ang is not None:
+        raise ValueError("LPM requires the Seltzer-Berger partition above 100 MeV")
     T_keV = energy / 1.0e3
     if (
         T_keV < table.minimum_incident_energy_keV
@@ -199,7 +204,7 @@ def build_radiative_partition(
     return _partition_cells(table, energy, cutoff, plasma, photon_grid, chi)
 
 
-def _seltzer_berger_partition(table, z, energy, cutoff, plasma):
+def _seltzer_berger_partition(table, z, energy, cutoff, plasma, radiation_length_ang):
     """Seltzer & Berger (1986), scaled cross section in BREME.DAT.
 
     For a neutral atom chi = beta² k (d sigma/dk) / Z² in mb, including
@@ -208,10 +213,12 @@ def _seltzer_berger_partition(table, z, energy, cutoff, plasma):
     between nodes, log-log in T. The unsuppressed first moment gives the
     ESTAR radiative stopping cross section.
 
-    Validation: seltzer-berger-partition
+    Validation: seltzer-berger-partition, lpm-suppression
     """
     values = table.chi(z, energy / 1e6)
     nodes = energy * table.kappa
+    if radiation_length_ang is not None:
+        nodes, values = refine_lpm_spectrum(nodes, values, z, radiation_length_ang, plasma)
     grid = np.union1d(nodes, [cutoff])
     beta2 = 1.0 - (1.0 + energy / _ELECTRON_REST_EV) ** -2
     chi = np.interp(grid, nodes, values) / beta2
