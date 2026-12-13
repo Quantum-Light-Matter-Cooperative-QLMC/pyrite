@@ -113,3 +113,92 @@ Transported speed and direction changes, the vicinity of threshold and
 critical angles, finite detector distance, and an absorbing finite slab
 still need independent comparisons. The results supply no production
 formation gate.
+
+## Reciprocal finite-slab reference
+
+The test-only reference in
+`tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py`
+uses the current-overlap form of Lorentz reciprocity. For an outgoing
+vacuum direction $\hat k$ and one polarization, illuminate the slab from
+the observer with a plane wave of unit electric amplitude and wave
+vector $-k_0\hat k$. Denote its internal and external electric fields by
+$\mathbf E_R$. In the passive $\exp(-i\omega t)$ convention, the overlap
+for a straight charge passage is
+$I=\int \mathbf E_R(\mathbf r(z))\cdot\hat u\,
+\exp(i\omega t(z))\,dz/u_z$. With a two-sided Fourier transform, integrating
+the outgoing flux over positive frequencies gives
+$d^2N/(dE\,d\Omega)=\alpha k_0^2|I|^2/(4\pi^2 E)$ per polarization.
+Here $k_0=2\pi/\lambda_0$, $E=\hbar\omega$, and lengths use mm.
+The overlap follows Eq. (2) of
+[Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), with the
+Fourier sign chosen to match the passive convention above.
+
+The solve uses tangential electric amplitude and the optical admittances
+$Y_s=\gamma$ and $Y_p=\epsilon/\gamma$, where
+$\gamma=\sqrt{\epsilon-|\hat k_{\parallel}|^2}$ on the outgoing branch.
+Tangential electric and magnetic continuity gives the reflected amplitude
+$(Y_a-Y_b)/(Y_a+Y_b)$ for incidence from $a$ into $b$. The reciprocal
+slab field sums both interior directions, the two vacuum legs, and
+the Fabry–Pérot series. Taking the overlap of the first transmitted
+interior wave alone gives a coherent finite-track **direct term** for
+comparison with the first-pass ray yield. The **complete crossing**
+also includes interference, later reflections, and both vacuum legs.
+The direct term is an amplitude decomposition of this reference.
+
+The complete result vanishes for a vacuum slab or zero thickness and
+agrees pointwise in both polarizations with the existing dense
+`planar_transition_radiation` solver within $2\times 10^{-5}$ relative
+where nonzero. The field calculations share the same geometry and
+material assumptions and use different source constructions. Their
+agreement confirms that the stack output contains the phase-matched
+interior field. Adding local Cherenkov photons to that output for the
+same crossing would count the interior contribution again.
+
+### Matched acceptance
+
+All annulus rows here are at 2 eV. The loss and threshold
+cases extend the comparison to weak absorption and small excess above
+threshold. The ray value includes the path-averaged Beer–Lambert
+survival for uniform normal emission.
+
+| Slab and normal track | Annulus polar half-width | Ray yield relative to direct field | Ray yield relative to complete crossing |
+| --- | ---: | ---: | ---: |
+| $n=1.05$, $L=1$ mm, $\gamma=50$ | 30 mrad | +0.70% | +0.68% |
+| Same track | 2 mrad | +10.76% | +10.76% |
+| $n=1.46+2\times10^{-5}i$, $L=0.5$ mm, $\beta=0.8$ | 30 mrad | +1.07% | +1.07% |
+| $n=1.46$, $L=0.5$ mm, $\beta=0.686$ | 30 mrad | +7.02% | +7.04% |
+| $n=1.46$, $L=0.5$ mm, cone refracted to 88.5° | 10 mrad | +155% | +138% |
+
+Above the critical angle, the ray model retains the entire cone. In
+the same 0.5 mm slab at $\beta=0.96$, the complete 2 eV field still
+gives 0.01356 photons/eV over the external annulus
+$1.30\leq\theta\leq1.57$ rad. This is an off-cone finite-slab observable
+of the complete field.
+
+For the inclined $n=1.76$ case at 2 eV, the far-field rectangular aperture
+is specified by $x/z\in[-2.7,-1.6]$ and $y/z\in[-0.45,0.45]$ in slab
+coordinates, with the charge tilted toward $+x$. Both models integrate
+over the same projected rectangle. The field uses
+$d\Omega=dx\,dy/(1+x^2+y^2)^{3/2}$ on the plane $z=1$. The ray result
+uses the exit point as the angular origin, the far-field limit of the
+physical rectangle mask.
+
+| Observable in that aperture | s photons/eV | p photons/eV |
+| --- | ---: | ---: |
+| First-pass local cone | 0.0023256 | 1.07395 |
+| Finite-track direct term | 0.0023250 | 1.07248 |
+| Complete crossing | 0.0026116 | 1.07275 |
+
+In this aperture the ray excess over the direct term is 0.03% in s and
+0.14% in p. The complete crossing gives 12.3% more s polarization than
+the direct term, while the p difference is 0.025%. The reciprocal direct
+term also reproduces the earlier oblique phase-strip p integral
+(5.696 photons/electron in 400–850 nm) and gives 0.1089 in s. This supports
+the p-term diagnostic and leaves the published total and s coefficient
+unresolved. In the wider phase strip, cavity fringes require more angular
+resolution than the direct term.
+
+These are far-field straight-passage comparisons. Finite detector distance,
+changes in track velocity over the formation region, and quantitative
+bounds on when the ray approximation is valid for transport histories
+remain open.
