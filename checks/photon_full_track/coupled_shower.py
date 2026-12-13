@@ -100,7 +100,9 @@ def _reference_energy_blocks(text, history, energy, events):
     """Keep every primary in the checked reference energy-partition denominator."""
     deposit = []
     charged = []
+    worker_prefix = re.compile(r"^G4WT\d+\s*>\s*")
     for line in text.splitlines():
+        line = worker_prefix.sub("", line)
         if line.startswith("DEP "):
             _, event, value = line.split()
             deposit.append((int(event), float(value)))

@@ -787,7 +787,7 @@ def test_coupled_gates_require_coverage_and_feedback_sensitivity(coupled_shower)
 def test_coupled_reference_energy_blocks_require_all_primaries(coupled_shower):
     reduce = coupled_shower["_reference_energy_blocks"]
     deposited = "\n".join(f"DEP {i} {3_000_000 if i == 99 else 0}" for i in range(100))
-    charged = "\nCHG 99 3 400000 0\nCHG 99 4 100000 200000"
+    charged = "\nG4WT0 > CHG 99 3 400000 0\nCHG 99 4 100000 200000"
     history = np.array([0, 99])
     energy = np.array([4e6, 3e5])
     blocks = reduce(deposited + charged, history, energy, 100)
