@@ -41,6 +41,7 @@ Run:
 import argparse
 import gzip
 import json
+import re
 import sys
 from itertools import combinations
 from pathlib import Path
@@ -158,8 +159,6 @@ def _egs_arrays(log_path, case, seed, *, brems="BH"):
 
     Validation: high-energy-full-track
     """
-    import re
-
     with gzip.open(log_path, "rt") as f:
         log = f.read()
     target, energy = HIGH_CASES[case]
@@ -258,6 +257,52 @@ def reduce_geant4(raw_dir, cases=CASES):
         record["track_length_um"] = _parse_h63(raw_dir / f"{case}_h1_h63.csv").tolist()
         (REFERENCE / f"{case}.json").write_text(json.dumps(record) + "\n")
         print(f"{case}: {fate.size} primaries, {ph_k.size} photons")
+
+
+def _bulk_model_readback(log_path, model, lpm):
+    with gzip.open(log_path, "rt") as stream:
+        header = []
+        electron_brem = False
+        for line in stream:
+            if line.startswith("eBrem:"):
+                electron_brem = bool(re.match(r"eBrem:\s+for e-\s", line))
+            elif electron_brem and not line.strip():
+                break
+            elif electron_brem:
+                header.append(line)
+    block = "".join(header)
+    upper = {"sb": "eBremSB", "rel": "eBremLPM"}[model]
+    for pattern in (
+        rf"LPM flag: {int(lpm)} for E > 0\.1 GeV",
+        r"PenBrem\s+: Emin=\s+0 eV\s+Emax=\s+100 MeV",
+        rf"{upper}\s+: Emin=\s+100 MeV",
+    ):
+        if not re.search(pattern, block):
+            raise ValueError(f"{log_path}: electron bremsstrahlung readback lacks {pattern}")
+
+
+def reduce_geant4_bulk(raw_dir):
+    """Reduce the three native #440 bulk controls in their own benchmark cohort."""
+    arms = (("sb", "sb", False), ("rel-off", "rel", False), ("rel-on", "rel", True))
+    records = []
+    for case, (_, energy) in HIGH_CASES.items():
+        for arm, model, lpm in arms:
+            log = raw_dir / arm / case / f"{case}.log.gz"
+            _bulk_model_readback(log, model, lpm)
+            arrays = _geant4_arrays(log)
+            if arrays[0].size != 100_000:
+                raise ValueError(f"{log}: expected 100000 primary histories")
+            records.append(
+                dict(
+                    case=case,
+                    code="geant4-11.4.2-testem5-bulk-no-direct-pairs",
+                    arm=arm,
+                    lpm_flag=lpm,
+                    E0_eV=energy * 1e6,
+                    **observables(energy * 1e6, *arrays),
+                )
+            )
+    return records
 
 
 def _result_path(case, variant):
@@ -569,6 +614,7 @@ def main(argv=None):
             "compare",
             "compare-nist",
             "reduce-geant4",
+            "reduce-geant4-bulk",
             "reduce-pyrite",
             "reduce-egsnrc",
             "suppression",
@@ -612,6 +658,13 @@ def main(argv=None):
         if args.variant != "highenergy" or args.raw_dir is None:
             parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")
         reduce_egsnrc(args.raw_dir, brems=args.egs_brems)
+        return 0
+    if args.mode == "reduce-geant4-bulk":
+        if args.raw_dir is None or not args.output:
+            parser.error("reduce-geant4-bulk needs RAW_DIR and --output")
+        rows = reduce_geant4_bulk(args.raw_dir)
+        records = ",\n".join(json.dumps(row, allow_nan=False) for row in rows)
+        Path(args.output).write_text(f"[\n{records}\n]\n")
         return 0
     if args.mode == "reduce-geant4":
         reduce_geant4(args.raw_dir, cases)

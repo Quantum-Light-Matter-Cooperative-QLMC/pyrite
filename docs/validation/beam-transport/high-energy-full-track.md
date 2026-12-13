@@ -183,6 +183,55 @@ failures remain recorded with their original tolerances. A separate
 reduction of the raw logs reproduced the NIST photon moments and
 residuals for all four cases.
 
+## Native Geant4 bulk suppression controls
+
+The original Geant4 11.4.2 electron model dump reads `PenBrem` through
+1 GeV. The global LPM flag was enabled, but it applied to the native
+relativistic model above that range. The EGSnrc v2026 NIST and
+Bethe–Heitler options use different photon cross sections and share
+the same absence of a native bulk dielectric or LPM switch. The
+EGSnrc density-effect correction in the collision stopping power is
+separate from bremsstrahlung suppression.
+
+Geant4 applies a dielectric factor in both its [Seltzer–Berger model](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/standard/src/G4SeltzerBergerModel.cc)
+and its [relativistic model](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/standard/src/G4eBremsstrahlungRelModel.cc).
+In the relativistic model the LPM flag enables an additional
+material-dependent test. The total electron energy must exceed
+$E_{\rm LPM}\hbar\omega_p/(m_e c^2)$. For the benchmark materials
+this is about 0.42 GeV in W and 4.4 GeV in Si. With these beam energies
+the active branch is therefore accessible only in 1 GeV W.
+
+Job 23310 at `c2e4e0350f13` ran 100,000 primaries per case and
+configuration. The controls retain Penelope transport with direct pair production
+disabled, keep PenBrem through 100 MeV, and explicitly select the native electron bremsstrahlung model above 100 MeV.
+Selecting the relativistic model in this range extends its use below
+the default crossover and is a sensitivity calculation. Each native
+model and LPM flag was confirmed in the electron process dump.
+
+| Target | Energy | PenBrem, no direct pairs | Seltzer–Berger | Relativistic, LPM off | Relativistic, LPM on | PyRITE FP64 |
+|---|---:|---:|---:|---:|---:|---:|
+| W | 300 MeV | 0.28300 | 0.31097 | 0.31274 | 0.31274 | 0.27809 |
+| W | 1 GeV | 0.32543 | 0.31368 | 0.31807 | 0.31830 | 0.30357 |
+| Si | 300 MeV | 0.10632 | 0.11457 | 0.11348 | 0.11348 | 0.10749 |
+| Si | 1 GeV | 0.12309 | 0.12565 | 0.12598 | 0.12598 | 0.12117 |
+
+Values are photons at creation with $k$ ≥ 100 keV per primary. At 1 GeV
+in W, PyRITE is 3.2% below the Geant4 Seltzer–Berger arm and 4.6%
+below the relativistic arm with LPM enabled. The two relativistic
+arms differ by 0.00023 photons per primary there, and give identical
+count integrals at 1, 10, 100 keV and 1 MeV in the other cases.
+Activating Geant4's LPM branch also switches its screening
+approximation. The paired comparison measures the effect of that
+full model switch.
+
+At 300 MeV in W the relativistic arm gives 12.5% more photons above
+100 keV than PyRITE even though LPM is inactive. The comparison
+changes the underlying bremsstrahlung cross section as well as
+including dielectric suppression, so the PenBrem-to-native
+differences include both changes. The original TestEm5 cohort
+provides the fixed acceptance comparisons. These bulk models
+leave finite-foil interference untested.
+
 ## Fixed-track suppression controls
 
 Fold each radiation law through the same saved primary track-length

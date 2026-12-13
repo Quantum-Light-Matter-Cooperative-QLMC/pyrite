@@ -378,3 +378,36 @@ def test_egsnrc_nist_comparison_record():
             assert pairs["geant4", "egsnrc_nist"]["photon_cdf_distance"] == pytest.approx(
                 0.0038, abs=5e-5
             )
+
+
+def test_geant4_bulk_model_readback(tmp_path):
+    import gzip
+    import runpy
+
+    readback = runpy.run_path(str(BENCH / "compare.py"))["_bulk_model_readback"]
+    log = tmp_path / "test.log.gz"
+    with gzip.open(log, "wt") as stream:
+        stream.write(
+            "eBrem:  for e-  XStype:4  SubType=3\n"
+            "      LPM flag: 0 for E > 0.1 GeV\n"
+            "             PenBrem : Emin=    0 eV  Emax=  100 MeV\n"
+            "            eBremLPM : Emin=  100 MeV Emax=  100 TeV  ModifiedTsai\n\n"
+        )
+    readback(log, "rel", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "rel", True)
+    with pytest.raises(ValueError, match="eBremSB"):
+        readback(log, "sb", False)
+
+
+def test_geant4_bulk_control_records():
+    data = json.loads((BENCH / "reference" / "geant4_bulk.json").read_text())
+    count = {(row["case"], row["arm"]): row["photon_count_ge_100keV"][0] for row in data}
+    assert len(data) == len(count) == 12
+    assert all(row["primaries"] == 100_000 for row in data)
+    assert all(row["lpm_flag"] == (row["arm"] == "rel-on") for row in data)
+    assert count["w_1000mev", "sb"] == 0.31368
+    assert count["w_1000mev", "rel-off"] == 0.31807
+    assert count["w_1000mev", "rel-on"] == 0.31830
+    for case in ("w_300mev", "si_300mev", "si_1000mev"):
+        assert count[case, "rel-off"] == count[case, "rel-on"]

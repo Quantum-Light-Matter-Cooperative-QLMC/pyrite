@@ -262,3 +262,35 @@ normalized binned cumulative photon counts, using the common grid from
 1 keV to the incident kinetic energy. The threshold integrals retain
 absolute per-primary normalization. The original TestEm5 gates are
 evaluated separately by `compare --variant highenergy-flight`.
+
+### Geant4 bulk bremsstrahlung control
+
+Apply `patch_brem_model.py` to the same TestEm5 `src/PhysicsList.cc` used
+for the reference build, retaining the emission and tracking patches.
+Rebuild against Geant4 11.4.2. Use the same four high-energy macros and
+add `/process/inactivate ePairProd` immediately after `/run/initialize`
+as in the direct-pair-disabled reference control. Run each configuration
+in its own directory.
+
+| Control | `PYRITE_G4_BREM_CONTROL` | Before `/run/initialize` |
+|---|---|---|
+| Seltzer–Berger with dielectric suppression | `sb` | `/process/eLoss/LPM false` |
+| Relativistic with dielectric suppression | `rel` | `/process/eLoss/LPM false` |
+| Relativistic with dielectric and native LPM | `rel` | `/process/eLoss/LPM true` |
+
+Confirm the primary-electron block prints `PenBrem` through 100 MeV
+and the requested upper model and LPM flag. The flag configures the
+relativistic model, which also tests the material-dependent activation
+threshold. Retain the log, macro and `h63` track-length output. Compare
+photons at creation on the same thresholds as TestEm5.
+
+Reduce the full 100,000-primary runs with the layout
+`RAW_DIR/{sb,rel-off,rel-on}/CASE/CASE.log.gz`.
+
+```bash
+pixi run --locked python checks/mev_full_track/compare.py reduce-geant4-bulk RAW_DIR \
+  --output geant4_bulk.json
+```
+
+The reducer validates the electron model limits and global LPM flag
+from each log. The committed reduction is `reference/geant4_bulk.json`.
