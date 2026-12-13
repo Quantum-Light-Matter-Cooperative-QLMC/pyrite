@@ -1,8 +1,8 @@
 """Diagnostic planar 1→0 scattering widths for #585.
 
 Run with OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run --locked python
-checks/channeling_submev_width.py. No depth propagation, occupation weighting,
-capture, optical correction or admission decision. The scattering kernels
+checks/channeling_submev_width.py. Forward phase matches only. No depth propagation, occupation weighting,
+capture, medium emission rates or admission decision. The scattering kernels
 are extrapolated below their validated regime.
 
 Validation: cr-line-shape, cr-doppler-line-energy, optical-material-response
@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from numpy.polynomial import Polynomial
 
 from pyrite._util.hashing import file_sha256
 from pyrite.materials.channeling import planar_profile
@@ -25,6 +27,7 @@ from pyrite.montecarlo.channeling import (
     electronic_kernel,
     emission_lines,
     line_energy_eV,
+    longitudinal_kinematics,
     tds_kernel,
 )
 
@@ -70,6 +73,64 @@ def response(crystal: str) -> OpticalResponse:
     )
 
 
+def phase_matches(optics: OpticalResponse, gap_eV: float, beta: float) -> list[float]:
+    """Return forward phase-matched energies in eV inside optical data only.
+
+    Gevorgian and Vardanyan, arXiv:1102.5281 Eq. (6), first harmonic, fixed
+    longitudinal speed beta*c, negligible recoil. In a lossy scalar medium
+    use only the real phase of the passive wave. Vacuum gives gap/(1-beta).
+    A phase match need not be an observable peak.
+
+    Validation: cr-submev-phase-matching
+    """
+    if not np.isfinite(gap_eV) or gap_eV <= 0 or not 0 <= beta < 1:
+        raise ValueError("require a finite positive gap and 0 <= beta < 1")
+    matches = []
+    for energies, eps in optics.segments:
+        if beta == 0:
+            if energies[0] <= gap_eV <= energies[-1]:
+                matches.append(float(gap_eV))
+            continue
+        found = []
+        # Bound Re sqrt(eps) by the corners of each passive rectangle.
+        # The required phase index (1-gap/E)/beta increases with E.
+        low = np.minimum(eps.real[:-1], eps.real[1:]) + 1j * np.minimum(eps.imag[:-1], eps.imag[1:])
+        high = np.maximum(eps.real[:-1], eps.real[1:]) + 1j * np.maximum(
+            eps.imag[:-1], eps.imag[1:]
+        )
+        required = 1 - gap_eV / energies
+        possible = (required[:-1] <= beta * np.sqrt(high).real + 1e-12) & (
+            required[1:] >= beta * np.sqrt(low).real - 1e-12
+        )
+        for j in np.flatnonzero(possible):
+            lo, hi = energies[j : j + 2]
+            a, b = eps[j : j + 2]
+            # Local coordinate t in [0,1]. Eliminate k from n²-k²=Re eps
+            # and 2nk=Im eps. Check the unsquared phase to reject aliases.
+            energy = Polynomial([lo, hi - lo])
+            dielectric = Polynomial([a, b - a])
+            u2 = (energy - gap_eV) ** 2
+            v2 = (beta * energy) ** 2
+            real_part = u2 - v2 * Polynomial(dielectric.coef.real)
+            if a.imag == b.imag == 0:
+                candidates = [gap_eV, *(lo + (hi - lo) * real_part.roots().real)]
+            else:
+                equation = 4 * u2 * real_part - (v2 * Polynomial(dielectric.coef.imag)) ** 2
+                candidates = lo + (hi - lo) * equation.roots().real
+            for value in (lo, hi, *candidates):
+                if lo <= value <= hi:
+                    n = np.sqrt(a + (b - a) * ((value - lo) / (hi - lo))).real
+                    if abs(value * (1 - beta * n) - gap_eV) <= 1e-11 * value:
+                        found.append(float(value))
+        # A repeated root can split at order sqrt(machine epsilon).
+        distinct = []
+        for value in sorted(found):
+            if not distinct or value - distinct[-1] > 1e-7 * value:
+                distinct.append(value)
+        matches.extend(distinct)
+    return matches
+
+
 def screen(
     profile, optics: OpticalResponse, kinetic_keV: int, max_order: int, n_cells: int
 ) -> dict:
@@ -88,6 +149,19 @@ def screen(
     photons = line_energy_eV(gap, energy)
     ((lo, hi),) = optics.bands_eV
     covered = (photons >= lo) & (photons <= hi)
+    _, beta = longitudinal_kinematics(energy)
+    phases = []
+    for block, delta in zip(lines.block[pair], gap, strict=True):
+        roots = phase_matches(optics, float(delta), beta)
+        phases.append(
+            {
+                "block": int(block),
+                "gap_eV": float(delta),
+                "forward_phase_matches_eV": roots,
+                "extinction_k": [float(np.sqrt(optics.epsilon(root)).imag) for root in roots],
+                "at_band_boundary": [root == lo or root == hi for root in roots],
+            }
+        )
     return {
         **row,
         "line": {
@@ -95,10 +169,37 @@ def screen(
             "vacuum_forward_eV": float(photons.mean()),
             "vacuum_range_eV": [float(photons.min()), float(photons.max())],
             "blocks_in_optical_band": int(covered.sum()),
+            "phase_diagnostics": phases,
             "transverse_fwhm_eV": float(width.mean()),
             "mean_fwhm_over_gap": float(np.mean(width / gap)),
         },
     }
+
+
+def diamond_sensitivity(optics: OpticalResponse, row: dict, kinetic_keV: int) -> dict:
+    """Move all knots to one reported error-bar side per coordinate.
+
+    These four stress tests do not assume independent errors or establish
+    a confidence interval. Reuse the central run's exact transverse gaps.
+    """
+    if row["line"] is None:
+        return {}
+    data = np.loadtxt(Path(__file__).parent / "fixtures/submev/diamond.txt")
+    energy, _, n, n_up, n_down, k, k_up, k_down = data.T
+    phases = row["line"]["phase_diagnostics"]
+    _, beta = longitudinal_kinematics(kinetic_keV * 1000.0)
+    scenarios = {}
+    for label, index in (
+        ("n_up", n + n_up + 1j * k),
+        ("n_down", n - n_down + 1j * k),
+        ("k_up", n + 1j * (k + k_up)),
+        ("k_down", n + 1j * (k - k_down)),
+    ):
+        variant = replace(
+            optics, segments=((energy, index**2),), dataset_id=f"{optics.dataset_id}-{label}"
+        )
+        scenarios[label] = [phase_matches(variant, block["gap_eV"], beta) for block in phases]
+    return scenarios
 
 
 def main() -> None:
@@ -121,6 +222,10 @@ def main() -> None:
                     ],
                 }
             )
+            if crystal == "diamond":
+                rows[-1]["finest_phase_sensitivity_eV"] = diamond_sensitivity(
+                    optics, rows[-1]["bonding_charge"][-1], kev
+                )
     json.dump(
         {"plane": [1, 1, 1], "temperature_K": 293.15, "cases": rows},
         sys.stdout,

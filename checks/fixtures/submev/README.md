@@ -1,7 +1,8 @@
 # Optical inputs for the planar width diagnostic
 
 Both files retain dimensionless n and k. The check pins the local file hashes
-and passes the central values to the scalar OpticalResponse model. Neither
+and passes the central values to the scalar OpticalResponse model. For diamond
+it also perturbs one component at a time using the tabulated errors. Neither
 table establishes a channeling radiation spectrum.
 
 ## Diamond

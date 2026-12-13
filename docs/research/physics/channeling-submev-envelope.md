@@ -157,21 +157,81 @@ uses a 300 K sample model. The retained segment spans about 9.93–40 eV.
 See `checks/fixtures/submev/README.md` for attribution, source hashes,
 units and transformations. The check loads both through
 [OpticalResponse](../../validation/radiation-physics/optical-material-response.md).
-It leaves the diamond error bars and the Si temperature mismatch unpropagated.
+The Si temperature mismatch remains unquantified.
 
-- **Diagnostic only.** Prioritize diamond(111) at 200, 300 and 500 keV
+- **Diagnostic only.** Check diamond(111) at 200, 300 and 500 keV
   for a dispersive calculation. All sampled vacuum centres have measured
   optical inputs. Si(111) at 30, 50 and 100 keV has fitted inputs only.
 - **Partial coverage.** At 200 keV in Si the 36.3 eV mean conceals four
   centres above the fit. Keep those blocks unresolved.
-- **Missing data.** Neither table covers its 750 keV or 1 MeV candidates.
+- **Missing data.** Neither table covers its 750 keV or 1 MeV vacuum centres.
   [Windt et al.](https://doi.org/10.1364/AO.27.000279) report thin-film
   constants spanning the relevant wavelengths. Sample equivalence, edge
   resolution and redistribution terms need review before use.
 
-No thickness or aperture is admitted for escaped spectra. A medium calculation
-needs to search each continuous measured band for all Doppler roots, including
-turning points, and flag unresolved roots at data boundaries. It must track
+### Forward phase matching inside the data bands
+
+At 500 keV in diamond(111), six of nine blocks carrying the 1→0 transition
+have at least one forward phase match. This is the clearest case for a
+finite-slab diagnostic on these inputs. At 200 and 300 keV all the vacuum
+centres lie in the measured band, yet the central optical values give no
+match there. Conversely, a vacuum centre outside the data can have an
+in-band solution. The search therefore uses every measured interval,
+independently of the vacuum screen.
+
+The [phase condition](../../validation/channeling/cr-submev-phase-matching.md)
+uses the real part of the passive refractive index at the candidate energy.
+The calculation interpolates complex permittivity linearly between knots.
+It includes multiple solutions in one interval and checks the original
+phase residual after eliminating the square root. Roots within a relative
+energy of 0.0000001 may merge. A root on a band boundary is flagged because
+the adjacent interval outside the table is unknown. None of the central
+roots below is on a boundary.
+
+The table gives results at 16 blocks with bonding charge. Counts include
+each block separately, even for symmetry-related gaps. Ranges give the
+extreme candidates across all blocks and branches. The extinction
+coefficient k is the imaginary part of the refractive index, dimensionless.
+
+| Plane | Beam (keV) | Blocks with a match / pair | Matches | Energy extremes (eV) | k extremes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Si(111) | 30 | 7 / 7 | 7 | 10.95–12.27 | 0.992–1.275 |
+| Si(111) | 50 | 9 / 9 | 9 | 11.15–13.36 | 0.784–1.226 |
+| Si(111) | 100 | 9 / 9 | 9 | 11.44–13.34 | 0.787–1.161 |
+| Si(111) | 200 | 15 / 15 | 23 | 11.67–33.37 | 0.019–1.113 |
+| Si(111) | 300 | 16 / 16 | 31 | 11.69–39.90 | 0.011–1.107 |
+| Si(111) | 500 | 16 / 16 | 32 | 11.52–23.96 | 0.057–1.144 |
+| Si(111) | 750 | 16 / 16 | 32 | 11.16–22.96 | 0.065–1.224 |
+| Si(111) | 1000 | 16 / 16 | 32 | 10.83–23.68 | 0.059–1.303 |
+| diamond(111) | 200 | 0 / 3 | 0 | — | — |
+| diamond(111) | 300 | 0 / 5 | 0 | — | — |
+| diamond(111) | 500 | 6 / 9 | 10 | 31.91–69.52 | 0.024–0.248 |
+| diamond(111) | 750 | 7 / 13 | 26 | 30.11–109.89 | 0.005–0.325 |
+| diamond(111) | 1000 | 7 / 16 | 30 | 32.70–51.46 | 0.068–0.235 |
+
+For diamond, `finest_phase_sensitivity_eV` lists the roots in the same
+block order as `phase_diagnostics`. Move either n or k at every knot to
+its reported upper or lower error bar, holding the other component fixed.
+These are four sensitivity tests. No joint error distribution is available.
+
+| Beam (keV) | Central count | n up | n down | k up | k down |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 | 0 | 0 | 0 | 0 | 0 |
+| 300 | 0 | 2 | 0 | 0 | 0 |
+| 500 | 10 | 9 | 6 | 10 | 10 |
+| 750 | 26 | 11 | 28 | 26 | 26 |
+| 1000 | 30 | 0 | 31 | 30 | 30 |
+
+At 300 keV the two additional matches both lie near 35.22 eV. At 1 MeV
+raising n removes every in-band match. Fine structure in the interpolated
+data can create or remove roots, so counting them cannot establish a
+number of resolvable peaks. The large k values in Si at 30–100 keV also
+make a phase-only interpretation particularly limited. No conclusion
+about out-of-band solutions, photon rates or detectability follows.
+
+No thickness or aperture is admitted for escaped spectra. An emission calculation
+needs to handle overlapping branches, including
+turning points. It must track
 absorption and uncertainty across each line profile, propagate to the slab
 surfaces and integrate the transmitted field over the aperture. Check the
 vacuum and transparent limits before comparing against transition radiation

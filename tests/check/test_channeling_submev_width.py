@@ -1,11 +1,13 @@
 """Diagnostic #585 cases distinguish missing pairs from missing optical data."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from checks.channeling_submev_width import response, screen
+from checks.channeling_submev_width import phase_matches, response, screen
 from pyrite.materials.channeling import planar_profile
 from pyrite.montecarlo.channeling import longitudinal_kinematics, transverse_states
 
@@ -64,3 +66,78 @@ def test_record_matches_optical_fixtures_and_screen_grid():
             (12, 8),
             (12, 16),
         ]
+
+
+def _optics(*segments):
+    return replace(
+        response("diamond"),
+        segments=tuple(
+            (np.array(energy, dtype=float), np.array(eps, dtype=complex))
+            for energy, eps in segments
+        ),
+    )
+
+
+@pytest.mark.parametrize("energy", [1.0, 2.0, 3.0])
+def test_vacuum_knots_and_endpoints(energy):
+    vacuum = _optics(([1, 2, 3], [1, 1, 1]))
+    assert phase_matches(vacuum, energy * 0.25, 0.75) == pytest.approx([energy])
+    assert phase_matches(vacuum, energy, 0) == [energy]
+
+
+def test_forward_phase_uses_real_index_and_excludes_missing_intervals():
+    eps = (1.5 + 0.3j) ** 2
+    medium = _optics(([1, 8], [eps, eps]))
+    assert phase_matches(medium, 1, 0.5) == pytest.approx([4])
+    missing = _optics(([1, 3], [eps, eps]), ([5, 8], [eps, eps]))
+    assert phase_matches(missing, 1, 0.5) == []
+
+
+def test_two_roots_in_one_interval_even_with_same_endpoint_signs():
+    # epsilon = 5E/8 - 1/4 gives n(2)=1 and n(4)=3/2.
+    medium = _optics(([1, 5], [0.375, 2.875]))
+    assert phase_matches(medium, 1, 0.5) == pytest.approx([2, 4])
+
+
+def test_tangent_and_evanescent_limits():
+    # E*(1-sqrt(E-1)/2) reaches its maximum of 1 at E=2 on this interval.
+    tangent = _optics(([1.5, 3], [0.5, 2]))
+    assert phase_matches(tangent, 1, 0.5) == pytest.approx([2])
+    assert phase_matches(tangent, 1.001, 0.5) == []
+    # Pure extinction has zero real wave number. This is only a phase match.
+    assert phase_matches(_optics(([1, 5], [-1, -1])), 3, 0.5) == [3]
+
+
+@pytest.mark.parametrize(("gap", "beta"), [(0, 0.1), (1, 1), (np.nan, 0.2), (1, -0.1)])
+def test_invalid_phase_inputs(gap, beta):
+    with pytest.raises(ValueError, match="gap"):
+        phase_matches(response("diamond"), gap, beta)
+
+
+def test_diamond_record_against_independent_sign_scan():
+    # The tabulated 500 keV roots are separated, unlike the tangent fixture.
+    # Bracket each directly in the optical response, without polynomial reduction.
+    root = Path(__file__).resolve().parents[2]
+    path = root / "docs/validation/check-records/channeling-submev/planar-width.json"
+    case = next(
+        row
+        for row in json.loads(path.read_text())["cases"]
+        if row["crystal"] == "diamond" and row["kinetic_keV"] == 500
+    )
+    phases = case["bonding_charge"][-1]["line"]["phase_diagnostics"]
+    assert len(phases) == 9
+    optics = response("diamond")
+    _, beta = longitudinal_kinematics(500_000.0)
+    knots = optics.segments[0][0]
+    energies = np.r_[np.linspace(knots[:-1], knots[1:], 32, endpoint=False).T.ravel(), knots[-1]]
+    index = np.sqrt(optics.epsilon(energies))
+    phase = energies * (1 - beta * index.real)
+    for block in phases:
+        delta = phase - block["gap_eV"]
+        crossings = np.flatnonzero(delta[:-1] * delta[1:] < 0)
+        roots = block["forward_phase_matches_eV"]
+        assert len(crossings) == len(roots)
+        for i, value in zip(crossings, roots, strict=True):
+            assert energies[i] < value < energies[i + 1]
+    assert any(len(block["forward_phase_matches_eV"]) > 1 for block in phases)
+    assert any(not block["forward_phase_matches_eV"] for block in phases)
