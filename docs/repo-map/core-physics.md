@@ -37,6 +37,10 @@ Immutable, content-addressed energy-grid artifact store: canonical `cxr.energy-g
 ## `_bremslib_table.py`
 BremsLib table staging: `BremsLibBremsstrahlungTable`, `prepare_bremslib_table` (exact piecewise-linear solid-angle renormalization, geometric `T1` refinement, 30--100 MeV extension rows filled by `_bremslib_extension`), `solid_angle_integral`, `top_reduced_energy`, and `BREMSSTRAHLUNG_BREMSLIB_MODEL`. A leaf below `montecarlo` and `xsgen` so `xsgen.bremslib.tables` stages tables without importing Monte Carlo; `montecarlo.spectrum.brem_bremslib` re-exports every public name. Ledger `bremslib-angular-model`. Deps: `_bremslib_extension`; otherwise NumPy only.
 
+## `_seltzer_berger_table.py`
+
+Shared Seltzer–Berger energy table and incident-energy interpolation. `validation.brem_sources` owns pinned loading and comparisons. `montecarlo.transport.hard_radiative` owns the experimental host energy partition above 100 MeV.
+
 ## `_bremslib_extension.py`
 Fills BremsLib's 30--100 MeV extension rows at staging (#439): `extend_above_complete` holds the SDCS tip ratio of the last complete row and builds `x > 0` angular shapes from the library `k = 0` shape times the Schiff (Koch–Motz 2BS) ratio and the complete-row residual; owns `schiff_density`, which `validation.brem_angular` reuses. Ledger `bremslib-high-energy-extension`. Deps: none (leaf; NumPy only).
 

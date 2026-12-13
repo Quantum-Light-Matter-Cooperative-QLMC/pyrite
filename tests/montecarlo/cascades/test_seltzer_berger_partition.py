@@ -1,0 +1,92 @@
+"""Electron energy-only partition above 100 MeV. Validation: seltzer-berger-partition"""
+
+import numpy as np
+import pytest
+
+from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+from pyrite.montecarlo.transport.hard_radiative import (
+    build_radiative_partition,
+    sample_hard_radiative_photon,
+)
+from pyrite.validation.brem_sources import SeltzerBergerTable
+from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+
+@pytest.fixture
+def tables():
+    # The geometric midpoint (1 GeV) has chi = 4 mb for C and 1 mb elsewhere.
+    chi = np.ones((6, 3, 2))
+    chi[5] = [2.0, 8.0]
+    sb = SeltzerBergerTable(np.array([100.0, 10000.0]), np.array([0.0, 0.25, 1.0]), chi)
+    return prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=6), sb
+
+
+@pytest.mark.parametrize("plasma", [0.0, 31.05])
+def test_constant_spectrum_has_analytic_moments_and_quantiles(tables, plasma):
+    low, sb = tables
+    energy, cutoff = 1e9, 1234.5
+    p = build_radiative_partition(low, energy, cutoff, seltzer_berger=sb, plasma_energy_eV=plasma)
+    gamma = 1 + energy / 510998.95
+    scale = 4e-27 * 6**2 / (1 - gamma**-2)
+    a = gamma * plasma
+    soft, total = cutoff, energy
+    if a:
+        soft -= a * np.arctan(cutoff / a)
+        total -= a * np.arctan(energy / a)
+    ratio = (energy**2 + a**2) / (cutoff**2 + a**2)
+    np.testing.assert_allclose(p.soft_stopping_cs_eV_cm2, scale * soft, rtol=1e-11)
+    np.testing.assert_allclose(p.hard_stopping_cs_eV_cm2, scale * (total - soft), rtol=1e-12)
+    np.testing.assert_allclose(p.hard_rate_cs_cm2, scale * np.log(ratio) / 2, rtol=1e-12)
+    for u in (0.0, 0.1, 0.5, 0.999):
+        expected = np.sqrt((cutoff**2 + a**2) * ratio**u - a**2)
+        np.testing.assert_allclose(p.sample_photon_energy(u), expected, rtol=1e-10)
+    with pytest.raises(ValueError, match="angular"):
+        sample_hard_radiative_photon(p, np.array([0.0, 0.0, 1.0]), 0.1, 0.2, 0.3)
+
+
+def test_source_boundaries_do_not_extrapolate(tables):
+    low, sb = tables
+    # A short BremsLib table must still fail at exactly the 100 MeV handoff.
+    with pytest.raises(ValueError, match="BremsLib"):
+        build_radiative_partition(low, 1e8, 1e3, seltzer_berger=sb)
+    with pytest.raises(ValueError, match="BremsLib"):
+        build_radiative_partition(low, 3e8, 1e3)
+    with pytest.raises(ValueError, match="Seltzer-Berger"):
+        build_radiative_partition(low, np.nextafter(1e10, np.inf), 1e3, seltzer_berger=sb)
+    for energy in (np.nextafter(1e8, np.inf), 3e8, 1e10):
+        p = build_radiative_partition(low, energy, energy, seltzer_berger=sb)
+        assert p.soft_stopping_cs_eV_cm2 == p.total_stopping_cs_eV_cm2 > 0
+        assert p.hard_rate_cs_cm2 == 0
+        with pytest.raises(ValueError, match="no hard photons"):
+            p.sample_photon_energy(0.5)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "mass", "estar"),
+    [("Si", 28.0855, (12.98, 44.59, 135.5, 454.4)), ("W", 183.84, (42.54, 145.2, 439.8, 1472.0))],
+)
+def test_installed_spectrum_handoff_and_partition(symbol, mass, estar):
+    """Use the same ESTAR RLOSS points and 1% gate as test_brem_source_comparison."""
+    from pyrite.validation.brem_sources import SeltzerBergerUnavailableError, load_seltzer_berger
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    try:
+        sb = load_seltzer_berger()
+        low = load_bremsstrahlung_tables([symbol])[symbol]
+    except (TableNotFoundError, SeltzerBergerUnavailableError) as exc:
+        pytest.skip(str(exc))
+
+    limit = build_radiative_partition(low, 1e8, 1e3)
+    at = build_radiative_partition(low, 1e8, 1e3, seltzer_berger=sb)
+    above = build_radiative_partition(low, np.nextafter(1e8, np.inf), 1e3, seltzer_berger=sb)
+    np.testing.assert_array_equal(at.hard_cell_cs_cm2, limit.hard_cell_cs_cm2)
+    # Preserve the #439 BremsLib / Seltzer-Berger first moment tolerance.
+    assert abs(at.total_stopping_cs_eV_cm2 / above.total_stopping_cs_eV_cm2 - 1) < 0.06
+    for energy, reference in zip((3e8, 1e9, 3e9, 1e10), estar, strict=True):
+        for cutoff in (1e3, 0.25 * energy, 0.937 * energy):
+            p = build_radiative_partition(low, energy, cutoff, seltzer_berger=sb)
+            loss = p.soft_stopping_cs_eV_cm2 + p.hard_stopping_cs_eV_cm2
+            np.testing.assert_allclose(loss * 6.02214076e23 / mass / 1e6, reference, rtol=0.01)
+            assert np.all(p.hard_cell_cs_cm2 >= 0)
+            assert cutoff <= p.sample_photon_energy(0.5) <= energy

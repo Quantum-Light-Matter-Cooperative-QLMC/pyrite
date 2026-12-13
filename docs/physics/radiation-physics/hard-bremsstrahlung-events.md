@@ -16,6 +16,33 @@ At electron energy $T$, the hard-event cross section is $\sigma_h=\int_{k_c}^{T}
 
 SBETHE `stp.dat` contains **collision** stopping, not radiative stopping. In the continuous inelastic mode the row's mean loss is SBETHE collision loss plus the BremsLib soft radiative loss. With [shell soft/hard inelastic transport](../beam-transport/inelastic-scattering-events.md), the collision contribution is instead its soft shell part, with hard shell transfers sampled separately. No unrestricted radiative stopping term is added on top of this partition.
 
+## Experimental high-energy partition
+
+The internal host helper `build_radiative_partition` accepts an optional
+`seltzer_berger` table from `validation.brem_sources.load_seltzer_berger`.
+BremsLib supplies the spectrum through 100 MeV inclusive. Above that
+energy the supplied table gives the spectrum for the same element, up
+to 10 GeV. The switch preserves the measured difference between sources.
+For Si and W the unsuppressed first moment falls by 3.19% and 4.57%,
+respectively, relative to the 100 MeV BremsLib value.
+
+The table gives $\chi=(\beta^2/Z^2) k\,d\sigma/dk$ in mb, including
+electron–electron emission. Interpolate log-log in kinetic energy $T$
+and linearly in $k/T$. The partition inserts the cutoff into the photon
+grid and integrates the per-atom cross section in cm²/eV,
+
+$$
+\frac{d\sigma}{dk}=10^{-27}\frac{Z^2\chi}{\beta^2 k}
+\frac{k^2}{k^2+(\gamma\hbar\omega_p)^2}.
+$$
+
+The vacuum limit gives a log-uniform hard photon energy for constant
+$\chi$. With plasma energy supplied, the same dielectric factor enters
+both moments and the inverse CDF. The result supports energy sampling
+only. Asking for a direction raises an error. Production transport still
+requires a validated angular law and LPM suppression above 100 MeV.
+Validation: [seltzer-berger-partition](../../validation/ledger-transport-background.md#seltzer-berger-partition).
+
 ## What a hard photon changes
 
 The hard-photon hazard competes with elastic, and when enabled hard inelastic, hazards. At an event, the sampled photon energy $k\ge k_c$ ends the electron flight and is subtracted from its post-continuous-loss energy. The next flight starts at the same place and time with energy lower by $k$; the electron direction is unchanged. An event that brings the electron to its cutoff remains recorded on a terminal `CUTOFF` row. Other photon events carry `EVENT_HARD_RADIATIVE`. The row stores the photon energy `hard_radiative_k_eV`, emitting element `hard_radiative_Z`, sampled direction, and target recoil momentum. BremsLib supplies the photon angle relative to the incoming electron direction, with uniform azimuth. Since its DDCS gives no joint electron/photon angular distribution, the model assigns residual momentum to an infinitely heavy target and neglects its recoil energy. Validation: `bremslib-radiative-partition`, `bremslib-radiative-event-spectrum`.

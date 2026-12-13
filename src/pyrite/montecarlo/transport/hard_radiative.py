@@ -1,4 +1,4 @@
-"""Host-side BremsLib soft/hard radiative partition and photon sampling.
+"""Host-side radiative energy partitions and BremsLib photon sampling.
 
 Validation: bremslib-radiative-partition
 """
@@ -12,6 +12,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._physics_fallback import PhysicsFallbackWarning
+from ..._seltzer_berger_table import SeltzerBergerTable
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ..spectrum.brem_bremslib import (
     BremsLibBremsstrahlungTable,
@@ -59,15 +60,22 @@ def _cell_moments(
 
 
 @dataclass(frozen=True, slots=True)
+class _SeltzerBergerAtom:
+    """Energy-only source. Cannot supply photon directions."""
+
+    atomic_number: int
+
+
+@dataclass(frozen=True, slots=True)
 class RadiativePartition:
-    """One fixed-energy, fixed-cutoff BremsLib partition for one atom.
+    """One fixed-energy, fixed-cutoff energy partition for one atom.
 
     Cross sections are per atom. ``soft_stopping_cs_eV_cm2`` is a first
     moment, while ``hard_rate_cs_cm2`` is a zeroth moment. The caller multiplies
     by atomic number density for loss per length or collision frequency.
     """
 
-    table: BremsLibBremsstrahlungTable
+    table: BremsLibBremsstrahlungTable | _SeltzerBergerAtom
     incident_energy_eV: float
     cutoff_eV: float
     photon_grid_eV: np.ndarray
@@ -82,7 +90,7 @@ class RadiativePartition:
     def sample_photon_energy(self, uniform: float) -> float:
         """Sample a hard photon from the exact piecewise-linear SDCS CDF.
 
-        Validation: bremslib-radiative-partition
+        Validation: bremslib-radiative-partition, seltzer-berger-partition
         """
         if self.hard_rate_cs_cm2 <= 0.0:
             raise ValueError("partition has no hard photons")
@@ -129,15 +137,20 @@ def build_radiative_partition(
     cutoff_eV: float,
     *,
     plasma_energy_eV: float = 0.0,
+    seltzer_berger: SeltzerBergerTable | None = None,
 ) -> RadiativePartition:
-    """Split one BremsLib SDCS at positive ``kc`` with optional dielectric suppression.
+    """Split the electron SDCS at positive ``kc`` with optional dielectric suppression.
+
+    Supply ``seltzer_berger`` to use its total electron-atom spectrum above
+    100 MeV for the same Z. This host calculation covers energy only, with
+    no LPM effect. It cannot complete an angular event.
 
     The parent scaled SDCS is linearly interpolated in reduced photon energy.
     Its dielectric-corrected moments are integrated analytically, *not* by
     linearly resampling the suppression factor on BremsLib's coarse photon
     nodes. The vacuum limit preserves the existing unsuppressed calculation.
 
-    Validation: bremslib-radiative-partition, dielectric-suppression
+    Validation: bremslib-radiative-partition, dielectric-suppression, seltzer-berger-partition
     """
     energy = float(incident_energy_eV)
     cutoff = float(cutoff_eV)
@@ -146,7 +159,12 @@ def build_radiative_partition(
         raise ValueError("incident energy and radiative cutoff must be positive and finite")
     if not np.isfinite(plasma) or plasma < 0.0:
         raise ValueError("plasma_energy_eV must be finite and nonnegative")
-    suppression_scale = dielectric_scale_eV(energy, plasma)
+    if cutoff > energy:
+        raise ValueError("radiative cutoff cannot exceed incident energy")
+    if energy > 1e8 and seltzer_berger is not None:
+        return _seltzer_berger_partition(
+            seltzer_berger, table.atomic_number, energy, cutoff, plasma
+        )
     T_keV = energy / 1.0e3
     if (
         T_keV < table.minimum_incident_energy_keV
@@ -156,8 +174,6 @@ def build_radiative_partition(
         and not np.isclose(T_keV, table.maximum_incident_energy_keV, rtol=1e-12, atol=0.0)
     ):
         raise ValueError("incident energy is outside the BremsLib table")
-    if cutoff > energy:
-        raise ValueError("radiative cutoff cannot exceed incident energy")
 
     staged = stage_bremslib_table(table)
     state = bremslib_segment_state(staged, [energy / 1.0e3])
@@ -180,6 +196,34 @@ def build_radiative_partition(
     if np.any(~np.isfinite(chi)) or np.any(chi < 0.0):
         raise ValueError("BremsLib SDCS is not finite and nonnegative")
 
+    return _partition_cells(table, energy, cutoff, plasma, photon_grid, chi)
+
+
+def _seltzer_berger_partition(table, z, energy, cutoff, plasma):
+    """Seltzer & Berger (1986), scaled cross section in BREME.DAT.
+
+    For a neutral atom chi = beta² k (d sigma/dk) / Z² in mb, including
+    electron-electron emission. Divide by beta² exactly once to obtain
+    the host integrand. As T grows, beta² tends to unity. Linear in k/T
+    between nodes, log-log in T. The unsuppressed first moment gives the
+    ESTAR radiative stopping cross section.
+
+    Validation: seltzer-berger-partition
+    """
+    values = table.chi(z, energy / 1e6)
+    nodes = energy * table.kappa
+    grid = np.union1d(nodes, [cutoff])
+    beta2 = 1.0 - (1.0 + energy / _ELECTRON_REST_EV) ** -2
+    chi = np.interp(grid, nodes, values) / beta2
+    return _partition_cells(_SeltzerBergerAtom(z), energy, cutoff, plasma, grid, chi)
+
+
+def _partition_cells(table, energy, cutoff, plasma, photon_grid, chi):
+    """Split linear cells at an inserted cutoff using the same law for rate and loss.
+
+    Validation: bremslib-radiative-partition, dielectric-suppression, seltzer-berger-partition
+    """
+    suppression_scale = dielectric_scale_eV(energy, plasma)
     scale = _MB_CM2 * table.atomic_number**2
     soft = hard_first = 0.0
     hard_cells = np.zeros(photon_grid.size - 1, dtype=float)
@@ -232,6 +276,8 @@ def sample_hard_radiative_photon(
 
     Validation: bremslib-radiative-partition
     """
+    if isinstance(partition.table, _SeltzerBergerAtom):
+        raise ValueError("Seltzer-Berger energy partition has no validated angular model")
     energy = partition.sample_photon_energy(energy_uniform)
     return hard_radiative_photon_at_energy(
         partition.table,
