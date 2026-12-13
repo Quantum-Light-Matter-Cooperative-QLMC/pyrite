@@ -110,9 +110,11 @@ def test_real_cuda_charged_gap_filter_matches_cpu(cuda, silicon_stage, species):
         layers, boxes=[box], photon_cutoff_eV=1000.0, backend="cuda", **transport
     )
     rows = _rows([3e5], species, z=0.5)
+    rows["time_ang"] = np.array([17.0])
     expected, actual = _closed(host, rows), _closed(device, rows)
     if species == 1:  # the annihilation pair makes the photon comparison trajectory-sensitive
         assert expected.photons["energy_eV"].size == 2
+        assert np.all(actual.photons["time_ang"] >= 2e7)
     for name in ("escaped_eV", "deposited_eV", "binding_eV", "radiated_eV", "rest_energy_eV"):
         np.testing.assert_allclose(
             getattr(actual, name), getattr(expected, name), rtol=2e-10, atol=1e-6
