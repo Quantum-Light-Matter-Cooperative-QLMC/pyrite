@@ -25,6 +25,7 @@ from ..._device_constants import (
 from ..._util.env import env_value
 from ..realization import case_reduction, require_scoring_backend
 from ..spectrum.cxr._coverage import collect_line_data_coverage, publish_line_data_coverage
+from ..transport._host_batch import _guarded_post_probe_sizing
 from . import _TRANSPORT_PROGRESS, _case_progress_label, host_parallel
 from ._lazy_device_imports import _complete_lazy_device_imports
 from ._thread_feed import run_thread_feed, thread_feed_poisoned
@@ -261,7 +262,7 @@ class _BlockRun:
         stop = min(self.total, start + self.size)
         # Only producers see the sealed transport tables. The scorer can
         # independently request other tables for its spectrum inputs.
-        with self.pins.activate():
+        with self.pins.activate(), _guarded_post_probe_sizing():
             context = copy_context()
         return partial(
             context.run,

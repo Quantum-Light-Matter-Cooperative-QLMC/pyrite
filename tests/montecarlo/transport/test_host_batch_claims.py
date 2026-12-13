@@ -14,11 +14,13 @@ from pyrite.montecarlo.transport._host_array_claims import (
     transport_reservation_scope,
     zero_host_vector,
 )
+from pyrite.montecarlo.transport._host_batch import _AccountedThreadCore
 from pyrite.montecarlo.transport._host_compaction import warm_host_compaction
 from pyrite.montecarlo.transport._host_reservations import (
     HostReservationLedger,
     ReservationInvariantError,
 )
+from pyrite.montecarlo.transport.cores import EXIT_TRANSMITTED
 
 
 @pytest.fixture
@@ -213,7 +215,7 @@ def _replay_fixture():
         counts, exits = status
         pos[e : e + m] += 1  # must be restored on the first capacity replay
         counts.fill(2)
-        exits.fill(batching.EXIT_TRANSMITTED)
+        exits.fill(EXIT_TRANSMITTED)
         if cap < 2:
             return
         for electron in range(m):
@@ -268,6 +270,121 @@ def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypat
         assert "transport compaction mask" not in ledger.snapshot().claims_by_phase
     del payload
     token.release()
+    ledger.close()
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        None,
+        "per-electron host batch scratch",
+        "native transport launch",
+        "retained transport output grow/assembly",
+    ],
+)
+def test_guarded_post_probe_replays_stock_width_after_claim_refusal(monkeypatch, refusal):
+    available = 100_000
+    ledger = HostReservationLedger(available, 0, headroom=lambda: available)
+    peer = ledger.reserve(2_000, "pending peer")
+    peer_claim = peer.claim(300, "held rows")
+    token = ledger.reserve(30_000, "batch driver")
+    monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 100_000)
+    warm_host_compaction()
+    config = SimpleNamespace(
+        seg_capacity=8,
+        scratch_budget_bytes=50_000,
+        capacity_headroom=1.25,
+        max_batch=None,
+        probe_electrons=2,
+    )
+    calls = []
+    pos = np.zeros((8, 3))
+    row_bytes = batching._scratch_row_bytes()
+    phases = {
+        "per-electron host batch scratch": 6 * 13 * row_bytes,
+        "native transport launch": 6 * 76,
+        "retained transport output grow/assembly": 88 * row_bytes,
+    }
+    refused = []
+    claim = token.claim
+
+    def claim_with_pressure(size, phase):
+        nonlocal available
+        if phase == "per-electron host batch scratch" and size == 6 * 10 * row_bytes:
+            # The old probe allocation can outlive a failed scratch claim.
+            probe_bytes = 2 * 8 * row_bytes if phase == refusal else 0
+            assert token.claim_bytes_by_phase()[phase] == probe_bytes
+        if phase == refusal and size == phases[phase] and not refused:
+            refused.append(phase)
+            available = peer.capacity_bytes + token.claimed_bytes + size - 1
+            try:
+                return claim(size, phase)
+            finally:
+                available = 100_000
+        return claim(size, phase)
+
+    monkeypatch.setattr(token, "claim", claim_with_pressure)
+
+    def kernel(run, scratch, status, _straggling):
+        e, m, cap, _ = run
+        calls.append((e, m, cap))
+        pos[e : e + m] += 1
+        count = 8 if e == 0 else 12
+        counts, exits = status
+        counts.fill(count)
+        exits.fill(EXIT_TRANSMITTED)
+        if cap >= count:
+            scratch[5][: m * count] = np.repeat(np.arange(e, e + m), count)
+        return m * count
+
+    with transport_reservation_scope(token):
+        specs = {
+            "dir": ((3,), np.float64),
+            "mid": ((3,), np.float64),
+            "length": ((), np.float64),
+            "energy": ((), np.float64),
+            "time": ((), np.float64),
+            "id": ((), np.int64),
+            "layer": ((), np.int16),
+        }
+        owner = host_memory.GrowingHostRows(specs)
+        stats = batching._drive_per_electron_batches(
+            _AccountedThreadCore(kernel, token, 0),
+            (),
+            np,
+            8,
+            128,
+            0,
+            np.arange(8, dtype=np.uint64),
+            pos,
+            np.zeros_like(pos),
+            np.full(8, 30.0),
+            np.zeros(8),
+            np.empty(0),
+            (),
+            tuple(owner.column(name) for name in specs),
+            lambda a: a,
+            config,
+            False,
+            guarded_owner=owner,
+        )
+        assert stats[:6] == (88, 0, 8, 0, 0, 0)
+        assert np.array_equal(owner.arrays["id"][:88], np.repeat(np.arange(8), [8] * 2 + [12] * 6))
+        assert np.all(pos == 1)
+        del owner
+
+    expected = [(0, 2, 8)]
+    if refusal in (None, "retained transport output grow/assembly"):
+        expected.append((2, 6, 13))
+    if refusal:
+        expected += [(2, 6, 10), (2, 6, 15)]
+    assert calls == expected
+    assert refused == ([refusal] if refusal else [])
+    assert token.claimed_bytes == 0
+    assert peer.claimed_bytes == 300
+    token.release()
+    peer_claim.release()
+    peer.release()
     ledger.close()
 
 
