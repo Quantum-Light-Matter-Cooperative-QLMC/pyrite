@@ -219,11 +219,17 @@ def photon_case_record(case, source_digest, context):
     )
 
 
-def prepare_photon_case(case, transport_core="auto"):
+def prepare_photon_case(case, transport_core=None):
     """Check the original resolved source and pins before execution/replay."""
     record = case["photon_transport"]
     if record["model"] not in (MODEL, CUDA_MODEL):
         raise ValueError("unsupported photon transport model")
+    identity = record["identity"]
+    feedback = identity.get("charged_feedback") or identity.get("relaxation_feedback") or {}
+    if transport_core is None:
+        # Scoring and replay have no primary runner settings to supply. The
+        # resolved scene pins its charged core as part of the observation.
+        transport_core = feedback.get("charged_transport_core", "auto")
     backend = _backend_for_core(transport_core)
     expected_model = CUDA_MODEL if backend == "cuda" else MODEL
     if record["model"] != expected_model:
@@ -240,7 +246,6 @@ def prepare_photon_case(case, transport_core="auto"):
     if case_table_markers(source_case) != record["source_table_markers"]:
         raise ValueError("photon transport source table pins changed")
     config = PhotonTransport(**record["selection"])
-    identity = record["identity"]
     aperture = PhotonAperture(**identity["aperture"])
     boxes = tuple(PhotonBox(**box) for box in identity["boxes"])
     context = prepare_source(
@@ -251,9 +256,7 @@ def prepare_photon_case(case, transport_core="auto"):
         record["width_ang"],
         record["height_ang"],
         transport_core,
-        box_materials=(
-            identity.get("charged_feedback") or identity.get("relaxation_feedback") or {}
-        ).get("box_materials"),
+        box_materials=feedback.get("box_materials"),
     )
     digest, expected = observation_identity(source_case, record["source_identity_digest"], context)
     if digest != record["observation_identity_digest"] or expected != identity:
