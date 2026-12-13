@@ -73,6 +73,8 @@ def cached_photon_aperture(case, transport):
 def validate_photon_source(case, selection: PhotonTransport, transport_core: str) -> int:
     """Refuse unsupported primary populations/models before transport or replay."""
     _backend_for_core(transport_core)
+    if selection.time_edges_s is not None and case.get("energy_model", "frozen") != "midpoint":
+        raise ValueError("photon arrival scoring requires midpoint transport clocks")
     for key in ("groove_spacing_ang", "channeling", "transition_radiation", "adaptive_precision"):
         if case.get(key) is not None:
             raise ValueError(f"photon transport does not support {key}")
@@ -172,6 +174,16 @@ def observation_identity(case, source_digest, context):
     digest, payload = _aperture_identity(case, source_digest, context)
     if "pixel_scoring" in context:
         payload["pixel_scoring"] = context["pixel_scoring"]
+    time_edges = context["selection"].time_edges_s
+    if time_edges is not None:
+        from ...photon_arrival import ARRIVAL_MODEL, TIME_REFERENCE
+
+        payload["arrival_scoring"] = {
+            "model": ARRIVAL_MODEL,
+            "time_edges_s": list(time_edges),
+            "time_reference": TIME_REFERENCE,
+        }
+    if "pixel_scoring" in payload or time_edges is not None:
         digest = canonical_json_digest(payload)
     return digest, payload
 
@@ -215,9 +227,12 @@ def _aperture_identity(case, source_digest, context):
 def photon_case_record(case, source_digest, context):
     """Build a data-only selection snapshot for Case, cache, capture and replay."""
     digest, identity = observation_identity(case, source_digest, context)
+    selection = asdict(context["selection"])
+    if selection["time_edges_s"] is None:
+        selection.pop("time_edges_s")
     return dict(
         model=CUDA_MODEL if context["backend"] == "cuda" else MODEL,
-        selection=asdict(context["selection"]),
+        selection=selection,
         source_identity_digest=source_digest,
         source_case_digest=case_digest(case),
         source_table_markers=case_table_markers(case),
@@ -280,6 +295,14 @@ def prepare_photon_case(case, transport_core=None):
     return context
 
 
+def _scoring_limits(context, *, timed):
+    if timed:
+        return "no primary charged scene re-entry"
+    if "pixel_scoring" in context:
+        return "no primary charged scene re-entry or time-dependent scoring"
+    return "no primary charged scene re-entry, time-dependent scoring or pixel response"
+
+
 def score_photon_aperture(case, transport):
     """Score retained primary rows without rerunning or debiting primary transport."""
     from ...photon_event_observation import SCHEMA as EVENT_SCHEMA
@@ -307,8 +330,9 @@ def score_photon_aperture(case, transport):
         common["backend"] = "cuda"
     geometry = (context["layers"], context["aperture"], config.edges_eV)
     relaxation = None
+    timed = config.time_edges_s is not None
     if config.source == "brem":
-        segments = _sample_segments(transport["segs"], context["n"])
+        segments = _sample_segments(transport["segs"], context["n"], timed=timed)
         score = score_bremslib_continuum(
             segments,
             geometry[0],
@@ -317,6 +341,7 @@ def score_photon_aperture(case, transport):
             **common,
             n_samples=config.n_samples,
             source_ceiling_eV=config.source_ceiling_eV,
+            **({"timed": True} if timed else {}),
         )
     else:
         sources, relaxation = _event_sources(
@@ -326,7 +351,10 @@ def score_photon_aperture(case, transport):
             context["stage"],
             seed,
             config.photon_cutoff_eV,
+            **({"timed": True} if timed else {}),
         )
+        if timed:
+            common["source_time_ang"] = sources.time_ang
         score = score_photon_sources(sources, *geometry, **common)
     observation = SimpleNamespace(
         score=score,
@@ -343,13 +371,17 @@ def score_photon_aperture(case, transport):
                     if context["backend"] == "cuda"
                     else "experimental CPU reference; full-track validation remains open"
                 ),
-                "no primary charged scene re-entry or time-dependent scoring",
+                _scoring_limits(context, timed=timed),
             ],
         },
     )
     metadata, arrays = _tally_payload(
         observation, SCHEMA if config.source == "brem" else EVENT_SCHEMA
     )
+    if timed or "pixel_scoring" in context:
+        metadata["provenance"]["n_detected_hits"] = int(
+            np.count_nonzero(score.histories.exits["detected"])
+        )
     if "pixel_scoring" in context:
         from ...photon_pixels import score_pixels, validate_pixels
 
@@ -362,6 +394,13 @@ def score_photon_aperture(case, transport):
             )
         )
         validate_pixels(metadata, arrays)
+    if timed:
+        from ...photon_arrival import arrival_from_payload, score_arrival
+
+        arrays.update(
+            score_arrival(score, config.time_edges_s, _direct_exits(score.histories.exits))
+        )
+        arrival_from_payload(metadata, arrays)
     if config.source == "brem":
         _validate(metadata, arrays)
     else:

@@ -569,6 +569,7 @@ directional_sources = { target = "pyrite.directional:directional_sources", statu
 DirectionalSpectrum = { target = "pyrite.results.directional:DirectionalSpectrum", status = "experimental" }
 
 [package_exports."pyrite.experimental.observations"]
+PhotonArrivalTally = { target = "pyrite.photon_arrival:PhotonArrivalTally", status = "experimental" }
 PhotonPixelTally = { target = "pyrite.results.photon_pixels:PhotonPixelTally", status = "experimental" }
 PhotonContinuumObservation = { target = "pyrite.photon_transport:PhotonContinuumObservation", status = "experimental" }
 simulate_photon_continuum = { target = "pyrite.photon_transport:simulate_photon_continuum", status = "experimental" }

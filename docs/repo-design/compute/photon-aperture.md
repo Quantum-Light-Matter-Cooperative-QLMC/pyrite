@@ -28,8 +28,9 @@ flux = result.aperture_dataframe(current_nA=1.0)
 ```
 
 The detector must be physical and ideal. Production scoring accepts an optional
-`PixelGrid` and uses the exact tracked intersection on its face. The selected source is either weighted continuous `brem`, physical
-`characteristic`, or physical `annihilation`. A continuous source requires
+`PixelGrid` and uses the exact tracked intersection on its face. The selected
+source is weighted continuous `brem`, physical `characteristic`, or physical
+`annihilation`. A continuous source requires
 positive `n_samples`; event sources require `n_samples=None`. Event sources
 require equal positive line/continuum primary populations, shell-soft-hard
 transport and a secondary threshold equal to `electron_cutoff_eV`. Annihilation
@@ -81,6 +82,30 @@ sums those views. Primary transport runs once; both scoring routes reuse its
 rows. The aperture sampler and feedback use their own seeded streams without
 changing the primary loss ledger.
 
+## Time–energy output
+
+Pass `PhotonTransport(time_edges_s=..., ...)` with finite, increasing edges
+in seconds to obtain `Result.aperture.arrival`. It contains a joint histogram
+in photons per original incident electron, with axes for time, energy, and
+direct or redistributed yield. The energy grid is the parent aperture's
+`edges_eV`. Both grids use left-closed bins and include the final edge. The
+extra last row and column retain the yield outside the time and energy
+windows. Summing the time axis including that extra row recovers the aperture
+counts in each energy bin. The timing grid and reference are included in the
+identity, checkpoint and full replay.
+
+The reference time is the bunch reference at the target entrance. A primary
+electron's bunch offset enters once. Continuum sources interpolate the
+charged transport clock at the source point. Prompt characteristic emission
+inherits its collision clock, and annihilation uses the recorded positron
+clock. Photon flights add geometric distance at vacuum light speed, including
+inside material. A followed charged daughter inherits its creation clock.
+Its material flight adds the existing midpoint transport time and a vacuum
+gap adds distance divided by its relativistic speed. Atomic and at-rest
+annihilation delays are zero in this model. This output describes true
+photon arrivals before any detector timing response.
+See the [independent timing derivation](../../validation/beam-transport/photon-mc-arrival-time.md).
+
 ## Identity and execution
 
 Mode off adds no Case key, output key, checkpoint component or identity marker.
@@ -105,10 +130,12 @@ pins or a material/composition mismatch before primary transport.
 
 Preparing a selected case checks the source snapshot and installed pins before
 primary transport or output capture. Changing the resolved Case after lowering
-requires lowering the Scene again. Unsupported backends, grooves,
-channeling, TR, adaptive/block transport, sweeps, explicit angular scorers, native reporting grids and
-nonideal detector responses are refused. The scalar Python API is the selection boundary in this slice;
-catalog/CLI configuration and remote scheduling are not added.
+requires lowering the Scene again. Unsupported backends, grooves, channeling,
+TR, adaptive/block transport, sweeps, explicit angular scorers, native reporting
+grids and nonideal detector responses are refused. Catalog and CLI selection
+lower one local scene through the same resolver and expose the unpixelated
+aperture spectra. Configure pixel, acquisition and time grids through the
+Python API. See [Campaign configuration](../../reference/campaign-configuration.md#photon-aperture-transport).
 
 ## CUDA execution
 

@@ -90,6 +90,7 @@ def _score_exits(histories, edges: np.ndarray, n_primaries: int):
     Assumes an absorbing aperture and positive source weights; no hits gives
     zero in every tally. Validation: photon-continuous-source-scoring.
     """
+    from ...photon_observation import _positive_sum_rtol
     from ..transport.photon_histories import _weighted_photon_counts, detected_spectrum
 
     exits = histories.exits
@@ -106,7 +107,8 @@ def _score_exits(histories, edges: np.ndarray, n_primaries: int):
     # partition hits, so a failure of this invariant is a scoring bug.
     direct_spec = direct_counts / norm
     other_spec = other_counts / norm
-    if not np.allclose(total, direct_spec + other_spec, atol=1e-12, rtol=1e-12):
+    rtol = _positive_sum_rtol(int(np.count_nonzero(hit)))
+    if not np.allclose(total, direct_spec + other_spec, atol=1e-12, rtol=rtol):
         raise RuntimeError("photon hit categories do not partition the detector score")
     total_hits = float(np.sum(weight[hit], dtype=np.float64)) / n_primaries
     # Sum the outside hits directly: total minus binned loses small weights
@@ -145,6 +147,7 @@ def score_bremslib_continuum(
     max_generations: int = 1000,
     max_rounds: int = 64,
     source_kind: int = 0,
+    timed: bool = False,
     backend: str = "cpu",
     cuda_batch_size: int = 65536,
 ) -> PhotonContinuumScore:
@@ -213,6 +216,10 @@ def score_bremslib_continuum(
         segment_layer=segment_layer,
         source_kind=source_kind,
     )
+    if timed:
+        from ...photon_arrival import segment_emission_clock
+
+        execution["source_time_ang"] = segment_emission_clock(segments, sources)
     return score_photon_sources(
         sources,
         layers,
@@ -250,6 +257,7 @@ def score_photon_sources(
     max_generations: int = 1000,
     max_rounds: int = 64,
     n_proposals: int | None = None,
+    source_time_ang: np.ndarray | None = None,
     backend: str = "cpu",
     cuda_batch_size: int = 65536,
 ) -> PhotonContinuumScore:
@@ -282,6 +290,8 @@ def score_photon_sources(
         raise ValueError("an explicit physical aperture is required for ordinary-hit scoring")
     if type(n_primaries) is not int or n_primaries <= 0:
         raise ValueError("n_primaries must be a positive integer")
+    if source_time_ang is not None:
+        execution["source_time_ang"] = source_time_ang
     owners = np.asarray(sources.history_id)
     local_owners = np.asarray(getattr(sources, "local_history_id", owners))
     for ids in (owners, local_owners):

@@ -62,6 +62,8 @@ def selected(monkeypatch, synthetic_si_tables):
         dict(charged_feedback="yes"),
         dict(electron_cutoff_eV=0),
         dict(source_ceiling_eV=1000),
+        dict(time_edges_s=(0.0, 0.0)),
+        dict(time_edges_s=(0.0, np.inf)),
     ],
 )
 def test_invalid_selector(options):
@@ -97,9 +99,9 @@ def test_legacy_mott_source_digest_survives_explicit_decoding(selected):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("pixelated", [False, True])
+@pytest.mark.parametrize("mode", ["aperture", "pixelated", "timed"])
 def test_real_primary_transport_and_aperture_are_replayed_once(
-    selected, monkeypatch, tmp_path, pixelated
+    selected, monkeypatch, tmp_path, mode
 ):
     from pyrite.montecarlo.runner import case_tables
     from pyrite.montecarlo.runner.artifacts import (
@@ -113,8 +115,11 @@ def test_real_primary_transport_and_aperture_are_replayed_once(
     )
 
     monkeypatch.setattr(case_tables, "case_table_markers", photon.case_table_markers)
+    pixelated = mode == "pixelated"
     if pixelated:
         _pixelate(selected)
+    if mode == "timed":
+        _enable_timing(selected)
     capture = TrajectoryCapture(str(tmp_path))
     path = capture.path_for(selected.case)
     calls = []
@@ -159,6 +164,19 @@ def test_real_primary_transport_and_aperture_are_replayed_once(
             )
     else:
         assert tally.pixels is None and other.pixels is None
+    if mode == "timed":
+        assert tally.arrival is not None and other.arrival is not None
+        np.testing.assert_array_equal(tally.arrival.time_edges_s, other.arrival.time_edges_s)
+        np.testing.assert_array_equal(
+            tally.arrival.counts_per_primary, other.arrival.counts_per_primary
+        )
+        observed = tally.arrival.counts_per_primary
+        assert observed[:-1].sum() > 0.0
+        np.testing.assert_allclose(
+            observed.sum(axis=(0, 2))[:-1], tally.total_per_primary_eV * np.diff(tally.edges_eV)
+        )
+    else:
+        assert tally.arrival is None and other.arrival is None
     with pytest.raises(TrajectoryArtifactError, match=r"photon_transport|every segment|bounded"):
         stream_spectrum_from_artifact(path)
 
@@ -257,13 +275,18 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
         return payload
 
     monkeypatch.setattr(photon, "score_photon_aperture", score)
+    request = (
+        {"observation": api.Observation(acquisition=acquisition)}
+        if mode == "expected"
+        else {"acquisition": acquisition}
+    )
     result = api.simulate(
         scene.beam,
         scene.target,
         scene.detector,
         physics=scene.physics,
         numerics=scene.numerics,
-        acquisition=acquisition,
+        **request,
     )
     assert calls == ["primary"] and scores == ["aperture"]
     assert result.aperture.n_primaries == 3
@@ -278,6 +301,7 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
             rep_rate_hz=scene.beam.rep_rate_hz,
             bunch_charge_pc=scene.beam.bunch_charge_pc,
         )
+        assert scale > 0
         batch = result.aperture.pixels.acquire([[1, 1], [0, 0], [1, 2], [0, 1]])
         np.testing.assert_allclose(
             batch.expected, np.array([[0, 0], [0, 0], [0, 12], [0, 0]]) * scale / 3
@@ -315,6 +339,13 @@ def test_invalid_execution_is_rejected_before_primary_transport(
         runner.run_case(case, transport_core=core)
 
 
+def test_arrival_preflight_requires_segment_endpoint_clocks(selected):
+    selection = replace(selected.config, time_edges_s=(-1e-12, 1e-9))
+    frozen = dict(selected.base, energy_model="frozen")
+    with pytest.raises(ValueError, match="midpoint transport clocks"):
+        photon.validate_photon_source(frozen, selection, "lockstep")
+
+
 def test_runtime_execution_keys_do_not_change_the_source_case(selected):
     """The device spectrum retry runs on ``dict(case, _spectrum_phase_cache={})`` (#1225)."""
     work = dict(selected.case, _spectrum_phase_cache={"line": object()})
@@ -350,6 +381,105 @@ def _pixelate(selected):
     selected.case = replace(selected.base, photon_transport=record)
 
 
+def _enable_timing(selected):
+    previous = selected.case.photon_transport
+    selected.config = replace(selected.config, time_edges_s=(0.0, 2e-12, 1e-9))
+    context = {**selected.context, "selection": selected.config}
+    record = photon.photon_case_record(selected.base, previous["source_identity_digest"], context)
+    assert record["source_identity_digest"] == previous["source_identity_digest"]
+    assert record["observation_identity_digest"] != previous["observation_identity_digest"]
+    selected.case = replace(selected.base, photon_transport=record)
+
+
+def test_timed_histogram_keeps_bunch_offset_units_and_outside_counts():
+    from pyrite.montecarlo.runner.photon_emission import _direct_exits, _score_exits
+    from pyrite.photon_arrival import score_arrival, segment_emission_clock
+
+    segment = {
+        "L_ang": np.array([10.0]),
+        "r_mid": np.array([[0.0, 0.0, 5.0]]),
+        "v_hat": np.array([[0.0, 0.0, 1.0]]),
+        "t_start_ang": np.array([2.0]),
+        "t_end_ang": np.array([22.0]),
+        "t0_ang": np.array([-11.0]),
+    }
+    sources = SimpleNamespace(
+        segment_index=np.array([0, 0, 0]),
+        position_ang=np.array([[0.0, 0, 0], [0.0, 0, 5], [0.0, 0, 10]]),
+    )
+    clock = segment_emission_clock(segment, sources)
+    np.testing.assert_allclose(clock, [-9, 1, 11], atol=1e-14)
+    exits = dict(
+        detected=np.ones(3, dtype=bool),
+        energy_eV=np.array([1000.0, 4000.0, 5000.0]),
+        weight=np.array([1.0, 2.0, 4.0]),
+        generation=np.array([0, 0, 1]),
+        time_ang=clock,
+    )
+    histories = SimpleNamespace(exits=exits)
+    edges = np.array([1000.0, 3000.0, 4000.0])
+    score = SimpleNamespace(histories=histories, edges_eV=edges, n_primaries=2)
+    t = 1e-10 / 299792458
+    arrays = score_arrival(score, [-10 * t, 0.0, 5 * t], _direct_exits(exits))
+    actual = arrays["arrival_counts_per_primary"]
+    expected = np.zeros((3, 3, 2))
+    expected[0, 0, 0], expected[1, 1, 0], expected[2, 2, 1] = 0.5, 1.0, 2.0
+    np.testing.assert_array_equal(actual, expected)
+    total, _, _, _, outside = _score_exits(histories, edges, 2)
+    np.testing.assert_array_equal(actual.sum(axis=(0, 2)), [*(total * np.diff(edges)), outside])
+
+
+@pytest.mark.parametrize("small_redistributed", [False, True])
+def test_arrival_marginal_allows_positive_weight_reduction_roundoff(small_redistributed):
+    from pyrite.montecarlo.runner.photon_emission import _direct_exits, _score_exits
+    from pyrite.photon_arrival import (
+        ARRIVAL_MODEL,
+        TIME_REFERENCE,
+        arrival_from_payload,
+        score_arrival,
+    )
+
+    n_hits = 20_001
+    histories = SimpleNamespace(
+        exits={
+            "detected": np.ones(n_hits, dtype=bool),
+            "generation": np.r_[0, np.full(n_hits - 1, int(small_redistributed))],
+            "energy_eV": np.full(n_hits, 1500.0),
+            "weight": np.r_[2.0**20, np.full(n_hits - 1, 1e-10)],
+            "time_ang": np.r_[0.0, np.full(n_hits - 1, 10.0)],
+        }
+    )
+    edges = np.array([1000.0, 2000.0])
+    time_edges = [-1e-18, 1e-18, 1e-17]
+    score = SimpleNamespace(histories=histories, edges_eV=edges, n_primaries=1)
+    arrays = score_arrival(score, time_edges, _direct_exits(histories.exits))
+    total, direct, redistributed, detected, outside = _score_exits(histories, edges, 1)
+    metadata = {
+        "detected_per_primary": detected,
+        "unbinned_detected_per_primary": outside,
+        "provenance": {
+            "arrival_scoring": {
+                "model": ARRIVAL_MODEL,
+                "time_reference": TIME_REFERENCE,
+                "time_edges_s": time_edges,
+            },
+            "n_detected_hits": n_hits,
+        },
+    }
+    arrays.update(
+        edges_eV=edges,
+        total_per_primary_eV=total,
+        direct_per_primary_eV=direct,
+        redistributed_per_primary_eV=redistributed,
+    )
+    arrival = arrival_from_payload(metadata, arrays)
+    assert arrival is not None
+    assert arrival.counts_per_primary[1, 0, int(small_redistributed)] > 0
+    arrays["arrival_counts_per_primary"][0, 0, 0] *= 1.01
+    with pytest.raises(ValueError, match="marginal disagrees"):
+        arrival_from_payload(metadata, arrays)
+
+
 def _controlled_payload(selected, monkeypatch):
     """Analytic weighted ordinary hits, unequal bin widths, and one unbinned hit."""
     from pyrite.montecarlo.runner.photon_emission import PhotonContinuumScore, _score_exits
@@ -360,6 +490,7 @@ def _controlled_payload(selected, monkeypatch):
     histories = SimpleNamespace(
         exits=dict(
             local_ang=np.array([[-w, -h], [w, h], [0, 0]]),
+            time_ang=np.array([30.0, 1e7, 1e12]),
             energy_eV=np.array([2000.0, 5000.0, 11000.0]),
             weight=np.array([8.0, 12.0, 4.0]),
             detected=np.ones(3, dtype=bool),
@@ -390,17 +521,20 @@ def _controlled_payload(selected, monkeypatch):
     return photon.score_photon_aperture(selected.case, dict(segs=segments))
 
 
-@pytest.mark.parametrize("pixelated", [False, True])
+@pytest.mark.parametrize("mode", ["aperture", "pixelated", "timed"])
 def test_checkpoint_component_cas_and_unit_views_preserve_aperture(
-    selected, monkeypatch, tmp_path, pixelated
+    selected, monkeypatch, tmp_path, mode
 ):
     from pyrite.checkpoints import _checkpoint_io
     from pyrite.checkpoints import _checkpoint_store as store
     from pyrite.checkpoints.persistence import _cas_payload_from_record
     from pyrite.results.store import store_result
 
+    pixelated = mode == "pixelated"
     if pixelated:
         _pixelate(selected)
+    if mode == "timed":
+        _enable_timing(selected)
     payload = _controlled_payload(selected, monkeypatch)
     grid = np.array([1500.0, 2000.0])
     output = dict(E_grid=grid, spec=np.ones(2), brem=np.zeros(2), eta=1.0, photon_aperture=payload)
@@ -431,6 +565,15 @@ def test_checkpoint_component_cas_and_unit_views_preserve_aperture(
     else:
         assert tally.pixels is None
     np.testing.assert_allclose(table["total"], [8 / (n * 2000), 12 / (n * 7000)], rtol=1e-14)
+    if mode == "timed":
+        assert tally.arrival is not None
+        assert tally.arrival.time_reference == "bunch-reference-at-target-entrance"
+        np.testing.assert_array_equal(tally.arrival.time_edges_s, selected.config.time_edges_s)
+        expected = np.zeros((3, 3, 2))
+        expected[0, 0, 0], expected[1, 1, 1], expected[2, 2, 0] = np.array([8, 12, 4]) / n
+        np.testing.assert_array_equal(tally.arrival.counts_per_primary, expected)
+    else:
+        assert tally.arrival is None
     current = aperture_dataframe(tally, current_nA=2.0)
     np.testing.assert_allclose(
         current["total"], table["total"].to_numpy() * 2e-9 / elementary_charge

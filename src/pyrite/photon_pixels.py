@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .photon_observation import _marginal_rtol
+
 PIXEL_MODEL = "ordinary-hit-pixels.v1"
 PIXEL_ARRAYS = ("pixel_index", "pixel_counts_per_primary")
 ACQUISITION_ARRAYS = ("pixel_acquisition_index", "pixel_acquisition_per_primary")
@@ -141,5 +143,7 @@ def _validate_acquisition(record, metadata, arrays, shape):
     index, counts = (arrays[name] for name in ACQUISITION_ARRAYS)
     n_channels = len(acquisition["settings"]["measured_edges_eV"]) + 2
     _validate_pixel_bins(index, counts, (*shape, n_channels), ())
-    if not np.isclose(np.sum(counts), metadata["detected_per_primary"], rtol=1e-12, atol=0):
+    if not np.isclose(
+        np.sum(counts), metadata["detected_per_primary"], rtol=_marginal_rtol(metadata), atol=0
+    ):
         raise ValueError("acquisition counts disagree with the photon aperture tally")

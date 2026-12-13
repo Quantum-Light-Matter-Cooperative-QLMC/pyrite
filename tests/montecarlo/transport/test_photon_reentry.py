@@ -31,6 +31,17 @@ def _reference(layers, boxes=(), **kw):
     )
 
 
+def test_charged_vacuum_gap_advances_clock_at_relativistic_speed():
+    from pyrite.montecarlo.transport.photon_reentry import _cross_gap
+
+    rows = _rows([510998.95, 0.0], z=1.0)
+    rows["time_ang"] = np.array([7.0, 3.0])
+    _cross_gap(rows, np.array([30.0, 0.0]))
+    # T = mc² gives gamma = 2 and v/c = sqrt(3)/2.
+    np.testing.assert_allclose(rows["time_ang"], [7 + 60 / np.sqrt(3), 3], rtol=1e-14)
+    np.testing.assert_allclose(rows["position_ang"][:, 2], [31.0, 1.0], rtol=1e-14)
+
+
 def test_escape_phase_space_keeps_last_track_row_owner_and_species():
     from pyrite.montecarlo.transport.events import EVENT_CUTOFF, EVENT_EXIT_BOTTOM, EVENT_EXIT_TOP
 
@@ -165,6 +176,15 @@ def test_geometry_ownership_gaps_empty_regions_and_crossing_cap():
         stage(_rows([1e4], z=1.0), 5)
 
 
+def test_timed_scene_positron_at_rest_retains_prompt_clock_without_charged_exits():
+    stage = _reference([(0.0, 10.0, SI)])
+    rows = _rows([1.0], POSITRON, z=5.0)
+    rows["time_ang"] = np.array([42.0])
+    result = _closed(stage, rows)
+    np.testing.assert_array_equal(result.photons["time_ang"], [42.0, 42.0])
+    assert result.escaped_particles["time_ang"].size == 0
+
+
 def test_scene_factory_checks_per_region_table_ownership():
     with pytest.raises(ValueError, match="followed by boxes"):
         _reference([(0.0, 10.0, SI), (20.0, 30.0, SI)], inelastic_materials=["silicon"])
@@ -192,7 +212,10 @@ def test_real_scene_feedback_crosses_target_gap_and_filter(silicon_stage, specie
     result = _closed(stage, rows)
     # The one-angstrom target cannot cause this much loss: the filter is visited.
     assert result.deposited_eV[0] > 100.0
+    rows["time_ang"] = np.array([20.0])
     repeated = stage(rows, 5)
+    assert np.all(repeated.photons["time_ang"] >= 20.0)
+    assert np.all(repeated.escaped_particles["time_ang"] >= 20.0)
     for name in result.photons:
         np.testing.assert_array_equal(result.photons[name], repeated.photons[name])
     for name in result.escaped_particles:

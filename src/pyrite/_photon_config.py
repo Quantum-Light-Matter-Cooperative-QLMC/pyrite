@@ -17,12 +17,14 @@ class PhotonTransport:
     Bremsstrahlung requires a positive ``n_samples``; event sources require
     ``n_samples=None``. Counts use the original incident-electron population.
     ``seed=None`` uses the resolved Case seed. Cutoffs/ceiling are in eV.
+    ``time_edges_s`` enables a joint histogram of true photon arrivals,
+    with seconds measured from the bunch reference at the target entrance.
 
     CPU/CUDA, ideal physical detectors and fixed populations only.
     Charged feedback follows target and named catalog filter materials across
     vacuum gaps and re-entry; source primary transport stays target-only.
-    The bounded reference models do not certify full-track MeV validation or
-    pixel response.
+    Pixel acquisition uses the ideal photon counter. Full-track MeV
+    validation remains open.
     """
 
     edges_eV: tuple[float, ...]
@@ -33,6 +35,7 @@ class PhotonTransport:
     source_ceiling_eV: float = 1_000_000.0
     seed: int | None = None
     charged_feedback: bool = False
+    time_edges_s: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "edges_eV", _histogram_edges(self.edges_eV))
@@ -53,6 +56,22 @@ class PhotonTransport:
             raise ValueError("seed must be an unsigned 64-bit integer or None")
         if type(self.charged_feedback) is not bool:
             raise TypeError("charged_feedback must be a bool")
+        if self.time_edges_s is not None:
+            object.__setattr__(
+                self, "time_edges_s", _arrival_edges(self.time_edges_s, len(self.edges_eV) - 1)
+            )
+
+
+def _arrival_edges(values, n_energy_bins):
+    from .photon_arrival import validate_arrival_grid
+
+    edges = tuple(float(value) for value in values)
+    if len(edges) < 2 or any(not isfinite(x) for x in edges):
+        raise ValueError("time_edges_s requires at least two finite edges")
+    if any(b <= a for a, b in zip(edges, edges[1:], strict=False)):
+        raise ValueError("time_edges_s must be strictly increasing")
+    validate_arrival_grid(edges, n_energy_bins)
+    return edges
 
 
 def _histogram_edges(values) -> tuple[float, ...]:
