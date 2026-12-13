@@ -224,20 +224,19 @@ def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch, va
 
 
 @pytest.mark.parametrize("case", ["w_300mev", "w_1000mev", "si_300mev", "si_1000mev"])
-def test_high_energy_comparison_record(case):
+@pytest.mark.parametrize("variant", ["highenergy", "highenergy-flight"])
+def test_high_energy_comparison_record(case, variant):
     """Pin observed disagreements without relaxing any #439 threshold.
 
     Validation: high-energy-full-track
     """
-    ref, result = _load(case, "_highenergy")
+    ref, result = _load(case, f"_{variant}")
     assert ref["primaries"] == result["primaries"] == 100_000
-    assert result["meta"]["transport_core"] == "highenergy"
+    assert result["meta"]["transport_core"] == variant
     assert ref["E0_eV"] == result["E0_eV"] == (1e9 if "1000" in case else 3e8)
-    expected = {
-        "w_1000mev": {"deposit_eV", "photon_count_ge_100keV"},
-        "si_300mev": {"theta_mean_rad"},
-        "si_1000mev": {"theta_mean_rad"},
-    }
+    expected = {"w_1000mev": {"deposit_eV", "photon_count_ge_100keV"}}
+    if variant == "highenergy":
+        expected.update(si_300mev={"theta_mean_rad"}, si_1000mev={"theta_mean_rad"})
     failed = {name for name in GATED if not _gate(result[name], ref[name])}
     assert failed == expected.get(case, set())
 

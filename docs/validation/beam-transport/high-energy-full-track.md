@@ -2,6 +2,7 @@
 
 Validation: `high-energy-full-track`. **Discrepancy**. The experimental
 [slab reference](high-energy-slab.md) passed 28 of 32 fixed comparisons.
+The FP64 flight-loop candidate passed 30 of 32.
 This evidence applies to the single-primary benchmark. Production transport
 still ends at 100 MeV.
 
@@ -64,6 +65,30 @@ same case sizes. The silicon control split batches 0–1999 into four
 equal shards per energy. The persisted reference and result JSON files
 are checked by `test_high_energy_comparison_record`. A passing regression
 means the recorded comparison is reproduced.
+
+## FP64 flight-loop candidate
+
+Job 23105 ran the normal per-electron loop at commit `e7c794321c4f`
+with 100,000 primaries in each of the four cases. It uses continuous
+SBETHE, Kawrakow atomic-electron deflection, the 0.5% loss cap, and
+separate radiative moment tables on either side of 100 MeV. It selects
+the emitting element and photon energy from the exact partition at
+the pre-emission energy. The comparison uses the original Geant4
+reference and gate tolerances.
+
+| Target | Kinetic energy | Gates passed | Remaining discrepancy |
+|---|---:|---:|---|
+| W 100 µm | 300 MeV | 8/8 | — |
+| W 100 µm | 1 GeV | 6/8 | Residual energy 301.30 vs 327.59 keV per primary. Photon count ≥100 keV 0.30357 vs 0.32887 per primary. |
+| Si 1 mm | 300 MeV | 8/8 | — |
+| Si 1 mm | 1 GeV | 8/8 | — |
+
+The mean transmitted angle ratios in silicon were 0.9753 and 0.9710.
+A separate reduction of all 40 shards agreed with job 23106 on all
+32 gated means and pass decisions. Use `--variant highenergy-flight`
+to read the committed candidate JSON files. The candidate follows
+primary electrons and scores their photon creation. The cascade and
+full-track acceptance gates remain open.
 
 ## Native EGSnrc cross-check
 
