@@ -144,7 +144,10 @@ def kossel_term(depth_weight, edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0
 
 
 def _kossel_modes(edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0):
-    """Per depth bin: ``|T|^2 + |D|^2 - |T_0|^2`` and the complex cross term ``X``."""
+    """Per depth bin: ``|T|^2 + |D|^2 - |T_0|^2`` and the complex cross term ``X``.
+
+    Validation: photon-bragg-reciprocity
+    """
     thickness = float(edges[-1])
     u = thickness - 0.5 * (edges[:-1] + edges[1:])
     T2, D2, X = _slab_modes(E_window, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness, cross=True)

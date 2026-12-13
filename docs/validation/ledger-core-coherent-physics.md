@@ -1052,7 +1052,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `photon-bragg-reciprocity`
 
 - **Claim:** DBR and Kossel photons in a perfect slab use reciprocal Laue or Bragg boundary conditions on either detector face.
-- **Code:** `montecarlo/spectrum/diffracted_brem.py::_slab_modes`, `diffracted_characteristic.py::_kossel_modes`
+- **Code:** `montecarlo/spectrum/diffracted_brem.py::_slab_modes`, `montecarlo/spectrum/diffracted_characteristic.py::_kossel_modes`
 - **Source:** Authier, *Dynamical Theory of X-ray Diffraction*, two-wave equations as in `diffracted-bremsstrahlung`. [Boundary derivation](radiation-physics/photon-bragg-reciprocity.md).
 - **Assumptions:** isolated reflection, nongrazing beams, scalar mean absorption and conjugate couplings. Zero coupling recovers bare propagation.
 - **Status:** anchored
