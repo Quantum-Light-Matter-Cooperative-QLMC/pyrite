@@ -684,3 +684,43 @@ identity binds the parent request and EGSnrc's runtime and ESTEPE settings.
 The native timings include process initialization and raw output. Use the
 cross-engine workload, numerical-convergence, precision and timing gates
 before reporting a speed ratio.
+
+### Paired A/B pilot
+
+Use the checksum-verified Geant4 `assembled-21746` records from #1666 as
+the baseline. Each PyRITE invocation checks the parent request digest and
+reuses the Geant4 population's score layout, including the sealed A
+placeholder grid. It runs three independent CPU batches. Workload A
+retains radiative recoil and records one electron terminal state per
+history. Workload B tallies explicit BremsLib hard photons at creation over
+4π before any photon transport. The 1 keV hard separator matches the B score
+floor. The engine records retain their independent stream identities.
+
+```bash
+# Point this at the verified Geant4 assembled archive.
+geant4_records=/absolute/path/to/assembled-21746
+pilot_root=scratch/issue-1897/pilot
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1
+
+for material in silicon tungsten; do
+  for workload in A B; do
+    name="$material-100-$workload"
+    pixi run --locked python checks/equal_precision/pyrite_forward_ab.py \
+      "$material" "$workload" "$geant4_records/$name.json" "$pilot_root/pyrite/$name" || exit
+    for estepe in 0.05 0.025; do
+      pixi run --locked python checks/equal_precision/egsnrc_adapter.py \
+        "$material" "$workload" --source "$egsnrc_root" --config "$EGS_CONFIG" \
+        --binary "${EGS_HOME}bin/linux/pyrite_slab" --histories 10000 --batches 3 \
+        --estepe "$estepe" --namespace "1897/ab/$name/$estepe" \
+        --output "$pilot_root/egsnrc-$estepe/$name" || exit
+    done
+  done
+done
+```
+
+Verify each output directory with `sha256sum -c SHA256SUMS`. Each
+`evidence.json` contains the per-primary means and their covariance
+inputs, fine-bin variances, and independent batch means. Interpret sparse
+bins and the ESTEPE comparison at the observed precision. Geant4 sealed
+startup runs, PyRITE in-process batch times, and EGSnrc cold subprocess
+times have different timing boundaries.
