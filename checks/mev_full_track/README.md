@@ -237,3 +237,28 @@ sed -i '820,836s/value_max(ival)     = 999\.;/value_max(ival)     = 1001.;/' \
 Check that only the UE and UP maxima changed. Keep both binaries.
 The reducer checks the actual printed bounds in each log, including
 UE = 1.00052E+03 MeV and UP = 1.00001E+03 MeV at 1 GeV.
+
+For the NIST control, add `--egs-brems NIST` to both deck generation and
+reduction. Keep the NIST logs in a separate raw-output directory. The
+reducer checks the printed model and native model flag on every shard
+and writes `reference/<case>_egsnrc_nist.json`. The NIST dataset in the
+pinned engine is `HEN_HOUSE/data/nist_brems.data`, SHA-256
+`1e931fc20b1605a617e3c6db1a6abf53b7408c5641619c1ece2d6bfcbb4194ff`.
+Smoke job 23242 and array 23243 use the same RANMAR seeds as the
+Bethe–Heitler control, so treat the two EGSnrc cohorts as a controlled
+model switch with shared seeds.
+
+```bash
+pixi run --locked python checks/mev_full_track/compare.py reduce-egsnrc RAW_DIR \
+  --variant highenergy --egs-brems NIST
+pixi run --locked python checks/mev_full_track/compare.py compare-nist --output nist-report.json
+```
+
+The three-engine report uses the FP64 flight-loop PyRITE cohort,
+TestEm5 and EGSnrc NIST. Ratios are left divided by right. The difference
+standard error combines independent per-primary standard errors.
+The photon CDF distance is the maximum absolute difference of the
+normalized binned cumulative photon counts, using the common grid from
+1 keV to the incident kinetic energy. The threshold integrals retain
+absolute per-primary normalization. The original TestEm5 gates are
+evaluated separately by `compare --variant highenergy-flight`.

@@ -134,6 +134,55 @@ agreement in the tails. For instance, the 300 MeV Si RMS angle is
 16.5% higher in PyRITE than in EGSnrc. This auxiliary comparison leaves
 the original gates unchanged.
 
+### NIST Seltzer–Berger control
+
+Jobs 23242 and 23243 repeat the same four EGSnrc cases with the NIST energy
+distribution and Koch–Motz angles. Each case uses the same ten RANMAR
+seed pairs and 100,000 incident primaries as the Bethe–Heitler run above.
+The [native NIST loader](https://github.com/nrc-cnrc/EGSnrc/blob/bd49a47aae3938f49f4100b8e018091861408b19/HEN_HOUSE/src/egsnrc.mortran#L6892-L6954)
+reads the same bytes PyRITE pins for its upper energy bank. The engines
+still use different interpolation, transport and emission laws. The
+EGSnrc arm omits PyRITE's bulk dielectric and Migdal factors. Each
+shard confirms the NIST flag, energy bounds and zero condensed-history
+electron steps. The EGSnrc section of `checks/mev_full_track/README.md`
+describes the deck and reduction commands.
+
+The table gives photons at creation with $k$ ≥ 100 keV per incident
+electron. The last column is the maximum difference between the
+Geant4 and EGSnrc normalized photon CDFs on the common 1 keV-to-endpoint
+grid. Counts and standard errors are reduced per primary.
+
+| Target | Energy | PyRITE FP64 | Geant4 | EGSnrc NIST | Geant4–EGSnrc CDF distance |
+|---|---:|---:|---:|---:|---:|
+| W | 300 MeV | 0.27809 | 0.28339 | 0.28063 | 0.0104 |
+| W | 1 GeV | 0.30357 | 0.32887 | 0.32816 | 0.0038 |
+| Si | 300 MeV | 0.10749 | 0.10891 | 0.10785 | 0.0065 |
+| Si | 1 GeV | 0.12117 | 0.12612 | 0.12359 | 0.0125 |
+
+At 1 GeV in W, the reference engines differ by 0.22% above 100 keV
+(0.28 combined standard errors). PyRITE is 7.49% below EGSnrc NIST
+(9.80 combined standard errors), and switching EGSnrc from Bethe–Heitler
+to NIST only moves its yield from 0.33305 to 0.32816. From 100 keV to
+1 MeV, the three counts are 0.06631, 0.08858 and 0.08906, respectively.
+Above 1 MeV they are 0.23726, 0.24029 and 0.23910. In all four cases,
+PyRITE and EGSnrc NIST differ by less than 1% above 1 MeV, while
+Geant4 and EGSnrc NIST differ by 0.5–3.4% in that integral. The
+100 keV–1 MeV difference in W is therefore larger than the spread
+between the two reference engines. On the FP64 PyRITE tracks the
+fixed-track control predicts 0.32849 photons per primary above 100 keV
+in vacuum and 0.30475 with bulk dielectric and Migdal suppression.
+This accounts for the magnitude and energy dependence of the modeled
+gap. Finite-foil accuracy still depends on boundary interference.
+
+The EGSnrc NIST residual at 1 GeV in W is 304.00 keV per primary.
+It agrees with the Geant4 direct-pair-disabled residual of 304.01 keV.
+The FP64 PyRITE residual is 301.30 keV, within 0.9% of those controls.
+Applying the comparison tolerance to PyRITE and EGSnrc NIST as a
+diagnostic gives 31 of 32 agreements. The two original TestEm5
+failures remain recorded with their original tolerances. A separate
+reduction of the raw logs reproduced the NIST photon moments and
+residuals for all four cases.
+
 ## Fixed-track suppression controls
 
 Fold each radiation law through the same saved primary track-length
@@ -164,7 +213,8 @@ Reproduce the four folds for both engines and all four cases using
 `pixi run --locked python checks/mev_full_track/compare.py suppression`.
 The command uses the pinned Seltzer–Berger table and the committed
 reductions. It reports per-primary number and energy moments in eV for
-each photon threshold. The frozen-track fold uses 100 energy bins.
+each photon threshold. The frozen-track fold uses 100 energy bins. Add
+`--variant highenergy-flight` to use the FP64 flight-loop tracks.
 
 ## Formation and surface scales
 

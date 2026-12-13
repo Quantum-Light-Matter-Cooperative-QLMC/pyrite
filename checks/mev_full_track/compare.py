@@ -42,6 +42,7 @@ import argparse
 import gzip
 import json
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -65,6 +66,7 @@ GATED = (
     "photon_count_ge_100keV",
 )
 REL_TOLERANCE = 0.05
+EGS_BREMS = {"BH": (0, "egsnrc"), "NIST": (1, "egsnrc_nist")}
 
 
 def _mean_se(values):
@@ -151,7 +153,7 @@ def _geant4_arrays(log_path):
     return fate, E_exit, cos_exit, ph[:, 0].astype(np.int64), ph[:, 1]
 
 
-def _egs_arrays(log_path, case, seed):
+def _egs_arrays(log_path, case, seed, *, brems="BH"):
     """Read EGSnrc v2026 primary fates and creation scores, converting MeV to eV.
 
     Validation: high-energy-full-track
@@ -163,8 +165,9 @@ def _egs_arrays(log_path, case, seed):
     target, energy = HIGH_CASES[case]
     rm = 0.51099896430969238
     rho = TARGETS[target][1]
+    brems_id, _ = EGS_BREMS[brems]
     for tag, expected in [
-        ("audit", [rm, rm + 0.01, 0.001, rho, energy, 1, 0, 1, 0]),
+        ("audit", [rm, rm + 0.01, 0.001, rho, energy, 1, brems_id, 1, 0]),
         ("transport", [rm + 0.01, energy + 0.01, 0.05, 1e6, 1, 0]),
     ]:
         rows = re.findall(rf"^PYRITE {tag} (.+)$", log, re.MULTILINE)
@@ -179,7 +182,7 @@ def _egs_arrays(log_path, case, seed):
         if values != [f"{bound:.5E}"]:
             raise ValueError(f"{log_path}: inconsistent {key} bound")
     for pattern in [
-        r"Brems cross sections +BH",
+        rf"Brems cross sections +{brems}",
         rf"initial seeds\s*= 440 {seed}",
         r"iunrst:\s*3",
         r"iaprim:\s*0",
@@ -219,14 +222,15 @@ def _egs_arrays(log_path, case, seed):
     return fate, exits, cosines, primary, k
 
 
-def reduce_egsnrc(raw_dir):
+def reduce_egsnrc(raw_dir, *, brems="BH"):
     """Independent primary-only reference. No h63 track-length diagnostic."""
     REFERENCE.mkdir(exist_ok=True)
+    _, suffix = EGS_BREMS[brems]
     for i, (case, (_, energy)) in enumerate(HIGH_CASES.items()):
         parts = []
         for j in range(10):
             fate, exits, cosines, primary, k = _egs_arrays(
-                raw_dir / f"{case}_{j}.log.gz", case, 101 + i + 4 * j
+                raw_dir / f"{case}_{j}.log.gz", case, 101 + i + 4 * j, brems=brems
             )
             parts.append((fate, exits, cosines, primary + j * 10000, k))
         scores = observables(
@@ -234,12 +238,12 @@ def reduce_egsnrc(raw_dir):
         )
         record = dict(
             case=case,
-            code="egsnrc-v2026-bh-km",
+            code=f"egsnrc-v2026-{brems.lower()}-km",
             media_input_limit_MeV=1001 if energy == 1000 else 999,
             E0_eV=energy * 1e6,
             **scores,
         )
-        (REFERENCE / f"{case}_egsnrc.json").write_text(json.dumps(record, allow_nan=False) + "\n")
+        (REFERENCE / f"{case}_{suffix}.json").write_text(json.dumps(record, allow_nan=False) + "\n")
         print(f"{case}: {scores['primaries']} EGSnrc primaries")
 
 
@@ -408,6 +412,51 @@ def suppression_report(case, reference, result):
     return {"case": case, "thresholds_eV": PHOTON_THRESHOLDS_EV, "tracks": populations}
 
 
+def compare_nist():
+    """Pairwise summaries for the three engines on the matched high-energy cases."""
+    report = []
+    photon_counts = tuple(f"photon_count_ge_{band}" for band in ("1keV", "10keV", "1MeV"))
+    for case, (_, energy) in HIGH_CASES.items():
+        paths = {
+            "pyrite": _result_path(case, "highenergy-flight"),
+            "geant4": REFERENCE / f"{case}.json",
+            "egsnrc_nist": REFERENCE / f"{case}_egsnrc_nist.json",
+        }
+        scores = {engine: json.loads(path.read_text()) for engine, path in paths.items()}
+        if any(
+            r["primaries"] != 100000 or r["case"] != case or r["E0_eV"] != energy * 1e6
+            for r in scores.values()
+        ):
+            raise ValueError(f"{case}: incomplete or mismatched high-energy data")
+        if scores["egsnrc_nist"]["code"] != "egsnrc-v2026-nist-km":
+            raise ValueError(f"{case}: expected the NIST/KM cohort")
+        edges = scores["pyrite"]["edges"]["photon"]
+        shape = {}
+        for engine, record in scores.items():
+            hist = record["hist"]["photon"]
+            if record["edges"]["photon"] != edges or len(hist) != len(edges) - 1 or sum(hist) <= 0:
+                raise ValueError(f"{case}: incompatible {engine} photon histogram")
+            shape[engine] = np.cumsum(hist) / sum(hist)
+        pairs = []
+        for lhs, rhs in combinations(scores, 2):
+            metrics = {}
+            for name in (*GATED, *photon_counts, "photon_energy_ge_1MeV_eV"):
+                a, sa = scores[lhs][name]
+                b, sb = scores[rhs][name]
+                se = float(np.hypot(sa, sb))
+                metrics[name] = dict(
+                    lhs=a,
+                    rhs=b,
+                    delta_se=se,
+                    ratio=a / b if b else None,
+                    z=(a - b) / se if se else None,
+                )
+            distance = float(np.max(np.abs(shape[lhs] - shape[rhs])))
+            pairs.append(dict(lhs=lhs, rhs=rhs, photon_cdf_distance=distance, metrics=metrics))
+        report.append(dict(case=case, pairs=pairs))
+    return report
+
+
 def compare(output, variant="pyrite"):
     report, failed = [], False
     for case in HIGH_CASES if variant in ("highenergy", "highenergy-flight") else CASES:
@@ -516,7 +565,14 @@ def main(argv=None):
         "mode",
         nargs="?",
         default="compare",
-        choices=("compare", "reduce-geant4", "reduce-pyrite", "reduce-egsnrc", "suppression"),
+        choices=(
+            "compare",
+            "compare-nist",
+            "reduce-geant4",
+            "reduce-pyrite",
+            "reduce-egsnrc",
+            "suppression",
+        ),
     )
     parser.add_argument("raw_dir", nargs="?", type=Path)
     parser.add_argument("--output")
@@ -525,16 +581,26 @@ def main(argv=None):
         default="pyrite",
         help="shard tag: pyrite (production) point (point-nucleus control), or highenergy / highenergy-flight (#440 cohorts)",
     )
+    parser.add_argument("--egs-brems", choices=EGS_BREMS, default="BH")
     args = parser.parse_args(argv)
-    if args.mode == "suppression":
-        rows = [
-            suppression_report(
-                case,
-                json.loads((REFERENCE / f"{case}.json").read_text()),
-                json.loads(_result_path(case, "highenergy").read_text()),
-            )
-            for case in HIGH_CASES
-        ]
+    if args.egs_brems != "BH" and args.mode != "reduce-egsnrc":
+        parser.error("--egs-brems requires reduce-egsnrc")
+    if args.mode in ("suppression", "compare-nist"):
+        suppression_variant = (
+            "highenergy-flight" if args.variant == "highenergy-flight" else "highenergy"
+        )
+        rows = (
+            compare_nist()
+            if args.mode == "compare-nist"
+            else [
+                suppression_report(
+                    case,
+                    json.loads((REFERENCE / f"{case}.json").read_text()),
+                    json.loads(_result_path(case, suppression_variant).read_text()),
+                )
+                for case in HIGH_CASES
+            ]
+        )
         report = json.dumps(rows, indent=2, allow_nan=False) + "\n"
         if args.output:
             Path(args.output).write_text(report)
@@ -545,7 +611,7 @@ def main(argv=None):
     if args.mode == "reduce-egsnrc":
         if args.variant != "highenergy" or args.raw_dir is None:
             parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")
-        reduce_egsnrc(args.raw_dir)
+        reduce_egsnrc(args.raw_dir, brems=args.egs_brems)
         return 0
     if args.mode == "reduce-geant4":
         reduce_geant4(args.raw_dir, cases)

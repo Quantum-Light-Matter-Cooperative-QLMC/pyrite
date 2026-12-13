@@ -274,10 +274,12 @@ def test_suppression_controls_use_each_fixed_track_population(monkeypatch):
         report("w_1000mev", dict(reference, track_length_um=[1.0]), result)
 
 
-def test_egsnrc_matched_primary_inputs():
+@pytest.mark.parametrize("brems", ["BH", "NIST"])
+def test_egsnrc_matched_primary_inputs(brems):
     import runpy
 
-    decks = dict(runpy.run_path(str(BENCH / "make_macros.py"))["egs_inputs"](10000))
+    inputs = runpy.run_path(str(BENCH / "make_macros.py"))["egs_inputs"]
+    decks = dict(inputs(10000, brems=brems))
     assert set(decks) == {"w_300mev", "w_1000mev", "si_300mev", "si_1000mev"}
     for case, deck in decks.items():
         controls = dict(line.strip().split(" = ", 1) for line in deck.splitlines() if " = " in line)
@@ -288,23 +290,25 @@ def test_egsnrc_matched_primary_inputs():
         assert float(controls["ue"]) - float(controls["ae"]) == pytest.approx(energy)
         assert float(controls["Global ECUT"]) == pytest.approx(0.521, abs=2e-6)
         assert controls["ap"] == "0.001"
+        assert controls["Brems cross sections"] == brems
         assert float(controls["Global PCUT"]) > energy
 
 
-def test_egs_readback_keeps_repeat_photons_and_rejects_duplicate_exits(tmp_path):
+@pytest.mark.parametrize(("brems", "brems_id"), [("BH", 0), ("NIST", 1)])
+def test_egs_readback_keeps_repeat_photons_and_rejects_duplicate_exits(tmp_path, brems, brems_id):
     import gzip
     import runpy
 
     parse = runpy.run_path(str(BENCH / "compare.py"))["_egs_arrays"]
     path = tmp_path / "test.log.gz"
-    header = """PYRITE audit 0.51099896430969238 0.5209989643096924 0.001 19.3 300 1 0 1 0
+    header = f"""PYRITE audit 0.51099896430969238 0.5209989643096924 0.001 19.3 300 1 {brems_id} 1 0
 PYRITE transport 0.5209989643096924 300.01 0.05 1000000 1 0
 initial seeds = 440 101
 iunrst: 3
 iaprim: 0
 UE = 3.00521E+02 MeV
 UP = 3.00010E+02 MeV
-Brems cross sections BH
+Brems cross sections {brems}
 Brems angular sampling KM
 Atomic relaxations Off
 Number of electron CH steps: 0
@@ -314,19 +318,21 @@ PYRITE photon 1 0.25
     rows = [f"PYRITE terminal {i} transmitted 299 0.99\n" for i in range(1, 10001)]
     with gzip.open(path, "wt") as f:
         f.write(header + "".join(rows))
-    fate, e, c, p, k = parse(path, "w_300mev", 101)
+    fate, e, c, p, k = parse(path, "w_300mev", 101, brems=brems)
     assert len(fate) == 10000 and e[0] == 299e6 and c[0] == 0.99
     np.testing.assert_array_equal(p, [0, 0])
     np.testing.assert_array_equal(k, [250000.0, 250000.0])
+    with pytest.raises(ValueError, match="inconsistent audit"):
+        parse(path, "w_300mev", 101, brems={"BH": "NIST", "NIST": "BH"}[brems])
     with gzip.open(path, "wt") as f:
         f.write(header.replace("3.00010E+02", "5.00000E+01") + "".join(rows))
     with pytest.raises(ValueError, match="UP bound"):
-        parse(path, "w_300mev", 101)
+        parse(path, "w_300mev", 101, brems=brems)
     rows[-1] = rows[0]
     with gzip.open(path, "wt") as f:
         f.write(header + "".join(rows))
     with pytest.raises(ValueError, match="primary sequence"):
-        parse(path, "w_300mev", 101)
+        parse(path, "w_300mev", 101, brems=brems)
 
 
 @pytest.mark.parametrize(
@@ -349,3 +355,26 @@ def test_egsnrc_reference(case, photons, angle_mrad):
     _, result = _load(case, "_highenergy")
     failed = {name for name in GATED if not _gate(result[name], data[name])}
     assert failed == ({"photon_count_ge_100keV"} if case == "w_1000mev" else set())
+
+
+def test_egsnrc_nist_comparison_record():
+    """Pin the native NIST cohort and the reference spread in the discrepant case."""
+    import runpy
+
+    compare_nist = runpy.run_path(str(BENCH / "compare.py"))["compare_nist"]
+    rows = {row["case"]: row["pairs"] for row in compare_nist()}
+    expected = {"w_300mev": 28063, "w_1000mev": 32816, "si_300mev": 10785, "si_1000mev": 12359}
+    assert rows.keys() == expected.keys()
+    for case, count in expected.items():
+        pairs = {(pair["lhs"], pair["rhs"]): pair for pair in rows[case]}
+        pyrite = pairs["pyrite", "egsnrc_nist"]["metrics"]["photon_count_ge_100keV"]
+        geant4 = pairs["geant4", "egsnrc_nist"]["metrics"]["photon_count_ge_100keV"]
+        assert pyrite["rhs"] == geant4["rhs"] == count / 100000
+        if case == "w_1000mev":
+            assert pyrite["lhs"] == 0.30357
+            assert pyrite["z"] == pytest.approx(-9.7960, abs=1e-4)
+            assert geant4["lhs"] == 0.32887
+            assert geant4["z"] == pytest.approx(0.2775, abs=1e-4)
+            assert pairs["geant4", "egsnrc_nist"]["photon_cdf_distance"] == pytest.approx(
+                0.0038, abs=5e-5
+            )
