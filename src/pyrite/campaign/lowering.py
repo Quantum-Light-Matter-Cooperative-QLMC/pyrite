@@ -20,6 +20,7 @@ from .channeling_cases import resolve_channeling
 from .reflection_selection import reflection_controls
 from .resolution import UNSET, ResolvedSimulation, _Unset, resolve_models, resolve_simulation
 from .transition_cases import (
+    resolve_dynamical_diffraction,
     resolve_shell_ionization,
     resolve_transition_radiation,
     resolve_transport_mode,
@@ -113,6 +114,7 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
         positron_transport=physics.positron_transport,
         atomic_electron_deflection=physics.atomic_electron_deflection,
         precision=precision,
+        check_kinematic_validity=False,
         cxr_source=cast(str, physics.cxr_source),
     )
     if len(cases) != 1:  # Scene rejects every implicit multi-value field.
@@ -131,6 +133,7 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
     from .photon_cases import resolve_photon_transport
 
     case = resolve_photon_transport(scene, case, numerics)
+    case = resolve_dynamical_diffraction(case)
     if _uses_default_spectral_precision(request, case):
         policy = DEFAULT_JOINT_HISTORY_PRECISION
         return replace(
@@ -260,7 +263,6 @@ def build_sweep_cases(
                     channeling=request.scene.channeling,
                     observation=observation,
                 )
-        if observation is not None:
             detector = request.scene.detector
             old_sweep = replace(
                 old_sweep,
@@ -312,7 +314,7 @@ def build_sweep_cases(
             positron_transport=physics.positron_transport,
             atomic_electron_deflection=physics.atomic_electron_deflection,
             precision=precision,
-            check_kinematic_validity=check_kinematic_validity,
+            check_kinematic_validity=False,
             cxr_source=cast(str, physics.cxr_source),
         )
         cases = resolve_shell_ionization(resolve_transition_radiation(cases, physics), physics)
@@ -322,7 +324,10 @@ def build_sweep_cases(
             request.scene.channeling,
             directional=isinstance(request.scene.detector, PlanarDetector),
         )
-        return _with_run_options(cases, resolved_numerics)
+        cases = _with_run_options(cases, resolved_numerics)
+        if check_kinematic_validity:
+            return [resolve_dynamical_diffraction(case) for case in cases]
+        return cases
     if not check_kinematic_validity:
         raise ValueError("check_kinematic_validity=False requires a configured legacy sweep")
     overrides = {}

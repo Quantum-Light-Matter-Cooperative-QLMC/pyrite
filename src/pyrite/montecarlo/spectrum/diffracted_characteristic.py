@@ -1,4 +1,4 @@
-"""Kossel lines: two-beam Laue diffraction of characteristic radiation (#1176).
+"""Kossel lines: two-beam slab diffraction of characteristic radiation (#1176).
 
 A characteristic line emitted isotropically inside a perfect crystal reaches a
 detector along ``n`` through the photon mode that a plane wave from ``n``
@@ -25,12 +25,12 @@ Kossel term only::
 
     S(E) = Y L(E) sum_k w_k [(1/2) sum_s (|T_s|^2 + |D_s|^2) - |T_0|^2 + Re(phi_Z X)](u_k, E)
 
-with ``X = (1/2) sum_s 2 C_s conj(T_s) D_s``. It vanishes off Bragg. Without
+with ``X = (1/2) sum_s 2 C_s conj(T_s) D_s``. It vanishes off Bragg. In Laue geometry without
 absorption the intensity part equals ``(1/2) sum_s (1 - Q_s/(k n_s)) |D_s|^2``
 by flux conservation ``n_s |T|^2 + (Q_s/k) |D|^2 = n_s``; the cross term is
 dispersive, and kinematically its band is ``-pi Im(phi)`` times the coupling.
 
-Assumptions: those of ``diffracted-bremsstrahlung`` (two-beam Laue, perfect
+Assumptions: those of ``diffracted-bremsstrahlung`` (two-beam Laue or Bragg, perfect
 single slab, ``chi_g chi_-g -> |chi_g|^2``, so no anomalous (Borrmann)
 absorption: Kossel contrast is reliable for ``eps mu L / gamma << 1``, ``eps =
 |chi''_g| / chi''_0`` with ``chi''_g`` the Fourier coefficient of ``Im chi(r)``;
@@ -55,9 +55,9 @@ from .diffracted_brem import (
     _DEPTH_BINS,
     _HBARC_EV_ANG,
     _depth_histogram,
+    _slab_modes,
     bragg_window,
     deposit,
-    laue_mode_intensities,
 )
 
 #: Lines farther than this many FWHM outside a Bragg window are skipped.
@@ -147,9 +147,11 @@ def _kossel_modes(edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0):
     """Per depth bin: ``|T|^2 + |D|^2 - |T_0|^2`` and the complex cross term ``X``."""
     thickness = float(edges[-1])
     u = thickness - 0.5 * (edges[:-1] + edges[1:])
-    T2, D2, X = laue_mode_intensities(E_window, n_hat, g, s_hat, chi_g_abs, chi_0, u, cross=True)
+    T2, D2, X = _slab_modes(E_window, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness, cross=True)
+    if n_hat @ s_hat < 0:
+        u = thickness - u
     k = np.asarray(E_window, dtype=float) / _HBARC_EV_ANG
-    T0 = np.exp(-k[None, :] * np.imag(chi_0) * u[:, None] / float(n_hat @ s_hat))
+    T0 = np.exp(-k[None, :] * np.imag(chi_0) * u[:, None] / abs(float(n_hat @ s_hat)))
     return T2 + D2 - T0, X
 
 

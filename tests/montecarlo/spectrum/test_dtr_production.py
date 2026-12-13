@@ -212,3 +212,40 @@ def test_unsupported_configs_refuse_before_transport():
         )
     with pytest.raises(ValueError, match="requires transition_radiation"):
         pr.Physics(transition_lattice_origin_ang=(0.0, 0.0, 1.0))
+
+
+@pytest.mark.parametrize("mode", ["none", "history"])
+def test_automatic_joint_solver(monkeypatch, mode):
+    """Validation: photon-dynamical-selection"""
+    from pyrite.campaign import kinematic_validity as screen
+
+    flags = dict(photon_mixing=True, extinction_reachable=True)
+    monkeypatch.setattr(screen, "case_kinematic_validity", lambda case: {"reflections": [flags]})
+    explicit = api.build_case(_scene(), _numerics())
+    auto = api.build_case(_scene(mode), _numerics())
+    assert auto.get("transition_radiation") == explicit["transition_radiation"]
+    flags["extinction_reachable"] = False
+    weak = api.build_case(_scene(mode), _numerics())
+    assert (weak.get("transition_radiation") or {}).get("model") != "two-beam"
+
+
+def test_thick_silicon_selects_joint_field_and_warns_for_multiple_reflections():
+    from pyrite.campaign.kinematic_validity import KinematicValidityWarning
+    from pyrite.campaign.transition_cases import resolve_dynamical_diffraction
+
+    case = replace(
+        api.build_case(_scene("none"), _numerics()),
+        crystal="silicon",
+        hkl_list=[(2, 2, 0)],
+        B_ang2=0.0,
+        E0_keV=100000.0,
+        thickness_ang=1e7,
+        theta_obs_rad=np.deg2rad(170),
+        tilt_deg=-5.0,
+        beam_uvw=None,
+        surface_hkl=(1, 1, 0),
+    )
+    assert resolve_dynamical_diffraction(case)["transition_radiation"]["model"] == "two-beam"
+    unsupported = replace(case, hkl_list=[(2, 2, 0), (-2, -2, 0)])
+    with pytest.warns(KinematicValidityWarning):
+        assert resolve_dynamical_diffraction(unsupported) is unsupported

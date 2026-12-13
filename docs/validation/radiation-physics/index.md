@@ -22,6 +22,8 @@ fixed-w-forward-bremsstrahlung
 brem-spectrum
 diffracted-bremsstrahlung
 diffracted-characteristic-radiation
+photon-bragg-reciprocity
+photon-dynamical-selection
 strain-quasi-static-ensemble
 cxr-fiber-line-grid
 node-support-window-tail
