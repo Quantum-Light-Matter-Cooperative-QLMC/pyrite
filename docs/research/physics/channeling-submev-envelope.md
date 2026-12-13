@@ -359,6 +359,87 @@ kernels remain extrapolations. No longitudinal transition current,
 interference with other sources or absolute photon normalization is
 included. All configurations remain diagnostic.
 
+### The partially bound band at 500 keV
+
+In the 293.15 K bonding-charge profile the diamond(111) upper band crosses
+the barrier at $|k|/g=0.2384581$ and is bound toward the zone edges. The
+bound 1→0 pair therefore occupies 52.3084% of the zone. For the same
+aligned 2 mrad rms Gaussian beam, 13.3511% of incident electrons enter
+the bound upper band. The 16-block grid overestimates that population by
+5.54% relative and overestimates the 250 mrad frozen film/vacuum ratio by
+3.04% relative.
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_zone`
+to reproduce `docs/validation/check-records/channeling-submev/diamond-zone.json`.
+Let $u=k/g$ and $s=p\sigma/(\hbar g)$. The [Bloch entry projection](../../validation/channeling/cr-initial-occupation.md)
+gives an upper-band probability density per unit $u$,
+
+$$
+P_1(u)=\sum_m \lvert c_{m1}(u)\rvert^2
+       \frac{e^{-(u+m)^2/(2s^2)}}{\sqrt{2\pi}\,s}.
+$$
+
+For the zero-mean beam, time reversal makes the population and squared
+transverse matrix element even. Bracket the barrier crossing by scanning
+the positive half-zone, then use Gauss–Legendre quadrature from the
+crossing to the zone edge with twice the measure. Integrate $P_1$ for
+population and $P_1|\Delta x_{01}/(\hbar c)|^2$ for the relative current
+weight. Weight the existing [coherent film overlaps](../../validation/channeling/cr-submev-slab-overlap.md)
+with the latter measure. Use 100 nm, the central optical data, the full
+measured band and the same angular and photon-energy quadrature as in the
+coherence calculation above. Film and vacuum are integrated separately
+before taking their ratio.
+
+| Entry quadrature | Zone with pair | Upper entry | Frozen film / vacuum at 50 / 250 mrad |
+| --- | ---: | ---: | ---: |
+| Uniform, 16 blocks | 0.562500 | 0.140907 | 0.559734 / 0.419553 |
+| Uniform, 32 blocks | 0.531250 | 0.135092 | 0.548219 / 0.409700 |
+| Uniform, 64 blocks | 0.515625 | 0.132109 | 0.542401 / 0.404742 |
+| Uniform, 128 blocks | 0.523438 | 0.133581 | 0.545348 / 0.407267 |
+| Uniform, 256 blocks | 0.519531 | 0.132840 | 0.543886 / 0.406017 |
+| Split at the barrier crossing | 0.523084 | 0.133511 | 0.545220 / 0.407158 |
+
+The crossing was bracketed on both 32 and 128 half-zone intervals and
+agreed within $10^{-13}$ in $u$. Doubling the split quadrature from 8 to
+16 nodes changed the upper population and optical ratios by less than
+$6\times10^{-12}$ relative. Doubling the plane-wave cutoff from 12 to 24
+changed both ratios and the population by less than $2\times10^{-7}$
+relative. These are numerical comparisons for this profile and scalar
+response. The split calculation reproduces the trend of the earlier
+frozen-source calculation, and the independent 16-block entry and
+optical replay agree within $10^{-8}$ and $10^{-7}$ absolute,
+respectively. Uniform refinement is nonmonotonic because the crossing
+falls at a different position relative to the sample nodes.
+
+This resolves the collisionless entry integral for the chosen beam,
+potential and strict barrier cutoff. Scattering couples different Bloch
+blocks. Substituting the split weights in the uniform-grid generator
+would not establish convergence of the evolving source. A refined
+scattering calculation must treat transfer across the partially bound
+region and audit the absorbing boundary separately.
+
+### Source requirements for the longitudinal current
+
+Wistisen and Di Piazza's full text uses the Dirac transition current
+contracted with the photon polarization in Sec. III, Eqs. (16) and
+(19). The bulk calculation also changes the final transverse
+quasimomentum by the plane-normal photon momentum, modulo a reciprocal
+vector. Their wavefunctions use an ultrarelativistic approximation.
+The matrix element gives a vacuum comparison for a completed source
+where that approximation is valid. It supplies no accuracy bound at
+500 keV, where $\gamma\simeq1.98$, or at either surface of a finite film.
+[Wistisen and Di Piazza, Phys. Rev. D 99, 116010 (2019)](https://arxiv.org/pdf/1904.02997#page=3).
+
+For the next film diagnostic, derive the transition charge and current
+from the same finite-$\beta$ electron states. Check charge continuity
+through the interfaces before applying the distributed-current
+reciprocity integral. Retain the transverse and longitudinal amplitudes
+through the polarization contraction so their cross term can be evaluated
+before averaging over the exit cone. Verify the coherent vacuum limit
+first, then couple the source to the depth-dependent correlation. The
+existing transverse-only ratio cannot bound the omitted component.
+[Schulz et al., Opt. Express 26, 19247 (2018), Eqs. (14) and (19)](https://arxiv.org/pdf/1803.01772).
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It
