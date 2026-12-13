@@ -46,7 +46,6 @@ from .cores import (
     EXIT_STEP_LIMITED,
     EXIT_TRANSMITTED,
 )
-from .events import EVENT_CUTOFF, EVENT_EXIT_TOP
 from .host_memory import admit_host_allocation
 
 # Kernel exit code of a history that reached its launch's row quantum.
@@ -442,16 +441,12 @@ def _round_row_selection(xp, scratch, counts, quantum, photon_floor):
     if photon_floor is None:
         return _gather_index(xp, counts, quantum), counts
 
+    from ._continuation_photons import select_slots
+
     # Midpoint event column and the final radiative (energy, atomic number)
     # pair follow the schema in batching._alloc_batch_scratch.
-    n_lanes = counts.size
-    slots = n_lanes * quantum
-    event = scratch[11][:slots].reshape(n_lanes, quantum)
-    energy = scratch[-2][:slots].reshape(n_lanes, quantum)
-    selected = (energy >= photon_floor) | ((event >= EVENT_EXIT_TOP) & (event <= EVENT_CUTOFF))
-    selected &= xp.arange(quantum)[None, :] < counts[:, None]
-    index = xp.flatnonzero(selected)
-    return index, xp.bincount(index // quantum, minlength=n_lanes)
+    slots, kept = select_slots(xp, counts, quantum, scratch[11], scratch[-2], photon_floor)
+    return slots[_gather_index(xp, kept, quantum)], kept
 
 
 def _stage_round(xp, scratch, counts, quantum, floor, retained, to_host):
