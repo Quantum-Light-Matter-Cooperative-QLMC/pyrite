@@ -10,7 +10,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** discrepancy
 - **Checks:** 28 of 32 gates pass. Mean transmitted angle fails for Si at both energies. Residual energy and photon count above 100 keV fail for W at 1 GeV.
 - **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_high_energy_comparison_record`
-- **Notes:** [Independent reduction and controls](beam-transport/high-energy-full-track.md). The Geant4 residual includes direct pair production.
+- **Notes:** [Independent reduction and controls](beam-transport/high-energy-full-track.md). The Geant4 residual includes direct pair production. EGSnrc corroborates the 1 GeV tungsten photon deficit.
 
 ## `high-energy-slab`
 

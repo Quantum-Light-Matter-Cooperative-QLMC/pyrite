@@ -202,11 +202,30 @@ make -C "${EGS_HOME}pyrite_slab"
 export EGS_SLAB_BINARY="${EGS_HOME}bin/linux/pyrite_slab"
 ```
 
-Use `make_macros.py --high-energy --egsnrc 100000` via the project
-runner in a staging directory. Each lab task uses its own fresh
-`EGS_HOME` and runs `bash egsnrc/run.sh CASE.egsinp`. The deck uses
+Run `make_macros.py --high-energy --egsnrc 10000 --shard J` via the project
+runner in a staging directory for J from 0 through 9. The four cases in
+order are W 300, W 1000, Si 300 and Si 1000 MeV. Their RANMAR seeds
+are 440 and `101 + case_index + 4*J`, with zero-based indices.
+Each lab task uses its own fresh `EGS_HOME` and runs
+`bash egsnrc/run.sh CASE_J.egsinp > CASE_J.log 2>&1`. Gzip each log.
+Use `compare.py reduce-egsnrc RAW_DIR --variant highenergy` to check
+and combine all ten shards per case. The deck uses
 PEGSless material data, spin effects, PRESTA-II, a large exact-boundary
 skin, unrestricted collision stopping and discrete Bethe–Heitler
 bremsstrahlung with Koch–Motz angular sampling. The 10 keV electron stop
 is specified as a total energy. The 1 keV photon production threshold
 is separate from the above-beam photon transport cutoff.
+
+Use the stock executable at 300 MeV. For **1 GeV only**, the pinned
+PEGSless reader replaces out-of-range UE and UP with defaults near
+50 MeV. In a private copy of the pinned source, before rebuilding the
+application in a fresh EGS_HOME, run
+
+```bash
+sed -i '820,836s/value_max(ival)     = 999\.;/value_max(ival)     = 1001.;/' \
+  "${HEN_HOUSE}src/get_media_inputs.mortran"
+```
+
+Check that only the UE and UP maxima changed. Keep both binaries.
+The reducer checks the actual printed bounds in each log, including
+UE = 1.00052E+03 MeV and UP = 1.00001E+03 MeV at 1 GeV.

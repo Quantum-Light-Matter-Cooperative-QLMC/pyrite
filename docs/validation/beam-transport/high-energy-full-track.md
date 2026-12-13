@@ -64,3 +64,47 @@ same case sizes. The silicon control split batches 0–1999 into four
 equal shards per energy. The persisted reference and result JSON files
 are checked by `test_high_energy_comparison_record`. A passing regression
 means the recorded comparison is reproduced.
+
+## Native EGSnrc cross-check
+
+The [EGSnrc v2026](https://github.com/nrc-cnrc/EGSnrc/tree/bd49a47aae3938f49f4100b8e018091861408b19)
+control uses the same entrance, face dimensions and kinetic energies.
+A standalone scorer reads the primary at its first outward crossing.
+The exit kinetic energy in MeV is the stack total energy minus the engine
+rest energy. For transmitted electrons the exit polar angle is the inverse
+cosine of the direction cosine along the beam. The after-bremsstrahlung
+callback records the new photon before discard. Sum all qualifying photons
+per history and include zero-photon histories in the denominator.
+
+The PEGSless calculation uses Bethe–Heitler bremsstrahlung with Koch–Motz
+corrections and spin-dependent electron scattering. It uses 1 keV production
+and a photon tracking cutoff above the beam. As in PyRITE, the primary
+retains its direction at bremsstrahlung emission. The upper electron limit
+is 10 keV above beam kinetic energy plus the engine rest energy. The
+individual inputs and readback checks are in `checks/mev_full_track/`.
+
+The [v2026 input reader](https://github.com/nrc-cnrc/EGSnrc/blob/bd49a47aae3938f49f4100b8e018091861408b19/HEN_HOUSE/src/get_media_inputs.mortran#L820-L836)
+limits UE and UP to 999 MeV. The **1 GeV build** raised only those
+two input maxima to 1001 MeV. Stock and adjusted executables produced
+identical audit, photon and terminal records for 100 W primaries at
+300 MeV (job 23013). Job 23014 used the stock build at 300 MeV and
+the adjusted build at 1 GeV, with scorer commit `393360122ed3`.
+Each case combines ten independent seeds of 10,000 primaries.
+All shards reported zero condensed-history electron steps.
+
+| Target | Energy | EGSnrc mean angle (mrad) | PyRITE / EGSnrc angle | EGSnrc photons ≥100 keV per primary | PyRITE / EGSnrc count |
+|---|---:|---:|---:|---:|---:|
+| W | 300 MeV | 9.992 | 0.9847 | 0.28640 | 0.9724 |
+| W | 1 GeV | 3.085 | 0.9883 | 0.33305 | 0.9174 |
+| Si | 300 MeV | 5.276 | 0.9850 | 0.10646 | 1.0124 |
+| Si | 1 GeV | 1.598 | 0.9812 | 0.12229 | 1.0074 |
+
+The W residual at 1 GeV is 304.02 keV in EGSnrc, close to the
+Geant4 control without direct pairs. Both references give more photons
+above 100 keV than PyRITE in this case. The EGSnrc Bethe–Heitler model
+does not apply PyRITE's bulk suppression, so the difference alone cannot
+establish which treatment is accurate. For Si the Geant4 mean angles
+exceed EGSnrc by about 4.6%. Agreement on means does not establish
+agreement in the tails. For instance, the 300 MeV Si RMS angle is
+16.5% higher in PyRITE than in EGSnrc. This auxiliary comparison leaves
+the original gates unchanged.

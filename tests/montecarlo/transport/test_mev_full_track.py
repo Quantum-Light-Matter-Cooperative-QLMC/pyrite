@@ -239,3 +239,80 @@ def test_high_energy_comparison_record(case):
     }
     failed = {name for name in GATED if not _gate(result[name], ref[name])}
     assert failed == expected.get(case, set())
+
+
+def test_egsnrc_matched_primary_inputs():
+    import runpy
+
+    decks = dict(runpy.run_path(str(BENCH / "make_macros.py"))["egs_inputs"](10000))
+    assert set(decks) == {"w_300mev", "w_1000mev", "si_300mev", "si_1000mev"}
+    for case, deck in decks.items():
+        controls = dict(line.strip().split(" = ", 1) for line in deck.splitlines() if " = " in line)
+        assert controls["elements"] == ("W" if case.startswith("w") else "Si")
+        assert controls["ncase"] == "10000"
+        energy = 1000.0 if "1000" in case else 300.0
+        assert float(controls["energy"]) == energy
+        assert float(controls["ue"]) - float(controls["ae"]) == pytest.approx(energy)
+        assert float(controls["Global ECUT"]) == pytest.approx(0.521, abs=2e-6)
+        assert controls["ap"] == "0.001"
+        assert float(controls["Global PCUT"]) > energy
+
+
+def test_egs_readback_keeps_repeat_photons_and_rejects_duplicate_exits(tmp_path):
+    import gzip
+    import runpy
+
+    parse = runpy.run_path(str(BENCH / "compare.py"))["_egs_arrays"]
+    path = tmp_path / "test.log.gz"
+    header = """PYRITE audit 0.51099896430969238 0.5209989643096924 0.001 19.3 300 1 0 1 0
+PYRITE transport 0.5209989643096924 300.01 0.05 1000000 1 0
+initial seeds = 440 101
+iunrst: 3
+iaprim: 0
+UE = 3.00521E+02 MeV
+UP = 3.00010E+02 MeV
+Brems cross sections BH
+Brems angular sampling KM
+Atomic relaxations Off
+Number of electron CH steps: 0
+PYRITE photon 1 0.25
+PYRITE photon 1 0.25
+"""
+    rows = [f"PYRITE terminal {i} transmitted 299 0.99\n" for i in range(1, 10001)]
+    with gzip.open(path, "wt") as f:
+        f.write(header + "".join(rows))
+    fate, e, c, p, k = parse(path, "w_300mev", 101)
+    assert len(fate) == 10000 and e[0] == 299e6 and c[0] == 0.99
+    np.testing.assert_array_equal(p, [0, 0])
+    np.testing.assert_array_equal(k, [250000.0, 250000.0])
+    with gzip.open(path, "wt") as f:
+        f.write(header.replace("3.00010E+02", "5.00000E+01") + "".join(rows))
+    with pytest.raises(ValueError, match="UP bound"):
+        parse(path, "w_300mev", 101)
+    rows[-1] = rows[0]
+    with gzip.open(path, "wt") as f:
+        f.write(header + "".join(rows))
+    with pytest.raises(ValueError, match="primary sequence"):
+        parse(path, "w_300mev", 101)
+
+
+@pytest.mark.parametrize(
+    ("case", "photons", "angle_mrad"),
+    [
+        ("w_300mev", 28640, 9.99212),
+        ("w_1000mev", 33305, 3.08461),
+        ("si_300mev", 10646, 5.27584),
+        ("si_1000mev", 12229, 1.59825),
+    ],
+)
+def test_egsnrc_reference(case, photons, angle_mrad):
+    """Pin the auxiliary measurements. Validation: high-energy-full-track"""
+    data = json.loads((BENCH / "reference" / f"{case}_egsnrc.json").read_text())
+    assert data["case"] == case
+    assert data["media_input_limit_MeV"] == (1001 if "1000" in case else 999)
+    assert data["primaries"] == 100_000
+    assert data["photon_count_ge_100keV"][0] == pytest.approx(photons / 100_000)
+    assert data["theta_mean_rad"][0] * 1000 == pytest.approx(angle_mrad, abs=5e-6)
+    _, result = _load(case, "_highenergy")
+    failed = {name for name in GATED if not _gate(result[name], data[name])}
+    assert failed == ({"photon_count_ge_100keV"} if case == "w_1000mev" else set())

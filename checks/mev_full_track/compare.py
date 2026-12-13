@@ -150,6 +150,98 @@ def _geant4_arrays(log_path):
     return fate, E_exit, cos_exit, ph[:, 0].astype(np.int64), ph[:, 1]
 
 
+def _egs_arrays(log_path, case, seed):
+    """Read EGSnrc v2026 primary fates and creation scores, converting MeV to eV.
+
+    Validation: high-energy-full-track
+    """
+    import re
+
+    with gzip.open(log_path, "rt") as f:
+        log = f.read()
+    target, energy = HIGH_CASES[case]
+    rm = 0.51099896430969238
+    rho = TARGETS[target][1]
+    for tag, expected in [
+        ("audit", [rm, rm + 0.01, 0.001, rho, energy, 1, 0, 1, 0]),
+        ("transport", [rm + 0.01, energy + 0.01, 0.05, 1e6, 1, 0]),
+    ]:
+        rows = re.findall(rf"^PYRITE {tag} (.+)$", log, re.MULTILINE)
+        if (
+            len(rows) != 1
+            or len(rows[0].split()) != len(expected)
+            or not np.allclose(list(map(float, rows[0].split())), expected, rtol=1e-7, atol=1e-10)
+        ):
+            raise ValueError(f"{log_path}: inconsistent {tag}")
+    for key, bound in [("UE", energy + rm + 0.01), ("UP", energy + 0.01)]:
+        values = re.findall(rf"\b{key}\s*=\s*(\S+) MeV", log)
+        if values != [f"{bound:.5E}"]:
+            raise ValueError(f"{log_path}: inconsistent {key} bound")
+    for pattern in [
+        r"Brems cross sections +BH",
+        rf"initial seeds\s*= 440 {seed}",
+        r"iunrst:\s*3",
+        r"iaprim:\s*0",
+        r"Brems angular sampling +KM",
+        r"Atomic relaxations +Off",
+        r"Number of electron CH steps:\s*0",
+    ]:
+        if not re.search(rf"^\s*{pattern}\s*$", log, re.MULTILINE):
+            raise ValueError(f"{log_path}: missing {pattern}")
+    terminals = re.findall(r"^PYRITE terminal (.+)$", log, re.MULTILINE)
+    if len(terminals) != 10000:
+        raise ValueError(f"{log_path}: incomplete terminal rows")
+    rows = np.array([row.split() for row in terminals])
+    if rows.shape != (10000, 4) or not np.array_equal(rows[:, 0].astype(int), np.arange(1, 10001)):
+        raise ValueError(f"{log_path}: invalid primary sequence")
+    codes = {"transmitted": 0, "backscattered": 1, "stopped": 2, "side_exited": 3}
+    fate = np.array([codes[x] for x in rows[:, 1]], dtype=np.int8)
+    exits = rows[:, 2].astype(float) * 1e6
+    cosines = rows[:, 3].astype(float)
+    ph = np.array(
+        [line.split() for line in re.findall(r"^PYRITE photon (.+)$", log, re.MULTILINE)],
+        dtype=float,
+    )
+    if ph.ndim != 2 or ph.shape[1] != 2 or not np.all(ph[:, 0] == np.floor(ph[:, 0])):
+        raise ValueError(f"{log_path}: missing or malformed photon scores")
+    primary = ph[:, 0].astype(int) - 1
+    k = ph[:, 1] * 1e6
+    if not (
+        np.all((primary >= 0) & (primary < 10000))
+        and np.all((k >= 1e3) & (k <= energy * 1e6))
+        and np.all(np.abs(cosines) <= 1 + 1e-10)
+        and np.all((exits >= 0) & (exits <= energy * 1e6))
+    ):
+        raise ValueError(f"{log_path}: invalid high-energy score")
+    if np.any(exits + np.bincount(primary, weights=k, minlength=len(fate)) > energy * 1e6 + 0.01):
+        raise ValueError(f"{log_path}: energy exceeds incident beam")
+    return fate, exits, cosines, primary, k
+
+
+def reduce_egsnrc(raw_dir):
+    """Independent primary-only reference. No h63 track-length diagnostic."""
+    REFERENCE.mkdir(exist_ok=True)
+    for i, (case, (_, energy)) in enumerate(HIGH_CASES.items()):
+        parts = []
+        for j in range(10):
+            fate, exits, cosines, primary, k = _egs_arrays(
+                raw_dir / f"{case}_{j}.log.gz", case, 101 + i + 4 * j
+            )
+            parts.append((fate, exits, cosines, primary + j * 10000, k))
+        scores = observables(
+            energy * 1e6, *(np.concatenate(col) for col in zip(*parts, strict=True))
+        )
+        record = dict(
+            case=case,
+            code="egsnrc-v2026-bh-km",
+            media_input_limit_MeV=1001 if energy == 1000 else 999,
+            E0_eV=energy * 1e6,
+            **scores,
+        )
+        (REFERENCE / f"{case}_egsnrc.json").write_text(json.dumps(record, allow_nan=False) + "\n")
+        print(f"{case}: {scores['primaries']} EGSnrc primaries")
+
+
 def reduce_geant4(raw_dir, cases=CASES):
     REFERENCE.mkdir(exist_ok=True)
     for case, (_, E0) in cases.items():
@@ -377,7 +469,10 @@ def compare(output, variant="pyrite"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "mode", nargs="?", default="compare", choices=("compare", "reduce-geant4", "reduce-pyrite")
+        "mode",
+        nargs="?",
+        default="compare",
+        choices=("compare", "reduce-geant4", "reduce-pyrite", "reduce-egsnrc"),
     )
     parser.add_argument("raw_dir", nargs="?", type=Path)
     parser.add_argument("--output")
@@ -388,6 +483,11 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     cases = HIGH_CASES if args.variant == "highenergy" else CASES
+    if args.mode == "reduce-egsnrc":
+        if args.variant != "highenergy" or args.raw_dir is None:
+            parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")
+        reduce_egsnrc(args.raw_dir)
+        return 0
     if args.mode == "reduce-geant4":
         reduce_geant4(args.raw_dir, cases)
         return 0

@@ -21,7 +21,7 @@ CASES = {
 EVENTS = 100_000
 
 
-def egs_inputs(histories):
+def egs_inputs(histories, shard=0):
     """PEGSless monoenergetic slabs for the EGSnrc v2026 control.
 
     Electron bounds include the pinned engine's rest energy in MeV.
@@ -43,7 +43,7 @@ def egs_inputs(histories):
                     upper=rest + energy + 0.010,
                     photon_stop=energy + 0.010,
                     kinetic_mev=energy,
-                    seed=101 + 2 * i + j,
+                    seed=101 + 2 * i + j + 4 * shard,
                 ),
             )
 
@@ -52,12 +52,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--high-energy", action="store_true")
     parser.add_argument("--egsnrc", type=int, metavar="HISTORIES")
+    parser.add_argument("--shard", type=int, choices=range(10))
     args = parser.parse_args()
+    if args.shard is not None and args.egsnrc is None:
+        parser.error("--shard requires --egsnrc")
     high = args.high_energy
     if args.egsnrc is not None:
         if not high or args.egsnrc <= 0:
             parser.error("--egsnrc requires --high-energy and positive histories")
-        for name, deck in egs_inputs(args.egsnrc):
+        for name, deck in egs_inputs(args.egsnrc, args.shard or 0):
+            if args.shard is not None:
+                name += f"_{args.shard}"
             Path(name + ".egsinp").write_text(deck)
         raise SystemExit(0)
     cases = CASES
