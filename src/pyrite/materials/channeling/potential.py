@@ -197,7 +197,30 @@ def planar_profile(
     Validation: cr-planar-continuum-potential, cr-mott-bethe-factor,
     bonding-charge-structure-factors
     """
-    info = CRYSTALS[crystal]
+    return _planar_profile_from_info(
+        crystal,
+        CRYSTALS[crystal],
+        hkl,
+        temperature_K,
+        s_max_inv_ang=s_max_inv_ang,
+        bonding_charge=bonding_charge,
+    )
+
+
+def _planar_profile_from_info(
+    crystal: str,
+    info,
+    hkl,
+    temperature_K: float,
+    *,
+    s_max_inv_ang: float,
+    bonding_charge: bool,
+) -> PlanarProfile:
+    """Build :func:`planar_profile` from an explicit registry-style cell ``info``.
+
+    ``crystal`` still keys thermal rows and bonding-charge corrections; ``info``
+    supplies the lattice, basis and cell volume (e.g. a strained copy).
+    """
     basis = info["basis"]
     volume = float(info["V_cell"])
     hkl_c = _coprime(hkl)
@@ -300,7 +323,8 @@ def _normal_b_factors(crystal, lattice, g_vec, elements, temperature_K):
             covariances[el] = b_factors[el] / (8.0 * np.pi**2) * np.eye(3)
             continue
         if c_axis is None:
-            if not _is_hexagonal(lattice):
+            # Judged on the unstrained cell: a basal-plane biaxial strain breaks a == b.
+            if not _is_hexagonal(CRYSTALS[crystal]["lattice"]):
                 raise ChannelingDataError(f"{crystal}: uniaxial thermal rows need a hexagonal cell")
             c_axis = _direct_lattice_vectors(lattice)[2]
             cos2_c = float(

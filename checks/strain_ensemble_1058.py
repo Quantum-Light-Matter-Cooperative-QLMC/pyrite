@@ -15,9 +15,11 @@ acoustic (or static) distribution of local plane tilt and lattice parameter:
   ratio that decides whether strain can relieve extinction.
 * Planar CR: ``channeling_spectrum`` line yields (TDS + electronic kernels,
   1 um, no absorption) versus entrance tilt, then averaged over the arcsine
-  distribution with Gauss--Chebyshev nodes. Isotropic lattice strain is
-  applied by scaling the catalog cell of a private ``CRYSTALS`` copy for the
-  duration of one profile build (research only).
+  distribution with Gauss--Chebyshev nodes. Since #1340 the tilt nodes,
+  ensemble average and isotropic lattice strain come from
+  :mod:`pyrite.experimental.materials` (``QuasiStaticDistribution``,
+  ``planar_strain_ensemble``, ``strained_planar_profile``); the catalog
+  ``CRYSTALS`` registry is no longer patched.
 
 Run (CPU, a few minutes per planar case)::
 
@@ -31,13 +33,17 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from contextlib import contextmanager
 from pathlib import Path
-from types import MappingProxyType
 
 import numpy as np
 from scipy.special import jv
 
+from pyrite.experimental.materials import (
+    LatticeStrain,
+    QuasiStaticDistribution,
+    planar_strain_ensemble,
+    strained_planar_profile,
+)
 from pyrite.materials.crystal import (
     CRYSTALS,
     HBARC_EV_ANG,
@@ -61,8 +67,8 @@ def kinematics(kinetic_eV):
 
 def arcsine_gauss_profile(x, a, sigma):
     """Arcsine(amplitude ``a``) convolved with a unit Gaussian of RMS ``sigma`` on grid ``x``."""
-    nodes = a * np.cos((2 * np.arange(1, 65) - 1) * np.pi / 128)  # Gauss-Chebyshev
-    prof = np.exp(-0.5 * ((x[:, None] - nodes[None, :]) / sigma) ** 2).mean(axis=1)
+    nodes, weights = QuasiStaticDistribution(0.0, a).nodes(64)  # Gauss-Chebyshev
+    prof = np.exp(-0.5 * ((x[:, None] - nodes[None, :]) / sigma) ** 2) @ weights
     return prof / (np.sqrt(2 * np.pi) * sigma)
 
 
@@ -170,32 +176,11 @@ def extinction_rows(material, element, hkl, energies_eV):
     return {"material": material, "hkl": list(hkl), "rows": rows}
 
 
-@contextmanager
-def strained(material, eps):
-    """Scale the catalog cell isotropically by ``1 + eps`` (research only; restored on exit)."""
-    original = CRYSTALS[material]
-    lattice = dict(original["lattice"])
-    for key in ("a", "b", "c"):
-        lattice[key] = lattice[key] * (1.0 + eps)
-    CRYSTALS[material] = {
-        **original,
-        "lattice": MappingProxyType(lattice),
-        "V_cell": float(original["V_cell"]) * (1.0 + eps) ** 3,
-    }
-    try:
-        yield
-    finally:
-        CRYSTALS[material] = original
-
-
-def _solver(material, hkl, kinetic_eV, eps=0.0):
-    from pyrite.materials.channeling import planar_profile
+def _solver(profile, kinetic_eV):
     from pyrite.montecarlo.channeling import DensityMatrixSolver, electronic_kernel, tds_kernel
 
-    with strained(material, eps):
-        profile = planar_profile(material, hkl)
     kernel = tds_kernel(profile, kinetic_eV) + electronic_kernel(profile, kinetic_eV)
-    return profile, DensityMatrixSolver(profile, kinetic_eV, kernel)
+    return DensityMatrixSolver(profile, kinetic_eV, kernel)
 
 
 def _well_depth(profile):
@@ -208,67 +193,74 @@ def _well_depth(profile):
     return float(u.max() - u.min())
 
 
-def _line_table(solver, thickness_ang, incidence, divergence):
-    from pyrite.montecarlo.channeling import channeling_spectrum
-
-    r = channeling_spectrum(
-        solver,
-        thickness_ang,
-        np.array([1.0]),
-        0.0,
-        incidence_rad=incidence,
-        divergence_rad=divergence,
-        absorption=False,
-        include_capture=False,
-    )
-    lines, y = r.lines, r.line_yield
+def _line_sums(spectrum):
+    """Bound->bound yield and yield-weighted centre per transition of one member."""
+    lines, y = spectrum.lines, spectrum.line_yield
     centre = lines.forward_energy_eV()
     out = {}
     for up, lo, e, w, kind in zip(lines.upper, lines.lower, centre, y, lines.kind, strict=True):
         if kind != 0:
             continue
-        key = f"{int(up)}-{int(lo)}"
-        acc = out.setdefault(key, [0.0, 0.0])
+        acc = out.setdefault(f"{int(up)}-{int(lo)}", [0.0, 0.0])
         acc[0] += float(w)
         acc[1] += float(w * e)
+    return out
+
+
+def _table(sums):
     return {
-        k: {"yield": v[0], "centroid_eV": v[1] / v[0] if v[0] > 0 else None} for k, v in out.items()
+        k: {"yield": v[0], "centroid_eV": v[1] / v[0] if v[0] > 0 else None}
+        for k, v in sums.items()
     }
 
 
 def planar_case(material, hkl, kinetic_eV, divergence_rad, thickness_um, strains, n_nodes=4):
     """Line yields vs entrance tilt, arcsine tilt ensembles, and isotropic-strain shifts."""
     start = time.perf_counter()
-    profile, solver = _solver(material, hkl, kinetic_eV)
+    profile = strained_planar_profile(material, hkl, LatticeStrain(0.0))
     gamma, beta = kinematics(kinetic_eV)
     depth = _well_depth(profile)
     psi_c = float(np.sqrt(2 * depth / (gamma * beta**2 * M_E_EV)))
-    fractions = (0.1, 0.3, 1.0)
-    cheb = np.cos((2 * np.arange(1, n_nodes + 1) - 1) * np.pi / (4 * n_nodes))  # half-range nodes
-    tilts = sorted({0.0} | {float(f * psi_c * c) for f in fractions for c in cheb})
     thickness = thickness_um * 1e4
-    scan = {t: _line_table(solver, thickness, t, divergence_rad) for t in tilts}
-    keys = sorted(scan[0.0], key=lambda k: -scan[0.0][k]["yield"])[:4]
+    run = {
+        "solver_factory": _solver,
+        "divergence_rad": divergence_rad,
+        "absorption": False,
+        "include_capture": False,
+    }
+
+    def ensemble(**kwargs):
+        return planar_strain_ensemble(
+            material, hkl, kinetic_eV, thickness, np.array([1.0]), 0.0, **run, **kwargs
+        )
+
+    aligned = _table(_line_sums(ensemble().members[0][0]))
+    keys = sorted(aligned, key=lambda k: -aligned[k]["yield"])[:4]
+    scan = {0.0: aligned}
     ensembles = []
-    for f in fractions:
-        nodes = [float(f * psi_c * c) for c in cheb]
-        avg = {k: float(np.mean([scan[t][k]["yield"] for t in nodes])) for k in keys}
+    for f in (0.1, 0.3, 1.0):
+        ens = ensemble(tilt=QuasiStaticDistribution(0.0, f * psi_c), n_tilt=n_nodes, even_tilt=True)
+        for t, row in zip(ens.tilt_rad, ens.members, strict=True):
+            scan[float(t)] = _table(_line_sums(row[0]))
+        avg = {
+            k: float(ens.average(lambda m, k=k: _line_sums(m).get(k, [0.0, 0.0])[0])) for k in keys
+        }
         ensembles.append(
             {
                 "amplitude_over_psi_c": f,
                 "amplitude_mrad": f * psi_c * 1e3,
-                "yield_ratio_to_aligned": {k: avg[k] / scan[0.0][k]["yield"] for k in keys},
+                "yield_ratio_to_aligned": {k: avg[k] / aligned[k]["yield"] for k in keys},
             }
         )
     shifts = {}
     for eps in strains:
-        _, s_eps = _solver(material, hkl, kinetic_eV, eps)
-        table = _line_table(s_eps, thickness, 0.0, divergence_rad)
+        table = _table(_line_sums(ensemble(strain=QuasiStaticDistribution(eps)).members[0][0]))
         shifts[f"{eps:g}"] = {
-            k: (table[k]["centroid_eV"] / scan[0.0][k]["centroid_eV"] - 1.0) / eps
+            k: (table[k]["centroid_eV"] / aligned[k]["centroid_eV"] - 1.0) / eps
             for k in keys
             if k in table and table[k]["centroid_eV"]
         }
+    tilts = sorted(scan)
     return {
         "material": material,
         "hkl": list(hkl),
@@ -278,7 +270,7 @@ def planar_case(material, hkl, kinetic_eV, divergence_rad, thickness_um, strains
         "well_depth_eV": depth,
         "psi_c_mrad": psi_c * 1e3,
         "lines": keys,
-        "aligned": {k: scan[0.0][k] for k in keys},
+        "aligned": {k: aligned[k] for k in keys},
         "tilt_scan": [
             {"tilt_mrad": t * 1e3, **{k: scan[t][k]["yield"] for k in keys}} for t in tilts
         ],

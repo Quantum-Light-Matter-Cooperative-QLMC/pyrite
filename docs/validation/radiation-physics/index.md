@@ -22,6 +22,7 @@ fixed-w-forward-bremsstrahlung
 brem-spectrum
 diffracted-bremsstrahlung
 diffracted-characteristic-radiation
+strain-quasi-static-ensemble
 cxr-fiber-line-grid
 node-support-window-tail
 bremslib-angular-model

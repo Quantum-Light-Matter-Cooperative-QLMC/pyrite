@@ -10,6 +10,7 @@ coherent-radiation
 coherent-emission
 temporal-intensity-profile
 diffracted-transition-radiation
+quasi-static-strain-ensemble
 ```
 
 ```{toctree}
