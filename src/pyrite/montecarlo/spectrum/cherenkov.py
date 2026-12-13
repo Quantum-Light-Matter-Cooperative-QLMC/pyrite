@@ -34,6 +34,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 
 from ...materials.crystal import ALPHA_FS, HBARC_EV_ANG
+from ...materials.optical_media import DEFAULT_MAX_LOSS_TANGENT
 
 __all__ = [
     "CHERENKOV_MODEL",
@@ -51,8 +52,6 @@ __all__ = [
 CHERENKOV_MODEL = "frank-tamm-homogeneous-v1"
 #: ``alpha / (hbar c)`` [eV^-1 m^-1]; 369.81 eV^-1 cm^-1.
 FRANK_TAMM_PER_EV_M = ALPHA_FS / (HBARC_EV_ANG * 1e-10)
-#: Default largest accepted loss tangent ``Im epsilon / Re epsilon``.
-DEFAULT_MAX_LOSS_TANGENT = 1e-3
 
 
 @runtime_checkable

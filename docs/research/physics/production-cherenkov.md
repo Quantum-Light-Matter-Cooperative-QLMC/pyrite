@@ -181,12 +181,52 @@ response.require_band(1.5, 3.0)  # response coverage only, energies in eV
 portable_response = response.to_record()
 ```
 
-This is a portable reference input, not a production configuration. Binding it
-to a matching amorphous transport material, explicit per-medium bands and
-calibrated full-band detector support remains required. Crystalline quartz
-cannot substitute for fused silica. Any index-only lossless reference must
-explicitly identify zero absorption as an assumption rather than a measurement.
-No new production physics claim is validated by the reference-data adapter.
+This is a portable reference input, not a production configuration.
+
+### Per-medium binding
+
+{source}`src/pyrite/materials/optical_media.py::CherenkovMedium` binds one
+response to the amorphous catalog medium that the charged transport uses for
+the same sample, plus one explicit closed photon band in eV. There is no
+default band. Construction fails closed when:
+
+- the band crosses unsupported response data or a gap;
+- the loss tangent `Im ε / Re ε` exceeds `max_loss_tangent` (default `1e-3`)
+  at either band endpoint or at any response node inside the band, or
+  `Re ε <= 0`;
+- the transport key is a crystal or catalog material, or is not a catalog
+  medium, so crystalline quartz cannot stand in for fused silica;
+- the transport composition's mass density differs from the declared sample
+  density by more than 1 %.
+
+`absorption_basis` makes absorption provenance explicit.
+`"tabulated-extinction"` uses the response's own imaginary part.
+`"assumed-lossless"` is accepted only for index-only data with `Im ε = 0`
+across the band, and records zero absorption as an assumption. Its
+`require_photon_band` and `require_detector_support` methods reject source or
+escape intervals outside the bound band, and detector calibrations that do not
+cover the whole band. A zero source in part of the band does not waive
+detector coverage. The `pyrite.cherenkov-medium-v1` record embeds the response
+record, transport composition, density provenance, band and policies. Its
+digest detects drift in any of them.
+
+{source}`src/pyrite/materials/optical_media.py::fused_silica_cherenkov_medium`
+binds the Franta response to catalog `sio2`. That is stoichiometric SiO2 at
+2.20 g/cm³, the nominal amorphous fused-silica density; Franta states no
+density. In 1.5–6 eV the tabulated loss tangent is below `1e-7`. Above about
+8 eV it exceeds `1e-3`, so the binding refuses such a band. The fitted
+extinction remains a fit, not a measured absorption bound:
+
+```python
+from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+
+medium = fused_silica_cherenkov_medium((1.5, 3.5))  # eV, explicit band
+medium.require_detector_support(detector)  # calibration must span 1.5-3.5 eV
+record = medium.to_record()
+```
+
+These are input contracts. They enable no production scorer, and the binding
+validates no new production physics claim.
 
 ## Integration owners and evidence boundary
 
