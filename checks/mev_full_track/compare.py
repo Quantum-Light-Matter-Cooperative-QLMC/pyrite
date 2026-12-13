@@ -294,7 +294,7 @@ def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
                     or meta["Ne"] != 10000
                     or not np.array_equal(d["track_edges_keV"], np.linspace(0, E0 * 1e3, 1001))
                     or d["fate"].size != 10000
-                    or meta["transport_core"] != "highenergy"
+                    or meta["transport_core"] != variant
                 ):
                     raise ValueError(f"{path}: wrong high-energy shard or batch range")
                 if case in HIGH_CASES and metas:
@@ -410,7 +410,7 @@ def suppression_report(case, reference, result):
 
 def compare(output, variant="pyrite"):
     report, failed = [], False
-    for case in HIGH_CASES if variant == "highenergy" else CASES:
+    for case in HIGH_CASES if variant in ("highenergy", "highenergy-flight") else CASES:
         ref_path, ours_path = REFERENCE / f"{case}.json", _result_path(case, variant)
         if not (ref_path.exists() and ours_path.exists()):
             if case in HIGH_CASES:
@@ -523,7 +523,7 @@ def main(argv=None):
     parser.add_argument(
         "--variant",
         default="pyrite",
-        help="shard tag: pyrite (production) point (point-nucleus control), or highenergy (#440 cohort)",
+        help="shard tag: pyrite (production) point (point-nucleus control), or highenergy / highenergy-flight (#440 cohorts)",
     )
     args = parser.parse_args(argv)
     if args.mode == "suppression":
@@ -541,7 +541,7 @@ def main(argv=None):
         else:
             print(report, end="")
         return 0
-    cases = HIGH_CASES if args.variant == "highenergy" else CASES
+    cases = HIGH_CASES if args.variant in ("highenergy", "highenergy-flight") else CASES
     if args.mode == "reduce-egsnrc":
         if args.variant != "highenergy" or args.raw_dir is None:
             parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")

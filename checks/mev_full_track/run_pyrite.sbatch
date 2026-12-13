@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT=${SLURM_SUBMIT_DIR}
 CASES=(w_3mev w_10mev w_30mev w_50mev w_100mev si_3mev si_10mev si_30mev si_50mev si_100mev)
 i=$((SLURM_ARRAY_TASK_ID - 1))
-if [ "${TRANSPORT_CORE:-}" = highenergy ]; then
+if [[ "${TRANSPORT_CORE:-}" == highenergy || "${TRANSPORT_CORE:-}" == highenergy-flight ]]; then
     CASES=(w_300mev w_1000mev si_300mev si_1000mev)
 fi
 CASE=${CASES[$((i / 10))]}

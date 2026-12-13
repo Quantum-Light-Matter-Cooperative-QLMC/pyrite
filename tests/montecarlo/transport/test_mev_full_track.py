@@ -182,7 +182,8 @@ def test_production_transport_meets_geant4_gates(case):
         assert _gate(floored, reference[name]), (name, floored, reference[name])
 
 
-def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch):
+@pytest.mark.parametrize("variant", ["highenergy", "highenergy-flight"])
+def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch, variant):
     import runpy
 
     check = runpy.run_path(str(BENCH / "compare.py"))
@@ -191,13 +192,13 @@ def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch):
     case = "w_300mev"
     cases = {case: check["HIGH_CASES"][case]}
     with pytest.raises(ValueError, match="ten high-energy shards"):
-        reduce(tmp_path, "highenergy", cases)
+        reduce(tmp_path, variant, cases)
     for i in range(10):
         meta = dict(
             case=case,
             Ne=10000,
             first_batch=200 * i,
-            transport_core="highenergy",
+            transport_core=variant,
             runtime_s=i + 1.0,
             sbethe="sb",
             elsepa="el",
@@ -207,7 +208,7 @@ def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch):
             radiative=dict(cutoff_eV=1000 if i < 9 else 2000),
         )
         np.savez(
-            tmp_path / f"{case}_highenergy_{i}.npz",
+            tmp_path / f"{case}_{variant}_{i}.npz",
             meta=json.dumps(meta),
             fate=np.zeros(10000, dtype=np.int8),
             E_exit_eV=np.full(10000, 2.9e8),
@@ -218,8 +219,8 @@ def test_high_energy_shards_require_consistent_physics(tmp_path, monkeypatch):
             track_edges_keV=np.linspace(0, 3e5, 1001),
         )
     with pytest.raises(ValueError, match="physics metadata"):
-        reduce(tmp_path, "highenergy", cases)
-    assert not (tmp_path / f"{case}_highenergy.json").exists()
+        reduce(tmp_path, variant, cases)
+    assert not (tmp_path / f"{case}_{variant}.json").exists()
 
 
 @pytest.mark.parametrize("case", ["w_300mev", "w_1000mev", "si_300mev", "si_1000mev"])

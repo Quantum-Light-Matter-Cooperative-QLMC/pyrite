@@ -185,6 +185,14 @@ Pass `--variant highenergy` to each of the three `compare.py` modes
 shard ranges and counts other than 100,000 fail the high-energy checks.
 Legacy invocations retain their original energy grid and seeds.
 
+For the FP64 per-electron flight-loop candidate, use
+`TRANSPORT_CORE=highenergy-flight` with the same 40 shards, then pass
+`--variant highenergy-flight` to `reduce-pyrite` and `compare`. It uses
+the same Geant4 records and gates, adds Kawrakow deflection and checks
+BremsLib through 100 MeV. Above 100 MeV it uses exact moments from
+suppressed Seltzer–Berger panels staged at 40 intervals per decade.
+Use a separate raw-output directory for each candidate revision.
+
 ### EGSnrc primary reference
 
 The standalone AGPL-3.0-or-later scorer in `egsnrc/` adapts the #1897

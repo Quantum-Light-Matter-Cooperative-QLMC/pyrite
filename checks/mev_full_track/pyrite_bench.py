@@ -6,6 +6,8 @@ Usage:
 
 Use --transport-core highenergy for the separate #440 CPU reference at
 300 or 1000 MeV. It has no atomic-electron deflection.
+Use highenergy-flight for the ordinary FP64 electron core with the candidate
+banks and Kawrakow deflection on those same four cases.
 
 Runs the production transport stack on one case of ``make_macros.CASES``:
 ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib
@@ -60,6 +62,7 @@ MAX_STEPS = 300_000
 TARGETS = {"w": ("W", 19.3, 183.84, 1.0e6), "si": ("silicon", 2.329, 28.085, 1.0e7)}
 ENERGIES_MEV = (3, 10, 30, 50, 100)
 CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in ENERGIES_MEV}
+HIGH_CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in (300, 1000)}
 TRACK_BINS = 1000
 
 
@@ -76,8 +79,8 @@ def _high_energy_case(case, ne, first_batch):
     """Separate validation driver with the same reduction schema. Validation: high-energy-slab"""
     from pyrite.validation.high_energy_slab import benchmark_slab, track
 
-    cases = {f"{t}_{e}mev": (t, e * 1e6) for t in TARGETS for e in (300, 1000)}
-    target, initial = cases[case]
+    target, energy_MeV = HIGH_CASES[case]
+    initial = energy_MeV * 1e6
     _, element, _ = _composition(target)
     thickness = TARGETS[target][3]
     slab = benchmark_slab(element, initial)
@@ -139,27 +142,64 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
                 "highenergy requires a positive count, nonnegative first batch and native elastic panels"
             )
         return _high_energy_case(case, ne, first_batch)
-    resolved = resolve_transport_core(transport_core, BATCH)
-    if resolved != transport_core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
-        raise RuntimeError(f"requested core {transport_core!r} resolves to {resolved!r}")
-    target, E0_MeV = CASES[case]
+    candidate = transport_core == "highenergy-flight"
+    if candidate and (elastic_npz is not None or ne <= 0 or first_batch < 0):
+        raise ValueError(
+            "highenergy-flight requires a positive count, nonnegative first batch and native elastic panels"
+        )
+    core = "per-electron" if candidate else transport_core
+    resolved = resolve_transport_core(core, BATCH)
+    if resolved != core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
+        raise RuntimeError(f"requested core {core!r} resolves to {resolved!r}")
+    target, E0_MeV = (HIGH_CASES if candidate else CASES)[case]
     key, element, density = _composition(target)
     thickness = TARGETS[target][3]
     composition = [(element, density)]
     E0_keV = E0_MeV * 1e3
-    sbethe = resolve_composition_table(key, composition)
-    elsepa = resolve_layer_tables(composition)
-    elastic = [dict(e.arrays) for e in elsepa]
-    if elastic_npz is not None:
-        with np.load(elastic_npz) as table:
-            if [t.key for t in elsepa[0].tables] != [str(table["production_key"])]:
-                raise RuntimeError(f"{elastic_npz} does not replace the {element} production table")
-            elastic = [{name: table[name] for name in elastic[0]}]
-    brem = load_bremsstrahlung_tables([element])
+    if candidate:
+        from pyrite.validation.high_energy_radiative import prepare_electron_layer
+        from pyrite.validation.high_energy_slab import benchmark_slab
+
+        slab = benchmark_slab(element, E0_MeV * 1e6)
+        assert slab.joined_elastic is not None
+        composition = [(element, slab.density_ang3)]
+        density = slab.density_ang3
+        elastic = [slab.joined_elastic]
+        stopping = dict(
+            stopping_energy_eV=slab.energy_eV,
+            stopping_eV_per_angstrom=slab.stopping_eV_ang,
+        )
+        brem = {element: slab.brem}
+        sbethe_id, elsepa_id = "extended-electron-10GeV", "joined-HEBORN-10-per-decade"
+        nodes = np.geomspace(1e8, E0_MeV * 1e6, 1 + int(np.ceil(40 * np.log10(E0_MeV / 100))))
+        layer = prepare_electron_layer(
+            composition, brem, slab.sb, 1e4, nodes, slab.radiation_length_ang
+        )
+        extra = dict(
+            _electron_radiative_layers=(layer,),
+            max_dE_frac=0.005,
+            radiative_moments="exact",
+            transport_precision="fp64",
+        )
+    else:
+        sbethe = resolve_composition_table(key, composition)
+        elsepa = resolve_layer_tables(composition)
+        elastic = [dict(e.arrays) for e in elsepa]
+        if elastic_npz is not None:
+            with np.load(elastic_npz) as table:
+                if [t.key for t in elsepa[0].tables] != [str(table["production_key"])]:
+                    raise RuntimeError(
+                        f"{elastic_npz} does not replace the {element} production table"
+                    )
+                elastic = [{name: table[name] for name in elastic[0]}]
+        stopping = sbethe.arrays()
+        brem = load_bremsstrahlung_tables([element])
+        sbethe_id, elsepa_id = sbethe.key, [[t.key for t in e.tables] for e in elsepa]
+        extra = {}
     kwargs = dict(
         elastic_model="elsepa",
         elastic_tables=[elastic],
-        stopping_tables=[sbethe.arrays()],
+        stopping_tables=[stopping],
         atomic_electron_deflection="kawrakow",
         radiative_model="bremslib-soft-hard",
         radiative_cutoff_eV=1000.0,
@@ -169,9 +209,10 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         E_cut_keV=10.0,
         crystal_width_mm=10.0,
         crystal_height_mm=10.0,
-        transport_core=transport_core,
+        transport_core=core,
         max_steps=MAX_STEPS,
         transport_lut_config=TransportLUTConfig(enabled=False),
+        **extra,
     )
     edges = np.linspace(0.0, E0_keV, TRACK_BINS + 1)
     track_um = np.zeros(TRACK_BINS)
@@ -186,7 +227,7 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
             Ne=n,
             composition=composition,
             thickness_ang=thickness,
-            seed=43900 + b,
+            seed=(44000 if candidate else 43900) + b,
             **kwargs,
         )
         radiative = r["radiative"]
@@ -213,8 +254,10 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         fate.append(codes)
         E_exit.append(np.where(codes == 2, 0.0, Ee[last] * 1e3))
         cos_exit.append(v[last] @ axis)
-        hard = np.flatnonzero(kind == EVENT_HARD_RADIATIVE)
-        k = np.asarray(r["hard_radiative_k_eV"])[order][hard]
+        all_k = np.asarray(r["hard_radiative_k_eV"])[order]
+        # A photon may finish a history by putting the primary below cutoff.
+        hard = np.flatnonzero(all_k > 0 if candidate else kind == EVENT_HARD_RADIATIVE)
+        k = all_k[hard]
         n_hat = np.asarray(r["hard_radiative_direction"])[order][hard]
         ph_primary.append(start + eid[hard] - eid[0])
         ph_k.append(k)
@@ -239,8 +282,8 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
                 first_batch=first_batch,
                 density_per_ang3=density,
                 thickness_ang=thickness,
-                sbethe=sbethe.key,
-                elsepa=[[t.key for t in e.tables] for e in elsepa],
+                sbethe=sbethe_id,
+                elsepa=elsepa_id,
                 elastic_override=None if elastic_npz is None else "point-nucleus",
                 transport_core=transport_core,
                 bremslib=brem[element].key,

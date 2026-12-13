@@ -6,7 +6,6 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from pyrite._backend import _GPU
 from pyrite._seltzer_berger_table import SeltzerBergerTable
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.transport.api import _simulate_trajectories
@@ -14,6 +13,13 @@ from pyrite.montecarlo.transport.events import EVENT_HARD_RADIATIVE, EVENT_SUBST
 from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
 from pyrite.validation.high_energy_radiative import prepare_electron_layer
 from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+try:  # pragma: no cover - depends on the machine
+    import cupy
+
+    _HAS_CUDA = cupy.cuda.runtime.getDeviceCount() > 0
+except Exception:
+    _HAS_CUDA = False
 
 COMPOSITION = [("Si", 0.04)]
 CUTOFF_EV = 1e4
@@ -66,7 +72,7 @@ def _run(banks, core, energy_keV, **overrides):
         "lockstep",
         "per-electron",
         pytest.param(
-            "cuda", marks=[pytest.mark.hardware, pytest.mark.skipif(not _GPU, reason="no GPU")]
+            "cuda", marks=[pytest.mark.hardware, pytest.mark.skipif(not _HAS_CUDA, reason="no GPU")]
         ),
     ],
 )

@@ -57,6 +57,7 @@ class Slab:
     density_ang3: float
     plasma_eV: float
     radiation_length_ang: float | None
+    joined_elastic: dict | None = None
 
     def partition(self, energy):
         """Switch radiation source strictly above 100 MeV. Validation: high-energy-slab"""
@@ -260,7 +261,8 @@ def benchmark_slab(element: str, maximum_eV: float) -> Slab:
     nodes = np.geomspace(_SWITCH, maximum_eV, 1 + int(np.ceil(10 * np.log10(maximum_eV / _SWITCH))))
     candidate = resolve(high_energy_request(z, nodes[1:]).key)
     high = candidate.arrays() if candidate is not None else high_energy_panels(z, nodes[1:])
-    packed = pack_elsepa_tables([[join_elastic(low, high)]], [[density * 1e24]])
+    joined = join_elastic(low, high)
+    packed = pack_elsepa_tables([[joined]], [[density * 1e24]])
     deck = SbetheDeck(
         name=element, composition={z: 1.0}, density_g_cm3=rho, mean_excitation_eV=excitation
     )
@@ -274,4 +276,5 @@ def benchmark_slab(element: str, maximum_eV: float) -> Slab:
         density,
         28.816 * np.sqrt(rho * z / mass),
         length,
+        joined,
     )
