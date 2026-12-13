@@ -195,7 +195,7 @@ def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, t
     launches.clear()
     with _count_band_tiles() as tiles:
         candidate = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
-    assert tiles == {"split": 1, "warp": 0, "standard": 1, "fallback": 0}
+    assert tiles == {"split": 1, "warp": 0, "standard": 1, "all_bands": 0, "fallback": 0}
     assert launches == [
         ((DEFAULT_BAND_ROWS, 2), (32,)),
         ((DEFAULT_BAND_ROWS, 1), (256,)),

@@ -650,3 +650,76 @@ The reflection selections, axes and support matched. The largest relative
 differences across the fixed and capped adaptive cases were 2.63e-12 in
 incoherent line intensity and 3.26e-9 in the continuum. The characteristic
 component had zero reported error. [Combined campaign evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1888).
+
+## CUDA source-band launch layout (#2055)
+
+Nsight Compute job 22918 profiled main `5d1aaa333143` on an RTX 5080
+after the B13 shuffle reduction. The replay used 65,536 rows from #1997.
+Each production sample was the fifth qualifying full 256-thread launch
+of a warm, continuous point-cone request at 3 MeV and seed 107.
+
+| Launch | CTAs | Waves/SM | Achieved occupancy | Kernel duration | Barrier cycles/issue | Long-scoreboard cycles/issue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Replay, 16/16 nodes and 32 lanes | 131,072 | 65.02 | 45.85% | 114.94 µs | 0.03 | 10.22 |
+| Replay, 464 nodes and 256 lanes | 65,536 | 156.04 | 77.72% | 478.34 µs | 1.43 | 9.82 |
+| W 100 µm, 64/32/464 nodes and 256 lanes | 196,608 | 468.11 | 75.35% | 964.22 µs | 9.82 | 6.45 |
+| Si 1 mm, 464-node pass and 256 lanes | 65,536 | 156.04 | 77.80% | 479.33 µs | 1.43 | 9.77 |
+
+All four launches used 48 registers per thread. The 32-thread launch
+was capped at 24 blocks/SM, or 50% theoretical occupancy. Registers capped
+the 256-thread launches at five blocks/SM, or 83.33% theoretical occupancy.
+The W launch spent 39.8% of issue intervals waiting at barriers. About
+28% of sampled W long-scoreboard stalls were at the first use of the
+fetched incident energy. Other hot sites consumed BremsLib table loads.
+W achieved 1.21% of peak DRAM throughput. Supplemental job 22945
+measured mean CTA residency from summed active CTA cycles divided by
+the number of launched CTAs. At full tile size, mean residency was
+1.60 µs for the short Si pass, 2.95 µs for the wide Si pass and 1.94 µs
+for W. A nominal final wave represents less than 0.7% of the wave count
+of either full 256-thread production launch. In the single-wave W
+replay, the profiled kernel took 6.11 µs at 420 CTAs and 10.11 µs at
+423 CTAs. A short tail therefore has a much lower CTA rate than the
+full tile. Reusing the row setup and reducing redundant CTAs helped W,
+where the existing layout uses 256 lanes for all three bands.
+
+Job 22920 screened 14 layouts, including both production shapes, with
+12 alternating pairs of ten calls. Sixteen additional tail cases checked
+row counts around the eight-row packing boundary and at the full-tile
+boundary. All candidates reproduced the FP32 row-band sums bitwise.
+On W, the all-bands CTA ran 1.470× [1.470, 1.473] as fast as main and the
+40-register cap ran 1.149× [1.148, 1.152] as fast. On Si, grouping the
+split bands into the full CTA ran at 0.940× [0.911, 0.983]. The
+short-row packing and register cap both had median Si ratios within
+0.2% of 1.0.
+
+The W and Si Geant4 point-cone requests used 42,951 and 23,314 histories,
+respectively, with seed 107 and a 1,000,000-row chunk. In eight alternating
+warm pairs per scene (job 22922), the register-cap trial gave paired
+scoring ratios of 1.109× [1.102, 1.114] on W and 0.995× [0.911, 1.078]
+on Si. The restricted all-bands prototype gave 1.323× [1.313, 1.328]
+on W and 1.003× [0.975, 1.050] on Si. The restriction retained the split
+on Si, where the first band fits in a warp. Short-row packing is
+archived for these workloads. The register-cap trial is archived in
+favor of the larger measured gain from the layout change.
+
+The qualified implementation uses one 256-thread CTA per row for
+eligible multi-band layouts whose first band exceeds 32 nodes. Each
+band retains its 256-lane node stride and halving tree. On the replayed
+W tile the integrated scorer ran 1.459× [1.457, 1.466] as fast as main.
+Job 22979 compared the integrated checkpoint `e1358d84e26d` with main
+over eight alternating warm pairs per scene. Spreads are the minimum
+and maximum observed across the paired requests.
+
+| Scene | Warm scoring, main → integrated median [range] | Paired scoring ratio [range] | Warm request, main → integrated median | Paired request ratio [range] |
+| --- | --- | --- | --- | --- |
+| W 3 MeV / 100 µm | 5.453 [5.420, 5.470] → 4.141 [4.123, 4.153] s | 1.317× [1.312, 1.327] | 7.890 → 6.577 s | 1.201× [1.183, 1.205] |
+| Si 3 MeV / 1 mm | 1.475 [1.457, 1.561] → 1.503 [1.455, 1.525] s | 0.992× [0.959, 1.070] | 2.552 → 2.591 s | 0.994× [0.971, 1.059] |
+
+Every W request used the all-bands route for all 5,369 scorer calls and
+won all eight scoring pairs. Si retained 1,933 split and eight standard
+calls per request with four scoring wins in eight pairs. The tile and
+tail checks matched pre-grouping FP32 row sums bitwise. Full-request
+non-cone arrays matched byte for byte. The largest full-request cone
+difference was 6.11e-16 relative with FP64 atomic grouping. The 119
+focused CUDA tests passed, including the ordered grouping checks.
+[Issue and evidence index](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2055).

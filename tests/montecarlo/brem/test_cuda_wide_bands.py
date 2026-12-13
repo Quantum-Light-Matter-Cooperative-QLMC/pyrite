@@ -178,11 +178,12 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
     with _count_band_tiles() as counts:
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
     if max(widths) <= 32:
-        assert counts == {"split": 0, "warp": 2, "standard": 0, "fallback": 0}
+        expected_routes = {"warp": 2}
     elif widths[0] <= 32:
-        assert counts == {"split": 1, "warp": 0, "standard": 1, "fallback": 0}
+        expected_routes = {"split": 1, "standard": 1}
     else:
-        assert counts == {"split": 0, "warp": 0, "standard": 2, "fallback": 0}
+        expected_routes = {"all_bands": 2}
+    assert {route: count for route, count in counts.items() if count} == expected_routes
 
 
 @pytest.mark.hardware
