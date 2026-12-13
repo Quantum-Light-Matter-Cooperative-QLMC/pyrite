@@ -782,3 +782,19 @@ def test_coupled_gates_require_coverage_and_feedback_sensitivity(coupled_shower)
     assert not compare([p], [dict(p, feedback=False)], [g], [g0])["pass_"]
     with pytest.raises(ValueError, match="overlapping"):
         compare([p, p], [p0], [g], [g0])
+
+
+def test_coupled_reference_energy_blocks_require_all_primaries(coupled_shower):
+    reduce = coupled_shower["_reference_energy_blocks"]
+    deposited = "\n".join(f"DEP {i} {3_000_000 if i == 99 else 0}" for i in range(100))
+    charged = "\nCHG 99 3 400000 0\nCHG 99 4 100000 200000"
+    history = np.array([0, 99])
+    energy = np.array([4e6, 3e5])
+    blocks = reduce(deposited + charged, history, energy, 100)
+    assert blocks["unaccounted_eV"][0] == blocks["unaccounted_eV"][-1] == 0
+    assert blocks["escaped_charged_kinetic_eV"][-1] == 5e5
+    assert blocks["escaped_positron_rest_eV"][-1] == 2e5
+    with pytest.raises(ValueError, match="exactly one"):
+        reduce(deposited + "\nDEP 99 0", history, energy, 100)
+    with pytest.raises(ValueError, match="duplicated"):
+        reduce(deposited + charged + "\nCHG 99 3 0 0", history, energy, 100)

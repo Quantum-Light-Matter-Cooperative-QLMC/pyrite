@@ -427,6 +427,18 @@ pixi run --locked python checks/photon_full_track/coupled_shower.py \
   --log /tmp/w-reference.log.gz
 ```
 
+For the energy-accounting run, apply `patch_coupled_testem5.py` to the isolated
+TestEm5 source after `patch_testem5.py`, then rebuild. It adds one `DEP`
+record per event and a `CHG` record for each charged track leaving the vacuum
+world. All energies use eV. Escaping secondary positrons carry a separate
+two-electron-mass term, following TestEm5's existing leakage convention. The
+reducer retains independent blocks for deposition, photon escape, charged
+kinetic escape, escaping positron rest energy and the residual to the incident
+4 MeV. A charged-stacking-off result intentionally has unaccounted energy
+from discarded particles. The patched recorder preserves the existing
+aperture scores. Summary-only smoke logs retain the aggregate TestEm5
+deposition and leakage check.
+
 The reduced PyRITE arm stores 100 independent history blocks per shard,
 including blocks with zero hits, and the terminal energy ledger in eV. Direct
 hits are uncollided incident photons. All descendants enter the redistributed

@@ -96,6 +96,45 @@ def _reference_energy(text):
     return values
 
 
+def _reference_energy_blocks(text, history, energy, events):
+    """Keep every primary in the checked reference energy-partition denominator."""
+    deposit = []
+    charged = []
+    for line in text.splitlines():
+        if line.startswith("DEP "):
+            _, event, value = line.split()
+            deposit.append((int(event), float(value)))
+        elif line.startswith("CHG "):
+            _, event, track, kinetic, rest = line.split()
+            charged.append((int(event), int(track), float(kinetic), float(rest)))
+    if not deposit and not charged:
+        return None
+
+    deposit.sort()
+    if [row[0] for row in deposit] != list(range(events)):
+        raise ValueError("expected exactly one energy deposit record per primary")
+    deposited = np.array([row[1] for row in deposit])
+    n = len(charged)
+    ids = [(row[0], row[1]) for row in charged]
+    if len(set(ids)) != n or any(not 0 <= event < events for event, _ in ids):
+        raise ValueError("invalid or duplicated charged boundary record")
+    escaped = np.zeros(events)
+    positron_rest = np.zeros(events)
+    for event, _, kinetic, rest in charged:
+        escaped[event] += kinetic
+        positron_rest[event] += rest
+    parts = {
+        "deposited_eV": deposited,
+        "escaped_photon_eV": np.bincount(history, weights=energy, minlength=events),
+        "escaped_charged_kinetic_eV": escaped,
+        "escaped_positron_rest_eV": positron_rest,
+    }
+    if not all(np.isfinite(row).all() and (row >= 0).all() for row in parts.values()):
+        raise ValueError("invalid energy in reference accounting record")
+    parts["unaccounted_eV"] = ENERGY_MEV * 1e6 - sum(parts.values())
+    return {key: values.reshape(BLOCKS, -1).sum(axis=1).tolist() for key, values in parts.items()}
+
+
 def reduce_geant4(log: Path, events: int, seed: int, feedback: bool, production_cut_nm: int):
     """Reduce a completed patched TestEm5 shard, retaining the reference lineage tag."""
     with gzip.open(log, "rt") as stream:
@@ -128,6 +167,7 @@ def reduce_geant4(log: Path, events: int, seed: int, feedback: bool, production_
         production_cut_nm=production_cut_nm,
         log_sha256=file_sha256(log),
         energy_summary=_reference_energy(text),
+        energy_eV=_reference_energy_blocks(text, history, energy, events),
     )
 
 
