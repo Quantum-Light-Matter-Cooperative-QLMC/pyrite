@@ -81,7 +81,9 @@ monolithic_grooved_transport_kernel = _bind_transport_kernel({"grooved_on": np.i
 
 
 @cache
-def transport_kernel_variant(switches: TransportKernelSwitches, precision: str = "fp64"):
+def transport_kernel_variant(
+    switches: TransportKernelSwitches, precision: str = "fp64", *, photon_rows: bool = False
+):
     """Return the exact kernel compiled for ``switches``, built once per pair.
 
     The variant shares the template's code object, and so its one Python
@@ -99,4 +101,5 @@ def transport_kernel_variant(switches: TransportKernelSwitches, precision: str =
     Validation: gpu-mixed-precision-tables
     """
     constants = {name: np.int32(value) for name, value in switches._asdict().items()}
+    constants["photon_rows_on"] = np.int32(photon_rows)
     return _bind_transport_kernel(constants, precision)

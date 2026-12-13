@@ -130,6 +130,7 @@ cont_on = kernel_parameter("cont_on_arg", np.int32)
 mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
 grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
+photon_rows_on = I32_ZERO
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
 
@@ -160,6 +161,7 @@ def _transport_kernel(
     mixed_on_arg, mix_c2, mix_limit, mix_hf, mix_t1, mix_t2, mix_state,
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
+    photon_floor, photon_cap, photon_count,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
@@ -177,6 +179,9 @@ def _transport_kernel(
         return
 
     seg_count[local_electron_index] = I32_ZERO
+    if photon_rows_on == I32_ONE:
+        photon_count[local_electron_index] = I32_ZERO
+        local_photon_count = I32_ZERO
     exit_code[local_electron_index] = I8_NOT_ENTERED
     if grooved_on == I32_ONE:
         vacuum_count[local_electron_index] = I32_ZERO
@@ -890,8 +895,18 @@ def _transport_kernel(
                 segment_event = events.EVENT_CUTOFF
                 at_energy_cutoff = True
 
-        if local_segment_count < cap:
-            slot = local_electron_index * cap + local_segment_count
+        row_cap = cap
+        row_index = local_segment_count
+        store_row = local_segment_count < cap
+        if photon_rows_on == I32_ONE:
+            row_cap = photon_cap
+            row_index = local_photon_count
+            store_row = rad_k_eV >= photon_floor or (
+                events.EVENT_EXIT_TOP <= segment_event <= events.EVENT_CUTOFF
+            )
+            local_photon_count += np.int32(store_row)
+        if store_row:
+            slot = local_electron_index * row_cap + row_index
             segment_offset = slot * I32_THREE
             seg_dir[segment_offset] = direction_x
             seg_dir[segment_offset + I32_ONE] = direction_y
@@ -1225,7 +1240,10 @@ def _transport_kernel(
                             running = False
 
         # Continuation yield, between steps; the step limit still wins.
-        if cont_on == I32_ONE and running and step < max_steps and local_segment_count >= cap:
+        round_full = local_segment_count >= cap
+        if photon_rows_on == I32_ONE:
+            round_full = round_full or local_photon_count >= photon_cap
+        if cont_on == I32_ONE and running and step < max_steps and round_full:
             running = False
             exit_code[local_electron_index] = I8_SUSPENDED
             cont_i32[electron_offset] = step
@@ -1242,5 +1260,7 @@ def _transport_kernel(
                 cont_groove[electron_index, 1] = zero_surface_events
 
     seg_count[local_electron_index] = local_segment_count
+    if photon_rows_on == I32_ONE:
+        photon_count[local_electron_index] = local_photon_count
     if grooved_on == I32_ONE:
         vacuum_count[local_electron_index] = local_vacuum_count

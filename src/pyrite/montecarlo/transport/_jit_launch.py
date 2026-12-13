@@ -270,6 +270,7 @@ def run_transport_kernel(
     precision="fp64",
     cone_args=None,
     groove_args=None,
+    photon_rows=None,
 ):
     """Launch one thread per electron over ``[e_start, e_start + e_count)``.
 
@@ -403,6 +404,8 @@ def run_transport_kernel(
     kernel = monolithic_grooved_transport_kernel if grooved else monolithic_transport_kernel
     if precision != "fp64" and not _SPECIALIZE_TRANSPORT_KERNEL:
         raise ValueError(f"transport precision {precision!r} needs the specialized kernel")
+    if photon_rows is not None and not _SPECIALIZE_TRANSPORT_KERNEL:
+        raise ValueError("direct photon rows need the specialized CUDA kernel")
     if cone_args is not None and (
         not _SPECIALIZE_TRANSPORT_KERNEL
         or precision != "fp64"
@@ -426,6 +429,7 @@ def run_transport_kernel(
                 grooved_on=grooved,
             ),
             precision,
+            photon_rows=photon_rows is not None,
         )
     kernel(
         (n_blocks,),
@@ -509,10 +513,18 @@ def run_transport_kernel(
                 *_mixed_kernel_args(mixed_args),
                 *_cone_kernel_args(cone_args, E_keV),
                 *_groove_kernel_args(groove_args, E_keV, seg_count),
+                *_photon_row_kernel_args(photon_rows, seg_count),
             ),
             precision,
         ),
     )
+
+
+def _photon_row_kernel_args(photon_rows, seg_count):
+    if photon_rows is None:
+        return np.float64(0), np.int32(0), seg_count
+    floor, capacity, counts = photon_rows
+    return np.float64(floor), np.int32(capacity), counts
 
 
 def _cone_kernel_args(cone_args, placeholder):

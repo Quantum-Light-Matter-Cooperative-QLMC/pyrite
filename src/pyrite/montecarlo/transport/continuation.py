@@ -142,6 +142,9 @@ class TransportContinuationConfig:
     _row_sink: Callable[[tuple, int], None] | None = None
     # Keep only terminal rows and hard radiative rows at or above this energy.
     _photon_score_floor_eV: float | None = None
+    # Direct CUDA emission uses at most this many output slots per active history.
+    # The physical-row quantum still bounds the time between yields.
+    _photon_rows_per_history: int | None = None
 
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
@@ -150,6 +153,17 @@ class TransportContinuationConfig:
             raise ValueError("active_histories must be a positive integer or None")
         if self.staging_budget_bytes is not None and int(self.staging_budget_bytes) < 0:
             raise ValueError("staging_budget_bytes must be non-negative or None")
+        slots = self._photon_rows_per_history
+        if slots is not None and (
+            not isinstance(slots, int) or slots < 1 or self._photon_score_floor_eV is None
+        ):
+            raise ValueError(
+                "direct photon rows need a positive integer capacity and a score floor"
+            )
+
+    def _output_quantum(self, quantum):
+        slots = self._photon_rows_per_history
+        return quantum if slots is None else min(quantum, slots)
 
 
 def continuation_row_bytes(scratch_row):
@@ -186,11 +200,13 @@ def active_population(Ne, row_bytes, config, cont, quantum=None):
     ``config.max_batch`` caps the population only by the budget and ``Ne``.
     """
     quantum = initial_quantum(cont) if quantum is None else int(quantum)
-    per_lane = quantum * (2 * row_bytes + _GATHER_INDEX_BYTES) + _LANE_BYTES
+    output_quantum = cont._output_quantum(quantum)
+    count_bytes = 8 * (cont._photon_rows_per_history is not None)
+    per_lane = output_quantum * (2 * row_bytes + _GATHER_INDEX_BYTES) + _LANE_BYTES + count_bytes
     fit = int(config.scratch_budget_bytes) // per_lane
     if fit < 1:
         raise ValueError(
-            f"one continuation lane needs {per_lane} bytes ({quantum} rows of "
+            f"one continuation lane needs {per_lane} bytes ({output_quantum} rows of "
             f"{row_bytes} bytes plus staging), above scratch_budget_bytes="
             f"{int(config.scratch_budget_bytes)}; lower rows_per_round"
         )
@@ -578,10 +594,22 @@ def _assemble(
     return None
 
 
-def _round_buffers(xp, alloc_scratch, n_active, quantum):
+def _round_buffers(xp, alloc_scratch, n_active, quantum, cont):
     """One round's row scratch and per-lane row counts and exit codes."""
-    scratch = alloc_scratch(n_active * quantum)
-    return scratch, xp.zeros(n_active, dtype=xp.int64), xp.zeros(n_active, dtype=xp.int8)
+    scratch = alloc_scratch(n_active * cont._output_quantum(quantum))
+    counts = xp.zeros(n_active, dtype=xp.int64)
+    emitted = None
+    if cont._photon_rows_per_history is not None:
+        emitted = xp.empty_like(counts)
+    return scratch, counts, xp.zeros(n_active, dtype=xp.int8), emitted
+
+
+def _round_output(cont, cap, counts, emitted):
+    """Select the launch arguments and the scratch layout consumed by staging."""
+    if emitted is None:
+        return {}, cap, counts, cont._photon_score_floor_eV
+    slots = cont._output_quantum(cap)
+    return {"photon_rows": (cont._photon_score_floor_eV, slots, emitted)}, slots, emitted, None
 
 
 def _finish_rounds(xp, cont, retained, pending_rows, Ne, columns, out_bufs, keep_on_device):
@@ -668,7 +696,9 @@ def _drive_continuation_rounds(
     automatic = sizing = cont.rows_per_round is None
     row_bytes = continuation_row_bytes(alloc_scratch(1)) + getattr(vacuum, "scratch_row_bytes", 0)
     n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
-    scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
+    scratch, seg_count, exit_code, emitted = _round_buffers(
+        xp, alloc_scratch, n_active, quantum, cont
+    )
     sink = cont._row_sink
     retained = _Retained(xp, cont, keep_on_device, to_host, flush=sink is not None)
     state = tuple(xp.zeros((Ne, _STATE_WORDS), dtype=t) for t in (xp.int32, xp.uint64, xp.float64))
@@ -689,6 +719,9 @@ def _drive_continuation_rounds(
         if automatic and not sizing and next_pending == Ne:
             # Draining: spread the fixed scratch over the remaining lanes.
             cap = min(AUTO_ROWS_PER_ROUND[1], max(quantum, n_active * quantum // m))
+        launch, stride, output_counts, floor = _round_output(
+            cont, cap, seg_count[:m], None if emitted is None else emitted[:m]
+        )
         _nsys_push("pyrite.transport.continuation.launch")
         core(
             (0, m, cap, d_keys),
@@ -698,6 +731,7 @@ def _drive_continuation_rounds(
             straggling_args,
             *extra_args,
             continuation=(xp.asarray(active), *state),
+            **launch,
         )
         _nsys_pop()
         # The first device read in the stage range is also the launch's sync.
@@ -705,13 +739,15 @@ def _drive_continuation_rounds(
         counts, kept, staged = _stage_round(
             xp,
             scratch[: len(out_bufs)],
-            seg_count[:m],
-            cap,
-            cont._photon_score_floor_eV,
+            output_counts,
+            stride,
+            floor,
             retained,
             to_host,
         )
         nseg += staged
+        if emitted is not None:
+            counts = to_host(seg_count[:m])
         codes = to_host(exit_code[:m])
         if vacuum is not None:
             vacuum.retain(active, codes)
@@ -742,8 +778,10 @@ def _drive_continuation_rounds(
             if resized != quantum:
                 quantum = resized
                 n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
-                del scratch, seg_count, exit_code
-                scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
+                del scratch, seg_count, exit_code, emitted, output_counts, launch
+                scratch, seg_count, exit_code, emitted = _round_buffers(
+                    xp, alloc_scratch, n_active, quantum, cont
+                )
         # Fill every free lane; equal to the finished count unless just resized.
         room = n_active - int(m - finished.sum())
         refill = pending[next_pending : next_pending + room]
@@ -754,6 +792,7 @@ def _drive_continuation_rounds(
                     "phase": "round",
                     **record,
                     "rows": round_rows,
+                    "retained_rows": staged,
                     "max_rows": int(counts.max()),
                     "finished": int(finished.sum()),
                     "refilled": int(refill.size),

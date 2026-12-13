@@ -691,28 +691,40 @@ def test_bounded_staging_spill_matches_full_history(radiative_reference, mode, b
         assert all(r["staged"] for r in assembly)
 
 
-def test_photon_scoring_retains_only_selected_rows():
+@pytest.mark.parametrize(
+    ("floor", "capacity", "batch"),
+    [(10_000.0, None, 53), (10_000.0, 1, 53), (1.0, 1, 17), (1e6, 2, 61)],
+)
+def test_photon_scoring_retains_only_selected_rows(floor, capacity, batch):
     from pyrite.montecarlo.transport.events import TERMINAL_EVENTS
 
     kw = dict(keep_segments_on_device=True, _complete_hard_photons=False, Ne=128)
-    reference = _continued(17, 73)
+    reference = REFERENCE
     joined = _radiative(reference, **kw)
-    floor = 10_000.0
     records = []
     config = replace(
         reference,
         continuation=TransportContinuationConfig(
             rows_per_round=31,
-            active_histories=53,
+            active_histories=batch,
             _photon_score_floor_eV=floor,
+            _photon_rows_per_history=capacity,
             on_round=records.append,
         ),
     )
     sparse = _radiative(config, **kw)
     photons = _host(joined["hard_radiative_k_eV"]) >= floor
     selected = photons | np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
-    assert photons.any() and (~selected).any()
-    assert sum(record["rows"] for record in records if record["phase"] == "round") == selected.size
+    assert photons.any() == (floor < 1e6)
+    assert (~selected).any()
+    rounds = [record for record in records if record["phase"] == "round"]
+    assert sum(record["rows"] for record in rounds) == selected.size
+    assert sum(record["retained_rows"] for record in rounds) == selected.sum()
+    if capacity is not None:
+        assert all(
+            record["scratch_bytes"] == batch * capacity * record["row_bytes"] for record in rounds
+        )
+        assert any(record["retained_rows"] == 0 for record in rounds)
     for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
         assert sparse[key] == joined[key]
     for key in (
@@ -723,7 +735,11 @@ def test_photon_scoring_retains_only_selected_rows():
         "r_mid",
         "v_hat",
         "L_ang",
+        "E_start_keV",
         "E_end_keV",
+        "t_start_ang",
+        "t_end_ang",
+        "layer",
         "hard_radiative_k_eV",
         "hard_radiative_Z",
     ):
