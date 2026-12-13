@@ -25,7 +25,7 @@ Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC times
 | `anchored` | 162 |
 | `rederived` | 152 |
 | `filtered` | 14 |
-| `unverified` | 73 |
+| `unverified` | 74 |
 | `discrepancy` | 5 |
 | **Total** | **406** |
 

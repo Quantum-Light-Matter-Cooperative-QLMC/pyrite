@@ -266,15 +266,26 @@ rederived it, and the Geant4 slowing-electron comparison
 within 0.13 %. That validates the internal source only. The selector, escape
 and observations remain open.
 
-Before wiring track integration into replay, audit the stored segment schema for
-path endpoints, speed evolution, direction, material membership, particle
-species, parent IDs and statistical weights. A capture missing those inputs
-must fail explicitly; replay may not reconstruct them from a new transport
-run. Live, batched, directional and replay paths must call the same scorer.
+### First-pass slab optics (stage 3)
 
-The proposed track-integration, optical-escape and TR-accounting claims in
-#692 have no validated implementation or new ledger status from this contract.
-Require fresh-context derivations and the issue's independent anchors before
-claiming `anchored`. CPU/CUDA parity requires identical stored rows as well
+The internal first-pass operator propagates a prescribed local bulk cone to a
+flat face. It checks the entire cone for sidewall hits before sampling
+azimuth, tracks loss and retained reflection, and can test rays against a
+finite downstream rectangle. Its output describes one emission point and
+one photon energy. Transported histories and detector calibration have yet
+to be connected.
+
+[Finite-slab comparisons](../../validation/radiation-physics/cherenkov-optical-escape.md)
+show that formation error depends on the aperture as well as the slab
+thickness. In a published normal-incidence aerogel example, a 1 mm slab
+agrees within 0.8% over the forward hemisphere. At 600 nm, a matched
+annulus with a 2 mrad polar half-width gives an 11% excess with the local
+source. The published inclined case still differs by 8.2% over the
+hemisphere. A production gate requires a validity envelope covering the
+intended transport and observation geometry and fresh-context verification.
+
+Live, batched, directional and replay paths must call the same scorer.
+Replay must refuse captures missing the required path and population fields
+identified in stage 2. CPU/CUDA parity requires identical stored rows as well
 as a bounded native production smoke. Existing optical/TR hardware evidence
-does not establish Cherenkov parity. No human sign-off is assigned here.
+does not establish Cherenkov parity. Human sign-off is tracked in #277.
