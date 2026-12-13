@@ -29,7 +29,7 @@ macros' h63 grid (1000 bins over ``[0, E0]``). ``--elastic-npz`` replaces
 the production ELSEPA arrays with a table written by
 ``point_nucleus_table.py`` (single-element targets only).
 
-Validation: mev-full-track-transport
+Validation: mev-full-track-transport, high-energy-full-track
 """
 
 import json

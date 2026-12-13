@@ -163,7 +163,7 @@ def track(slab: Slab, initial_eV, thickness_ang, rng, *, fraction=0.005, track_u
     straight unscattered exit energy is T-S*thickness. Stopped primaries
     retain residual kinetic energy for energy accounting.
 
-    Validation: high-energy-slab
+    Validation: high-energy-slab, high-energy-full-track
     """
     if not (0 < fraction < 1 and 0 <= thickness_ang < np.inf and 0 < slab.density_ang3 < np.inf):
         raise ValueError("invalid slab parameters")

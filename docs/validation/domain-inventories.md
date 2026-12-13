@@ -207,6 +207,7 @@ Generated browsing views of every claim in the [detailed validation ledger](phys
 
 | ID | Claim | Status |
 |---|---|---|
+| [`high-energy-full-track`](ledger-transport-background.md#high-energy-full-track) | The experimental slab meets the eight fixed TestEm5 gates per target at 300 MeV and 1 GeV. | `discrepancy` |
 | [`high-energy-slab`](ledger-transport-background.md#high-energy-slab) | The single-element FP64 reference transports a primary using a hard-photon clock across elastic flights, frozen continuous stopping and hard rate per loss interval, and an elastic rate refreshed per flight. | `rederived` |
 | [`high-energy-elastic`](ledger-transport-background.md#high-energy-elastic) | Experimental neutral-atom electron panels above 100 MeV through 10 GeV retain ELSEPA's native DCS and use its screened finite-nucleus integrand to resolve the forward peak. The piecewise-linear angular distribution reproduces the total and normalized first transport cross sections within 1% at generated nodes. | `anchored` |
 | [`elsepa-vendor-reference`](ledger-transport-background.md#elsepa-vendor-reference) | the shipped ELSEPA 2020 free-atom deck writer and parser preserve the vendor's native energy/angular grids, differential and integrated elastic cross sections, and construct a monotone normalized angular CDF before any later energy interpolation | `filtered` |

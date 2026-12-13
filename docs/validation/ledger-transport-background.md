@@ -2,6 +2,16 @@
 
 Part of the [physics validation ledger](physics-validation-ledger.md). See the [validation methodology](methodology.md) for the status lifecycle and the [domain inventories](domain-inventories.md) for a claim-by-claim index.
 
+## `high-energy-full-track`
+
+- **Claim:** The experimental slab meets the eight fixed TestEm5 gates per target at 300 MeV and 1 GeV.
+- **Code:** `validation/high_energy_slab.py::track`, `checks/mev_full_track/{pyrite_bench.py,compare.py}`
+- **Source:** Geant4 11.4.2 TestEm5, jobs 22931 and 22938. [Estimator definitions](#mev-full-track-transport).
+- **Status:** discrepancy
+- **Checks:** 28 of 32 gates pass. Mean transmitted angle fails for Si at both energies. Residual energy and photon count above 100 keV fail for W at 1 GeV.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_high_energy_comparison_record`
+- **Notes:** [Independent reduction and controls](beam-transport/high-energy-full-track.md). The Geant4 residual includes direct pair production.
+
 ## `high-energy-slab`
 
 - **Claim:** The single-element FP64 reference transports a primary using a hard-photon clock across elastic flights, frozen continuous stopping and hard rate per loss interval, and an elastic rate refreshed per flight.

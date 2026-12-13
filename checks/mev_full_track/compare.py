@@ -29,7 +29,7 @@ implementation check (PyRITE's realized hard photons against BremsLib moments
 with the coupled plasma energy on PyRITE's own track-length spectrum); and
 Kolmogorov distances of the binned loss, angle and photon spectra.
 
-Validation: mev-full-track-transport
+Validation: mev-full-track-transport, high-energy-full-track
 
 Run:
   pixi run python checks/mev_full_track/compare.py reduce-geant4 RAW_DIR
