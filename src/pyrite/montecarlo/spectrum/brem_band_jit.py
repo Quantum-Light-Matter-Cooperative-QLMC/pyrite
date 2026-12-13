@@ -48,11 +48,29 @@ _ALL_BANDS = False
 _WARP_SIZE = np.uint32(32)
 _WARP_MASK = np.uint32(0xFFFFFFFF)
 _LAST_STRIDE = U32_ZERO
+# #1888 B14 revisit: exact 256-bucket bracket lookup on the packed source
+# route. Trial only (default off); ``_interval_lut`` declines grids where a
+# bucket holds more than one interior knot.
+INTERVAL_LUT = False
+_INTERVAL_LUT = False
+# Trial: admit the shared-bracket and narrow-CTA source route on HIP, keeping
+# the barrier reduction (no warp shuffles).
+HIP_SOURCE = False
+_LUT_BUCKETS = 256
+_F32_LUT_SCALE = np.float32(_LUT_BUCKETS)
+_U32_LUT_LAST = np.uint32(_LUT_BUCKETS - 1)
 
 
-@jit.rawkernel(device=True)
-def _bremslib_scaled_pair(
-    reduced, lower_top, upper_top, line_id, lower_values, upper_values, nominal_ratio, incident_mix
+def _scaled_pair_body(
+    reduced,
+    lower_top,
+    upper_top,
+    line_id,
+    lower_values,
+    upper_values,
+    nominal_ratio,
+    incident_mix,
+    interval_lut,
 ):
     """Blend incident rows with one exact bracket and shared ordinary fraction.
 
@@ -60,14 +78,23 @@ def _bremslib_scaled_pair(
     keep those two tip fractions and the original interpolation order.
     Validation: bremslib-angular-model
     """
-    lower = U32_ZERO
-    last = U32_LAST_INNER_NODE
-    while lower < last:
-        middle = (lower + last) // U32_TWO
-        if reduced >= nominal_ratio[middle + U32_ONE]:
-            lower = middle + U32_ONE
-        else:
-            last = middle
+    if _INTERVAL_LUT:
+        # Same comparison as the search; each bucket holds <= 1 interior knot.
+        bucket = np.uint32(reduced * _F32_LUT_SCALE)
+        if bucket > _U32_LUT_LAST:
+            bucket = _U32_LUT_LAST
+        lower = np.uint32(interval_lut[bucket])
+        if lower < U32_LAST_INNER_NODE and reduced >= nominal_ratio[lower + U32_ONE]:
+            lower += U32_ONE
+    else:
+        lower = U32_ZERO
+        last = U32_LAST_INNER_NODE
+        while lower < last:
+            middle = (lower + last) // U32_TWO
+            if reduced >= nominal_ratio[middle + U32_ONE]:
+                lower = middle + U32_ONE
+            else:
+                last = middle
     lower_reduced_energy = nominal_ratio[lower]
     upper_reduced_energy = nominal_ratio[lower + U32_ONE]
     if lower == U32_LAST_INNER_NODE:
@@ -87,6 +114,19 @@ def _bremslib_scaled_pair(
             fraction = F32_ONE
     b = upper_values[offset] + fraction * (upper_values[offset + U32_ONE] - upper_values[offset])
     return a + incident_mix * (b - a)
+
+
+@cache
+def _scaled_pair(interval_lut=False):
+    """Device pair interpolator with or without the exact bucket lookup."""
+    body = FunctionType(
+        _scaled_pair_body.__code__,
+        dict(_scaled_pair_body.__globals__, _INTERVAL_LUT=bool(interval_lut)),
+    )
+    return jit.rawkernel(device=True)(body)
+
+
+_bremslib_scaled_pair = _scaled_pair()
 
 
 def _band_cell_scalar(
@@ -113,6 +153,7 @@ def _band_cell_scalar(
     atomic_number,
     plasma_eV,
     dielectric_scale_squared,
+    interval_lut,
 ):
     """``_bremslib_or_fallback_weighted_scalar`` with a per-row dielectric scale.
 
@@ -139,6 +180,7 @@ def _band_cell_scalar(
                 bremslib_upper_values,
                 nominal_ratio,
                 bremslib_energy_fraction,
+                interval_lut,
             )
         else:
             lower = _bremslib_scaled_scalar(
@@ -197,6 +239,7 @@ def _bremslib_band_template(
     n_segments,
     n_energies,
     n_layers,
+    interval_lut,
 ):
     """Reduce the photon nodes of an escaped row into one or more bands.
 
@@ -265,6 +308,7 @@ def _bremslib_band_template(
                     atomic_number,
                     plasma_eV,
                     dielectric_scale_squared,
+                    interval_lut,
                 )
                 spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
                     band_weights[energy_index]
@@ -305,17 +349,25 @@ def _band_kernel(
     *,
     optimized=False,
     all_bands=False,
+    interval_lut=False,
+    warp_tail=None,
 ):
+    warp_tail = optimized if warp_tail is None else warp_tail
+    pair = _scaled_pair(interval_lut)
     cell = FunctionType(
         _band_cell_scalar.__code__,
-        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=optimized),
+        dict(
+            _band_cell_scalar.__globals__,
+            _SHARED_BRACKET=optimized,
+            _bremslib_scaled_pair=pair,
+        ),
     )
     namespace = dict(
         _bremslib_band_template.__globals__,
         _band_cell_scalar=jit.rawkernel(device=True)(cell),
-        _WARP_TAIL=optimized,
+        _WARP_TAIL=warp_tail,
         _ALL_BANDS=all_bands,
-        _LAST_STRIDE=np.uint32(16) if optimized else U32_ZERO,
+        _LAST_STRIDE=np.uint32(16) if warp_tail else U32_ZERO,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
         _UNIT_TRANSMISSION=bool(unit_transmission),
@@ -403,12 +455,56 @@ def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
     """Device conditions for the shared bracket and warp reduction."""
     return (
         n_threads == 256
-        and not xp.cuda.runtime.is_hip
+        and (HIP_SOURCE or not xp.cuda.runtime.is_hip)
         and ROW_ACCUMULATION_DTYPE == np.float32
         and not _EVALUATE_ABSORBED
         and unit_transmission
         and sorted_nodes
     )
+
+
+_LUT_CACHE: dict[int, tuple] = {}
+
+
+def _interval_lut(nominal_ratio):
+    """Exact bucket -> left knot map for the FP32 staged grid, or ``None``.
+
+    Bucket ``b`` covers ``[b/256, (b+1)/256)``; the last also holds 1. Every
+    bucket may contain at most one interior knot (index 1..last inner), so one
+    comparison with the search's own ``>=`` recovers its exact bracket.
+    """
+    key = int(nominal_ratio.data.ptr)
+    hit = _LUT_CACHE.get(key)
+    if hit is not None and hit[0] is nominal_ratio:
+        return hit[1]
+    knots = xp.asnumpy(nominal_ratio).astype(np.float32)
+    last = int(U32_LAST_INNER_NODE)
+    interior = knots[1 : last + 1]
+    lut = None
+    if knots[0] == 0 and np.all(np.diff(knots) > 0) and knots.size == last + 2:
+        edges = np.arange(_LUT_BUCKETS + 1, dtype=np.float64) / _LUT_BUCKETS
+        counts = np.histogram(interior.astype(np.float64), bins=edges)[0]
+        on_edge = np.isin(interior.astype(np.float64), edges)
+        if counts.max(initial=0) <= 1 and not on_edge.any():
+            left = edges[:-1].astype(np.float32)
+            lower = np.searchsorted(interior, left, side="right")
+            lut = xp.asarray(lower.astype(np.uint8))
+    _LUT_CACHE[key] = (nominal_ratio, lut)
+    return lut
+
+
+_NO_LUT = None
+
+
+def _lut_argument(nominal_ratio, enabled):
+    global _NO_LUT
+    if enabled:
+        lut = _interval_lut(nominal_ratio)
+        if lut is not None:
+            return lut, True
+    if _NO_LUT is None:
+        _NO_LUT = xp.zeros(1, dtype=np.uint8)
+    return _NO_LUT, False
 
 
 def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads):
@@ -441,6 +537,8 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     optimized = optimized and _source_launch_eligible(n_threads, unit_transmission, sorted_nodes)
     # All-short grids need only one launch even on a tail. For mixed
     # grids, amortize the second launch only on full tiles.
+    lut, use_lut = _lut_argument(arguments[18], INTERVAL_LUT and optimized)
+    args = (*args, lut)
     route = "standard" if optimized else "fallback"
     if optimized and not prefix and n_bands > 1:
         # The first band already needs a full block. Use the same 256 lanes
@@ -459,12 +557,16 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         sorted_nodes=sorted_nodes,
         optimized=optimized,
         all_bands=route == "all_bands",
+        interval_lut=use_lut,
+        warp_tail=optimized and not xp.cuda.runtime.is_hip,
     )
     if route == "split":
         # All lanes above 31 contribute zero in each short band. Retain
         # the original row stride for the remaining bands via device views.
         kernel((n_rows, prefix), (32,), args, shared_mem=32 * itemsize)
-        args = (*before_rows, row_sum[prefix:], band_weights, offsets[prefix:], *after_offsets)
+        args = (
+            *before_rows, row_sum[prefix:], band_weights, offsets[prefix:], *after_offsets, lut
+        )  # fmt: skip
         launch_bands -= prefix
     kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
     _record_band_tile(route)

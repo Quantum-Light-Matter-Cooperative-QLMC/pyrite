@@ -17,6 +17,9 @@ from tests.helpers.bremslib import synthetic_bremslib_arrays
 from tests.montecarlo.brem.test_brem_photon_blocking import _segments
 
 _CUDA = pytest.mark.skipif(BACKEND.name != "cuda" or REAL != np.float32, reason="needs CUDA FP32")
+_CUDA_OR_HIP = pytest.mark.skipif(
+    BACKEND.name not in ("cuda", "rocm") or REAL != np.float32, reason="needs CuPy FP32"
+)
 
 
 @pytest.mark.parametrize(
@@ -76,7 +79,7 @@ def _cells(grid):
 
 
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 @pytest.mark.parametrize("grid", ["library", "linear", "duplicate"])
 def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
     from pyrite.montecarlo._cupy_jit import jit
@@ -93,7 +96,7 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
             b = _bremslib_scaled_scalar(x, tops[1], row, upper, nominal)
             expected[index] = a + mix[row] * (b - a)
             actual[index] = _bremslib_scaled_pair(
-                x, tops[0], tops[1], row, lower, upper, nominal, mix[row]
+                x, tops[0], tops[1], row, lower, upper, nominal, mix[row], nominal
             )
 
     cp = BACKEND.xp
@@ -106,9 +109,43 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
     )
 
 
+@pytest.mark.hardware
+@_CUDA_OR_HIP
+@pytest.mark.parametrize("grid", ["library", "linear", "duplicate"])
+def test_interval_lookup_preserves_shared_bracket_bits_on_gpu(grid):
+    """#1888 B14 revisit: the bucket lookup must return the search's bracket."""
+    from pyrite.montecarlo._cupy_jit import jit
+    from pyrite.montecarlo.spectrum.brem_band_jit import _interval_lut, _scaled_pair
+
+    search, lookup = _scaled_pair(False), _scaled_pair(True)
+
+    @jit.rawkernel()
+    def evaluate(nominal, reduced, tops, mix, lower, upper, lut, expected, actual):
+        index = jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x
+        if index < actual.size:
+            row = index // reduced.size
+            x = reduced[index % reduced.size]
+            expected[index] = search(x, tops[0], tops[1], row, lower, upper, nominal, mix[row], lut)
+            actual[index] = lookup(x, tops[0], tops[1], row, lower, upper, nominal, mix[row], lut)
+
+    cp = BACKEND.xp
+    data = tuple(cp.asarray(x) for x in _cells(grid))
+    lut = _interval_lut(data[0])
+    if grid == "duplicate":
+        assert lut is None
+        return
+    assert lut is not None
+    count = data[1].size * data[3].size
+    expected, actual = cp.empty(count, dtype=cp.float32), cp.empty(count, dtype=cp.float32)
+    evaluate(((count + 127) // 128,), (128,), (*data, lut, expected, actual))
+    np.testing.assert_array_equal(
+        cp.asnumpy(actual).view(np.uint32), cp.asnumpy(expected).view(np.uint32)
+    )
+
+
 @pytest.mark.slow
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 @pytest.mark.parametrize(
     ("symbol", "z", "widths"),
     [
@@ -148,6 +185,8 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
 
     monkeypatch.setattr(band, "GROUPING", "ordered")
     monkeypatch.setattr(band, "_group_primary_rows", capture)
+    # #2054: on HIP the source route is the B10 trial (barrier tree, no shuffles).
+    monkeypatch.setattr(band, "HIP_SOURCE", True)
 
     def run():
         rows.clear()
