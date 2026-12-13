@@ -1,8 +1,9 @@
 """Add the #440 native bulk-suppression controls to TestEm5 PhysicsList.cc.
 
 Pass the patched application's source file to this script. At runtime set
-PYRITE_G4_BREM_CONTROL to sb or rel and keep the empenelope physics list.
-The primary electron retains PenBrem through 100 MeV. Above that,
+PYRITE_G4_BREM_CONTROL to sb, rel or sb-only and keep the empenelope physics list.
+Except in sb-only (Seltzer–Berger through 1 GeV), the electron
+retains PenBrem through 100 MeV. Above that,
 Geant4 uses its native Seltzer–Berger or relativistic bremsstrahlung model.
 """
 
@@ -29,8 +30,8 @@ source = source.replace(
     + """
   if (const char* control = std::getenv("PYRITE_G4_BREM_CONTROL")) {
     const std::string_view model(control);
-    if (fEmName != "empenelope" || (model != "sb" && model != "rel")) {
-      throw std::runtime_error("bulk bremsstrahlung control needs empenelope and sb or rel");
+    if (fEmName != "empenelope" || (model != "sb" && model != "rel" && model != "sb-only")) {
+      throw std::runtime_error("bulk bremsstrahlung control needs empenelope and sb, rel or sb-only");
     }
     auto* manager = G4Electron::Electron()->GetProcessManager();
     G4eBremsstrahlung* brem = nullptr;
@@ -42,12 +43,21 @@ source = source.replace(
         brem->EmModel(0)->GetName() != "PenBrem" || brem->EmModel(1) != nullptr) {
       throw std::runtime_error("expected the Penelope electron bremsstrahlung process");
     }
-    brem->EmModel(0)->SetHighEnergyLimit(100.0 * MeV);
-    if (model == "sb") {
-      brem->SetEmModel(new G4SeltzerBergerModel());
+    if (model == "sb-only") {
+      // Higher priority than the models registered at order 1 by G4eBremsstrahlung.
+      auto* sb = new G4SeltzerBergerModel();
+      sb->SetLowEnergyLimit(0.0);
+      sb->SetHighEnergyLimit(1.0 * GeV);
+      brem->AddEmModel(0, sb);
+      G4cout << "PYRITE BREM_CONTROL sb-only 1 GeV" << G4endl;
+    } else {
+      brem->EmModel(0)->SetHighEnergyLimit(100.0 * MeV);
+      if (model == "sb") {
+        brem->SetEmModel(new G4SeltzerBergerModel());
+      }
+      // Otherwise G4eBremsstrahlung installs its own relativistic model above the switch.
+      G4cout << "PYRITE BREM_CONTROL " << control << " 100 MeV" << G4endl;
     }
-    // Otherwise G4eBremsstrahlung installs its own relativistic model above the switch.
-    G4cout << "PYRITE BREM_CONTROL " << control << " 100 MeV" << G4endl;
   }
 """,
 )
