@@ -294,3 +294,33 @@ pixi run --locked python checks/mev_full_track/compare.py reduce-geant4-bulk RAW
 
 The reducer validates the electron model limits and global LPM flag
 from each log. The committed reduction is `reference/geant4_bulk.json`.
+
+### Phase-resolved finite foils
+
+Run `finite_foil.py` in the locked `runtime-cpu` environment with the vendored
+ELSEPA 2020 sources and a Fortran compiler available. Use a Slurm CPU allocation for the full
+ensembles. Match `NUMBA_NUM_THREADS` to the allocation. A two-history smoke
+can use `--histories 2 --angles 4 --nodes 2`.
+
+```bash
+pixi run --locked -e runtime-cpu python checks/mev_full_track/finite_foil.py \
+  --histories 256 --angles 96 --nodes 12 --seed 440
+pixi run --locked -e runtime-cpu python checks/mev_full_track/finite_foil.py \
+  --histories 256 --angles 192 --nodes 24 --seed 440
+pixi run --locked -e runtime-cpu python checks/mev_full_track/finite_foil.py \
+  --histories 512 --angles 128 --nodes 16 --seed 441
+pixi run --locked -e runtime-cpu python checks/mev_full_track/finite_foil.py \
+  --material Au --histories 512 --angles 192 --nodes 16 --seed 440
+```
+
+The first two runs use the same W histories and refine the angle sampling
+and log-energy quadrature. The third uses an independent seed. Each thinner
+foil uses a prefix of the same elastic trajectory as the thicker foil.
+The JSON contains absolute photon means and standard errors per incident
+electron. Components are scattering, interface intensity, their signed
+cross term, and the full intensity. Log-energy integrals cover 100 keV–1 MeV
+in W and 200 keV–2 MeV in Au.
+
+For the paired angle-cut checks, repeat the first W command with
+`--radius 40` and the Au command with `--radius 22` and `--radius 3.13`.
+Radii are in units of the inverse Lorentz factor.

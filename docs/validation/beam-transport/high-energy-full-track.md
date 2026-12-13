@@ -343,6 +343,62 @@ absorption and recoil. The scattering-only component still has a
 finite path length. Thickness contrasts and the explicit interface
 term test different parts of the finite-foil calculation.
 
+### Tungsten thickness and gold comparison
+
+Jobs 23325 and 23329 ran revision `6a67836d5801`. The W result below
+uses 512 independent 1 GeV histories with nested foil depths, 128
+angular samples per history and 16 log-energy nodes. All entries are
+photons per primary in the 100 keV–1 MeV band. The interface column
+includes both the squared boundary current and its cross term with
+scattering. The final column gives one standard error.
+
+| W thickness (µm) | Scattering | Net interface contribution | Full band | Standard error |
+|---:|---:|---:|---:|---:|
+| 5 | 0.00337 | 0.000763 | 0.00413 | 0.00023 |
+| 25 | 0.01599 | 0.000571 | 0.01656 | 0.00041 |
+| 50 | 0.03138 | 0.000570 | 0.03195 | 0.00055 |
+| 100 | 0.06262 | 0.000579 | 0.06320 | 0.00080 |
+| 150 | 0.09356 | 0.000558 | 0.09412 | 0.00097 |
+
+At 100 µm, the 512-history run gives 0.000440 from the squared
+interface current and +0.000139 from its interference with
+scattering. The other seed gives a net 0.000612 before refinement
+and 0.000604 after doubling the angle samples and log-energy
+nodes. Halving the angular radius from $80/\gamma$ to $40/\gamma$
+changes the net interface contribution on those same paths by
+less than 0.000001 and the full band by 0.00074. The interface
+contribution is about 2.6–2.8% of the original 0.0223–0.0228
+PyRITE–reference gap in this band. The 512-history paired
+full-intensity contrast $N_{100}-2N_{50}$ is
+$-0.00070\pm0.00073$, and $N_{150}-1.5N_{100}$ is
+$-0.00067\pm0.00072$. These contrasts check thickness scaling of
+the full field in the tested range. They do not give a general
+bound on surface corrections.
+
+The 8 GeV, 3.8 µm Au run averaged 0.00162 photons per log interval
+over 0.2–2 MeV, near the 0.0015 Debye result read approximately from
+[Feal and Vázquez Fig. 4](https://arxiv.org/pdf/1810.02645#page=5).
+The spectral shapes differ. The pilot gives 0.00236 near 0.20 MeV
+and 0.00143 near 1.98 MeV, while the published Debye curve is nearly
+flat. [SLAC E146 Fig. 13(b)](https://slac.stanford.edu/pubs/slacpubs/7250/slac-pub-7413.pdf#page=48)
+shows a downturn toward low energies and documents background and
+thickness uncertainties in the thinnest gold foil. Restricting the
+Au pilot to $22/\gamma$ (about 1.4 mrad, comparable to the overall
+calorimeter half-width) reduces its band by 0.6%. A central-crystal
+scale cut of $3.13/\gamma$ (0.2 mrad) still leaves a low-energy
+rise, from 0.00105 near 2 MeV to 0.00131 near 0.2 MeV. These circular
+cuts test angular sensitivity without modeling the full calorimeter
+response. The gold comparison leaves the finite-foil model
+unqualified for production.
+
+The job reductions are in `checks/mev_full_track/reference/finite_foil.json`.
+The straight-track, unresolved-kick and piecewise-velocity integral
+checks exercise the current summation. The analytic angular integral
+of a straight interface also agrees with the numerical current
+integral. This calculation supports a small direct boundary
+contribution in the 100 µm W benchmark within the stated soft,
+elastic model.
+
 ## Paired silicon line pilot
 
 Transport 64 fixed-energy, 1 GeV electrons with HEBORN elastic flights

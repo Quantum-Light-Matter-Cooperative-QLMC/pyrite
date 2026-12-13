@@ -432,3 +432,27 @@ def test_finite_foil_current_limits():
     kick = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
     np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 0.0, 1.0)[0, 3], 0.25)
     np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 1.0, 0.0)[0, 3], 0.25)
+
+
+def test_finite_foil_current_matches_piecewise_velocity_integral():
+    import runpy
+
+    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+    path = np.array([[0.0, 0.0, 0.0], [1.1, 0.8, 0.2], [1.9, -0.5, 0.6], [2.2, 0.3, -0.1]])
+    angle = np.array([0.4, -0.2])
+    for dielectric in (0.0, 0.7, 4.0):
+        for depth in (0.9, 1.6, 2.1, 3.0):
+            inside = path[path[:, 0] < depth]
+            dz = np.diff(np.r_[inside[:, 0], depth])
+            transverse = angle - inside[:, 1:]
+            vacuum = 1 + np.sum(transverse**2, axis=1)
+            medium = vacuum + dielectric
+            phase = np.r_[0.0, np.cumsum(0.8 * dz * medium)]
+            wave = np.exp(1j * phase)
+            # Integrate the constant-velocity current on each interior interval.
+            integral = np.sum(transverse * (np.diff(wave) / medium)[:, None], axis=0)
+            exterior = transverse[-1] * wave[-1] / vacuum[-1] - transverse[0] / vacuum[0]
+            expected = np.sum(np.abs(exterior - integral) ** 2)
+            terms = score(path, np.array([depth]), angle, 0.8, dielectric)[0]
+            np.testing.assert_allclose(terms[3], expected, atol=1e-15)
+            np.testing.assert_allclose(terms[3], np.sum(terms[:3]), atol=1e-15)
