@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from annihilation_escape import _load, _write
 from cases import APERTURE_MM, DISTANCE_MM, LATERAL_MM, MM
-from compare import _mean_se, _parse
+from compare import _gate, _mean_se, _parse
 from coupled_shower import BLOCKS, EDGES_EV, ENERGY_MEV, PHOTON_CUTOFF_EV, THICKNESS_MM, tally
 from coupled_shower import macro as incident_photon_macro
 
@@ -244,24 +244,57 @@ def compare(pyrite_on, pyrite_off, geant4_on, geant4_off, *, filtered):
     )
 
 
+def qualify_contiguous(report):
+    """Apply the frozen held-out acceptance rules for the contiguous electron scene."""
+    if report["filtered"]:
+        raise ValueError("the contiguous electron gates require the unfiltered scene")
+    windows = {tuple(row["edges_eV"]): row for row in report["windows"]}
+    broad = windows[100_000, EDGES_EV[-1]]
+    peak = windows[504_000, 520_000]
+    exposure = (
+        report["pyrite_histories"] >= 768
+        and report["geant4_histories"] >= 2_400_000
+        and peak["geant4_redistributed_counts"] >= 1000
+    )
+    gates = {
+        "direct_above_100kev": _gate(broad["pyrite_direct"], broad["geant4_direct"], 0.10),
+        "redistributed_above_100kev": _gate(
+            broad["pyrite_redistributed"], broad["geant4_redistributed"], 0.10
+        ),
+        "511kev_feedback_increment": _gate(
+            peak["pyrite_feedback_delta"], peak["geant4_feedback_delta"], 0.10
+        ),
+    }
+    py_delta, py_se = peak["pyrite_feedback_delta"]
+    g_delta, g_se = peak["geant4_feedback_delta"]
+    sensitivity = bool(py_se > 0 and g_se > 0 and py_delta > 5 * py_se and g_delta > 5 * g_se)
+    return dict(
+        exposure=exposure,
+        sensitivity=sensitivity,
+        gates=gates,
+        pass_=exposure and sensitivity and all(gate["pass_"] for gate in gates.values()),
+    )
+
+
 def _compare_command(argv):
     parser = argparse.ArgumentParser(description=compare.__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--filtered", action="store_true")
+    parser.add_argument("--qualify-contiguous", action="store_true")
     for arm in ("pyrite-on", "pyrite-off", "geant4-on", "geant4-off"):
         parser.add_argument(f"--{arm}", type=Path, nargs="+", required=True)
     args = parser.parse_args(argv)
     arms = (args.pyrite_on, args.pyrite_off, args.geant4_on, args.geant4_off)
-    _write(
-        args.output,
-        compare(*[[_load(path) for path in arm] for arm in arms], filtered=args.filtered),
-    )
+    report = compare(*[[_load(path) for path in arm] for arm in arms], filtered=args.filtered)
+    if args.qualify_contiguous:
+        report["qualification"] = qualify_contiguous(report)
+    _write(args.output, report)
+    return 0 if report.get("qualification", {}).get("pass_", True) else 1
 
 
 def main():
     if sys.argv[1:2] == ["compare"]:
-        _compare_command(sys.argv[2:])
-        return
+        return _compare_command(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("pyrite", "macro", "reduce-geant4"))
     parser.add_argument("output", type=Path)
@@ -297,6 +330,8 @@ def main():
             ),
         )
 
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

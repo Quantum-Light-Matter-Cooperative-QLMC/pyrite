@@ -564,3 +564,43 @@ above 100 keV. This is a sizing report. Pass
 to control work in the separate legacy directional scorer. The two-primary
 seeded fixture returned identical aperture bin integrals with the default
 and the 64-node directional grid.
+
+### Electron-source sizing and held-out gates
+
+Sizing array 23079 completed all 12 paired shards. Each geometry used
+96 PyRITE primaries and 300,000 Geant4 primaries per feedback arm. In the
+504–520 keV window the feedback increments were:
+
+| Geometry | PyRITE | Geant4 |
+| --- | ---: | ---: |
+| Contiguous | (1.89 ± 0.90) × 10⁻⁴ | (2.40 ± 0.52) × 10⁻⁴ |
+| Named W filter | (2.30 ± 0.92) × 10⁻⁴ | (2.63 ± 0.49) × 10⁻⁴ |
+
+Values are photons per incident electron and one standard error. The
+filtered-minus-contiguous feedback increment was (4.07 ± 4.07) × 10⁻⁵ in
+PyRITE with shared seeds across geometries and (2.33 ± 7.13) × 10⁻⁵ in Geant4.
+The filtered spectrum includes feedback from the target and filter. The
+current difference has insufficient precision to establish the filter's
+separate contribution. The paired blocks, full per-bin outputs and sizing
+diagnostics live under `coupled-electron-sizing-results/`.
+
+For the held-out contiguous experiment, use 96 fresh paired PyRITE shards
+of eight primaries and 160 proposals per primary, with the 64-node
+directional grid. Use 96 independent Geant4 shards of 25,000 primaries for
+each arm. Freeze the following rules before reading those results:
+
+- Require at least 768 PyRITE primaries, 2.4 million Geant4 primaries per
+  arm, and 1,000 Geant4 feedback-on redistributed hits in 504–520 keV.
+  The sizing point estimates project 544 PyRITE primaries for a five-SE
+  feedback signal and 1.84 million Geant4 primaries for the hit threshold.
+- Require the 504–520 keV feedback increment to exceed five standard errors
+  within each engine. Compare the increments using the paired PyRITE
+  difference and independent Geant4 arms.
+- Require agreement for the 511 keV feedback increment and the total direct
+  and redistributed yields above 100 keV. Use the contiguous-photon
+  comparison's 10% redistributed-yield allowance or three combined standard errors,
+  whichever is larger. Report individual continuum bands separately.
+
+Use `electron_shower.py compare --qualify-contiguous` for the held-out
+comparison. Keep the filtered sizing results separate. Its follow-up needs
+an observable that isolates filter-born charged feedback.

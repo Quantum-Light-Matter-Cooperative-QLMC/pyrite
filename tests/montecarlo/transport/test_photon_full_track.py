@@ -1013,3 +1013,64 @@ def test_contiguous_creator_replay_preserves_history_coverage(coupled_shower):
             assert result[key] == saved[key]
         for key in ("pyrite", "geant4", "combined_se"):
             assert result[key] == pytest.approx(saved[key], rel=1e-13)
+
+
+def test_electron_sizing_replay_and_held_out_coverage_gate(electron_shower):
+    root = BENCH / "coupled-electron-sizing-results"
+    provenance = json.loads((root / "provenance.json").read_text())
+    for name, checksum in provenance["committed_record_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == checksum
+
+    def arm(kind, feedback, engine):
+        path = root / f"{kind}-{feedback}-{engine}.json.gz"
+        return json.loads(gzip.decompress(path.read_bytes()))
+
+    compare = electron_shower["compare"]
+    for kind in ("contiguous", "filtered"):
+        actual = compare(
+            arm(kind, "feedback", "pyrite"),
+            arm(kind, "no-feedback", "pyrite"),
+            arm(kind, "feedback", "geant4"),
+            arm(kind, "no-feedback", "geant4"),
+            filtered=kind == "filtered",
+        )
+        saved = json.loads((root / f"{kind}-report.json").read_text())
+        assert actual["pyrite_histories"] == saved["pyrite_histories"] == 96
+        assert actual["geant4_histories"] == saved["geant4_histories"] == 300_000
+        for row, expected in zip(actual["windows"], saved["windows"], strict=True):
+            assert row["edges_eV"] == expected["edges_eV"]
+            for field in ("pyrite_feedback_delta", "geant4_feedback_delta"):
+                assert row[field] == pytest.approx(expected[field], rel=1e-13)
+        if kind == "contiguous":
+            verdict = electron_shower["qualify_contiguous"](actual)
+            assert not verdict["exposure"]
+            assert not verdict["sensitivity"]
+            assert not verdict["pass_"]
+
+
+def test_electron_contiguous_gates_require_signal_and_agreement(electron_shower):
+    broad = dict(
+        edges_eV=[100_000, 4_100_000],
+        pyrite_direct=(0.04, 0.001),
+        geant4_direct=(0.041, 0.0001),
+        pyrite_redistributed=(0.01, 0.0002),
+        geant4_redistributed=(0.011, 0.0001),
+    )
+    peak = dict(
+        edges_eV=[504_000, 520_000],
+        geant4_redistributed_counts=1200,
+        pyrite_feedback_delta=(0.0002, 0.00003),
+        geant4_feedback_delta=(0.00025, 0.00002),
+    )
+    report = dict(
+        filtered=False, pyrite_histories=768, geant4_histories=2_400_000, windows=[broad, peak]
+    )
+    qualify = electron_shower["qualify_contiguous"]
+    assert qualify(report)["pass_"]
+    peak["pyrite_feedback_delta"] = (0.00001, 0.00003)
+    assert not qualify(report)["pass_"]
+    peak["pyrite_feedback_delta"] = (0.0005, 0.00003)
+    verdict = qualify(report)
+    assert verdict["sensitivity"]
+    assert not verdict["gates"]["511kev_feedback_increment"]["pass_"]
+    assert not verdict["pass_"]
