@@ -232,6 +232,65 @@ differences include both changes. The original TestEm5 cohort
 provides the fixed acceptance comparisons. These bulk models
 leave finite-foil interference untested.
 
+### Removing the 100 MeV model switch
+
+Geant4 rescales the interaction rate when it changes models.
+[FillLambdaVector](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/utils/src/G4EmModelManager.cc#L655-L680)
+multiplies the upper model's rate at kinetic energy $T$ by
+$1+(R-1)T_b/T$, where $R$ is the lower-to-upper cross-section ratio
+at the boundary $T_b$ for the production cut. This enforces continuity
+at the switch. A mismatch in the total rate near the 990 eV cut can
+therefore change photon counts even above 1 MeV. The effect decreases
+with beam energy.
+
+Job 23338 at `77a01a88e30a` used Seltzer–Berger throughout the beam
+range. Direct pairs and LPM stayed off as in the switched Seltzer–Berger
+arm. Each row uses 100,000 primaries per run and reports photons created
+above or at 100 keV per primary. The last column gives the PyRITE minus
+unswitched Geant4 difference in combined standard errors.
+
+| Target | Energy | Switched | Unswitched | PyRITE FP64 | Difference (SE) |
+|---|---:|---:|---:|---:|---:|
+| W | 300 MeV | 0.31097 | 0.27766 | 0.27809 | +0.18 |
+| W | 1 GeV | 0.31368 | 0.30356 | 0.30357 | +0.004 |
+| Si | 300 MeV | 0.11457 | 0.10704 | 0.10749 | +0.31 |
+| Si | 1 GeV | 0.12565 | 0.12250 | 0.12117 | −0.85 |
+
+The switched W excess falls from 12.0% to 3.3%. Removing the switch
+also changes emission below 100 MeV on degraded tracks. The two runs
+isolate the overall configuration change. They share Geant4 seeds.
+All 32 auxiliary comparisons with the FP64 candidate meet the original
+tolerances. The original PenBrem benchmark remains at 30/32.
+
+On the same FP64 1 GeV W paths, the vacuum prediction is 0.32849,
+close to EGSnrc NIST's 0.32816. Dielectric suppression reduces it to
+0.30498 and adding LPM gives 0.30475. The change of 0.02374 accounts
+for about 97% of the observed 0.02459 gap to EGSnrc NIST. This comparison
+tests consistency between emission laws. A finite-target measurement
+would be needed to discriminate their accuracy here.
+
+### Residual energy without hard photons
+
+Even with direct pairs disabled, the 1 GeV W mean residual is 303.96 keV
+in the unswitched control and 301.30 keV in PyRITE. To isolate continuous
+loss, select Geant4 histories with no `EBREM` record. Compare the median
+kinetic energy loss with the launch-energy [SBETHE stopping power](sbethe-corrected-stopping.md)
+times the nominal thickness. Both SBETHE columns use the same deck.
+
+| Target | Energy | Selected histories | Geant4 median (keV) | SBETHE (keV) | SBETHE without shell correction (keV) |
+|---|---:|---:|---:|---:|---:|
+| W | 300 MeV | 73,241 | 289.037 | 287.221 | 289.581 |
+| W | 1 GeV | 73,224 | 304.228 | 301.535 | 304.378 |
+| Si | 300 MeV | 87,474 | 467.478 | 466.756 | 467.265 |
+| Si | 1 GeV | 87,633 | 489.080 | 488.289 | 488.877 |
+
+In 1 GeV W the 2.693 keV difference persists without hard emission.
+The shell term shifts the estimate by 2.843 keV. The Geant4 dump shows
+PenIoni through 1 GeV. Its continuous losses include subcut radiation
+and path-length changes. The comparison identifies stopping as a likely
+source of the remaining offset, without isolating a unique correction
+or justifying removal of the shell term.
+
 ## Fixed-track suppression controls
 
 Fold each radiation law through the same saved primary track-length

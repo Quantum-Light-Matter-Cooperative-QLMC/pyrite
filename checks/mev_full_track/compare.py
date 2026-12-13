@@ -271,19 +271,29 @@ def _bulk_model_readback(log_path, model, lpm):
             elif electron_brem:
                 header.append(line)
     block = "".join(header)
-    upper = {"sb": "eBremSB", "rel": "eBremLPM"}[model]
-    for pattern in (
-        rf"LPM flag: {int(lpm)} for E > 0\.1 GeV",
-        r"PenBrem\s+: Emin=\s+0 eV\s+Emax=\s+100 MeV",
-        rf"{upper}\s+: Emin=\s+100 MeV",
-    ):
+    upper = "eBremLPM" if model == "rel" else "eBremSB"
+    patterns = (
+        (
+            rf"LPM flag: {int(lpm)} for E > 1 GeV",
+            r"eBremSB\s+: Emin=\s+0 eV\s+Emax=\s+1 GeV",
+        )
+        if model == "sb-only"
+        else (
+            rf"LPM flag: {int(lpm)} for E > 0\.1 GeV",
+            r"PenBrem\s+: Emin=\s+0 eV\s+Emax=\s+100 MeV",
+            rf"{upper}\s+: Emin=\s+100 MeV",
+        )
+    )
+    for pattern in patterns:
         if not re.search(pattern, block):
             raise ValueError(f"{log_path}: electron bremsstrahlung readback lacks {pattern}")
 
 
-def reduce_geant4_bulk(raw_dir):
-    """Reduce the three native #440 bulk controls in their own benchmark cohort."""
+def reduce_geant4_bulk(raw_dir, *, sb_only=False):
+    """Reduce the native #440 bulk controls in their own benchmark cohort."""
     arms = (("sb", "sb", False), ("rel-off", "rel", False), ("rel-on", "rel", True))
+    if sb_only:
+        arms = (("sb-only", "sb-only", False),)
     records = []
     for case, (_, energy) in HIGH_CASES.items():
         for arm, model, lpm in arms:
@@ -292,6 +302,15 @@ def reduce_geant4_bulk(raw_dir):
             arrays = _geant4_arrays(log)
             if arrays[0].size != 100_000:
                 raise ValueError(f"{log}: expected 100000 primary histories")
+            scores = observables(energy * 1e6, *arrays)
+            if sb_only:
+                # Separate continuous losses from the effect of hard photon recoil.
+                _, exit_eV, _, emitters, _ = arrays
+                quiet = np.bincount(emitters, minlength=exit_eV.size) == 0
+                scores["no_emission_primaries"] = int(quiet.sum())
+                scores["no_emission_median_loss_eV"] = float(
+                    np.median(energy * 1e6 - exit_eV[quiet])
+                )
             records.append(
                 dict(
                     case=case,
@@ -299,7 +318,7 @@ def reduce_geant4_bulk(raw_dir):
                     arm=arm,
                     lpm_flag=lpm,
                     E0_eV=energy * 1e6,
-                    **observables(energy * 1e6, *arrays),
+                    **scores,
                 )
             )
     return records
@@ -615,6 +634,7 @@ def main(argv=None):
             "compare-nist",
             "reduce-geant4",
             "reduce-geant4-bulk",
+            "reduce-geant4-sb-only",
             "reduce-pyrite",
             "reduce-egsnrc",
             "suppression",
@@ -659,10 +679,10 @@ def main(argv=None):
             parser.error("reduce-egsnrc needs RAW_DIR and --variant highenergy")
         reduce_egsnrc(args.raw_dir, brems=args.egs_brems)
         return 0
-    if args.mode == "reduce-geant4-bulk":
+    if args.mode in ("reduce-geant4-bulk", "reduce-geant4-sb-only"):
         if args.raw_dir is None or not args.output:
-            parser.error("reduce-geant4-bulk needs RAW_DIR and --output")
-        rows = reduce_geant4_bulk(args.raw_dir)
+            parser.error(f"{args.mode} needs RAW_DIR and --output")
+        rows = reduce_geant4_bulk(args.raw_dir, sb_only=args.mode == "reduce-geant4-sb-only")
         records = ",\n".join(json.dumps(row, allow_nan=False) for row in rows)
         Path(args.output).write_text(f"[\n{records}\n]\n")
         return 0

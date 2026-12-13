@@ -398,6 +398,40 @@ def test_geant4_bulk_model_readback(tmp_path):
         readback(log, "rel", True)
     with pytest.raises(ValueError, match="eBremSB"):
         readback(log, "sb", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "sb-only", False)
+    with gzip.open(log, "wt") as stream:
+        stream.write(
+            "eBrem:  for e-  XStype:4  SubType=3\n"
+            "      LPM flag: 0 for E > 1 GeV\n"
+            "             eBremSB : Emin=    0 eV  Emax=    1 GeV\n\n"
+        )
+    readback(log, "sb-only", False)
+    with pytest.raises(ValueError, match="LPM flag"):
+        readback(log, "sb", False)
+
+
+def test_geant4_sb_only_control():
+    """Keep the no-switch sensitivity comparison separate from the original gates."""
+    rows = json.loads((BENCH / "reference" / "geant4_sb_only.json").read_text())
+    expected = {
+        "w_300mev": 0.27766,
+        "w_1000mev": 0.30356,
+        "si_300mev": 0.10704,
+        "si_1000mev": 0.12250,
+    }
+    assert len(rows) == len(expected)
+    assert {r["case"]: r["photon_count_ge_100keV"][0] for r in rows} == expected
+    for row in rows:
+        _, flight = _load(row["case"], "_highenergy-flight")
+        assert row["arm"] == "sb-only" and row["lpm_flag"] is False
+        if row["case"] == "w_1000mev":
+            assert row["no_emission_primaries"] == 73_224
+            assert row["no_emission_median_loss_eV"] == pytest.approx(304228.417, abs=0.001)
+        assert row["primaries"] == flight["primaries"] == 100_000
+        assert row["E0_eV"] == flight["E0_eV"]
+        for name in GATED:
+            assert _gate(flight[name], row[name]), (row["case"], name)
 
 
 def test_geant4_bulk_control_records():

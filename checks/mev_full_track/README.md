@@ -295,6 +295,24 @@ pixi run --locked python checks/mev_full_track/compare.py reduce-geant4-bulk RAW
 The reducer validates the electron model limits and global LPM flag
 from each log. The committed reduction is `reference/geant4_bulk.json`.
 
+For the separate no-switch control, set `PYRITE_G4_BREM_CONTROL=sb-only`
+and `/process/eLoss/LPM false`. Keep direct pairs disabled. Verify that
+the electron block shows `eBremSB` from 0 eV to 1 GeV. Save the four logs
+under `RAW_DIR/sb-only/CASE/CASE.log.gz` and run
+
+```bash
+pixi run --locked python checks/mev_full_track/compare.py reduce-geant4-sb-only RAW_DIR \
+  --output geant4_sb_only.json
+```
+
+The reduction also reports the median loss for primaries without any
+recorded bremsstrahlung. For the stopping comparison, use
+`high_energy_stopping` with the elemental SBETHE decks in
+`validation/high_energy_slab.py` (W at 19.3 g/cm³ and 727 eV, Si at
+2.329 g/cm³ and 173 eV). Interpolate `stopping_ev_per_angstrom` and
+`stopping_no_shell_ev_per_angstrom` linearly on `energy_ev` at the beam
+energy and multiply by 10⁶ Å for W or 10⁷ Å for Si.
+
 ### Phase-resolved finite foils
 
 Run `finite_foil.py` in the locked `runtime-cpu` environment with the vendored
