@@ -142,6 +142,17 @@ def photoionization_subshells(element: str) -> tuple[PhotoionizationSubshell, ..
     return _table()[_atomic_number(element)].subshells
 
 
+def _scalar_subshell_rate(shell: PhotoionizationSubshell, energy_eV: float) -> float:
+    knots = shell.energy_eV
+    if energy_eV < knots[0]:
+        return 0.0
+    # Match _interpolate's right interval and operation order exactly.
+    lo = min(int(knots.searchsorted(energy_eV, side="right")) - 1, knots.size - 2)
+    hi = lo + 1
+    rates = shell.cross_section_ang2
+    return rates[lo] + (energy_eV - knots[lo]) / (knots[hi] - knots[lo]) * (rates[hi] - rates[lo])
+
+
 def subshell_photoionization_cross_sections_ang2(
     element: str, E_eV: object
 ) -> tuple[tuple[int, ...], np.ndarray]:
@@ -157,11 +168,24 @@ def subshell_photoionization_cross_sections_ang2(
     Validation: epdl-photon-differential-data
     """
     subshells = photoionization_subshells(element)
+    designators = tuple(shell.designator for shell in subshells)
+    query = np.asarray(E_eV, dtype=float)
+    if query.ndim == 0:
+        energy_eV = float(query)
+        if not EPDL_E_MIN_EV <= energy_eV <= EPDL_E_MAX_EV:
+            return designators, np.full(len(subshells), np.nan)
+        rates = np.fromiter(
+            (_scalar_subshell_rate(shell, energy_eV) for shell in subshells),
+            dtype=float,
+            count=len(subshells),
+        )
+        return designators, rates
+
     rows = [
-        _evaluate((shell.energy_eV, shell.cross_section_ang2), E_eV, EPDL_E_MIN_EV, EPDL_E_MAX_EV)
+        _evaluate((shell.energy_eV, shell.cross_section_ang2), query, EPDL_E_MIN_EV, EPDL_E_MAX_EV)
         for shell in subshells
     ]
-    return tuple(shell.designator for shell in subshells), np.stack(rows)
+    return designators, np.stack(rows)
 
 
 def coherent_form_factor(element: str, x_inv_ang: object) -> np.ndarray:

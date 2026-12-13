@@ -7,7 +7,11 @@ import numpy as np
 import pytest
 import xraydb
 
-from pyrite.materials.photon_cross_sections import photon_cross_sections_ang2
+from pyrite.materials.photon_cross_sections import (
+    EPDL_E_MAX_EV,
+    EPDL_E_MIN_EV,
+    photon_cross_sections_ang2,
+)
 from pyrite.materials.photon_differential import (
     X_MAX_INV_ANG,
     _table,
@@ -104,6 +108,25 @@ def test_subshell_thresholds_and_band() -> None:
     assert sigma[k, 1] > 0.0 and sigma[k, 2] > 0.0  # right-continuous at the edge
     assert np.all(np.isnan(sigma[:, 3:]))
     assert sigma.shape == (len(designators), 5)
+
+
+@pytest.mark.parametrize("element", ["H", "Cu", "Ga", "As", "W", "Fm"])
+def test_scalar_subshell_rates_match_vector_bits_at_edges(element):
+    edges = np.array([shell.binding_energy_eV for shell in photoionization_subshells(element)])
+    query = np.concatenate(
+        [
+            [0.0, EPDL_E_MIN_EV, EPDL_E_MAX_EV, np.inf, np.nan],
+            np.nextafter(edges, 0.0),
+            edges,
+            np.nextafter(edges, np.inf),
+            np.geomspace(EPDL_E_MIN_EV, EPDL_E_MAX_EV, 32),
+        ]
+    )
+    designators, expected = subshell_photoionization_cross_sections_ang2(element, query)
+    for energy, column in zip(query, expected.T, strict=True):
+        actual_designators, rates = subshell_photoionization_cross_sections_ang2(element, energy)
+        assert actual_designators == designators
+        np.testing.assert_array_equal(rates.view(np.uint64), column.view(np.uint64))
 
 
 @pytest.mark.parametrize(("element", "edge"), [("Fe", "K"), ("Cu", "K"), ("W", "L3"), ("Pb", "K")])
