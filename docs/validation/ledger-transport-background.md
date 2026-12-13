@@ -2,6 +2,16 @@
 
 Part of the [physics validation ledger](physics-validation-ledger.md). See the [validation methodology](methodology.md) for the status lifecycle and the [domain inventories](domain-inventories.md) for a claim-by-claim index.
 
+## `finite-foil-soft-radiation`
+
+- **Claim:** In the lossless, soft forward limit, coherent jumps of the scattering and interface currents give a finite-foil radiation spectrum on prescribed elastic paths.
+- **Code:** `checks/mev_full_track/finite_foil.py::_score_ray`
+- **Source:** [Feal and Vázquez, Phys. Rev. D 99, 016002 (2019)](https://arxiv.org/abs/1810.02645), Eqs. 5, 7, 14 and 33–34.
+- **Status:** filtered
+- **Checks:** Straight slab gives the two-interface phase factor, vacuum gives no interface field, and an unresolved elastic deflection recovers its net vacuum current.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_finite_foil_current_limits`
+- **Notes:** [Foil comparison and limits](beam-transport/high-energy-full-track.md#phase-resolved-foil-pilot). Validation-only diagnostic, pending independent verification.
+
 ## `high-energy-full-track`
 
 - **Claim:** The experimental slab meets the eight fixed TestEm5 gates per target at 300 MeV and 1 GeV.

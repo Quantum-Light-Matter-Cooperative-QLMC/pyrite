@@ -306,6 +306,43 @@ They quantify forward-continuum flight overlap. A crystal line
 requires its own per-electron phase and cross-flight intensity
 comparison at the observation angle and bandwidth.
 
+## Phase-resolved foil pilot
+
+Validation: `finite-foil-soft-radiation`. The diagnostic follows
+[Feal and Vázquez](https://arxiv.org/abs/1810.02645), Eqs. (5), (7),
+(14) and (33)–(34), in the soft, paraxial limit. Let $\mathbf u$
+be the photon observation angle times $\gamma$, $\mathbf v$ the
+electron slope times $\gamma$, and $\chi=\gamma\hbar\omega_p/k$.
+The dimensionless transverse current in a medium and the phase
+increment over a flight with projected thickness $\Delta z$ are
+
+$$
+\mathbf F_\chi =
+\frac{\mathbf u-\mathbf v}{1+|\mathbf u-\mathbf v|^2+\chi^2},
+\qquad
+\Delta\phi =
+\frac{k\,\Delta z}{2\gamma^2\hbar c}
+\left(1+|\mathbf u-\mathbf v|^2+\chi^2\right).
+$$
+
+At each elastic kick the amplitude receives the jump in
+$\mathbf F_\chi$ times $e^{i\phi}$. At entry and exit the jump
+uses $\chi=0$ on the vacuum side. The photon yield per unit
+$\ln k$ and $d^2\mathbf u$ is $\alpha/\pi^2$ times the squared
+norm of the sum. A straight track gives the two-interface factor
+$2(1-\cos\phi_{\rm exit})$. In the zero-phase limit the jumps
+telescope to the net deflection in vacuum. The method keeps the
+interference within each electron. Averaging the intensities over
+tracks includes the multiple scattering effect without applying a
+second bulk LPM factor.
+
+The paths use fixed kinetic energy and ELSEPA HEBORN elastic angles,
+with lossless planar interfaces and a forward angular integration
+cone. This pilot excludes inelastic deflections, energy loss, photon
+absorption and recoil. The scattering-only component still has a
+finite path length. Thickness contrasts and the explicit interface
+term test different parts of the finite-foil calculation.
+
 ## Paired silicon line pilot
 
 Transport 64 fixed-energy, 1 GeV electrons with HEBORN elastic flights

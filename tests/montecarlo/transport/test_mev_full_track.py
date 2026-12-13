@@ -411,3 +411,24 @@ def test_geant4_bulk_control_records():
     assert count["w_1000mev", "rel-on"] == 0.31830
     for case in ("w_300mev", "si_300mev", "si_1000mev"):
         assert count[case, "rel-off"] == count[case, "rel-on"]
+
+
+def test_finite_foil_current_limits():
+    import runpy
+
+    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+    path = np.array([[0.0, 0.0, 0.0]])
+    angle = np.array([1.0, 0.0])
+    # The interface current is 1/3 - 1/2 = -1/6 and the phase is 3 times depth.
+    depths = np.array([0.0, np.pi / 3, 2 * np.pi / 3])
+    slab = score(path, depths, angle, 1.0, 1.0)
+    np.testing.assert_allclose(slab[:, 0], 0.0)
+    np.testing.assert_allclose(slab[:, 1], [0.0, 1.0 / 9, 0.0], atol=1e-15)
+    np.testing.assert_allclose(slab[:, 3], slab[:, 1])
+    np.testing.assert_allclose(score(path, depths, angle, 1.0, 0.0), 0.0)
+
+    # A kick at z=1 changes the vacuum transverse current from 1/2 to zero.
+    # In the unresolved-thickness limit, the dielectric jumps telescope too.
+    kick = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+    np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 0.0, 1.0)[0, 3], 0.25)
+    np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 1.0, 0.0)[0, 3], 0.25)
