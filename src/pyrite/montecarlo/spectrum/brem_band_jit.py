@@ -15,12 +15,15 @@ import numpy as np
 
 from .._cupy_jit import jit
 from ._brem_band_batch import DEFAULT_BAND_ROWS
-from ._brem_primary_bands import _record_short_band_tile
+from ._brem_primary_bands import _record_band_tile
 from .brem_jit_kernel import (
     F32_1E3,
     F32_MC2_EV,
     F32_ONE,
     F32_ZERO,
+    U32_LAST_INNER_NODE,
+    U32_ONE,
+    U32_RATIO_COUNT,
     U32_TWO,
     U32_ZERO,
     _bremslib_scaled_scalar,
@@ -39,7 +42,52 @@ _UNIT_TRANSMISSION = False
 _SORTED_NODES = False
 
 
+_SHARED_BRACKET = False
+_WARP_TAIL = False
+_WARP_SIZE = np.uint32(32)
+_WARP_MASK = np.uint32(0xFFFFFFFF)
+_LAST_STRIDE = U32_ZERO
+
+
 @jit.rawkernel(device=True)
+def _bremslib_scaled_pair(
+    reduced, lower_top, upper_top, line_id, lower_values, upper_values, nominal_ratio, incident_mix
+):
+    """Blend incident rows with one exact bracket and shared ordinary fraction.
+
+    Both rows use the same nominal knots. Only their last upper edges differ;
+    keep those two tip fractions and the original interpolation order.
+    Validation: bremslib-angular-model
+    """
+    lower = U32_ZERO
+    last = U32_LAST_INNER_NODE
+    while lower < last:
+        middle = (lower + last) // U32_TWO
+        if reduced >= nominal_ratio[middle + U32_ONE]:
+            lower = middle + U32_ONE
+        else:
+            last = middle
+    lower_reduced_energy = nominal_ratio[lower]
+    upper_reduced_energy = nominal_ratio[lower + U32_ONE]
+    if lower == U32_LAST_INNER_NODE:
+        upper_reduced_energy = lower_top
+    fraction = (reduced - lower_reduced_energy) / (upper_reduced_energy - lower_reduced_energy)
+    if fraction < F32_ZERO:
+        fraction = F32_ZERO
+    elif fraction > F32_ONE:
+        fraction = F32_ONE
+    offset = line_id * U32_RATIO_COUNT + lower
+    a = lower_values[offset] + fraction * (lower_values[offset + U32_ONE] - lower_values[offset])
+    if lower == U32_LAST_INNER_NODE:
+        fraction = (reduced - lower_reduced_energy) / (upper_top - lower_reduced_energy)
+        if fraction < F32_ZERO:
+            fraction = F32_ZERO
+        elif fraction > F32_ONE:
+            fraction = F32_ONE
+    b = upper_values[offset] + fraction * (upper_values[offset + U32_ONE] - upper_values[offset])
+    return a + incident_mix * (b - a)
+
+
 def _band_cell_scalar(
     incident_energy_keV,
     photon_energy_eV,
@@ -80,13 +128,25 @@ def _band_cell_scalar(
         if photon_energy_eV <= F32_ZERO or photon_energy_eV > incident_energy_keV * F32_1E3:
             return F32_ZERO
         reduced = photon_energy_eV / (incident_energy_keV * F32_1E3)
-        lower = _bremslib_scaled_scalar(
-            reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
-        )
-        upper = _bremslib_scaled_scalar(
-            reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
-        )
-        scaled = lower + bremslib_energy_fraction * (upper - lower)
+        if _SHARED_BRACKET:
+            scaled = _bremslib_scaled_pair(
+                reduced,
+                bremslib_lower_top,
+                bremslib_upper_top,
+                line_id,
+                bremslib_lower_values,
+                bremslib_upper_values,
+                nominal_ratio,
+                bremslib_energy_fraction,
+            )
+        else:
+            lower = _bremslib_scaled_scalar(
+                reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
+            )
+            upper = _bremslib_scaled_scalar(
+                reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
+            )
+            scaled = lower + bremslib_energy_fraction * (upper - lower)
         if plasma_eV > F32_ZERO:
             k2 = photon_energy_eV * photon_energy_eV
             scaled = scaled * (k2 / (k2 + dielectric_scale_squared))
@@ -203,19 +263,40 @@ def _bremslib_band_template(
     shared[thread_idx] = spectrum_sum
     jit.syncthreads()
     stride = n_threads // U32_TWO
-    while stride > U32_ZERO:
+    while stride > _LAST_STRIDE:
         if thread_idx < stride:
             shared[thread_idx] += shared[thread_idx + stride]
         jit.syncthreads()
         stride //= U32_TWO
-    if thread_idx == U32_ZERO:
+    if _WARP_TAIL:
+        # Keep the exact halving tree. The first warp has all 32 inputs after
+        # the last block barrier, including for the #2028 single-warp launch.
+        if thread_idx < _WARP_SIZE:
+            value = shared[thread_idx]
+            value += jit.shfl_down_sync(_WARP_MASK, value, 16)
+            value += jit.shfl_down_sync(_WARP_MASK, value, 8)
+            value += jit.shfl_down_sync(_WARP_MASK, value, 4)
+            value += jit.shfl_down_sync(_WARP_MASK, value, 2)
+            value += jit.shfl_down_sync(_WARP_MASK, value, 1)
+            if thread_idx == U32_ZERO:
+                row_sum[line_id * n_bands + band] = value
+    elif thread_idx == U32_ZERO:
         row_sum[line_id * n_bands + band] = shared[U32_ZERO]
 
 
 @cache
-def _band_kernel(dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False):
+def _band_kernel(
+    dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False, *, optimized=False
+):
+    cell = FunctionType(
+        _band_cell_scalar.__code__,
+        dict(_band_cell_scalar.__globals__, _SHARED_BRACKET=optimized),
+    )
     namespace = dict(
         _bremslib_band_template.__globals__,
+        _band_cell_scalar=jit.rawkernel(device=True)(cell),
+        _WARP_TAIL=optimized,
+        _LAST_STRIDE=np.uint32(16) if optimized else U32_ZERO,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
         _UNIT_TRANSMISSION=bool(unit_transmission),
@@ -299,6 +380,18 @@ def _group_primary_rows(row_sum, row_electron, out, n_bands):
     return group(row_sum, row_electron, out, n_bands)
 
 
+def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
+    """Device conditions for the shared bracket and warp reduction."""
+    return (
+        n_threads == 256
+        and not xp.cuda.runtime.is_hip
+        and ROW_ACCUMULATION_DTYPE == np.float32
+        and not _EVALUATE_ABSORBED
+        and unit_transmission
+        and sorted_nodes
+    )
+
+
 def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads):
     """Reduce rows to original primary IDs, including histories with no rows.
 
@@ -309,12 +402,13 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     fields and CXR never change.
     """
     n_rows = int(row_electron.size)
-    sorted_nodes = False
-    split_short_bands = False
+    sorted_nodes = optimized = False
+    prefix = 0
     if isinstance(band_weights, tuple):
         band_weights, offsets, *flags = band_weights
         sorted_nodes = bool(flags and flags[0])
-        split_short_bands = len(flags) == 2 and flags[1]
+        if len(flags) == 3:
+            _, optimized, prefix = flags
     else:
         offsets = xp.asarray([0, band_weights.size], dtype=np.uint32)
     n_bands = int(offsets.size) - 1
@@ -323,31 +417,30 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     after_offsets = (np.uint32(n_bands), *arguments[20:])
     args = (*before_rows, row_sum, band_weights, offsets, *after_offsets)
     unit_transmission = args[-1] == 0
+    itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
+    launch_bands = n_bands
+    optimized = optimized and _source_launch_eligible(n_threads, unit_transmission, sorted_nodes)
+    # All-short grids need only one launch even on a tail. For mixed
+    # grids, amortize the second launch only on full tiles.
+    route = "standard" if optimized else "fallback"
+    if optimized and prefix == n_bands:
+        n_threads = 32
+        route = "warp"
+    elif optimized and prefix and n_rows >= DEFAULT_BAND_ROWS:
+        route = "split"
     kernel = _band_kernel(
         ROW_ACCUMULATION_DTYPE,
         _EVALUATE_ABSORBED,
         unit_transmission=unit_transmission,
         sorted_nodes=sorted_nodes,
+        optimized=optimized,
     )
-    itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
-    launch_bands = n_bands
-    split = (
-        split_short_bands
-        and (n_rows, n_bands, n_threads) == (DEFAULT_BAND_ROWS, 3, 256)
-        and not xp.cuda.runtime.is_hip
-        and ROW_ACCUMULATION_DTYPE == np.float32
-        and not _EVALUATE_ABSORBED
-        and unit_transmission
-        and sorted_nodes
-    )
-    if split:
-        # The 256-thread tree adds only zeros above a warp for each 16-node
-        # band. The warp launch retains the tree for its contributing lanes.
-        kernel((n_rows, 2), (32,), args, shared_mem=32 * itemsize)
-        # Write the high band at its original offset with the original row
-        # stride and 256-thread tree. Both slices are device views.
-        args = (*before_rows, row_sum[2:], band_weights, offsets[2:], *after_offsets)
-        launch_bands = 1
+    if route == "split":
+        # All lanes above 31 contribute zero in each short band. Retain
+        # the original row stride for the remaining bands via device views.
+        kernel((n_rows, prefix), (32,), args, shared_mem=32 * itemsize)
+        args = (*before_rows, row_sum[prefix:], band_weights, offsets[prefix:], *after_offsets)
+        launch_bands -= prefix
     kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
-    _record_short_band_tile(split=split)
+    _record_band_tile(route)
     return _group_primary_rows(row_sum, row_electron, out, n_bands)

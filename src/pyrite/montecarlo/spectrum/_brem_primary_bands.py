@@ -8,26 +8,50 @@ import numpy as np
 
 from ..._backend import REAL, _to_cpu, xp
 
-_SPLIT_SHORT_BANDS: ContextVar[dict[str, int] | None] = ContextVar(
-    "bremslib_split_short_bands", default=None
-)
+# Observation is optional. Dispatch must be identical outside a benchmark.
+_BAND_TILES: ContextVar[dict[str, int] | None] = ContextVar("band_tiles", default=None)
 
 
 @contextmanager
-def _short_band_split_override():
-    """Try the measured short-band launch and count the actual band tiles (#2028)."""
-    tiles = {"split": 0, "fallback": 0}
-    token = _SPLIT_SHORT_BANDS.set(tiles)
+def _count_band_tiles():
+    """Collect actual CUDA launch routes for one request."""
+    counts = {"split": 0, "warp": 0, "standard": 0, "fallback": 0}
+    token = _BAND_TILES.set(counts)
     try:
-        yield tiles
+        yield counts
     finally:
-        _SPLIT_SHORT_BANDS.reset(token)
+        _BAND_TILES.reset(token)
 
 
-def _record_short_band_tile(*, split):
-    tiles = _SPLIT_SHORT_BANDS.get()
-    if tiles is not None:
-        tiles["split" if split else "fallback"] += 1
+def _record_band_tile(route):
+    counts = _BAND_TILES.get()
+    if counts is not None:
+        counts[route] += 1
+
+
+def _source_band_layout(weights):
+    """Return source eligibility and leading warp-sized bands from host offsets.
+
+    Only bands with at most 32 nodes can drop the upper lanes without
+    changing the FP32 summation order. Other bands retain the full block.
+    """
+    if not (
+        weights.unit_transmission
+        and weights.sorted_nodes
+        and isinstance(weights.offsets, np.ndarray)
+    ):
+        return False, 0
+    offsets = weights.offsets
+    widths = np.diff(offsets.astype(np.int64, copy=False))
+    if (
+        not widths.size
+        or offsets[0] != 0
+        or offsets[-1] != weights.weights.size
+        or np.any(widths <= 0)
+    ):
+        return False, 0
+    longer = np.flatnonzero(widths > 32)
+    return True, int(longer[0]) if longer.size else widths.size
 
 
 def _fused_band_launch(band_q, host_weights):
@@ -63,15 +87,8 @@ def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids, *, band_d
             xp.asarray(weights.weights, dtype=REAL),
             xp.asarray(weights.offsets),
             weights.sorted_nodes,
+            *_source_band_layout(weights),
         )
-        # Prove the measured 16/16/464 widths from the host offsets, without
-        # reading back the staged GPU array. The fourth launch value is opt-in.
-        if (
-            _SPLIT_SHORT_BANDS.get() is not None
-            and isinstance(weights.offsets, np.ndarray)
-            and np.array_equal(weights.offsets, (0, 16, 32, 496))
-        ):
-            launch = (*launch, True)
         out = xp.zeros((n_electrons, weights.offsets.size - 1), dtype=band_dtype)
         return None, row_electron, None, launch, out
     band_q = xp.asarray(weights, dtype=REAL)

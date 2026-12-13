@@ -137,37 +137,13 @@ def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_band
     np.testing.assert_allclose(values, reference, rtol=8 * np.finfo(np.float32).eps)
 
 
-def test_short_band_split_proof_is_opt_in_and_requires_exact_host_offsets():
-    from pyrite.montecarlo.spectrum._brem_primary_bands import (
-        _PackedBandWeights,
-        _prepare_primary_bands,
-        _short_band_split_override,
-    )
-
-    def launch_flags(offsets):
-        weights = _PackedBandWeights(
-            np.ones(offsets[-1]), np.asarray(offsets, dtype=np.uint32), sorted_nodes=True
-        )
-        _, _, _, launch, _ = _prepare_primary_bands(
-            weights, None, 1, True, lambda: None, band_dtype=np.float64
-        )
-        return launch[2:]
-
-    exact = (0, 16, 32, 496)
-    assert launch_flags(exact) == (True,)
-    with _short_band_split_override():
-        assert launch_flags(exact) == (True, True)
-        assert launch_flags((0, 16, 33, 496)) == (True,)
-    assert launch_flags(exact) == (True,)
-
-
 @pytest.mark.slow
 def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, table):
     if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
         pytest.skip("unit-transmission band kernel requires CUDA FP32")
     from pyrite.montecarlo.spectrum import brem_band_jit
     from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS
-    from pyrite.montecarlo.spectrum._brem_primary_bands import _short_band_split_override
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _count_band_tiles
 
     # Each scored primary has one energy. Include partially truncated bands,
     # exact k == T endpoints, and an extra row that must use the original launch.
@@ -211,13 +187,15 @@ def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, t
     monkeypatch.setattr(brem_band_jit, "_band_kernel", capture_kernel)
     monkeypatch.setattr(brem_band_jit, "_group_primary_rows", capture_rows)
     monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")
-    reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    with monkeypatch.context() as control:
+        control.setattr(brem_band_jit, "_source_launch_eligible", lambda *_: False)
+        reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
     assert launches == [((DEFAULT_BAND_ROWS, 3), (256,)), ((1, 3), (256,))]
     reference_rows, rows[:] = list(rows), []
     launches.clear()
-    with _short_band_split_override() as tiles:
+    with _count_band_tiles() as tiles:
         candidate = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
-    assert tiles == {"split": 1, "fallback": 1}
+    assert tiles == {"split": 1, "warp": 0, "standard": 1, "fallback": 0}
     assert launches == [
         ((DEFAULT_BAND_ROWS, 2), (32,)),
         ((DEFAULT_BAND_ROWS, 1), (256,)),
