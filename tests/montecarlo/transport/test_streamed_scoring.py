@@ -389,3 +389,104 @@ def test_escape_oom_chunks_rows_without_replaying_transport(case, monkeypatch, c
         np.testing.assert_array_equal(actual["brem_wide"], expected["brem_wide"])
     for key in ("eta", "hit_frac", "n_segments", "line_data_coverage"):
         assert actual[key] == expected[key], key
+
+
+@pytest.mark.parametrize("target", [40, "auto"])
+def test_segment_batches_rollback_and_keep_histories(case, reference, monkeypatch, target):
+    from pyrite.montecarlo.runner.stream_sizing import ScoringBatchTuner
+    from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer
+
+    monkeypatch.setattr(
+        ScoringBatchTuner, "for_backend", staticmethod(lambda: ScoringBatchTuner(20))
+    )
+    original = BlockSpectrumScorer._add
+    seen = set()
+    failed = False
+
+    def score(self, block):
+        nonlocal failed
+        ids = set(block["elec_id"])
+        assert len(block["L_ang"]) <= 40 or len(ids) == 1
+        assert not ids.intersection(seen)
+        if seen and not failed:
+            failed = True
+            raise MemoryError("late slice")
+        seen.update(ids)
+        original(self, block)
+
+    add = BlockSpectrumScorer.add
+
+    def retry(self, block):
+        initial = self.tuner
+        try:
+            add(self, block)
+        except MemoryError:
+            assert self.tuner == initial
+            seen.clear()
+            add(self, block)
+
+    monkeypatch.setattr(BlockSpectrumScorer, "_add", score)
+    monkeypatch.setattr(BlockSpectrumScorer, "add", retry)
+    actual = run_case_streamed(case, 52, segment_target=target, transport_core="per-electron")
+    assert failed
+    assert actual["n_segments"] == reference["n_segments"]
+    for key in SPECTRA:
+        np.testing.assert_allclose(actual[key], reference[key], rtol=1e-12, atol=0)
+
+
+@pytest.mark.slow
+@pytest.mark.hardware
+@pytest.mark.skipif(not _cuda_available(), reason="no CUDA device")
+@pytest.mark.parametrize("target", [40, "auto"])
+def test_cuda_segment_target_matches_electron_blocks(case, target, monkeypatch):
+    from pyrite.montecarlo.runner.stream_sizing import ScoringBatchTuner
+
+    monkeypatch.setattr(
+        ScoringBatchTuner, "for_backend", staticmethod(lambda: ScoringBatchTuner(40))
+    )
+    expected = run_case_streamed(case, 20, transport_core="cuda")
+    actual = run_case_streamed(case, 20, segment_target=target, transport_core="cuda")
+    for key in ("eta", "hit_frac", "n_segments"):
+        assert actual[key] == expected[key]
+    for key in SPECTRA:
+        np.testing.assert_allclose(
+            actual[key], expected[key], rtol=scaled_rtol(1e-12, eps_multiple=16), atol=0
+        )
+
+
+@pytest.mark.parametrize("key", ["adaptive_precision", "cone_split", "line_roulette"])
+def test_segment_target_refuses_incompatible_cases_before_transport(case, key, monkeypatch):
+    monkeypatch.setattr(runner, "_transport_case", None)
+    with pytest.raises(ValueError, match="stream_block_segments"):
+        run_case_streamed({**case, key: {}}, 20, segment_target=40)
+
+
+@pytest.mark.parametrize(
+    ("costs", "expected"), [((1, 0.7, 0.9), 200), ((1, 2, 0.7), 50), ((1, 0.97, 1), 100)]
+)
+def test_auto_scoring_compares_median_cost_per_row(costs, expected):
+    from pyrite.montecarlo.runner.stream_sizing import ScoringBatchTuner
+
+    tuner = ScoringBatchTuner(100)
+    assert tuner.observe(80, 1) is tuner
+    assert tuner.observe(101, 1) is tuner
+    tuner = tuner.observe(100, 999)
+    for i in range(9):
+        rows = tuner.target
+        assert rows == (100, 200, 50)[i % 3]
+        tuner = tuner.observe(rows, rows * costs[i % 3] * (100 if i == 1 else 1))
+    assert tuner.target == tuner.chosen == expected
+    assert tuner.observe(expected, 10) is tuner
+
+
+def test_auto_scoring_learns_on_real_histories(case, reference, monkeypatch):
+    from pyrite.montecarlo.runner.stream_sizing import ScoringBatchTuner
+
+    monkeypatch.setattr(
+        ScoringBatchTuner, "for_backend", staticmethod(lambda: ScoringBatchTuner(50))
+    )
+    actual = run_case_streamed(case, 52, segment_target="auto", transport_core="per-electron")
+    assert actual["_stream_scoring_tuning"]["samples"] > 0
+    for key in SPECTRA:
+        np.testing.assert_allclose(actual[key], reference[key], rtol=1e-12, atol=0)
+    assert actual["n_segments"] == reference["n_segments"]

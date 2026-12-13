@@ -209,7 +209,12 @@ class KernelTuning:
     to floating-point summation order; transport counts are exact; it never
     enters case identity. Only scalar-detector, in-process runs of additive
     spectra are supported; other cases and entry points raise ``ValueError``
-    before transport. Where the joined run fits in memory it is faster.
+    before transport. Small blocks can increase runtime.
+    ``stream_block_segments`` (experimental, default None) accepts a positive
+    scoring batch size in rows or ``"auto"`` to learn it from timed batches.
+    Timing can change summation order between runs. Use fixed counts
+    with either transport limit. Whole histories stay together even when one
+    exceeds the target. This leaves transport block sizes unchanged.
     ``stream_memory_mib`` (experimental, #868; ``None``: off; MiB) opts into
     the same streaming by device-memory target instead of an electron count:
     it caps the CuPy pool at the target for the run, sizes blocks from rows per
@@ -248,6 +253,7 @@ class KernelTuning:
     stream_spill_mib: int | None = None
     characteristic_chunk: int | None = None
     math: Literal["fast", "reproducible"] | None = None
+    stream_block_segments: int | Literal["auto"] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.transport_core, str) or not self.transport_core:
@@ -288,6 +294,13 @@ class KernelTuning:
                 raise ValueError("stream_spill_dir must be a nonempty path or None")
             object.__setattr__(self, "stream_spill_dir", os.fspath(directory))
         streaming = self.stream_block_electrons is not None or self.stream_memory_mib is not None
+        target = self.stream_block_segments
+        if target is not None and target != "auto" and (type(target) is not int or target <= 0):
+            raise ValueError("stream_block_segments must be a positive integer, auto or None")
+        if self.stream_block_segments is not None and not streaming:
+            raise ValueError(
+                "stream_block_segments requires stream_block_electrons or stream_memory_mib"
+            )
         if (directory is not None or mib is not None) and not streaming:
             raise ValueError(
                 "stream_spill_dir and stream_spill_mib require stream_block_electrons "
@@ -307,6 +320,7 @@ class KernelTuning:
         state.setdefault("cxr_threads", None)
         state.setdefault("cxr_energies_per_block", None)
         state.setdefault("stream_block_electrons", None)
+        state.setdefault("stream_block_segments", None)
         state.setdefault("stream_memory_mib", None)
         state.setdefault("stream_spill_dir", None)
         state.setdefault("stream_spill_mib", None)

@@ -24,12 +24,14 @@ from pyrite.transport import simulate_trajectories
 BINS = EnergyBins(cxr=np.linspace(250.0, 320.0, 15), brem=np.arange(1000.0, 30001.0, 1000.0))
 
 
-def _numerics(block=None, core="per-electron", bins=BINS, **radiation):
+def _numerics(block=None, core="per-electron", bins=BINS, segments=None, **radiation):
     # API streaming/spill tests keep explicit families; bins=None still tests
     # automatic grid construction independently of shell selection.
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-        execution=cfg.KernelTuning(transport_core=core, stream_block_electrons=block),
+        execution=cfg.KernelTuning(
+            transport_core=core, stream_block_electrons=block, stream_block_segments=segments
+        ),
         radiation=RadiationNumerics(
             cxr_reflections=cfg.CxrReflections(n_families=4), energy_bins=bins, **radiation
         ),
@@ -53,23 +55,24 @@ def test_invalid_block_is_rejected(value):
 
 
 def test_block_stays_out_of_case_identity_and_pickles():
-    tuning = cfg.KernelTuning(stream_block_electrons=5)
+    tuning = cfg.KernelTuning(stream_block_electrons=5, stream_block_segments=10)
     assert pickle.loads(pickle.dumps(tuning)) == tuning
     old = cfg.KernelTuning()
     state = dict(old.__dict__)
     del state["stream_block_electrons"]
+    del state["stream_block_segments"]
     restored = cfg.KernelTuning.__new__(cfg.KernelTuning)
     restored.__setstate__(state)
     assert restored == old
     plain = build_case(_scene(), _numerics())
-    streamed = build_case(_scene(), _numerics(5))
+    streamed = build_case(_scene(), _numerics(5, segments=10))
     assert case_content_key(plain) == case_content_key(streamed)
 
 
-@pytest.mark.parametrize("block", [5, 100])
-def test_streamed_simulate_matches_the_default(block):
+@pytest.mark.parametrize(("block", "segments"), [(5, None), (100, None), (16, 12), (16, "auto")])
+def test_streamed_simulate_matches_the_default(block, segments):
     reference = pr.simulate(_scene(), numerics=_numerics())
-    streamed = pr.simulate(_scene(), numerics=_numerics(block))
+    streamed = pr.simulate(_scene(), numerics=_numerics(block, segments=segments))
     assert streamed.case == reference.case
     pairs = {
         "cxr": (streamed.cxr.incoherent, reference.cxr.incoherent),
@@ -108,10 +111,12 @@ def test_other_entry_points_fail_before_transport(monkeypatch):
         pr.simulate(_scene(), numerics=_numerics(5, core="auto"), executor=LocalExecutor())
 
 
-def _memory_numerics(target):
+def _memory_numerics(target, segments=None):
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-        execution=cfg.KernelTuning(transport_core="per-electron", stream_memory_mib=target),
+        execution=cfg.KernelTuning(
+            transport_core="per-electron", stream_memory_mib=target, stream_block_segments=segments
+        ),
         radiation=RadiationNumerics(
             cxr_reflections=cfg.CxrReflections(n_families=4), energy_bins=BINS
         ),
@@ -155,9 +160,10 @@ def test_memory_target_refused_outside_simulate():
         )
 
 
-def test_memory_target_matches_the_default():
+@pytest.mark.parametrize("segments", [None, 12, "auto"])
+def test_memory_target_matches_the_default(segments):
     reference = pr.simulate(_scene(), numerics=_numerics())
-    streamed = pr.simulate(_scene(), numerics=_memory_numerics(64))
+    streamed = pr.simulate(_scene(), numerics=_memory_numerics(64, segments))
     assert streamed.case == reference.case
     np.testing.assert_allclose(
         streamed.cxr.incoherent.density, reference.cxr.incoherent.density, rtol=1e-12
@@ -261,3 +267,41 @@ def test_spill_controls_choose_directory_and_threshold(monkeypatch, tmp_path):
     for result in (cached, held, spilled):
         assert result.case == reference.case
         np.testing.assert_array_equal(result.cxr.incoherent.photon_energy_eV, want)
+
+
+def test_segment_target_requires_streaming():
+    with pytest.raises(ValueError, match="requires stream_block_electrons"):
+        cfg.KernelTuning(stream_block_segments=10)
+    with pytest.raises(ValueError, match="stream_block_segments must"):
+        cfg.KernelTuning(stream_block_electrons=16, stream_block_segments=0)
+
+
+def test_scoring_target_keeps_transport_population(monkeypatch):
+    from pyrite.montecarlo.runner import block_transport
+    from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer
+
+    starts = []
+    batches = []
+    score = BlockSpectrumScorer._add
+
+    def record_batch(self, block):
+        batches.append(len(block["L_ang"]))
+        return score(self, block)
+
+    original = block_transport._globalize
+
+    def record(block, start):
+        starts.append(start)
+        return original(block, start)
+
+    monkeypatch.setattr(BlockSpectrumScorer, "_add", record_batch)
+    monkeypatch.setattr(block_transport, "_globalize", record)
+    pr.simulate(_scene(), numerics=_numerics(16, segments=12))
+    assert starts == [0]
+    assert len(batches) > 1
+
+
+@pytest.mark.parametrize("invalid", ["adaptive", False, -1, 5.5])
+def test_invalid_scoring_target(invalid):
+    with pytest.raises(ValueError, match="stream_block_segments"):
+        cfg.KernelTuning(stream_block_electrons=16, stream_block_segments=invalid)

@@ -132,9 +132,11 @@ def test_automatic_selection_is_live_streamable(automatic):
     assert "reflection_selection" in streaming_refusal(explicit, live=True)
 
 
-@pytest.mark.parametrize("block", [1, 3, 1000])
-def test_streamed_prefix_selection_matches_retained(automatic, retained, block):
-    streamed = run_case_streamed(automatic, block, transport_core="per-electron")
+@pytest.mark.parametrize(("block", "target"), [(1, None), (3, None), (1000, None), (1000, 1)])
+def test_streamed_prefix_selection_matches_retained(automatic, retained, block, target):
+    streamed = run_case_streamed(
+        automatic, block, transport_core="per-electron", segment_target=target
+    )
 
     record, expected = streamed["reflection_selection"], retained["reflection_selection"]
     assert record["selection_histories"]["lines"] == 2

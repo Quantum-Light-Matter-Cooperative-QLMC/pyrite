@@ -11,8 +11,9 @@ core groups complete RNG blocks. Other cores address individual electrons.
 
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from numbers import Integral
+from statistics import median
 from typing import Any
 
 from ..._backend import BACKEND
@@ -219,3 +220,45 @@ class AdaptiveChunkPlan:
         self.rows_per_electron = max(self.rows_per_electron, rows / max(stop - start, 1))
         if isinstance(self.block_limit, MemoryBlockSizer):
             self.block_limit.observe(start, stop, block)
+
+
+@dataclass(frozen=True)
+class ScoringBatchTuner:
+    """Learn scoring throughput on useful work, independently of transport.
+
+    The seed comes from the CPU and RTX 5080 probes in #2069. Interleave
+    three sizes so changes in history cost are less likely to favor one.
+    Immutable state lets a block retry or checkpoint restore the exact search.
+    """
+
+    seed: int
+    warmed: bool = False
+    costs: tuple[float, ...] = ()
+    chosen: int | None = None
+
+    @classmethod
+    def for_backend(cls):
+        return cls(5_000 if BACKEND.name == "cpu" else 524_288)
+
+    @property
+    def candidates(self) -> tuple[int, int, int]:
+        return self.seed, self.seed * 2, self.seed // 2
+
+    @property
+    def target(self) -> int:
+        return self.chosen or self.candidates[len(self.costs) % 3]
+
+    def observe(self, rows: int, seconds: float) -> "ScoringBatchTuner":
+        """Skip warm-up, short tails and oversized single histories."""
+        if self.chosen or not 0.9 * self.target <= rows <= self.target or seconds <= 0:
+            return self
+        if not self.warmed:
+            return replace(self, warmed=True)
+        costs = (*self.costs, seconds / rows)
+        if len(costs) < 9:
+            return replace(self, costs=costs)
+        rates = [median(costs[i::3]) for i in range(3)]
+        best = min(range(3), key=rates.__getitem__)
+        # Keep the measured starting point when the difference is small.
+        chosen = self.candidates[best] if rates[best] < 0.95 * rates[0] else self.seed
+        return replace(self, costs=costs, chosen=chosen)

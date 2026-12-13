@@ -443,6 +443,7 @@ AngularSampling = { target = "pyrite.config:AngularSampling", status = "advanced
 # #1468: KernelTuning.math ("fast" | "reproducible" | None) selects the floating-point
 # math mode; unlike the chunks, "fast" enters case and dataset identity. No new export;
 # contract in docs/repo-design/compute/math-mode.md.
+# Experimental stream_block_segments (row count or "auto") is outside case identity.
 KernelTuning = { target = "pyrite._numerics_groups:KernelTuning", status = "advanced-stable" }
 TransportKernelTuning = { target = "pyrite._numerics_groups:TransportKernelTuning", status = "experimental" }
 Timepix3ResponseNumerics = { target = "pyrite.config:Timepix3ResponseNumerics", status = "advanced-stable" }

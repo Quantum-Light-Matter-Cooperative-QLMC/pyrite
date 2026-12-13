@@ -24,7 +24,8 @@ directions inside each block, since conversion consumes them.
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import replace
-from typing import Any
+from time import perf_counter
+from typing import Any, Literal
 
 import numpy as np
 
@@ -160,6 +161,7 @@ class BlockSpectrumScorer:
         from .emission_adapters import select_emission
         from .lattice_share import continuum_case
         from .line_roulette import line_screen_for
+        from .stream_sizing import ScoringBatchTuner
         from .streamed_recovery import EscapeScoringRecovery, RowScoringRecovery
 
         self.case = _streaming_case(case)
@@ -175,6 +177,9 @@ class BlockSpectrumScorer:
         self.fallbacks = FallbackAudit(
             case.get("allow_physics_fallback", False), case.get("physics_fallbacks", ())
         )
+        target = inputs.get("segment_target")
+        self.tuner = ScoringBatchTuner.for_backend() if target == "auto" else None
+        self.segment_target = target
         self.row_recovery = RowScoringRecovery()
         self.escape_recovery = EscapeScoringRecovery()
         self._restage_continuum = False
@@ -218,6 +223,10 @@ class BlockSpectrumScorer:
 
         if self.report_block_work:
             _spectrum_work("block scoring", self.n_segments, "segment rows")
+        target = (self.tuner.chosen or self.tuner.seed) if self.tuner else self.segment_target
+        if target and len(segs["L_ang"]) > target:
+            self._score_batches(segs, target)
+            return
         if self.line_screen is not None and self.line_screen.split_primary:
             from .split_line_roulette import split_stream_transaction
 
@@ -225,6 +234,30 @@ class BlockSpectrumScorer:
                 self._add(segs)
         else:
             self._add(segs)
+
+    def _score_batches(self, segs, target):
+        from .electron_blocks import iter_sized_electron_blocks
+
+        # A failed later slice can trigger replay of the entire transport block.
+        state = self.snapshot()
+        tuner = self.tuner if len(segs["L_ang"]) >= 2 * target else None
+
+        def batch_rows():
+            return tuner.target if tuner is not None else target
+
+        try:
+            for part in iter_sized_electron_blocks(segs, batch_rows):
+                if tuner is None or tuner.chosen:
+                    self._add(part)
+                    continue
+                start = perf_counter()
+                self._add(part)
+                tuner = tuner.observe(len(part["L_ang"]), perf_counter() - start)
+            if tuner is not None:
+                self.tuner = tuner
+        except Exception:
+            self.restore(state)
+            raise
 
     def _add(self, segs: Mapping[str, Any]) -> None:
         from . import _segments_on_device
@@ -380,6 +413,7 @@ class BlockSpectrumScorer:
             self.fallbacks.snapshot(),
             None if self.split is None else self.split.snapshot(),
             copy_sink(self.pruning),
+            self.tuner,
         )
 
     def restore(self, state) -> None:
@@ -391,6 +425,8 @@ class BlockSpectrumScorer:
         from .electron_blocks import restore_audit
 
         state = tuple(state)
+        if len(state) > 8:
+            self.tuner = state[8]
         pruning = state[7] if len(state) > 7 else new_sink()
         totals, segments, layers, audit, diffracted, fallbacks, split = state[:7]
         self.pruning = copy_sink(pruning)
@@ -534,6 +570,10 @@ class BlockSpectrumScorer:
             crystal=case["crystal"],
             E0_keV=case["E0_keV"],
         )
+        if self.tuner is not None:
+            out["_stream_scoring_tuning"] = dict(
+                rows=self.tuner.chosen or self.tuner.seed, samples=len(self.tuner.costs)
+            )
         if case.get("channeling") is not None:
             from .channeling_emission import rescore_channeling_spectrum
 
@@ -601,6 +641,7 @@ def run_case_streamed(
     transport_core: str = "auto",
     spill: Any = None,
     checkpoint_dir: Any = None,
+    segment_target: int | Literal["auto"] | None = None,
 ) -> dict[str, Any]:
     """Opt-in live streamed form of :func:`.run_case` for additive spectra (#611).
 
@@ -626,6 +667,11 @@ def run_case_streamed(
     streams make that the population the retained adaptive route scores;
     ``adaptive_sampling`` is the monitor's record.
 
+    ``segment_target`` subdivides final scoring into whole-history batches
+    independently of transport. ``"auto"`` times completed batches and chooses
+    a target per run. It requires fixed counts without cone splitting
+    or line roulette. The checkpoint commit unit remains a transport block.
+
     ``checkpoint_dir`` enables private block restart; the environment variable
     ``PYRITE_STREAM_CHECKPOINT_DIR`` supplies its default. Repeating the same
     request resumes committed blocks of the adaptive, bounded-grid and scoring
@@ -636,6 +682,16 @@ def run_case_streamed(
 
     Validation: adaptive-sample-size-stopping
     """
+    if segment_target is not None:
+        if segment_target != "auto" and (type(segment_target) is not int or segment_target <= 0):
+            raise ValueError("stream_block_segments must be a positive integer or auto")
+        if any(
+            case.get(k) is not None for k in ("adaptive_precision", "line_roulette", "cone_split")
+        ):
+            raise ValueError(
+                "stream_block_segments requires fixed counts without roulette or cone splitting"
+            )
+
     reason = streaming_refusal(case, live=True)
     if reason is not None:
         raise ValueError(f"cannot stream this case's spectra: {reason}")
@@ -656,11 +712,15 @@ def run_case_streamed(
                 case, block_electrons, transport_core=transport_core, spill=spill
             )
         return score_fixed_streamed(
-            case, block_electrons, transport_core=transport_core, spill=spill
+            case,
+            block_electrons,
+            transport_core=transport_core,
+            spill=spill,
+            segment_target=segment_target,
         )
 
 
-def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
+def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None, segment_target=None):
     """Stream a fixed-count ``case`` (the fixed route of :func:`run_case_streamed`).
 
     A defaulted ``resonance-population`` axis that its audit refuses is
@@ -699,6 +759,7 @@ def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
                 E_brem=E_brem,
                 n_hat=n_hat,
                 groove=groove,
+                segment_target=segment_target,
                 Ne_lines=case["Ne"],
                 Ne_brem=case["Ne_brem"],
             )
@@ -752,7 +813,8 @@ def _score_streamed_pass(case, inputs, block_electrons, transport_core, grid_rec
 
         owner = SnapshotState(lambda: (scorer.snapshot(), line_coverage), restore)
         # Immutable scoring inputs stay staged for the pass, not per block (#2012).
-        with case_constants_scope(), checkpoint_pass((case, inputs["E_grid"]), "scoring", owner):
+        identity = (case, inputs["E_grid"], inputs.get("segment_target"))
+        with case_constants_scope(), checkpoint_pass(identity, "scoring", owner):
             tp = _transport_case(
                 case,
                 transport_core=transport_core,
