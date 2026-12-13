@@ -72,3 +72,32 @@ def select_slots(cp, counts, quantum, events, energies, floor):
         ),
     )
     return slots, kept
+
+
+def _validate_photon_row_retention(t, config, lut):
+    p, c = t.inputs, t.controls
+    requested = p.per_electron_config.continuation
+    floor = None if requested is None else requested._photon_score_floor_eV
+    if floor is None:
+        return
+    if not np.isfinite(floor) or floor <= 0.0:
+        raise ValueError("a photon retention floor must be finite and positive")
+    unsupported = (
+        config.continuation is None,
+        c.transport_core != "cuda",
+        lut,
+        p.energy_model != "midpoint",
+        not c.radiative_mode,
+        c.shell_mode,
+        not p.keep_segments_on_device,
+        p._complete_hard_photons,
+        p._secondary is not None,
+        p._cone_split is not None,
+        p.groove is not None,
+        requested._row_sink is not None,
+    )
+    if any(unsupported):
+        raise ValueError(
+            "photon row retention requires device-resident exact CUDA midpoint primary "
+            "continuation with radiative transport and deferred direction completion"
+        )

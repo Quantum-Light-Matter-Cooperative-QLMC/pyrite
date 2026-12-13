@@ -3,8 +3,7 @@
 Stages run in the historical order -- validate controls, build layer tables,
 sample the entrance state, prepare lookup/stopping inputs, allocate row
 buffers, dispatch one core, assemble the result -- so arrays, dtypes, row
-order, RNG streams and error precedence match the former single function.
-Accelerator modules stay lazily imported.
+order, RNG streams and error precedence stay stable. Accelerators load lazily.
 
 Validation: sbethe-corrected-stopping
 """
@@ -17,6 +16,7 @@ import numpy as np
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..geometry import validate_transverse_dimensions
+from ._continuation_photons import _validate_photon_row_retention
 from ._host_array_claims import (
     copy_host_array,
     copy_host_arrays,
@@ -905,35 +905,6 @@ def _run_per_electron(t, *, lut):
         )
     vacuum = getattr(core, "vacuum", lambda: _NO_VACUUM)()
     return _CoreOutcome(*counts, seg_xp, vacuum, split_record)
-
-
-def _validate_photon_row_retention(t, config, lut):
-    p, c = t.inputs, t.controls
-    requested = p.per_electron_config.continuation
-    floor = None if requested is None else requested._photon_score_floor_eV
-    if floor is None:
-        return
-    if not np.isfinite(floor) or floor <= 0.0:
-        raise ValueError("a photon retention floor must be finite and positive")
-    unsupported = (
-        config.continuation is None,
-        c.transport_core != "cuda",
-        lut,
-        p.energy_model != "midpoint",
-        not c.radiative_mode,
-        c.shell_mode,
-        not p.keep_segments_on_device,
-        p._complete_hard_photons,
-        p._secondary is not None,
-        p._cone_split is not None,
-        p.groove is not None,
-        requested._row_sink is not None,
-    )
-    if any(unsupported):
-        raise ValueError(
-            "photon row retention requires device-resident exact CUDA midpoint primary "
-            "continuation with radiative transport and deferred direction completion"
-        )
 
 
 def _with_row_sink(t, config, core_xp, lut):
