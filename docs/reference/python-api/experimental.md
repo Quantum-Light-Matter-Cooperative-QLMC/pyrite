@@ -115,6 +115,17 @@ in their linked contracts.
    pyrite.experimental.observations.load_photon_events
 ```
 
+### Pixel and arrival-time tallies
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.experimental.observations.PhotonPixelTally
+   pyrite.experimental.observations.PhotonArrivalTally
+```
+
 ### Selection and persistence contracts
 
 The provisional photon-continuum reference has a separate

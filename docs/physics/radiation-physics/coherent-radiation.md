@@ -274,7 +274,19 @@ $L_{\rm ext}=2/(\omega\lvert\chi_g\rvert)$ and $\omega=E/(\hbar c)$.
 These thresholds are conservative audit policy. The extinction flag does not
 assert Bragg matching; the screen does not certify scattered trajectories,
 mosaic domain coherence, the detector acceptance or refracted directions.
-The spectrum calculation continues with its existing first-order treatment.
+For a single eligible reflection meeting both thresholds, scene and configured
+sweep lowering select the experimental [joint Maxwell solver](diffracted-transition-radiation.md).
+This applies to the default and history modes, with zero lattice origin.
+The solver needs one perfect crystalline layer, laterally unbounded faces,
+midpoint histories, equal line and continuum counts and an explicit node grid.
+Unsupported combinations keep the warning and their requested calculation.
+Explicit two-beam and bunch choices are preserved. Legacy transport-only
+lowering with `check_kinematic_validity=False` skips the selection.
+
+Separately, perfect single slabs automatically use two-beam diffraction for
+bremsstrahlung and characteristic photons on either face. The signs of the
+two normal wavevector components select [Laue or Bragg boundaries](../../validation/radiation-physics/photon-bragg-reciprocity.md).
+Grazing rays, mosaic crystals and stacks are excluded from this correction.
 
 `Result.provenance["kinematic_validity"]` and checkpoint `meta.json` carry
 per-reflection values and decisions, including explicit optical-data misses

@@ -765,7 +765,8 @@ def test_defaulted_refusal_rescores_on_the_extended_stop(monkeypatch):
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
     monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
-    case = _hbn_case(1000.0)
+    # Isolate native-line extension from the wider perfect-slab Bragg windows.
+    case = {**_hbn_case(1000.0), "mosaic_fwhm_rad": 1e-6}
     ceiling = case["line_grid_policy"]["bandwidth"]["stop_eV"]
     with pytest.warns(CxrGridTruncationWarning, match="rescoring on an extended axis"):
         result = case_driver.run_case(case, transport_core="lockstep")
@@ -804,7 +805,8 @@ def test_a_refused_rescore_extends_again(monkeypatch):
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
     monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
-    case = _hbn_case(1000.0)
+    # Isolate native-line extension from the wider perfect-slab Bragg windows.
+    case = {**_hbn_case(1000.0), "mosaic_fwhm_rad": 1e-6}
     ceiling = case["line_grid_policy"]["bandwidth"]["stop_eV"]
     with pytest.warns(CxrGridTruncationWarning, match="rescoring on"):
         result = case_driver.run_case(case, transport_core="lockstep")
@@ -1134,9 +1136,10 @@ def test_bragg_support_bounds_every_dbr_and_kossel_window_node():
             window = bragg_window(thickness, _FORWARD, g, s_hat, E_B, chi_g_abs, chi_0, max_step)
             top = max(top, float(window[-1]))
     assert top <= support <= top + 3.1  # within one default step (<= 1.5 eV) and rounding
-    # Outside the Laue geometry (side-on, toward the entrance face) nothing to cover.
+    # Entrance-face windows also extend the grid. Exact grazing remains excluded.
     side = np.array([1.0, 0.0, -0.0076])
-    assert bragg_support_stop_eV(case, (side,), start, ceiling) is None
+    assert bragg_support_stop_eV(case, (side,), start, ceiling) > start
+    assert bragg_support_stop_eV(case, (np.array([1.0, 0.0, 0.0]),), start, ceiling) is None
 
 
 def test_measured_stop_rises_to_the_bragg_support_under_the_ceiling():
@@ -1231,8 +1234,9 @@ def test_replay_refuses_a_recorded_axis_short_of_todays_requirement():
     with pytest.raises(ValueError, match="recorded line axis"):
         check_recorded_line_axis(case, np.linspace(start, support - 10.0, 5), _FORWARD)
     check_recorded_line_axis(case, np.linspace(start, support, 5), _FORWARD)
-    side = np.array([1.0, 0.0, -0.0076])  # no Laue DBR: a short measured axis replays
-    check_recorded_line_axis(case, np.linspace(start, 2000.0, 5), side)
+    side = np.array([1.0, 0.0, -0.0076])
+    with pytest.raises(ValueError, match="recorded line axis"):
+        check_recorded_line_axis(case, np.linspace(start, 2000.0, 5), side)
     check_recorded_line_axis({"name": "fixed"}, np.linspace(1.0, 2.0, 3), side)
 
 

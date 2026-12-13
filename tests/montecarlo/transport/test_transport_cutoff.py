@@ -251,11 +251,20 @@ def test_cuda_source_uses_cpu_reference_cutoff_and_termination_rules():
         transport_package.joinpath(name).read_text()
         for name in ("_jit_device.py", "_jit_kernel.py")
     )
-    for source, cutoff, energy, step, exits_side in (
-        (cpu_source, "E_cut_e", "E_j", "step_j", "exit_side_j"),
-        (cuda_source, "cutoff_energy_keV", "energy_keV", "step_length_ang", "exits_side"),
+    for source, cutoff, stop, energy, step, exits_side in (
+        (cpu_source, "E_cut_e", "stop_E", "E_j", "step_j", "exit_side_j"),
+        (
+            cuda_source,
+            "cutoff_energy_keV",
+            "stop_energy",
+            "energy_keV",
+            "step_length_ang",
+            "exits_side",
+        ),
     ):
-        assert f"cutoff_distance = ({cutoff} - {energy}) / dEds" in source
+        # The stop is the electron cutoff, or the radiative bank switch above it.
+        assert f"else {cutoff}" in source
+        assert f"cutoff_distance = ({stop} - {energy}) / dEds" in source
         assert f"cutoff_distance < {step}" in source
         assert f"cutoff_distance == {step} and not geometry_event" in source
         assert f"{exits_side} = False" in source

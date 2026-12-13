@@ -7,7 +7,7 @@ emitted along ``Q_hat`` (forward, inside the brem cone when ``Q_hat`` is near
 the beam) therefore reaches a Bragg-angle detector as a narrow line at
 ``E_B``. Native PXR/CBS scoring omits it, even without channeling.
 
-**Reciprocity.** The photon mode of ``n`` is the time-reversed two-beam Laue
+**Laue geometry.** The photon mode of ``n`` is the time-reversed two-beam Laue
 mode: it enters through the exit face with unit transmitted and zero
 diffracted amplitude and obeys, along the inward depth ``u`` from the exit
 face, ``dP/du = i N P`` with::
@@ -29,6 +29,10 @@ Pendelloesung depletion. Kinematically (``ab, chi_0 -> 0``)
 ``int dE |D|^2 = |b|^2 2 pi u hbar c Q_s / |n.g|``, linear in the remaining
 depth.
 
+For Bragg geometry the reciprocal mode instead satisfies T(0)=1 and
+D(L)=0, with depth measured from the detector face (see _slab_modes).
+Both geometries are scored from either face.
+
 **Estimator.** The brem density per row is the track-length estimator of
 :func:`~pyrite.montecarlo.spectrum.brem.mc_brem_spectrum` toward ``Q_hat`` at
 ``E_B``, without its escape factor (the mode carries it). Rows are
@@ -38,7 +42,7 @@ then averaged onto the output bins or sampled at the nodes.
 
 Assumptions: ``chi_g chi_-g`` replaced by ``|chi_g|^2`` (no anomalous,
 Borrmann, absorption: negligible for thin crystals, conservative for thick
-ones); two-beam Laue geometry (``n.s > 0``, ``Q.s > 0``), both angles
+ones); two-beam Laue or Bragg geometry, both angles
 above ``3 sqrt(|chi_0|)``; perfect single-slab crystal (no mosaic, no layer
 stacks, laterally infinite); first-order two-beam equations with ``chi_g``,
 ``chi_0`` flat across the line; unpolarized brem; brem density and direction
@@ -61,9 +65,9 @@ from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
 from ._ordered_bincount import ordered_bincount
 
-#: Native two-beam Laue model marker: DBR in the line spectra (#1166) and the
+#: Native two-beam slab model marker: DBR in the line spectra (#1166) and the
 #: Kossel term of the characteristic spectrum (v2, #1176).
-DIFFRACTED_BREM_MODEL = "two-beam-laue-dbr-kossel-v2"
+DIFFRACTED_BREM_MODEL = "two-beam-slab-dbr-kossel-v3"
 
 _HBARC_EV_ANG = 1973.269804
 _DEPTH_BINS = 64
@@ -125,6 +129,8 @@ def _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0):
     kap0 = k * chi_0 / (2.0 * ns)
     kaph = k**2 * chi_0 / (2.0 * Qs)
     es = np.cross(n, g)
+    if not np.any(es):
+        es = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
     es /= np.linalg.norm(es)
     Qhat = Q / np.linalg.norm(Q, axis=1)[:, None]
     for e in (es, np.cross(es, n)):
@@ -132,13 +138,72 @@ def _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0):
         b2 = k**4 * chi_g_abs**2 * C**2 / (4.0 * Qs**2)
         ab = k**4 * chi_g_abs**2 * C**2 / (4.0 * k * ns * Qs)
         half = 0.5 * (q + kaph - kap0)
-        root = np.sqrt(half * half + ab)
+        root = np.sqrt(half * half + ab + 0j)
         # The expression is symmetric in lambda_1 <-> lambda_2; Im(root) >= 0 keeps
         # exp(i (lambda_1 - lambda_2) u) bounded in thick absorbing crystals.
         root = np.where(root.imag < 0.0, -root, root)
         lam2 = 0.5 * (kap0 + q + kaph) - root
         split = 2.0 * root  # lambda_1 - lambda_2
         yield split, lam2, lam2 - q - kaph, np.sqrt(b2), C
+
+
+def _slab_modes(energy, n, g, s, chi, chi0, depth, thickness, *, cross=False):
+    """Reciprocal fields at depths measured from the +s face [angstrom].
+
+    Same two-wave N as Laue. Orient s toward the detector. For Qs < 0,
+    propagate (1,0) back from the far face and normalize T(0)=1. Factor
+    out exp(-i lambda_plus v) at distance v from that face to avoid growth.
+    D(L)=0 and the zero-coupling field is the bare attenuated wave.
+
+    Validation: photon-bragg-reciprocity
+    """
+    E = np.atleast_1d(np.asarray(energy, float))
+    u = np.atleast_1d(depth)
+    if np.dot(n, s) < 0:
+        s = -np.asarray(s)
+        u = thickness - u
+    qs = E / _HBARC_EV_ANG * np.dot(n, s) + np.dot(g, s)
+    # Exclude grazing samples in the wings as well as at line centre.
+    k = E / _HBARC_EV_ANG
+    floor = 3 * np.sqrt(abs(chi0)) * np.linalg.norm(k[:, None] * np.asarray(n) + g, axis=1)
+    forward = qs > floor
+    back = qs < -floor
+    if np.all(forward):
+        return _laue_modes(E, n, g, s, chi, chi0, u, cross=cross, diffracted_only=not cross)
+    T = np.zeros((u.size, E.size))
+    D = np.zeros_like(T)
+    X = np.zeros_like(T, dtype=complex)
+    result = (T, D, X) if cross else (T, D)
+    grazing = ~(forward | back)
+    if grazing.any():
+        T[:, grazing] = np.exp(-k[grazing] * np.imag(chi0) * u[:, None] / np.dot(n, s))
+    if forward.any():
+        for dest, values in zip(
+            result, _laue_modes(E[forward], n, g, s, chi, chi0, u, cross=cross), strict=True
+        ):
+            dest[:, forward] = values
+    if not back.any():
+        return result
+
+    def ratio(distance, delta):
+        return np.where(
+            delta == 0,
+            1j * distance,
+            np.expm1(1j * delta * distance) / np.where(delta == 0, 1, delta),
+        )
+
+    v = (thickness - u)[:, None]
+    for split, lower, mode, coupling, C in _laue_mode_terms(E[back], n, g, s, chi, chi0):
+        # mode = lambda_minus - N22 = N11 - lambda_plus.
+        r = ratio(v, split)
+        scale = np.exp(1j * (lower + split) * u[:, None]) / (1 - mode * ratio(thickness, split))
+        t = scale * (1 - mode * r)
+        d = scale * coupling * r  # N21 is negative for the backward wave
+        T[:, back] += 0.5 * abs(t) ** 2
+        D[:, back] += 0.5 * abs(d) ** 2
+        if cross:
+            X[:, back] += C * np.conj(t) * d
+    return result
 
 
 def _numpy_laue_modes(E, u, terms, cross):
@@ -305,11 +370,11 @@ def _bragg_window_parts(thickness, n_hat, g, s_hat, E_B, chi_g_abs, chi_0, max_s
     k = E_B / _HBARC_EV_ANG
     Qs = float((k * n_hat + g) @ s_hat)
     dE_dq = _HBARC_EV_ANG * Qs / abs(float(n_hat @ g))
-    coupling = k**2 * chi_g_abs / np.sqrt(4.0 * k * float(n_hat @ s_hat) * Qs)
+    coupling = k**2 * chi_g_abs / np.sqrt(4.0 * k * abs(float(n_hat @ s_hat) * Qs))
     width_q = 2.0 * np.pi / thickness
     half_q = _WIDTHS * width_q + 20.0 * 2.0 * coupling
-    span = min(half_q * dE_dq, 1500.0)
-    step = min(width_q / 4.0 * dE_dq, 2.0 * span / 2000.0, max_step)
+    span = min(half_q * abs(dE_dq), 1500.0)
+    step = min(width_q / 4.0 * abs(dE_dq), 2.0 * span / 2000.0, max_step)
     step = max(step, 2.0 * span / _MAX_NODES)
     # Resonance q = Re(kappa_0 - kappa_h): the refraction shift of the line.
     shift = float(np.real(chi_0)) * (k / (2.0 * float(n_hat @ s_hat)) - k**2 / (2.0 * Qs)) * dE_dq
@@ -343,7 +408,7 @@ def reflection_line(depth_weight, edges, energy_grid, n_hat, g, s_hat, E_B, chi_
     thickness = float(edges[-1])
     u = thickness - 0.5 * (edges[:-1] + edges[1:])
     E = bragg_window(thickness, n_hat, g, s_hat, E_B, chi_g_abs, chi_0)
-    S = depth_weight @ laue_diffracted_intensity(E, n_hat, g, s_hat, chi_g_abs, chi_0, u)
+    S = depth_weight @ _slab_modes(E, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness)[1]
     return E, S
 
 
@@ -373,8 +438,8 @@ def bragg_reflections(case, n_hat, energy_grid, margin_eV=1500.0, detail=False):
     fields), of modulus ``|chi_g|``.
 
     A reflection qualifies when ``n.g < 0`` puts ``E_B`` within ``margin_eV``
-    of the grid and both ``n.s`` and ``Q_hat.s`` exceed ``3 sqrt(|chi_0|)``
-    (Laue, outside total external reflection). ``chi_0`` is returned with
+    of the grid and both ``|n.s|`` and ``|Q_hat.s|`` exceed ``3 sqrt(|chi_0|)``
+    (outside total external reflection). ``chi_0`` is returned with
     ``Im > 0`` absorbing.
 
     Validation: diffracted-bremsstrahlung, diffracted-characteristic-radiation
@@ -411,7 +476,7 @@ def bragg_reflections(case, n_hat, energy_grid, margin_eV=1500.0, detail=False):
         Q = E_B / _HBARC_EV_ANG * n + g
         c0 = complex(chi_0(case["crystal"], E_B))
         floor = 3.0 * np.sqrt(abs(c0))
-        if n @ s_hat <= floor or Q @ s_hat <= floor * np.linalg.norm(Q):
+        if abs(n @ s_hat) <= floor or abs(Q @ s_hat) <= floor * np.linalg.norm(Q):
             continue
         cr, ci, _, _ = emission_coupling_tables(
             case["crystal"], [hkl], np.array([E_B]), case.get("B_ang2", 0.0), use_henke=True

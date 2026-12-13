@@ -393,6 +393,7 @@ def test_run_profile_and_material_dispatch(monkeypatch):
     class _FakeCatalog:
         profile_names = ("standard", "sub_100keV")
         material_keys = ("hopg", "mose2")
+        profile_photon_transports = frozenset()
 
         def profile_detector_set(self, _name):
             return {
@@ -429,6 +430,7 @@ def test_run_profile_with_membership_defaults_materials(monkeypatch):
     class _FakeCatalog:
         profile_names = ("standard", "sub_100keV")
         material_keys = ("hopg", "mose2")
+        profile_photon_transports = frozenset()
 
         def profile_detector_set(self, _name):
             return {
@@ -463,6 +465,7 @@ def test_run_profile_without_membership_uses_catalog_materials(monkeypatch):
     class _FakeCatalog:
         profile_names = ("standard", "sub_100keV")
         material_keys = ("mose2", "hopg")
+        profile_photon_transports = frozenset()
 
         def profile_detector_set(self, _name):
             return {

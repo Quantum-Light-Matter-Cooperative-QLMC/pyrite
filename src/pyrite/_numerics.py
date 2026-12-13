@@ -309,6 +309,8 @@ class Physics:
         ``"two-beam"`` opts into experimental transported-history Maxwell
         PXR/DTR/CBS scoring (CPU, one perfect crystal layer and reflection).
         It replaces the line scorer and retains signed TR/line interference.
+        In eligible single-reflection cases the central-ray mixing and extinction
+        tests also select this solver automatically for ``"none"`` and ``"history"``.
     transition_lattice_origin_ang
         Lattice origin relative to the entrance face, in Å, for ``"two-beam"``;
         omitted means (0, 0, 0). It changes the surface-termination phase.

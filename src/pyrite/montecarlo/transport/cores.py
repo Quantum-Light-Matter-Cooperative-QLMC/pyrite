@@ -15,7 +15,7 @@ from ..geometry import X_MIN, Y_MAX, Z_MAX, Z_MIN
 from ..groove import _first_surface_event_scalar_numba
 from . import _jit_cutoff_bound as _cutoff
 from . import _jit_moment_lookup as _moments
-from ._jit_radiative import _sample_hard_photon
+from ._jit_radiative import _sample_hard_photon, radiative_layer_moments_scalar
 from ._layer_cells import layer_cell as cell
 from ._layer_cells import layer_row as prefix
 from .cone_split import EXIT_CONE_SPLIT, _event_key, cone_split_event
@@ -266,7 +266,7 @@ def make_cpu_transport_core(
                 rad_nel,
                 rad_nT,
                 rad_Z,
-                _rad_ncm3,
+                rad_ncm3,
                 rad_incident,
                 rad_nominal,
                 rad_top,
@@ -886,11 +886,11 @@ def make_cpu_transport_core(
             if radiative:
                 rad_k_eV, rad_event_Z = 0.0, 0
                 if event_j == EVENT_HARD_RADIATIVE:
-                    # The proposal uses row-start hazard, the sample uses pre-event energy.
+                    # Row-start proposal, pre-event sample. Exact: selection reads the element rates.
                     rad_event_L = L + rad_upper_offset * (E_end_j > 1e5)
-                    _, mu_event = _moments.exact_moments(
-                        radiative_args, rad_event_L, E_end_j * 1e3, rad_scratch_rates
-                    )
+                    _, mu_event = radiative_layer_moments_scalar(
+                        rad_nel, rad_nT, rad_Z, rad_ncm3, rad_incident, rad_nominal, rad_top, rad_chi, rad_event_L, E_end_j * 1e3, rad_cutoff_eV, rad_scratch_rates, rad_plasma,
+                    )  # fmt: skip
                     u_el = _stream_uniform_scalar(rad_keys[e], rad_draws[k])
                     u_k = _stream_uniform_scalar(rad_keys[e], rad_draws[k] + _SM64_ONE)
                     rad_draws[k] += np.uint64(2)

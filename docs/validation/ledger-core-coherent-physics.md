@@ -1048,3 +1048,24 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** arcsine moments `a²/2`, `3a⁴/8` and the even fold at 8-node accuracy; Gaussian mean/variance; biaxial `d` ratios on Si (004)/(400) and `det F`; registry and catalog unchanged; zero-strain planar profile bitwise; CBS Si (004) at ψ = 5 mrad, δψ = 0.1 mrad, equal to `sin(ψ+δψ)/sin ψ − 1` within 1e-10 and to `δψ cot ψ` within 1e-4; arcsine CBS RMS `E a cot ψ/√2`; PXR Si (220) at θ_B = 90° − tilt, `1/(1+ε)` within 1e-12 and classical `d ln E/dδψ = −cot θ_B` at 45° and 75° within 1e-3; biaxial (440) film strain on Si (111)/(311) PXR at +90° azimuth equals an independent pure-stretch `F⁻¹g` reference within 1e-10 (+0.778 per unit ε; the uncorrected rebuild gives +0.150/+0.235); biaxial normals in the slab plane of the diamond (400) cut ((010), (011)) equal the same reference within 1e-10 (+0.2578, −0.5801, −0.9990 per unit ε); oblique biaxial normals (111), (100), (210) on Si (440) are refused by an explicit cut-normal test; zero-amplitude line and planar ensembles equal the direct calls bitwise; the planar tilt ensemble equals the weighted member mean; Si(110) isotropic strain `d ln E/dε` in (−2.0, −1.2)
 - **Anchor:** `tests/materials/test_strain_ensemble.py`; `tests/montecarlo/channeling/test_planar_strain_ensemble.py`; `checks/strain_ensemble_1058.py` (reproduces `check-records/strain-ensemble-1058.json` through this API)
 - **Notes:** research/experimental surface (`pyrite.experimental.materials`) only: no default, CLI, identity or catalog change. It replaces the #1058 stage-0 `CRYSTALS` patch. The ported check reproduces the committed record (run at `ee485009f`): CBS, PXR and extinction rows within 4e-16; planar yields within 1.6e-5 and ensemble yield ratios within 5e-6. On the same revision, the original patch path gives the same aligned yields and strain shifts as the port, bit for bit, so the planar residual comes from solver changes upstream since `ee485009f`, not from the API. Thick-crystal dechanneling lowers the CR contrast; the scope is entry populations. Fresh-context verification at `e6427dee4` returned `discrepancy`, confined to the biaxial rebuild roll in `line_energy_ensemble`. That is fixed and pinned (see Checks). Re-verification found two more biaxial defects. The roll probe could be the cut normal itself on reciprocal-axis cuts (diamond (400) with normal (010)), and the obliquity guard tested only the probe. Both are fixed and pinned (see Checks). The final re-verification returned `verified`, which supports `anchored`. The guard accepts about 4.5e-5 rad on the along-the-cut side against 1e-9 rad on the normal side; integer Miller indices on catalog cells do not fall in that window. [Independent verification](radiation-physics/strain-quasi-static-ensemble.md). Human sign-off belongs to #277.
+
+## `photon-bragg-reciprocity`
+
+- **Claim:** DBR and Kossel photons in a perfect slab use reciprocal Laue or Bragg boundary conditions on either detector face.
+- **Code:** `montecarlo/spectrum/diffracted_brem.py::_slab_modes`, `montecarlo/spectrum/diffracted_characteristic.py::_kossel_modes`
+- **Source:** Authier, *Dynamical Theory of X-ray Diffraction*, two-wave equations as in `diffracted-bremsstrahlung`. [Boundary derivation](radiation-physics/photon-bragg-reciprocity.md).
+- **Assumptions:** isolated reflection, nongrazing beams, scalar mean absorption and conjugate couplings. Zero coupling recovers bare propagation.
+- **Status:** anchored
+- **Checks:** independent matrix exponential on both faces, lossless flux, thick saturation, grazing exclusion and production selection.
+- **Anchor:** `tests/montecarlo/spectrum/test_photon_bragg.py`
+- **Notes:** #2058 extends the two Laue claims above. The Laue flux normalization and integrated reflectivity limits apply only to transmitted geometry.
+
+## `photon-dynamical-selection`
+
+- **Claim:** campaign lowering selects joint Maxwell scoring when the same supported reflection trips both central-ray Born tests.
+- **Code:** `campaign/transition_cases.py::resolve_dynamical_diffraction`
+- **Source:** [Selection derivation](radiation-physics/photon-dynamical-selection.md) from `kinematic-validity-envelope` and `dtr-transported-current`.
+- **Status:** anchored
+- **Checks:** weak coupling preserves the requested model, thick silicon selects two-beam and multiple reflections retain the warning.
+- **Anchor:** `tests/montecarlo/spectrum/test_dtr_production.py`
+- **Notes:** #2058. Dispatch policy only. The experimental joint spectrum lacks a published-spectrum anchor.

@@ -39,8 +39,8 @@ from pyrite.montecarlo.transport.stopping import spliced_stopping_keV_per_ang
 from tests.helpers.bremslib import synthetic_bremslib_arrays
 
 
-def _table(scale):
-    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=6)
+def _table(scale, atomic_number=6):
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=atomic_number)
     return replace(
         table,
         # Exact intended endpoints; log-grid refinement can shift them by an ulp.
@@ -172,6 +172,36 @@ def test_groove_surface_preempts_hard_photon_until_material_reentry(monkeypatch,
     )
     u = _stream_uniform_scalar(radiative_stream_keys(seed, 1)[0], np.uint64(0))
     assert spent == pytest.approx(-np.log(u), rel=2e-12)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("core", CPU_CORES)
+@pytest.mark.parametrize("moments", ["table", "exact"])
+@pytest.mark.parametrize("emitter", [6, 14])
+def test_compound_hard_photons_select_the_emitting_element(core, moments, emitter):
+    # The other element carries no appreciable rate, so every photon is the
+    # emitter's. Both positions, so unfilled element rates cannot pass twice.
+    tables = {
+        symbol: _table(1e5 if z == emitter else 1e-20, atomic_number=z)
+        for symbol, z in (("C", 6), ("Si", 14))
+    }
+    result = simulate_trajectories(
+        E0_keV=60.0,
+        Ne=80,
+        thickness_ang=4_000.0,
+        composition=[("C", 0.05), ("Si", 0.05)],
+        E_cut_keV=10.0,
+        seed=42,
+        energy_model="midpoint",
+        transport_core=core,
+        radiative_model="bremslib-soft-hard",
+        radiative_cutoff_eV=1_000.0,
+        bremslib_tables=tables,
+        radiative_moments=moments,
+    )
+    emitted = result["hard_radiative_k_eV"] > 0
+    assert np.any(emitted)
+    np.testing.assert_array_equal(result["hard_radiative_Z"][emitted], emitter)
 
 
 @pytest.mark.slow
