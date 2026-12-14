@@ -15,7 +15,7 @@ import numpy as np
 
 from ..._backend import _to_cpu
 from ..._entry_sampling import EntrySampling
-from .adaptive_batch_means import BATCH_MEANS_BATCHES, _batch_summary, scored_batches
+from .adaptive_batch_means import BATCH_MEANS_BATCHES, _batch_summary, _summary, scored_batches
 
 
 def scramble_spans(n: int, scramble_size: int, batches: int = BATCH_MEANS_BATCHES):
@@ -51,22 +51,26 @@ def attach_entry_sampling(case, transport, output) -> None:
     n, n_brem = int(case["Ne"]), int(case["Ne_brem"])
     cxr_spans, brem_spans = scramble_spans(n, size), scramble_spans(n_brem, size)
     scored = selected_case(case, output.get("reflection_selection"))
-    cxr, brem, lines = scored_batches(scored, transport, cxr_spans, brem_spans, characteristic=True)
+    extra = ("spec_characteristic", "diffracted_brem", "diffracted_characteristic")
+    parts = scored_batches(scored, transport, cxr_spans, brem_spans, extra=extra)
     E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
+    brem_sizes = [b - a for a, b in brem_spans]
+    # The Kossel term shares the characteristic lines' spans: one batch mean of the sum.
+    kossel = zip(parts["spec_characteristic"], parts["diffracted_characteristic"], strict=True)
+    lines = [a + b for a, b in kossel]
     summary: dict[str, Any] = {
         "n_batches": len(cxr_spans),
         "n_batches_brem": len(brem_spans),
         # Studentize with t quantiles on K - 1 degrees of freedom, not 1.96.
         "degrees_of_freedom": len(cxr_spans) - 1,
         "degrees_of_freedom_brem": len(brem_spans) - 1,
-        "spec": _batch_summary(E_grid, cxr, [b - a for a, b in cxr_spans]),
-        "brem_wide": _batch_summary(E_brem, brem, [b - a for a, b in brem_spans]),
-        "spec_characteristic": _batch_summary(E_grid, lines, [b - a for a, b in brem_spans]),
+        "spec": _line_summary(E_grid, parts, cxr_spans, brem_spans),
+        "brem_wide": _batch_summary(E_brem, parts["brem_wide"], brem_sizes),
+        "spec_characteristic": _batch_summary(E_grid, lines, brem_sizes),
     }
     for key in ("spec", "brem_wide", "spec_characteristic"):
-        # Batches score no diffracted brem (in ``spec``) or Kossel lines (in
-        # ``spec_characteristic``): report how far the batch mean misses the
-        # reported array, so an error bar that omits those terms is visible.
+        # Diagnostic: how far the batch mean misses the reported array, e.g.
+        # when a measured reflection selection changes a scored term.
         reported = np.asarray(_to_cpu(output[key]), dtype=float)
         peak = float(np.max(np.abs(reported))) if reported.size else 0.0
         missing = float(np.max(np.abs(reported - summary[key]["mean"]))) if peak else 0.0
@@ -77,3 +81,26 @@ def attach_entry_sampling(case, transport, output) -> None:
         "scrambles_brem": n_brem // size,
         "batch_means": summary,
     }
+
+
+def _line_summary(E_grid, parts, cxr_spans, brem_spans):
+    """Batch means of ``spec`` including its diffracted bremsstrahlung.
+
+    Diffracted brem is scored on the ``Ne_brem`` population. When the line and
+    brem spans coincide, each batch's sum is one whole-scramble replicate and
+    the estimator is exact. Otherwise the two batch means add and their
+    standard errors add linearly, an upper bound (the terms share primaries),
+    as in the IID batch means.
+
+    Validation: beam-phase-space-injection
+    """
+    cxr, dbr = parts["spec"], parts["diffracted_brem"]
+    if cxr_spans == brem_spans:
+        sums = [a + b for a, b in zip(cxr, dbr, strict=True)]
+        return _batch_summary(E_grid, sums, [b - a for a, b in cxr_spans])
+    spec = _batch_summary(E_grid, cxr, [b - a for a, b in cxr_spans])
+    if not any(np.any(values) for values in dbr):
+        return spec
+    extra = _batch_summary(E_grid, dbr, [b - a for a, b in brem_spans])
+    error = spec["standard_error"] + extra["standard_error"]
+    return _summary(E_grid, spec["mean"] + extra["mean"], error)
