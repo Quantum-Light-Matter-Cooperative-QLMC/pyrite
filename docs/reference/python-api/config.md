@@ -27,7 +27,10 @@ numerics = Numerics(
     ),
     execution=KernelTuning(transport_core="auto", cxr_chunk=None, brem_chunk=None),
     variance_reduction=VarianceReduction(
-        line_roulette=None, cone_split=None, absorption_pruning=None
+        line_roulette=None,
+        cone_split=None,
+        absorption_pruning=None,
+        entry_sampling=None,
     ),
     seed=None,
 )
@@ -39,7 +42,7 @@ numerics = Numerics(
 | `transport` | `TransportNumerics` | `energy_model`, `max_dE_frac` |
 | `radiation` | `RadiationNumerics` | `cxr_reflections`, `energy_bins`, `line_resolution`, `temporal_profile` |
 | `execution` | `KernelTuning` | `transport_core`, `cxr_chunk`, `brem_chunk`, streaming, math mode and CUDA launch controls |
-| `variance_reduction` | `VarianceReduction` (experimental) | `line_roulette`, `cone_split`, `absorption_pruning` |
+| `variance_reduction` | `VarianceReduction` (experimental) | `line_roulette`, `cone_split`, `absorption_pruning`, `entry_sampling` |
 
 An omitted section takes its defaults; change one with
 `dataclasses.replace(numerics, radiation=...)`. Sections lower to the same case
@@ -66,6 +69,7 @@ field of a section passed alongside it.
    pyrite.config.FixedSampling
    pyrite.config.LineRoulette
    pyrite.config.ConeSplitting
+   pyrite.config.EntrySampling
    pyrite.config.AbsorptionPruning
    pyrite.config.RadiationNumerics
    pyrite.config.TransportNumerics
