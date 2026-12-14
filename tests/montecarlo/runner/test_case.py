@@ -43,6 +43,18 @@ def test_case_process_pickle_preserves_absent_keys():
         assert pickle.dumps(restored.to_dict()[key], protocol=5) == pickle.dumps(value, protocol=5)
 
 
+def test_cxr_stokes_identity_changes_only_when_requested():
+    from pyrite.campaign.profiles import case_content_key
+
+    payload = _legacy_case()
+    ordinary = Case(**payload)
+    polarized = Case(**payload, cxr_stokes=True)
+    assert "cxr_stokes" not in ordinary
+    assert pickle.loads(pickle.dumps(polarized)).to_dict()["cxr_stokes"] is True
+    assert case_content_key(ordinary) == case_content_key({**payload, "cxr_stokes": False})
+    assert case_content_key(ordinary) != case_content_key(polarized)
+
+
 def test_case_round_trips_conditional_divergence_keys_in_legacy_order():
     sweep = Sweep(
         material="mose2",

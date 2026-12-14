@@ -697,6 +697,26 @@ def _runner_tp(segs, *, ne_lines=None, ne_brem=None):
     }
 
 
+def test_scalar_runner_opt_in_preserves_both_line_intensities(monkeypatch):
+    import pyrite.montecarlo.runner as runner
+
+    monkeypatch.setattr(runner, "_brem_wide_from_segments", lambda *a, **k: np.zeros_like(E_GRID))
+    monkeypatch.setattr(
+        runner, "_characteristic_from_segments", lambda *a, **k: np.zeros_like(E_GRID)
+    )
+    case = _runner_case(coherent=True)
+    segments = _segments(2)
+    transport = _runner_tp(segments)
+    plain = runner._spectrum_case_impl(case, transport)
+    polarized = runner._spectrum_case_impl({**case, "cxr_stokes": True}, transport)
+    for key in ("spec", "spec_coherent"):
+        stokes_key = f"{key}_stokes"
+        assert stokes_key not in plain
+        assert polarized[stokes_key].shape == (E_GRID.size, 4)
+        np.testing.assert_array_equal(polarized[key], plain[key])
+        np.testing.assert_array_equal(polarized[stokes_key][:, 0], plain[key])
+
+
 def test_runner_always_stores_incoherent_spec_and_omits_spec_coherent(monkeypatch):
     """Default (incoherent) emission: `spec` is the incoherent line sum and no
     `spec_coherent` is attached -- so no downstream `record["spec"]` consumer can

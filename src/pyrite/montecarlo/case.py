@@ -163,6 +163,7 @@ _CASE_KEY_ORDER = (
     "cxr_fiber_batch_size",
     "absorption_pruning",
     "entry_sampling",
+    "cxr_stokes",
 )
 
 
@@ -487,14 +488,16 @@ class Case(Mapping[str, Any]):
     # Opt-in scrambled Sobol entrance (#1898), appended for pickle offsets;
     # absent is the IID entrance, so existing case keys stay valid.
     entry_sampling: dict[str, object] | _Absent = _ABSENT
+    cxr_stokes: Literal[True] | _Absent = _ABSENT
+    """Request intrinsic kinematic PXR + CBS Stokes densities on the line grid."""
 
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Only entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
+        # Only cxr_stokes, entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
         # characteristic_chunk, cone_split and transport_realization postdate
         # the legacy layout.
-        for _ in range(8):
+        for _ in range(9):
             if state[-1] is not _ABSENT:
                 break
             state.pop()
@@ -563,6 +566,7 @@ class Case(Mapping[str, Any]):
         self._validate_execution()
         for name in (
             "coherent_emission",
+            "cxr_stokes",
             "temporal_profile",
             "straggling",
             "allow_physics_fallback",

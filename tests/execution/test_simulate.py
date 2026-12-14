@@ -7,7 +7,7 @@ import pytest
 
 from pyrite import Scene, api
 from pyrite.beams import Beam, PointBunch, Spot
-from pyrite.config import FixedSampling, Numerics, Physics
+from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
 from pyrite.detectors import Detector, IdealPhotonCounter, PixelGrid, PlanarDetector, PlanarPose
 from pyrite.execution import LocalExecutor
 from pyrite.geometry import Footprint, Slab
@@ -96,6 +96,30 @@ def test_scalar_executor_matches_default_and_component_calls(scene, controls, mo
     assert len(calls) == 2
     assert calls[0][1] == {"callback": None, "progress": False, "keep_results": True}
     assert actual.provenance["input_scene"] is scene
+
+
+def test_scalar_simulate_lowers_and_exposes_cxr_stokes(scene, controls, monkeypatch):
+    trace = scalar_output()["spec"]
+    stokes = np.column_stack((trace, -trace, np.zeros((trace.size, 2))))
+
+    def run(case, **options):
+        if case.get("cxr_stokes"):
+            return {**scalar_output(), "spec_stokes": stokes}
+        return scalar_output()
+
+    monkeypatch.setattr(api, "run_case", run)
+    physics = Physics(bremsstrahlung_model="eedl", radiative_model="uncoupled")
+    radiation = RadiationNumerics(cxr_reflections=CxrReflections(n_families=4))
+    baseline = api.simulate(scene, physics=physics, numerics=replace(controls, radiation=radiation))
+    radiation = replace(radiation, cxr_stokes=True)
+    polarized = api.simulate(
+        scene, physics=physics, numerics=replace(controls, radiation=radiation)
+    )
+    assert "cxr_stokes" not in baseline.case
+    assert polarized.case["cxr_stokes"] is True
+    assert polarized.provenance.identity_digest != baseline.provenance.identity_digest
+    assert baseline.cxr.incoherent_stokes is None
+    np.testing.assert_array_equal(polarized.cxr.incoherent_stokes, stokes)
 
 
 @pytest.mark.parametrize("counting", [False, True])

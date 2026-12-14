@@ -464,10 +464,10 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Claim:** the coherency matrix of the transverse CXR field gives intrinsic Stokes parameters in a shared laboratory basis.
 - **Code:** `montecarlo/spectrum/cxr/_stokes.py::stokes_fields`
 - **Source:** Mishchenko et al., *Scattering, Absorption, and Emission of Light by Small Particles*, §1.3, with PyRITE's axial-source sign convention. Shchagin (2015), Eq. (20), supplies the small-angle kinematic PXR reference.
-- **Status:** unverified
-- **Checks:** circular sign, common phase, transverse basis, rotational symmetry and the kinematic PXR analyzer ratio.
-- **Anchor:** `tests/montecarlo/spectrum/test_cxr_stokes.py`
-- **Notes:** [Derivation and conventions](radiation-physics/cxr-stokes-output.md).
+- **Status:** anchored
+- **Checks:** circular sign, common phase, transverse basis, rotational symmetry, bitwise preservation of the scalar trace, and common exact-node support and far-tail approximation for a windowed polarized flight. The production single-ray PXR calculation exercises the signed near-Bragg ratio and unit linear degree of Shchagin's small-angle result.
+- **Anchor:** `tests/montecarlo/spectrum/test_cxr_stokes.py` (`test_pxr_production_near_bragg_matches_shchagin`, `test_windowed_flight_uses_one_support_for_all_stokes`)
+- **Notes:** Independently rederived on 2026-12-14 after correcting the grouped-analyzer support. [Derivation and conventions](radiation-physics/cxr-stokes-output.md).
 
 ## `line-amplitude-fusion`
 

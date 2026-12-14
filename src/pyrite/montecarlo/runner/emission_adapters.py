@@ -37,6 +37,7 @@ class EmissionBatch:
     electron_band_weights: Any = None
     line_screen: Any = None
     characteristic_band_eV: tuple[float, float] | None = None
+    stokes: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class EmissionOutput:
 
     slot: str
     values: Any
+    stokes: Any = None
 
 
 Score = Callable[[EmissionBatch], EmissionOutput]
@@ -340,6 +342,8 @@ def _cxr(batch: EmissionBatch) -> EmissionOutput:
         kwargs["coefficient_capture"] = batch.coefficient_capture
     else:
         kwargs["truncation_audit"] = batch.truncation_audit
+    if batch.stokes:
+        kwargs["stokes"] = True
     values = runner._cxr_for_segments(
         batch.segments,
         batch.energy_eV,
@@ -349,7 +353,24 @@ def _cxr(batch: EmissionBatch) -> EmissionOutput:
         batch.groove,
         **kwargs,
     )
-    return EmissionOutput("spec_coherent" if batch.coherent else "spec", values)
+    slot = "spec_coherent" if batch.coherent else "spec"
+    if batch.stokes:
+        return EmissionOutput(slot, values[:, 0].copy(), values)
+    return EmissionOutput(slot, values)
+
+
+def cxr_stokes_requested(case) -> bool:
+    """Validate the scalar line routes that expose the polarization diagnostic."""
+    if not case.get("cxr_stokes"):
+        return False
+    if case.get("cxr_source") == "none":
+        raise ValueError("cxr_stokes requires kinematic CXR scoring")
+    if (case.get("transition_radiation") or {}).get("model") == "two-beam":
+        raise ValueError("cxr_stokes is unavailable for the two-beam source")
+    for key in ("cxr_fiber", "line_roulette", "reflection_selection", "cone_split"):
+        if case.get(key) is not None:
+            raise ValueError(f"cxr_stokes is unavailable with {key}")
+    return True
 
 
 def _no_cxr(batch: EmissionBatch) -> EmissionOutput:

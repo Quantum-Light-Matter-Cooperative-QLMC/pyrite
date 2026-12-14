@@ -221,6 +221,8 @@ def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
     # "reproducible" stays absent so existing keys are unchanged.
     if resolve_math_mode(execution.math).mode == "fast":
         cases = [replace(case, math="fast") for case in cases]
+    if numerics.radiation.cxr_stokes:
+        cases = [replace(case, cxr_stokes=True) for case in cases]
     return cases
 
 

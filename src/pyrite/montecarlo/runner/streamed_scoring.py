@@ -50,6 +50,7 @@ from .fallbacks import measure_block_fallbacks
 #: reached through the same line and continuum seams as the retained route.
 STREAM_REFUSED_KEYS = (
     "coherent_emission",
+    "cxr_stokes",
     "temporal_profile",
     "photon_transport",
     "reflection_selection",

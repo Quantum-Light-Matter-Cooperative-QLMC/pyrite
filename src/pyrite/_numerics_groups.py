@@ -62,12 +62,15 @@ class RadiationNumerics:
     explicit values do, and cannot be combined with an explicit
     ``energy_bins.cxr`` grid. ``temporal_profile`` opts into the temporal CXR
     output diagnostic; ``False`` adds no case-identity key.
+    ``cxr_stokes`` opts into intrinsic Stokes densities for a scalar observation
+    direction with a fixed reflection set.
     """
 
     cxr_reflections: CxrReflections = field(default_factory=CxrReflections)
     energy_bins: EnergyBins | None = None
     line_resolution: Literal["sinc-oversampled", "sinc-nyquist"] | None = None
     temporal_profile: bool = False
+    cxr_stokes: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.cxr_reflections, CxrReflections):
@@ -76,12 +79,15 @@ class RadiationNumerics:
             raise TypeError("energy_bins must be an EnergyBins or None")
         if type(self.temporal_profile) is not bool:
             raise TypeError("temporal_profile must be a bool")
+        if type(self.cxr_stokes) is not bool:
+            raise TypeError("cxr_stokes must be a bool")
         validate_line_resolution(self.line_resolution, self.energy_bins)
 
     def __setstate__(self, state: dict[str, object]) -> None:
         # Pickles from before #1947 carry no line-resolution or temporal entry.
         state.setdefault("line_resolution", None)
         state.setdefault("temporal_profile", False)
+        state.setdefault("cxr_stokes", False)
         self.__dict__.update(state)
 
 

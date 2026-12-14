@@ -28,6 +28,21 @@ Use `pyrite.results` for computed values. Historical root object pages remain li
    pyrite.results.directional.DirectionalSpectrum
 ```
 
+## Intrinsic CXR polarization
+
+`result.cxr.incoherent_stokes` and `result.cxr.coherent_stokes` are
+optional arrays with one row per CXR energy node and columns `I, Q, U, V`.
+The units are photons per incident electron per eV per sr. The arrays
+describe the kinematic PXR and CBS fields with their interference. Other
+sources, including diffracted bremsstrahlung, are outside these arrays.
+Checkpoint line records use `spec_stokes` and `spec_coherent_stokes`.
+
+`pyrite.radiation.mc_cxr_spectrum(..., stokes=True)` returns these columns
+directly. Supply one reflection to isolate its line, or select
+`stokes="pxr"` or `stokes="cbs"` to isolate a mechanism's diagonal
+contribution. For the analyzer axes and sign conventions, see
+[Intrinsic CXR Stokes parameters](../../validation/radiation-physics/cxr-stokes-output.md).
+
 ## Acquired counts
 
 `AcquisitionBatch` holds computed expected/realized counts; it is not an

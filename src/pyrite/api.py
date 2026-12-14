@@ -406,6 +406,8 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
     case, xsgen_tables = _source_case(request)
     refuse_mixed_cxr(case)  # before transport; the line scorer refuses it too
     if isinstance(scene.detector, PlanarDetector):
+        if resolved_numerics.radiation.cxr_stokes:
+            raise ValueError("cxr_stokes requires a scalar observation direction")
         if resolved_numerics.radiation.temporal_profile:
             raise ValueError("temporal_profile currently requires a scalar Detector")
         with run_progress(progress):
@@ -532,6 +534,8 @@ def _case_result(
         cxr=CxrSpectra(
             SpectralDensity(output["E_grid"], output["spec"], **cxr_sampling),
             None if coherent is None else SpectralDensity(output["E_grid"], coherent),
+            incoherent_stokes=output.get("spec_stokes"),
+            coherent_stokes=output.get("spec_coherent_stokes"),
         ),
         brem=SpectralDensity(background_energy, background),
         characteristic=(

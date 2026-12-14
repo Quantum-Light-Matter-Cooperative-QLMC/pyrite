@@ -40,7 +40,7 @@ numerics = Numerics(
 |---|---|---|
 | `sampling` | `FixedSampling` or `AdaptiveSampling` | Monte Carlo history budget |
 | `transport` | `TransportNumerics` | `energy_model`, `max_dE_frac` |
-| `radiation` | `RadiationNumerics` | `cxr_reflections`, `energy_bins`, `line_resolution`, `temporal_profile` |
+| `radiation` | `RadiationNumerics` | `cxr_reflections`, `energy_bins`, `line_resolution`, `temporal_profile`, `cxr_stokes` |
 | `execution` | `KernelTuning` | `transport_core`, `cxr_chunk`, `brem_chunk`, streaming, math mode and CUDA launch controls |
 | `variance_reduction` | `VarianceReduction` (experimental) | `line_roulette`, `cone_split`, `absorption_pruning`, `entry_sampling` |
 
@@ -48,6 +48,11 @@ An omitted section takes its defaults; change one with
 `dataclasses.replace(numerics, radiation=...)`. Sections lower to the same case
 fields, so case identity and checkpoints are unchanged. Profile and TOML
 numerics keys stay flat and map onto these sections.
+
+Set `RadiationNumerics(cxr_stokes=True, cxr_reflections=CxrReflections(n_families=4))`
+for intrinsic PXR/CBS polarization at one scalar observation direction. The
+example uses a fixed set of four reflection families. See the
+[result fields](results.md#intrinsic-cxr-polarization) for the units and frame.
 
 The flat spellings `Numerics(cxr_chunk=...)` and `numerics.cxr_chunk`, the
 `resolved_*` and `kernel_tuning` read views, and the `with_transport`,
