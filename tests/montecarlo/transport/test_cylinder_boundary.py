@@ -362,3 +362,81 @@ def test_faddegon_pb_cylinder_scene_closes_coupled_ledgers(species):
     side = np.isclose(rho, radius_cm * ang_per_cm, rtol=1e-12)
     cap = np.isclose(z, 0.0, atol=1e-6) | np.isclose(z, length_cm * ang_per_cm, rtol=1e-12)
     assert np.all((side | cap) & (rho <= radius_cm * ang_per_cm * (1 + 1e-12)))
+
+
+@pytest.mark.parametrize(
+    ("radius", "half_length", "position", "direction"),
+    [
+        # Verifier witnesses: rescaling left the row one ulp outside R, and the
+        # kernel's mm round trip shrinks this radius below the navigator's.
+        (
+            10.0,
+            5.0,
+            [-29.99323188328515, -3.9078767889560924, 30.0],
+            [0.9999984799579372, 0.0017435830393019449, 0.0],
+        ),
+        (
+            62366291.09026564,
+            1e6,
+            [107102701.33737367, 63931435.33239596, 1e6],
+            [-0.7785169299932757, -0.6276236051279821, 0.0],
+        ),
+    ],
+)
+def test_side_reentry_is_admitted_after_roundoff(
+    silicon_stage, radius, half_length, position, direction
+):
+    _, base = silicon_stage
+    composition = base.transport["layers"][0][2]
+    center = (0.0, 0.0, 30.0) if radius == 10.0 else (0.0, 0.0, 1e6)
+    cylinder = PhotonCylinder(center, radius, half_length, composition)
+    stage = scene_feedback_stage(
+        [], boxes=[cylinder], photon_cutoff_eV=1e3, **_cylinder_transport(base)
+    )
+    rows = _rows([3e5])
+    rows["position_ang"][:] = position
+    rows["direction"][:] = np.asarray(direction) / np.linalg.norm(direction)
+    rows["key"][:] = 100
+    assert _closed(stage, rows).deposited_eV[0] > 0.0
+
+
+def test_isotropic_side_entries_all_close_at_a_round_trip_radius(silicon_stage):
+    _, base = silicon_stage
+    radius = 62366291.09026564
+    cylinder = PhotonCylinder((0.0, 0.0, 1e6), radius, 1e6, base.transport["layers"][0][2])
+    stage = scene_feedback_stage(
+        [], boxes=[cylinder], photon_cutoff_eV=1e3, **_cylinder_transport(base)
+    )
+    rng = np.random.default_rng(7)
+    n = 64
+    phi = rng.uniform(0.0, 2 * np.pi, n)
+    psi = rng.uniform(-0.5 * np.pi, 0.5 * np.pi, n)  # inward heading relative to the normal
+    normal = np.column_stack((np.cos(phi), np.sin(phi), np.zeros(n)))
+    tangent = np.column_stack((-np.sin(phi), np.cos(phi), np.zeros(n)))
+    direction = -np.cos(psi)[:, None] * normal + np.sin(psi)[:, None] * tangent
+    entry = radius * normal + [0.0, 0.0, 1e6]
+    rows = _rows(np.full(n, 3e5))
+    rows["position_ang"] = entry - 2e7 * direction
+    rows["direction"] = direction
+    _closed(stage, rows)
+
+
+def test_cylinder_refuses_in_stack_pair_conversion_and_standalone_cascades():
+    from pyrite.montecarlo.transport.api import _simulate_trajectories
+    from pyrite.montecarlo.transport.photon_coupling import cascade_charged_stage
+
+    with pytest.raises(ValueError, match="in-stack pairs"):
+        _simulate_trajectories(
+            **(_SLAB | dict(Ne=2, transport_core="per-electron")),
+            crystal_width_mm=0.2,
+            crystal_height_mm=0.2,
+            _crystal_shape="cylinder",
+            pair_production_model="penelope-2024",
+        )
+    with pytest.raises(ValueError, match="_crystal_shape is owned"):
+        cascade_charged_stage(
+            [(0.0, 1.0, SI)],
+            radiative_model="bremslib-soft-hard",
+            secondary_threshold_eV=1e4,
+            _crystal_shape="cylinder",
+        )

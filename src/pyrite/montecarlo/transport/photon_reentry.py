@@ -45,9 +45,7 @@ class _Region:
             (rows["position_ang"] - self.origin) @ self.axes.T, self.lower, self.upper
         )
         if self.radius is not None:
-            rho = np.hypot(position[:, 0], position[:, 1])
-            scale = np.where(rho > self.radius, self.radius / np.maximum(rho, self.radius), 1.0)
-            position[:, :2] *= scale[:, None]
+            _clip_radially(position, self.radius)
         return {**rows, "position_ang": position, "direction": rows["direction"] @ self.axes.T}
 
     def world_rows(self, rows):
@@ -199,6 +197,24 @@ class SceneFeedbackStage:
         raise AssertionError("unreachable charged queue state")
 
 
+def _clip_radially(position, radius):
+    """Scale rows outside ``radius`` onto it, then step inward until admitted.
+
+    ``radius`` is the charged kernel's own radius (after its mm round trip),
+    and the closed admission is ``hypot(x, y) <= radius``; rescaling alone can
+    leave a row one ulp outside. Validation: cylinder-scene-boundary
+    """
+    rho = np.hypot(position[:, 0], position[:, 1])
+    outside = rho > radius
+    position[outside, :2] *= (radius / rho[outside])[:, None]
+    for _ in range(64):
+        outside = np.hypot(position[:, 0], position[:, 1]) > radius
+        if not outside.any():
+            return
+        position[outside, :2] = np.nextafter(position[outside, :2], 0.0)
+    raise AssertionError("radial clip did not converge")
+
+
 def _cross_gap(rows, distance):
     """Advance at constant charged speed in a field-free vacuum gap.
 
@@ -279,8 +295,6 @@ def scene_feedback_stage(
         if not composition:
             continue
         kw = dict(transport)
-        if radius is not None:
-            kw["_crystal_shape"] = "cylinder"
         for name in _PER_LAYER:
             if kw.get(name) is not None:
                 kw[name] = [kw[name][index]]
@@ -291,6 +305,10 @@ def scene_feedback_stage(
             height_ang=height,
             **kw,
         )
+        if radius is not None:
+            # The cascade factory refuses the private shape; this owner sets it.
+            transport_kw = {**stage.base.transport, "_crystal_shape": "cylinder"}
+            stage = replace(stage, base=replace(stage.base, transport=transport_kw))
         sizes = [stage.base.transport[f"crystal_{axis}_mm"] for axis in ("width", "height")]
         half = [np.inf if size is None else size * 1e7 / 2 for size in sizes]
         regions.append(
@@ -300,7 +318,7 @@ def scene_feedback_stage(
                 axes,
                 np.array([-half[0], -half[1], 0.0]),
                 np.array([half[0], half[1], thickness]),
-                radius,
+                None if radius is None else half[0],  # the kernel's admitted radius
             )
         )
         indices.append(index)

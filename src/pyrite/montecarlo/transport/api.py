@@ -472,6 +472,9 @@ def _simulate_trajectories(
         or _cone_split is not None
     ):
         raise ValueError("candidate radiative banks require primary electron transport")
+    if _crystal_shape == "cylinder" and pair_production_model is not None:
+        # The cascade strips pair_production_model before the core checks it.
+        raise ValueError("a cylindrical footprint supports neither grooves nor in-stack pairs")
     # Every parameter, named once: the cascade re-enters this function with
     # exactly these inputs, never host-side locals.
     inputs = TransportInputs(
