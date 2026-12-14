@@ -54,7 +54,7 @@
     {
       "path": "src/pyrite/campaign/single_scene.py",
       "name": "resolve_pixel_scene",
-      "cc": 28
+      "cc": 27
     },
     {
       "path": "src/pyrite/campaign/sweep.py",
@@ -115,11 +115,6 @@
       "path": "src/pyrite/cli/commands/profile.py",
       "name": "remove_command",
       "cc": 27
-    },
-    {
-      "path": "src/pyrite/cli/commands/profile.py",
-      "name": "set_command",
-      "cc": 32
     },
     {
       "path": "src/pyrite/cli/commands/remote.py",
@@ -190,12 +185,6 @@
       "path": "src/pyrite/materials/_beam_detector_parse.py",
       "name": "_parse_longitudinal_policy",
       "cc": 32
-    },
-    {
-      "path": "src/pyrite/materials/_beam_detector_parse.py",
-      "name": "_parse_physical_detector",
-      "cc": 22,
-      "exception": "#709: physical detector geometry supports legacy numerics and explicit units with field-path errors, angle-specific validation, and existing geometric bounds. The shared conversion lives in _unit_number; checks remain visible at the input boundary."
     },
     {
       "path": "src/pyrite/materials/authoring.py",
@@ -297,7 +286,7 @@
     {
       "path": "src/pyrite/montecarlo/runner/case_driver.py",
       "name": "_transport_case",
-      "cc": 23
+      "cc": 21
     },
     {
       "path": "src/pyrite/montecarlo/runner/channeling.py",
@@ -323,7 +312,7 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/brem.py",
       "name": "mc_brem_spectrum",
-      "cc": 43
+      "cc": 37
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/brem_events.py",
@@ -334,11 +323,6 @@
       "path": "src/pyrite/montecarlo/spectrum/characteristic.py",
       "name": "_parse_characteristic_file",
       "cc": 27
-    },
-    {
-      "path": "src/pyrite/montecarlo/spectrum/characteristic.py",
-      "name": "mc_characteristic_spectrum",
-      "cc": 21
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/coherent_band_audit.py",
@@ -383,7 +367,7 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/coherent_prologue_jit_kernel.py",
       "name": "run_coherent_prologue_kernel",
-      "cc": 30
+      "cc": 25
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/coherent_sample_certificates.py",
@@ -418,7 +402,7 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_batched.py",
       "name": "_accumulate_batched",
-      "cc": 24
+      "cc": 23
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_batched.py",
@@ -428,16 +412,11 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_batched_finalize.py",
       "name": "_batched_coherent_finalize",
-      "cc": 31
+      "cc": 30
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_fiber_history.py",
       "name": "validate_history_roll_request",
-      "cc": 21
-    },
-    {
-      "path": "src/pyrite/montecarlo/spectrum/cxr/_per_hkl.py",
-      "name": "_accumulate_reflection",
       "cc": 21
     },
     {
@@ -479,7 +458,7 @@
     {
       "path": "src/pyrite/montecarlo/transport/_jit_lut_kernel.py",
       "name": "_transport_lut_kernel",
-      "cc": 88,
+      "cc": 87,
       "exception": "Numerical transport kernel: a split or rewrite needs RNG-stream, event-order, CPU/GPU parity and performance evidence (#567, #344); never refactor for the metric alone."
     },
     {
