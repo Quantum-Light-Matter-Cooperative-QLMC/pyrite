@@ -156,19 +156,21 @@ def _history_legs(rows, order, subdivisions):
 
 
 @pytest.mark.parametrize(
-    ("thickness", "n_incident", "slopes", "expected_ratios"),
+    ("thickness", "slopes", "expected_ratios"),
     [
-        (0.001, 6, (0.2, 0.6, -0.32, 0.32), (8.30, 8.15)),
-        (0.020, 2, (-1.0, 1.0, -1.0, 1.0), (1.043, 1.075)),
+        pytest.param(
+            0.001, (0.2, 0.6, -0.32, 0.32), (8.869, 8.369), marks=pytest.mark.slow, id="thin-offset"
+        ),
+        pytest.param(0.001, (-1.0, 1.0, -1.0, 1.0), (2.396, 3.438), id="thin-wide"),
+        pytest.param(0.020, (0.2, 0.6, -0.32, 0.32), (1.106, 1.115), id="thick-offset"),
+        pytest.param(0.020, (-1.0, 1.0, -1.0, 1.0), (1.043, 1.075), id="thick-wide"),
     ],
-    ids=["thin-offset-aperture", "thicker-wide-aperture"],
 )
 def test_native_local_cones_against_reciprocal_far_field(
-    thickness, n_incident, slopes, expected_ratios, record_property, short_silica_pass
+    thickness, slopes, expected_ratios, record_property
 ):
-    medium, segments = (
-        short_silica_pass if thickness == 0.001 else _silica_pass(thickness, n_incident)
-    )
+    n_incident = 2
+    medium, segments = _silica_pass(thickness, n_incident)
     rows = cherenkov_track_rows(segments)
     histories = [np.flatnonzero(rows.electron_id == primary) for primary in range(n_incident)]
     histories = [order[np.argsort(segments["t_start_ang"][order])] for order in histories]
@@ -227,6 +229,5 @@ def test_native_local_cones_against_reciprocal_far_field(
     direct, complete = field[-1]
     record_property("direct_photons_per_eV_primary", direct)
     record_property("complete_photons_per_eV_primary", complete)
-    # Pin the discrepancy, not a physical acceptance tolerance. The loose
-    # numerical tolerance covers azimuth sampling of the rectangle edge.
+    # The 1% regression tolerance allows for numerical aperture sampling.
     np.testing.assert_allclose(ray[-1] / field[-1], expected_ratios, rtol=0.01)

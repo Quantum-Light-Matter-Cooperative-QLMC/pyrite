@@ -322,9 +322,29 @@ same distance gives 0.06621 photons/(eV incident primary) from local rays and
 0.06349 and 0.06161 from the direct and complete fields, respectively. The
 local excess is 4.3% against the direct field and 7.5% against the complete
 field. Increasing the field grid from 129 to 257 nodes per axis changes both
-field tallies by less than 0.001%. This comparison changes both thickness
-and aperture. It supplies one working point for further study of broad
-acceptance.
+field tallies by less than 0.001%.
+
+The matched two-by-two comparison uses two primaries at each thickness
+with the same input settings and seed. Each pair of apertures at a given
+thickness scores the same stored rows. The aperture plane is 100 mm beyond
+the downstream face in all four cases. The thin offset result here uses
+two primaries, while the earlier thin offset result above used six.
+
+| Slab thickness | Aperture | Local rays | Direct field | Complete field | Rays / direct | Rays / complete |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 µm | Offset | 0.0007695 | 0.00008676 | 0.00009195 | 8.869 | 8.369 |
+| 1 µm | Wide | 0.003683 | 0.001537 | 0.001071 | 2.396 | 3.438 |
+| 20 µm | Offset | 0.01295 | 0.01171 | 0.01161 | 1.106 | 1.115 |
+| 20 µm | Wide | 0.06621 | 0.06349 | 0.06161 | 1.043 | 1.075 |
+
+The yields are in photons/(eV incident primary). For each case, doubling
+the field resolution from 65 to 129 nodes per axis and splitting each clock
+leg in two changes the field yields by less than 0.03%. Increasing the ray
+azimuth count from 512 to 2,048 changes the aperture yield by less than 1%.
+At 1 µm the wider aperture reduces the discrepancy, with a remaining
+factor of 3.44 relative to the complete field. At 20 µm the same change
+reduces the excess from 11.5% to 7.5%. Agreement at one aperture does not
+establish an error bound at another, even on identical transport rows.
 
 The field comparison assumes lateral translational invariance and measures
 the far-field aperture before detector response. A production envelope
