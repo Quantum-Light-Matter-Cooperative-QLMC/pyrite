@@ -340,13 +340,93 @@ reachable production path.
 - No benchmark accuracy is implied, and inherited transport models were not
   re-examined.
 
+## Re-check after repair (`0ce7c1f20`)
+
+This section re-checks the repairs at commit `0ce7c1f20`. The probes and
+tests were rerun, and the source diff `def915d5a..0ce7c1f20` was reviewed.
+The diff touches `photon_reentry.py`, `api.py` and `photon_coupling.py`.
+`photon_navigation.py`, `core_geometry.py`, `cores.py` and `_footprint.py`
+are unchanged, so the geometry and core probes above still apply.
+
+### D1 repair
+
+The repair adds `_clip_radially`. It first rescales rows with $\rho>R_{\rm k}$
+onto $R_{\rm k}$. It then applies `nextafter(·, 0)` to both transverse
+components until `hypot <= R_k`, with at most 64 iterations; if that limit is
+reached, it raises an assertion instead of returning.
+
+$R_{\rm k}$ is `half[0]` $=\mathrm{fl}(w_{\rm mm}\cdot10^7)/2$. This is the same
+binary64 value as the kernel's
+$\tfrac12\,\mathrm{fl}(w_{\rm mm}\cdot10^7)$ and as `footprint_alive`'s
+`width / 2.0`, because halving is exact.
+
+Each `nextafter` step reduces both $\lvert x\rvert$ and $\lvert y\rvert$, so
+`hypot` never increases. Only `position_ang[:, :2]` changes.
+
+`scene_feedback_stage` now sets `_crystal_shape="cylinder"` on the built
+stage's transport. It does this after `cascade_charged_stage`, which now
+refuses the private argument. The `test_side_entry_crosses_the_chord_and_replays`
+regression ends at the circular chord ($x=8$, not the prism's $10$), which
+confirms that the cylinder kernel is still selected.
+
+| Probe (`scratch/cyl/probe_recheck.py`, real repaired stages) | Result |
+|---|---|
+| Isotropic side entries at $R=1.583\times10^8$ Å ($R_{\rm k}=R$) | 28259 entries, **0 rejected** (before the repair: 32) |
+| Isotropic side entries at $R=62366291.09026564$ Å ($R_{\rm k}-R=-7.45\times10^{-9}$ Å) | 3828 entries, **0 rejected** (before the repair: 62.7 %) |
+| Isotropic side entries at $R=10$ Å | 39801 entries, 0 rejected |
+| Clip displacement from the raw local entry | at most $2.6\times10^{-7}$ Å at $R=1.583\times10^8$ and $1.3\times10^{-14}$ Å at $R=10$. That is $\le 11$ ulp($R$), purely radial; $z$ is unchanged |
+| Clipped entry still entering (local $b<0$) | all side entries; 0 with $b\ge0$. The clip cannot turn an entry into a zero-length visit |
+| $\max(\rho-R_{\rm k})$ after the clip | $0$ at every radius |
+| `kinetic_eV`, `species`, `key`, `time_ang` through `local_rows` | bitwise unchanged |
+| 64 isotropic side entries at $R=10$ Å through the full stage, electrons and positrons | every row deposits energy; energy closure residuals 0 and $2.3\times10^{-10}$ eV |
+| Witness 1 and witness 2 from D1 | both complete and deposit energy; closure residuals 0 and $5.8\times10^{-11}$ eV (before the repair, both raised `RuntimeError`) |
+
+The navigator still uses `box.radius_ang` $=R$, while charged transport uses
+$R_{\rm k}$. The two differ by at most 1 ulp. A charged side exit at
+$\rho\approx R_{\rm k}$ may therefore sit up to 1 ulp inside the navigator's
+radius. `_next` excludes the departed body, so this cannot cause a spurious
+re-entry. The convexity argument of `photon-charged-reentry` continues to
+apply. The only effect is a geometry difference of at most 1 ulp in the
+chord.
+
+### D2 repair
+
+- `_simulate_trajectories` now refuses `_crystal_shape="cylinder"` together
+  with a non-`None` `pair_production_model`, before the cascade can remove the
+  model.
+  - `scratch/cyl/probe_pair.py`, the same 8 MeV Pb input as before, now raises
+    `ValueError: a cylindrical footprint supports neither grooves nor in-stack pairs`.
+  - `scratch/cyl/probe_cascade.py` gives the same refusal. Exact lockstep
+    still runs, CUDA is still refused, and all 7184 shell-cascade rows stay
+    inside $R$ ($\rho/R-1\le2.2\times10^{-16}$).
+- `cascade_charged_stage(..., _crystal_shape="cylinder")` now raises
+  `_crystal_shape is owned by the photon coupling, not the charged stage`.
+  This closes the minor guard gap.
+
+### Tests
+
+`pixi run --locked pyrite-dev test --slow tests/montecarlo/transport/test_cylinder_boundary.py`
+gives 20 passed, including the slow Faddegon Pb scene for electrons and
+positrons and the new witness, isotropic and refusal regressions.
+
 ## Verdict
 
-`discrepancy`. The geometry is rederived and agrees with the implementation:
-the interval and far-root formulas, tangency, axis-parallel rays, the rim tie,
-the half-open caps, and core containment. Two failures remain:
+`rederived` at `0ce7c1f20`. The geometry derivation agrees with the
+implementation: the side-chord roots, the cancellation-free far-root exit,
+tangency, axis-parallel rays, the half-open caps, the rim tie going to the
+side, the surface-ownership convention, and core containment on both CPU
+cores.
 
-- D1: the scene-stage radial clip and the Å→mm→Å kernel radius make the closed
-  admission reject some side re-entries, which aborts the run.
-- D2: the cylinder refusal for in-stack pair conversion is bypassed, and
-  pair photons see a square prism.
+The two discrepancies found at `def915d5a` are repaired, and their witnesses
+are now regressions:
+
+- D1: side re-entries were rejected at entry admission and aborted the run.
+- D2: the cylinder refusal for in-stack pair conversion was bypassed.
+
+The repair changes only positions, by at most 11 ulp, and leaves energy and
+lineage bookkeeping untouched. The limitations above still apply:
+
+- far-origin conditioning of $c$;
+- the outside-entering-row precondition of the core;
+- the inherited bounding-box contact tolerance;
+- Ferrite and groove refusals checked by inspection only.

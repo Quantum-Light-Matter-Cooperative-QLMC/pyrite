@@ -23,10 +23,10 @@ Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC times
 |---|---:|
 | `signed-off` | 0 |
 | `anchored` | 151 |
-| `rederived` | 146 |
+| `rederived` | 147 |
 | `filtered` | 14 |
 | `unverified` | 73 |
-| `discrepancy` | 6 |
+| `discrepancy` | 5 |
 | **Total** | **390** |
 
 Status meanings and promotion rules are defined in the [validation methodology](methodology.md).
