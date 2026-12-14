@@ -325,6 +325,78 @@ an optimal budget. The calculation assumes the same fixed angular grid
 and says nothing about per-bin or detector FOM, GPU throughput or physical
 photon multiplicities. All rows and proposal arrays remain resident.
 
+### How detector acceptance changes scoring efficiency
+
+Run `pixi run --locked python -m checks.cxr_aperture_411`. This uses the
+same two batches, CPU FP64, 48 draws per primary and the 250–1500 eV
+escaped band. The observable is photons per incident electron within a
+**vacuum angular cone** about the 119° lab ray, transformed to sample
+coordinates with the 17° tilt and 130° azimuth. The 0.066 sr cone
+corresponds to the proposed disk viewed from the origin. No position,
+plate, detector efficiency, diffraction or redistribution is modeled.
+
+Use three estimates on the same nodes inside each cone.
+
+- **Direct** evaluates the continuous spectrum's band integral at just
+  the nodes inside the aperture. Its relative FOM is one.
+- **Targeted** restricts the joint proposal to those nodes, normalizes it
+  per primary and generates weighted energy and direction records. This is
+  sufficient for direct angular acceptance. Restricting an initial photon
+  population this way would omit potential scatter-in.
+- **Full-sphere hits** generates one set of records over all directions,
+  scoring zero for every miss. Each comparison charges the entire run
+  including all five tallies. This measures the cost of using that source
+  for one specified aperture. There is no division by the number of hits.
+
+Use the preceding FOM formula with the angular response applied to each
+quadrature mass. For the full-sphere proposal the conditional variance
+includes $Y_i^2 P_i(\mathrm{miss})$ in addition to the in-cone terms.
+The exhaustive variance calculation is outside the timed region. Timings
+include proposal preparation, draws and scoring, excluding shared transport
+and packing. The diagnostic prints all five warm timings after one warm-up.
+
+The nested grid places every cone edge on an annulus boundary. Successive
+annuli use 1×4, 2×4, 2×10, 4×9 and 5×12 nodes in polar cosine and azimuth.
+This gives the same total node count as the earlier full-sphere study with
+a different orientation and spacing. Doubling both orders gives the
+512-node refinement check. A and B are the seed sets above.
+
+| Solid angle (sr) | Nodes | Direct ms A / B | Targeted FOM A / B | Full-sphere hit FOM A / B |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.0066 | 4 | 20 / 19 | 0.35 / 0.35 | 0.00035 / 0.000072 |
+| 0.066 | 12 | 59 / 57 | 0.77 / 0.79 | 0.0098 / 0.0021 |
+| 0.66 | 32 | 162 / 153 | 1.38 / 1.32 | 0.196 / 0.050 |
+| $2\pi$ | 68 | 343 / 317 | 1.81 / 1.37 | 0.93 / 0.40 |
+| $4\pi$ | 128 | 642 / 585 | 2.03 / 1.44 | 2.03 / 1.44 |
+
+At 0.066 sr the cone contains about 0.83% of the integrated escaped yield
+in each batch (4.78 and 4.44 times $10^{-8}$ photons per primary).
+Only 0.51% of full-sphere proposals point into it, about four of 768 draws
+per batch in expectation. Weighted draws need not follow the physical
+angular histogram. Median targeted times were 76 and 71 ms versus 290
+and 278 ms for the full-sphere run. For this aperture the nested-grid
+mean changed by less than 0.03% on refinement. The largest relative
+difference across all apertures was about 2.05% for the hemisphere.
+Peak RSS for the diagnostic was 275404 KiB.
+
+**Separate aperture from quadrature cost.** Repeat with a single cap rule
+at both solid angles. The rows below use the same angular orders across
+the two apertures, with direct and targeted timings alternated.
+
+| Polar × azimuthal nodes | Targeted FOM at 0.066 sr A / B | Targeted FOM at 0.66 sr A / B |
+| --- | ---: | ---: |
+| 1 × 4 | 0.36 / 0.34 | 0.35 / 0.36 |
+| 2 × 6 | 0.80 / 0.79 | 0.80 / 0.77 |
+| 4 × 8 | 1.34 / 1.33 | 1.33 / 1.29 |
+
+In these two batches even the four-node mean differed by less than 0.1%
+from the refined nested result for both caps. Prefer direct integration
+for this small-aperture band tally. The apparent crossover depends on
+how many directions the observable needs. Neither these batch-mean
+differences nor the FOM establish convergence of individual spectral
+bins. Scattered contributions require separate off-cone support and
+disjoint accounting of the direct term.
+
 ### Streaming constraint for #2073
 
 The joint proposal above needs all flights for its normalization. Its

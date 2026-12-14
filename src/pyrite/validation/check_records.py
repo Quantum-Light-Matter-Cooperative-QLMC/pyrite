@@ -26,6 +26,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/w_transport_tails/replay_summary.py": (),
     "checks/w_transport_tails/summarize.py": (),
     "checks/cleo/figure_2.py": (),  # #1041 plots archived measurements only
+    "checks/cxr_aperture_411.py": (),  # #411 angular acceptance comparison
     "checks/cxr_batch_411.py": (),  # #411 paired CPU FOM diagnostic
     "checks/cxr_boundary_contract_411.py": (),  # #411 synthetic bookkeeping, no physics claim
     "checks/cxr_flight_sampling_411.py": (),  # #411 escaped sampling diagnostic
