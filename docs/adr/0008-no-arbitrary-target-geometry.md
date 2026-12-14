@@ -1,6 +1,6 @@
 # 0008 — No arbitrary target geometry
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0025](0025-general-geometry.md)
 - **Date:** 2026-08-13
 - **Amended:** 2026-08-14 — interoperability remains the downstream strategy; MCPL is no longer preselected or required
 - **Context source:** {ref}`core architecture RFC, Non-goals <sec-core-arch-nongoals>`

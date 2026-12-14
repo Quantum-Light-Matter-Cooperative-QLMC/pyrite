@@ -551,6 +551,8 @@ Six questions the first draft left open were settled in the 2026-08-13 review an
 
 ### Arbitrary target geometry
 
+[ADR-0025](../adr/0025-general-geometry.md) supersedes this historical exclusion. The original rationale follows.
+
 PyRITE will not gain a general geometry system — no constructive solid geometry, no surface/region algebra, no navigator protocol, no imported meshes. The reasoning, recorded so it is not re-litigated:
 
 * **There is no internal demand.** The physics of interest is coherent emission from crystalline slabs and layer stacks. The four configurations enumerated in Change 4 cover the current and foreseeable scientific programme.
