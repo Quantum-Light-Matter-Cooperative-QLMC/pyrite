@@ -1,0 +1,170 @@
+"""CPU angular acceptance study for #411. Run pixi run --locked python -m checks.cxr_aperture_411."""
+
+from time import perf_counter
+
+import numpy as np
+
+from checks import cxr_batch_411 as batch
+from checks import cxr_flight_sampling_411 as flight
+from pyrite.montecarlo.geometry import sample_to_lab_R
+
+# Each annulus ends on a measurement boundary. The last ring covers the hemisphere
+# facing away from the detector.
+AREAS = (0.0066, 0.066, 0.66, 2 * np.pi, 4 * np.pi)
+ORDERS = ((1, 4), (2, 4), (2, 10), (4, 9), (5, 12))
+DRAWS = 48
+
+
+def grid(refinement=1, *, areas=AREAS, orders=ORDERS):
+    """Nested cones about 119 degrees, lab azimuth zero, returned in sample axes."""
+    theta = np.deg2rad(119)
+    rotation = sample_to_lab_R(*np.deg2rad([17, 130]))
+    axis = np.array([np.sin(theta), 0, np.cos(theta)])
+    tangent = np.array([np.cos(theta), 0, -np.sin(theta)])
+    nodes = []
+    weights = []
+    stops = []
+    low = 0.0
+    for high, (radial, azimuth) in zip(areas, orders, strict=True):
+        x, w = np.polynomial.legendre.leggauss(radial * refinement)
+        phi = (np.arange(azimuth * refinement) + 0.5) * 2 * np.pi / (azimuth * refinement)
+        mu = 1 - (low + (high - low) * (1 + x) / 2) / (2 * np.pi)
+        ring = np.cos(phi[:, None]) * tangent + np.sin(phi[:, None]) * [0, 1, 0]
+        rays = mu[:, None, None] * axis + np.sqrt(1 - mu**2)[:, None, None] * ring
+        nodes.append(rays.reshape(-1, 3) @ rotation)
+        weights.append(np.repeat(w, len(phi)) * (high - low) / (2 * len(phi)))
+        stops.append(sum(len(a) for a in weights))
+        low = high
+    return np.vstack(nodes), np.concatenate(weights), stops
+
+
+def variance_ratio(mass, edges, plans, stop):
+    """Variance ratio and mean hit probability for this proposal and cone."""
+    means = []
+    noise = []
+    hits = []
+    for a, b, q in zip(edges[:-1], edges[1:], plans, strict=True):
+        m = mass[a:b, :stop]
+        y = m.sum()
+        means.append(y)
+        inside = q[:, :stop]
+        hits.append(inside.sum())
+        # The zero response outside the cone still contributes to variance.
+        noise.append(((m - y * inside) ** 2 / inside).sum() + y * y * q[:, stop:].sum())
+    v = np.var(means, ddof=1)
+    return v / (v + np.mean(noise) / DRAWS), np.mean(hits)
+
+
+def sample(slots, edges, seeds, d, w, repeat):
+    qs = batch.plans(slots, edges, d, w)
+    pairs = batch.draw_pairs(qs, edges, seeds, DRAWS, repeat)
+    bins, weights = batch.score(slots, d, w, pairs)
+    return qs, pairs, bins, weights
+
+
+def resolution_check(rows, slots, edges, seeds, fine):
+    """Change the node budget independently of the solid angle."""
+    for index in (1, 2):
+        area = AREAS[index]
+        for rule in ((1, 4), (2, 6), (4, 8)):
+            d, w, _ = grid(areas=[area], orders=[rule])
+            mass = np.array([flight.flight_masses(slots, n) for n in d]).T * w
+            direct_times = []
+            sampled_times = []
+            for repeat in range(6):
+                for targeted in (repeat % 2, 1 - repeat % 2):
+                    start = perf_counter()
+                    if targeted:
+                        qs, pairs, _, weights = sample(slots, edges, seeds, d, w, repeat)
+                        estimate = weights.reshape(len(seeds), DRAWS).mean(axis=1)
+                        elapsed = perf_counter() - start
+                        ids, j, q, *_ = pairs
+                        np.testing.assert_allclose(weights * q, mass[ids, j], rtol=1e-10, atol=0)
+                        assert np.isfinite(estimate).all()
+                        sampled_times.append(elapsed)
+                    else:
+                        direct = flight.direct_band(rows, d, w).sum()
+                        direct_times.append(perf_counter() - start)
+                        np.testing.assert_allclose(direct, mass.sum(), rtol=1e-10, atol=0)
+            ratio, _ = variance_ratio(mass, edges, qs, len(w))
+            print(
+                "fixed",
+                area,
+                len(w),
+                "coarse/fine",
+                direct / fine[index],
+                "FOM",
+                ratio * np.median(direct_times[1:]) / np.median(sampled_times[1:]),
+                "direct",
+                np.round(np.array(direct_times[1:]) * 1000, 2),
+                "targeted",
+                np.round(np.array(sampled_times[1:]) * 1000, 2),
+            )
+
+
+def benchmark(seeds):
+    histories = [flight.prefix(None, seed=s) for s in seeds]
+    rows, slots, edges = batch.pack(histories)
+    d, w, stops = grid()
+    mass = np.array([flight.flight_masses(slots, n) for n in d]).T * w
+    refined, wr, ends = grid(2)
+    fine = flight.direct_band(rows, refined, wr).cumsum()[np.array(ends) - 1]
+    truth = mass.sum(axis=0).cumsum()[np.array(stops) - 1]
+    print(
+        "seeds",
+        seeds[0],
+        seeds[-1],
+        "mean photons",
+        truth / len(seeds),
+        "coarse/fine",
+        truth / fine,
+    )
+    times = {n: [] for n in (*stops, *[-s for s in stops])}
+    proposals = {}
+    for repeat in range(6):
+        for arm in np.roll(list(times), 3 * repeat):
+            stop = abs(arm)
+            start = perf_counter()
+            if arm > 0:
+                direct = flight.direct_band(rows, d[:stop], w[:stop]).sum()
+                elapsed = perf_counter() - start
+                np.testing.assert_allclose(direct, mass[:, :stop].sum(), rtol=1e-10, atol=0)
+            else:
+                qs, pairs, bins, weights = sample(slots, edges, seeds, d[:stop], w[:stop], repeat)
+                ids, j, q, *_ = pairs
+                tallies = []
+                for cut in stops if stop == len(w) else [stop]:
+                    tallies.append(
+                        np.where(j < cut, weights, 0).reshape(len(seeds), DRAWS).mean(axis=1)
+                    )
+                elapsed = perf_counter() - start
+                assert np.all(np.diff(tallies, axis=0) >= 0) and np.isfinite(tallies).all()
+                np.testing.assert_allclose(weights * q, mass[ids, j], rtol=1e-10, atol=0)
+                assert np.array_equal(bins >= 0, weights > 0)
+                proposals[stop] = qs
+            if repeat:
+                times[arm].append(elapsed)
+    for area, stop in zip(AREAS, stops, strict=True):
+        direct = np.median(times[stop])
+        print("sr", area, "nodes", stop, "direct", np.round(np.array(times[stop]) * 1000, 2))
+        for label, key in (("hits", len(w)), ("targeted", stop)):
+            ratio, acceptance = variance_ratio(mass, edges, proposals[key], stop)
+            sampled = np.median(times[-key])
+            print(
+                label,
+                "P",
+                acceptance,
+                "Vratio",
+                ratio,
+                "FOM",
+                ratio * direct / sampled,
+                "ms",
+                np.round(np.array(times[-key]) * 1000, 2),
+            )
+
+    resolution_check(rows, slots, edges, seeds, fine)
+
+
+if __name__ == "__main__":
+    for first in (421, 437):
+        benchmark(np.arange(first, first + 16))
