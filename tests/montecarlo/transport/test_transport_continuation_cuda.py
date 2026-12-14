@@ -12,11 +12,13 @@ Validation: gpu-transport-core
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import textwrap
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -691,28 +693,49 @@ def test_bounded_staging_spill_matches_full_history(radiative_reference, mode, b
         assert all(r["staged"] for r in assembly)
 
 
-def test_photon_scoring_retains_only_selected_rows():
+@pytest.mark.parametrize(
+    ("floor", "capacity", "batch"),
+    [(10_000.0, None, 53), (10_000.0, 1, 53), (1.0, 1, 17), (1e6, 2, 1)],
+)
+def test_photon_scoring_retains_only_selected_rows(floor, capacity, batch):
     from pyrite.montecarlo.transport.events import TERMINAL_EVENTS
 
-    kw = dict(keep_segments_on_device=True, _complete_hard_photons=False, Ne=128)
-    reference = _continued(17, 73)
+    terminal_only = floor == 1e6
+    kw = dict(
+        keep_segments_on_device=True, _complete_hard_photons=False, Ne=8 if terminal_only else 128
+    )
+    reference = REFERENCE
     joined = _radiative(reference, **kw)
-    floor = 10_000.0
     records = []
     config = replace(
         reference,
         continuation=TransportContinuationConfig(
-            rows_per_round=31,
-            active_histories=53,
+            rows_per_round=1 if terminal_only else 31,
+            active_histories=batch,
             _photon_score_floor_eV=floor,
+            _photon_rows_per_history=capacity,
             on_round=records.append,
         ),
     )
     sparse = _radiative(config, **kw)
     photons = _host(joined["hard_radiative_k_eV"]) >= floor
-    selected = photons | np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
-    assert photons.any() and (~selected).any()
-    assert sum(record["rows"] for record in records if record["phase"] == "round") == selected.size
+    terminal = np.isin(_host(joined["event_kind"]), tuple(TERMINAL_EVENTS))
+    selected = photons | terminal
+    assert photons.any() == (not terminal_only)
+    assert (~selected).any()
+    if floor == 1.0:
+        assert (photons & terminal).any()
+        assert (photons & ~terminal).any()
+    rounds = [record for record in records if record["phase"] == "round"]
+    assert sum(record["rows"] for record in rounds) == selected.size
+    assert sum(record["retained_rows"] for record in rounds) == selected.sum()
+    if capacity is not None:
+        slots = min(config.continuation.rows_per_round, capacity)
+        assert all(
+            record["scratch_bytes"] == batch * slots * record["row_bytes"] for record in rounds
+        )
+    if terminal_only:
+        assert any(record["retained_rows"] == 0 for record in rounds)
     for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
         assert sparse[key] == joined[key]
     for key in (
@@ -723,8 +746,69 @@ def test_photon_scoring_retains_only_selected_rows():
         "r_mid",
         "v_hat",
         "L_ang",
+        "E_start_keV",
         "E_end_keV",
+        "t_start_ang",
+        "t_end_ang",
+        "layer",
         "hard_radiative_k_eV",
         "hard_radiative_Z",
     ):
         np.testing.assert_array_equal(_host(sparse[key]), _host(joined[key])[selected], err_msg=key)
+
+
+def test_direct_photon_rows_preserve_discrete_forward_scores():
+    scorer_path = (
+        Path(__file__).resolve().parents[3] / "checks/geant4_performance/discrete_forward.py"
+    )
+    scorer_type = runpy.run_path(str(scorer_path))["DiscreteForward"]
+    size, first, seed = 128, 173, 42
+    request = {
+        "fine_edges_keV": np.linspace(10.0, 60.0, 6),
+        "score_floor_keV": 10.0,
+        "acceptance": {"half_angle_deg": 90, "min_cosine": 0.0},
+        "geometry": {"width_x_mm": 1.0, "z_max_mm": 0.0004},
+    }
+
+    class PrimaryScorer(scorer_type):
+        def __init__(self):
+            super().__init__(request, [], [("C", 0.1)], {"C": _table(1e5)})
+            self.primary = {}
+
+        def _add(self, angle, stage, owner, bins, energy, weight=None):
+            super()._add(angle, stage, owner, bins, energy, weight)
+            fields = np.zeros((2, size, self.edges.size - 1))
+            np.add.at(fields[0], (owner, bins), 1)
+            np.add.at(fields[1], (owner, bins), energy)
+            self.primary[angle, stage] = fields
+
+    config = replace(
+        REFERENCE,
+        continuation=TransportContinuationConfig(
+            rows_per_round=31,
+            active_histories=29,
+            _photon_score_floor_eV=10_000.0,
+            _photon_rows_per_history=1,
+        ),
+    )
+    results = []
+    for mode in (REFERENCE, config):
+        rows = _radiative(
+            mode,
+            Ne=size,
+            seed=seed,
+            _electron_start=first,
+            keep_segments_on_device=True,
+            _complete_hard_photons=False,
+        )
+        scorer = PrimaryScorer()
+        scorer.start(seed)
+        scorer.block(rows, first, size)
+        results.append(scorer)
+    full, direct = results
+    assert full.primary[90, "source"][0].sum() > 0
+    assert full.primary[90, "escape"][0].sum() > 0
+    assert direct.record() == full.record()
+    assert direct.primary.keys() == full.primary.keys()
+    for key in full.primary:
+        np.testing.assert_array_equal(direct.primary[key], full.primary[key])

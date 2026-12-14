@@ -71,9 +71,57 @@ I8_SIDE = np.int8(3)
 I8_STEP_LIMITED = np.int8(4)
 I8_NOT_ENTERED = np.int8(5)
 I8_SUSPENDED = np.int8(6)  # continuation yield (#789)
+I8_CONE_KILLED = np.int8(7)
 I8_GROOVE_OK = np.int8(-1)
 I8_GROOVE_EVENT_LIMIT = np.int8(8)
 I8_GROOVE_ZERO_LENGTH = np.int8(9)
+
+
+@jit.rawkernel(device=True)
+def _store_segment_row(
+    slot, segment_offset, step_length_ang, midpoints,
+    position_x, position_y, position_z, direction_x, direction_y, direction_z,
+    energy_keV, start_time_ang, electron_index, layer_index,
+    end_energy_keV, end_time_ang, flight_id, substep_id, segment_event,
+    seg_dir, seg_mid, seg_len, seg_E, seg_t0, seg_id, seg_lay,
+    seg_E_end, seg_t_end, seg_flight, seg_substep, seg_event,
+):  # fmt: skip
+    """Write the shared flight columns to a slot chosen by the transport kernel."""
+    seg_dir[segment_offset] = direction_x
+    seg_dir[segment_offset + I32_ONE] = direction_y
+    seg_dir[segment_offset + I32_TWO] = direction_z
+    seg_mid[segment_offset] = position_x + F64_HALF * step_length_ang * direction_x
+    seg_mid[segment_offset + I32_ONE] = position_y + F64_HALF * step_length_ang * direction_y
+    seg_mid[segment_offset + I32_TWO] = position_z + F64_HALF * step_length_ang * direction_z
+    seg_len[slot] = step_length_ang
+    seg_E[slot] = energy_keV
+    seg_t0[slot] = start_time_ang
+    seg_id[slot] = electron_index
+    seg_lay[slot] = layer_index
+    if midpoints:
+        seg_E_end[slot] = end_energy_keV
+        seg_t_end[slot] = end_time_ang
+        seg_flight[slot] = flight_id
+        seg_substep[slot] = substep_id
+        seg_event[slot] = segment_event
+
+
+@jit.rawkernel(device=True)
+def _save_continuation(
+    offset, integers, counters, depths, step, flight, substep,
+    elastic_draw, hard_draw, radiative_draw, elastic_depth, hard_depth, radiative_depth,
+):  # fmt: skip
+    """Checkpoint the round-independent flight identity and open random streams."""
+    integers[offset] = step
+    integers[offset + I32_ONE] = flight
+    integers[offset + I32_TWO] = substep
+    counters[offset] = elastic_draw
+    counters[offset + I32_ONE] = hard_draw
+    counters[offset + I32_TWO] = radiative_draw
+    depths[offset] = elastic_depth
+    depths[offset + I32_ONE] = hard_depth
+    depths[offset + I32_TWO] = radiative_depth
+
 
 F64_ONE_OVER_511 = 1 / np.float64(510.99895)
 # Berger-Seltzer / ICRU-37 constants, mirroring montecarlo.transport.

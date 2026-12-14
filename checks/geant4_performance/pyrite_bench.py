@@ -1218,10 +1218,17 @@ def main():
         default=0,
         help="uniform-in-cone directions per sampled photon and cone (0: analog)",
     )
-    parser.add_argument(
+    retention = parser.add_mutually_exclusive_group()
+    retention.add_argument(
         "--discrete-retain-all",
         action="store_true",
         help="keep the full electron rows for a sparse-retention timing or parity control",
+    )
+    retention.add_argument(
+        "--discrete-direct-rows",
+        type=int,
+        metavar="SLOTS",
+        help="emit photon and terminal rows directly with this many slots per active history",
     )
     parser.add_argument(
         "--forward-pool",
@@ -1374,6 +1381,8 @@ def main():
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
         )
+    if args.discrete_direct_rows is not None and args.discrete_direct_rows <= 0:
+        parser.error("--discrete-direct-rows requires a positive capacity")
     if args.forward_discrete:
         if (
             args.forward_request is None
@@ -1386,13 +1395,19 @@ def main():
             or args.spectrum_step_ev
             or args.spectrum_geometric_nodes
             or args.discrete_split_draws < 0
+            or (args.discrete_direct_rows is not None and args.discrete_split_draws)
             or any(not 0 < angle <= 90 for angle in args.discrete_add_angle)
         ):
             parser.error(
                 "--forward-discrete requires a D request and ordinary discrete CUDA transport"
             )
         args.device_segments = "on"
-    elif args.discrete_add_angle or args.discrete_retain_all or args.discrete_split_draws:
+    elif (
+        args.discrete_add_angle
+        or args.discrete_retain_all
+        or args.discrete_split_draws
+        or args.discrete_direct_rows is not None
+    ):
         parser.error("discrete angle and retention controls need --forward-discrete")
     forward_request = None
     if args.forward_request is not None:
@@ -1678,12 +1693,15 @@ def main():
     )
     from pyrite.perf.precision import primary_moments
 
-    rounds = {"launched_rows": 0, "launches": 0, "assembly": []}
+    rounds = {}
 
     def on_round(info):
         if info.get("phase") == "round":
             rounds["launches"] += 1
             rounds["launched_rows"] += int(info.get("rows", 0))
+            rounds["peak_row_scratch_bytes"] = max(
+                rounds["peak_row_scratch_bytes"], info["scratch_bytes"]
+            )
         elif info.get("phase") == "assembly":
             rounds["assembly"].append(dict(info))
 
@@ -1703,6 +1721,7 @@ def main():
             _photon_score_floor_eV=(
                 discrete.floor_eV if discrete is not None and not args.discrete_retain_all else None
             ),
+            _photon_rows_per_history=args.discrete_direct_rows,
         ),
     )
     log = Messages()
@@ -1818,7 +1837,7 @@ def main():
         scores = {}
         moment_identities = {}
         retained = 0
-        rounds.update(launched_rows=0, launches=0, assembly=[])
+        rounds.update(launched_rows=0, launches=0, assembly=[], peak_row_scratch_bytes=0)
         flushes = []
         log.messages.clear()
         free(request=True)
@@ -2161,10 +2180,14 @@ def main():
     if discrete is not None:
         if discrete.n != args.histories:
             raise RuntimeError("discrete score population did not match the transport")
+        retention = "photon-and-terminal" if sparse else "all"
+        if args.discrete_direct_rows is not None:
+            retention = "direct-photon-and-terminal"
         record.update(
             schema="pyrite.forward-discrete.d.v2",
             estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
-            row_retention="photon-and-terminal" if sparse else "all",
+            row_retention=retention,
+            direct_rows_per_history=args.discrete_direct_rows,
             purpose="profiling",
             discrete_forward=discrete.record(),
         )
