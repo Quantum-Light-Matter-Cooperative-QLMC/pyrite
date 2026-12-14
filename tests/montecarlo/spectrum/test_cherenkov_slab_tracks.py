@@ -155,6 +155,48 @@ def _history_legs(rows, order, subdivisions):
     return legs
 
 
+def _crossing_histories(segments, n_incident, thickness):
+    rows = cherenkov_track_rows(segments)
+    ends = rows.start_ang + rows.length_ang[:, None] * rows.direction
+    histories = []
+    for primary in range(n_incident):
+        order = np.flatnonzero(rows.electron_id == primary)
+        order = order[np.argsort(segments["t_start_ang"][order])]
+        assert segments["event_kind"][order[-1]] == EVENT_EXIT_BOTTOM
+        assert rows.start_ang[order[0], 2] == pytest.approx(0, abs=1e-9)
+        assert ends[order[-1], 2] == pytest.approx(thickness * 1e7)
+        np.testing.assert_allclose(rows.start_ang[order[1:]], ends[order[:-1]], atol=1e-9)
+        endpoint_keV = [rows.kinetic_start_keV[order[0]], rows.kinetic_end_keV[order[-1]]]
+        betas = np.sqrt(1 - (1 + np.asarray(endpoint_keV) * 1e3 / M_E_EV) ** -2)
+        histories.append((order, betas))
+    return rows, histories
+
+
+def _aperture_fields(rows, histories, medium, thickness, slopes, energies, *, nodes, subdivisions):
+    xlo, xhi, ylo, yhi = slopes
+    x = np.linspace(xlo, xhi, nodes)[:, None]
+    y = np.linspace(ylo, yhi, nodes)[None, :]
+    radius = np.sqrt(1 + x**2 + y**2)
+    nx, ny = x / radius, y / radius
+    clocked = [(_history_legs(rows, order, subdivisions), betas) for order, betas in histories]
+    field = np.empty((len(energies), len(histories), 2))
+    indices = np.sqrt(medium.response.epsilon(energies))
+    for j, (energy, index) in enumerate(zip(energies, indices, strict=True)):
+        for i, (legs, betas) in enumerate(clocked):
+            amplitudes = _reciprocal_current_overlap(
+                nx,
+                ny,
+                index=index,
+                energy_eV=energy,
+                thickness=thickness,
+                legs=legs,
+                vacuum_betas=betas,
+            )
+            density = np.sum(np.abs(amplitudes) ** 2, axis=-1) / radius**3
+            field[j, i] = np.trapezoid(np.trapezoid(density, y.ravel(), axis=-1), x.ravel())
+    return field
+
+
 @pytest.mark.parametrize(
     ("thickness", "slopes", "expected_ratios"),
     [
@@ -171,20 +213,11 @@ def test_native_local_cones_against_reciprocal_far_field(
 ):
     n_incident = 2
     medium, segments = _silica_pass(thickness, n_incident)
-    rows = cherenkov_track_rows(segments)
-    histories = [np.flatnonzero(rows.electron_id == primary) for primary in range(n_incident)]
-    histories = [order[np.argsort(segments["t_start_ang"][order])] for order in histories]
+    rows, histories = _crossing_histories(segments, n_incident, thickness)
     xlo, xhi, ylo, yhi = slopes
     energy, distance = 2.0, 100.0
     center = (distance * (xlo + xhi) / 2, distance * (ylo + yhi) / 2, distance + thickness)
     aperture = PlanarPose(center), (distance * (xhi - xlo), distance * (yhi - ylo))
-    ends = rows.start_ang + rows.length_ang[:, None] * rows.direction
-    for order in histories:
-        assert segments["event_kind"][order[-1]] == EVENT_EXIT_BOTTOM
-        assert rows.start_ang[order[0], 2] == pytest.approx(0, abs=1e-9)
-        assert ends[order[-1], 2] == pytest.approx(thickness * 1e7)
-        np.testing.assert_allclose(rows.start_ang[order[1:]], ends[order[:-1]], atol=1e-9)
-    index = complex(np.sqrt(medium.response.epsilon(energy)))
     ray = []
     for samples in (512, 2048):
         tally = _slab_track_tally(
@@ -199,30 +232,21 @@ def test_native_local_cones_against_reciprocal_far_field(
         )
         ray.append(tally.aperture[1])
 
-    field = []
-    for nodes, subdivisions in ((65, 1), (129, 2)):
-        # The in-slab offsets subtend negligible angles compared to the
-        # far-field aperture widths.
-        x = np.linspace(xlo, xhi, nodes)[:, None]
-        y = np.linspace(ylo, yhi, nodes)[None, :]
-        radius = np.sqrt(1 + x**2 + y**2)
-        total = np.zeros((2, *radius.shape))
-        for order in histories:
-            endpoint_keV = np.array(
-                [rows.kinetic_start_keV[order[0]], rows.kinetic_end_keV[order[-1]]]
-            )
-            betas = np.sqrt(1 - (1 + endpoint_keV * 1e3 / M_E_EV) ** -2)
-            direct, complete = _reciprocal_current_overlap(
-                x / radius,
-                y / radius,
-                index=index,
-                energy_eV=energy,
-                thickness=thickness,
-                legs=_history_legs(rows, order, subdivisions),
-                vacuum_betas=betas,
-            )
-            total += np.sum(np.abs([direct, complete]) ** 2, axis=-1) / radius**3
-        field.append(np.trapezoid(np.trapezoid(total, y.ravel(), axis=-1), x.ravel()) / n_incident)
+    # The in-slab offsets subtend negligible angles compared to the
+    # far-field aperture widths.
+    field = [
+        _aperture_fields(
+            rows,
+            histories,
+            medium,
+            thickness,
+            slopes,
+            np.array([energy]),
+            nodes=nodes,
+            subdivisions=subdivisions,
+        )[0].mean(axis=0)
+        for nodes, subdivisions in ((65, 1), (129, 2))
+    ]
     assert ray[0] == pytest.approx(ray[1], rel=0.01)
     np.testing.assert_allclose(field[0], field[1], rtol=3e-4)
     record_property("rays_photons_per_eV_primary", ray[-1])
@@ -231,3 +255,44 @@ def test_native_local_cones_against_reciprocal_far_field(
     record_property("complete_photons_per_eV_primary", complete)
     # The 1% regression tolerance allows for numerical aperture sampling.
     np.testing.assert_allclose(ray[-1] / field[-1], expected_ratios, rtol=0.01)
+
+
+@pytest.mark.slow
+def test_native_wide_aperture_against_reciprocal_field_over_optical_band(record_property):
+    thickness, n_incident = 0.020, 2
+    medium, segments = _silica_pass(thickness, n_incident)
+    rows, histories = _crossing_histories(segments, n_incident, thickness)
+    aperture = PlanarPose((0.0, 0.0, 100.0 + thickness)), (200.0, 200.0)
+    slopes = (-1.0, 1.0, -1.0, 1.0)
+    bands = []
+    for count, nodes, subdivisions, azimuth_samples in ((17, 49, 1, 256), (33, 65, 2, 1024)):
+        energies = np.linspace(*medium.band_eV, count)
+        tally = _slab_track_tally(
+            segments,
+            medium,
+            energies,
+            n_incident=n_incident,
+            size_mm=(4.0, 4.0, thickness),
+            path_samples=2,
+            azimuth_samples=azimuth_samples,
+            aperture=aperture,
+        )
+        fields = _aperture_fields(
+            rows,
+            histories,
+            medium,
+            thickness,
+            slopes,
+            energies,
+            nodes=nodes,
+            subdivisions=subdivisions,
+        )
+        densities = np.column_stack((tally.aperture, fields.mean(axis=1)))
+        bands.append(np.trapezoid(densities, energies, axis=0))
+    np.testing.assert_allclose(*bands, rtol=3e-4, atol=0)
+    rays, direct, complete = bands[-1]
+    record_property("band_rays_photons_per_primary", rays)
+    record_property("band_direct_photons_per_primary", direct)
+    record_property("band_complete_photons_per_primary", complete)
+    # The direct field agrees at 5%, while the full crossing exceeds that bias.
+    np.testing.assert_allclose(rays / bands[-1][1:], (1.0392, 1.0666), atol=5e-4, rtol=0)

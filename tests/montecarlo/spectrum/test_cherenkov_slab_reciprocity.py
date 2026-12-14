@@ -482,8 +482,8 @@ def test_local_cones_against_piecewise_velocity_field(thickness_mm, record_prope
         assert abs(excess) < 0.02
 
 
-def _normal_direct_plane_annulus(inner_mm, outer_mm, distance_mm, *, steps, nodes):
-    """Propagate the direct p field to a plane and integrate its normal flux.
+def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm, nodes):
+    """Propagate both normal-crossing p fields and integrate their normal flux.
 
     Use outgoing propagating vacuum modes only. With p=sin(theta), the
     normalized angular spectrum is A(theta)/cos(theta) for far-field
@@ -494,19 +494,38 @@ def _normal_direct_plane_annulus(inner_mm, outer_mm, distance_mm, *, steps, node
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
     theta = np.linspace(0.0, np.pi / 2, nodes, endpoint=False) + np.pi / (4 * nodes)
     p, q = np.sin(theta), np.cos(theta)
-    amplitude = _piecewise_direct_amplitude(
-        p, np.zeros_like(p), index=1.46, energy_eV=energy_eV, steps=steps
-    )[:, 1]
-    wave = p * amplitude * np.exp(1j * k * distance_mm * q)
+    direction = np.array([0.0, 0.0, 1.0])
+    end = thickness_mm * direction
+    ct = thickness_mm / beta
+    direct, complete = _reciprocal_current_overlap(
+        p,
+        np.zeros_like(p),
+        index=1.46,
+        energy_eV=energy_eV,
+        thickness=thickness_mm,
+        legs=[(direction, end, ct, thickness_mm, ct)],
+        vacuum_betas=(beta, beta),
+    )
+    wave = np.column_stack((direct[:, 1], complete[:, 1]))
+    wave *= (p * np.exp(1j * k * distance_mm * q))[:, None]
     r = np.linspace(inner_mm, outer_mm, nodes // 8 + 1)
     hankel = j1(k * r[:, None] * p) * (np.pi / (2 * nodes))
-    radial_e = hankel @ (q * wave)
+    radial_e = hankel @ (q[:, None] * wave)
     azimuthal_h = hankel @ wave
-    return 2 * np.pi * k**2 * np.trapezoid(r * (radial_e * azimuthal_h.conj()).real, r)
+    return (
+        2
+        * np.pi
+        * k**2
+        * np.trapezoid(r[:, None] * (radial_e * azimuthal_h.conj()).real, r, axis=0)
+    )
 
 
-@pytest.mark.parametrize("distance_mm", [0.012, 0.07])
-def test_local_rays_against_finite_distance_direct_field(distance_mm, record_property):
+@pytest.mark.parametrize(
+    ("distance_mm", "expected_excess"), [(0.012, (0.0992, 0.0952)), (0.07, (0.3119, 0.3097))]
+)
+def test_local_rays_against_finite_distance_propagating_fields(
+    distance_mm, expected_excess, record_property
+):
     index, beta, thickness_mm = 1.46, 0.8, 0.02
     cone = np.arccos(1 / (beta * index))
     refracted = np.arcsin(index * np.sin(cone))
@@ -515,8 +534,8 @@ def test_local_rays_against_finite_distance_direct_field(distance_mm, record_pro
     inner_mm = distance_mm * np.tan(refracted) - 0.001
     outer_mm = distance_mm * np.tan(refracted) + thickness_mm * np.tan(cone) + 0.001
     field = [
-        _normal_direct_plane_annulus(
-            inner_mm, outer_mm, distance_mm, steps=[(beta, 0.0, thickness_mm)], nodes=nodes
+        _normal_plane_annulus(
+            inner_mm, outer_mm, distance_mm, beta=beta, thickness_mm=thickness_mm, nodes=nodes
         )
         for nodes in (1024, 2048)
     ]
@@ -525,8 +544,9 @@ def test_local_rays_against_finite_distance_direct_field(distance_mm, record_pro
         index=complex(index), beta=beta, energy_eV=2.0, thickness_mm=thickness_mm
     )
     excess = local / field[-1] - 1
-    record_property("local_cone_excess", excess)
-    assert excess > 0.05
+    record_property("direct_field_local_cone_excess", excess[0])
+    record_property("complete_propagating_field_local_cone_excess", excess[1])
+    np.testing.assert_allclose(excess, expected_excess, atol=5e-4, rtol=0)
 
 
 def test_local_cones_against_bent_track_in_far_field_rectangle(record_property):

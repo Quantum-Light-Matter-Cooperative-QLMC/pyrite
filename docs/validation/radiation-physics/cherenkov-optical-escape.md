@@ -1,8 +1,9 @@
 # Cherenkov first-pass optical escape
 
-This author-prepared record covers the internal point-cone ray operator and its integration over transported tracks
-(Validation: `cherenkov-optical-escape`). The claim awaits a fresh-context
-review and finite-slab validation over the production domain.
+This record covers the internal point-cone ray operator and its integration over transported tracks
+(Validation: `cherenkov-optical-escape`). An independent reviewer
+rederived the first-pass operator. Its accuracy over a production domain
+remains open.
 
 ## First-pass power and acceptance
 
@@ -50,6 +51,38 @@ mask for the finite azimuth integral. There is no solid-angle multiplier on
 this ray integral. An ordinary solid-angle density, where one exists, would
 instead transform with $d\Omega_t/d\Omega_i=n^2 c_i/c_t$. For an unbroadened
 cone the integral carries the azimuth measure directly.
+
+## Independent re-derivation
+
+The reviewer derived the cone polarization by projecting the unit track
+direction onto the plane normal to the ray:
+$\hat e=(\hat u-c_C\hat k)/s_C$. Squaring its projections in the interface
+basis and multiplying by the corresponding normal-flux transmission
+coefficients gives the first-pass escaped fraction. Tangential wave-vector
+continuity fixes the refracted direction. A plane intersection then
+selects accepted azimuths without changing their weights. The reviewer
+checked dimensions, directions, threshold, Brewster incidence, critical
+incidence, total internal reflection and photon closure, and confirmed the
+cell weights and normalization per incident primary.
+
+For a straight finite track of length $L$, reciprocity gives the coherent
+phase factor $L^2\operatorname{sinc}^2(\Delta L/2)$, where
+$\operatorname{sinc}x=\sin(x)/x$ and
+$\Delta=k_0(1/\beta-n\hat k_i\cdot\hat u)$. Only its long-track
+distributional limit $2\pi L\delta(\Delta)$ recovers the local cone.
+For the direct term, reverse-incidence transmission contributes
+$T c_t/(n c_i)$ in squared electric amplitude. With Snell's solid-angle
+Jacobian $n^2c_i/c_t$, this gives $nT$. The phase-matching integral supplies
+$1/(k_0n)$, canceling the extra factor of $n$ and recovering the original
+cone-azimuth measure.
+
+The implementation treats $0<c_t^2\leq8\epsilon_{\rm FP64}$ as critical
+incidence. The geometric sidewall check covers the entire cone, while
+the numerical aperture integral can miss arcs between successive
+azimuth nodes. Convergence on the tested apertures does not bound
+arbitrary rectangle acceptance. The reviewer also checked the two
+quoted Potylitsyn yields against the paper. The discrepancy in the
+inclined case remains open.
 
 ## Comparison against a finite-track field
 
@@ -238,17 +271,19 @@ The azimuth integral for radial electric and azimuthal magnetic fields
 gives $J_1(k_0r\sin\theta)$. The radial electric projection has an extra
 $\cos\theta$. With that normalization the plane integral uses
 $2\pi k_0^2 r\,dr$ times the real product of the two Hankel integrals
-with the magnetic one conjugated. This reference covers the propagating
-direct interior field. Evanescent modes, later reflections, both exterior
-charge legs, and detector calibration are outside this comparison.
+with the magnetic one conjugated. Propagating the complete crossing
+amplitude in the same way includes the radiation from later reflections
+and both exterior charge legs. The evanescent field, the passing charge's
+bound field, and detector calibration are outside this comparison.
 
 A normal $\beta=0.80$ track in a 20 µm slab at 2 eV and $n=1.46$
 fills a geometric annulus between radii $D\tan\theta_{\mathrm{vac}}$
 and $D\tan\theta_{\mathrm{vac}}+L\tan\theta_{\mathrm{film}}$.
 The physical aperture includes that ring with a 1 µm margin at each
 edge. The ray count exceeds the direct wave count in this aperture
-by 9.9% at $D=12$ µm and by 31.2% at $D=70$ µm. Doubling the angular
-and radial quadrature resolution changes the integrated flux by less
+by 9.9% at $D=12$ µm and by 31.2% at $D=70$ µm. With the complete
+propagating field the excesses are 9.5% and 31.0%. Doubling the angular
+and radial quadrature resolution changes either integrated flux by less
 than 0.02%. The farther aperture has a smaller angular margin even
 though its absolute margin is the same.
 
@@ -256,7 +291,7 @@ These comparisons rule out a local-source gate based on slab thickness
 or detector distance alone. An applicability envelope still needs a
 declared error tolerance, angular and spatial acceptance, velocity
 variation within the formation region, and comparison on actual
-transport histories. The optical-escape claim remains unverified.
+transport histories.
 
 ## First-pass accumulation on native transport histories
 
@@ -346,7 +381,16 @@ factor of 3.44 relative to the complete field. At 20 µm the same change
 reduces the excess from 11.5% to 7.5%. Agreement at one aperture does not
 establish an error bound at another, even on identical transport rows.
 
-The field comparison assumes lateral translational invariance and measures
-the far-field aperture before detector response. A production envelope
-still needs a declared accuracy target, variation beyond these cases and
-fresh-context verification.
+The 20 µm wide-aperture comparison integrated over the entire 1.5–3 eV
+medium band gives 0.10295 photons per incident primary from rays, 0.09907
+from the direct field and 0.09653 from the complete field. Refinements to
+65 energy nodes and 97 angular nodes per axis change each integrated
+yield by less than 0.01%. The ray excess is 3.92% relative to the direct
+field and 6.66% relative to the complete field. The latter exceeds the
+5% study target even after integrating over the band.
+
+The field comparisons assume lateral translational invariance and measure
+the aperture before detector response. The broadband result uses the same two
+crossing histories as the monochromatic study. It provides no estimate of
+transport-population uncertainty or of the finite-distance error for native
+histories.
