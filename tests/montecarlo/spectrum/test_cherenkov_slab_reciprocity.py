@@ -354,14 +354,18 @@ def _current_projection(direction, hx, hy, rho, axial):
     return np.stack((-ux * hy + uy * hx, ux * hx + uy * hy - uz * rho / axial), axis=-1)
 
 
-def _reciprocal_current_overlap(nx, ny, *, index, energy_eV, thickness, legs, vacuum_betas=None):
+def _reciprocal_current_overlap(
+    nx, ny, *, index, energy_eV, thickness, legs, vacuum_betas=None, exit_upstream=False
+):
     """Direct and optionally complete field for a continuous arbitrary 3D crossing.
 
     Each interior leg gives its direction, end point, end clock ct,
     arclength and clock increment c*dt (all distances mm). Inside the leg
     the reference approximates ct as linear in arclength. When entrance
     and exit beta are supplied, extend straight vacuum paths from the
-    boundary states and include both reflectors of the slab.
+    boundary states and include both reflectors of the slab. The entrance
+    is at z=0. A returning charge exits through the same face, where its
+    exterior leg couples only to the reciprocal transmitted wave.
     """
     rho = np.hypot(nx, ny)
     vacuum_z = np.sqrt((1 - rho) * (1 + rho))
@@ -411,9 +415,49 @@ def _reciprocal_current_overlap(nx, ny, *, index, energy_eV, thickness, legs, va
 
     complete = (direct + enter * internal_r * inside(-film_z)) / cavity
     complete += transmitted * outside(start_u, vacuum_betas[0], initial_phase, vacuum_z)
-    complete -= outside(end_u, vacuum_betas[1], final_phase, vacuum_z)
-    complete -= reflected * outside(end_u, vacuum_betas[1], final_phase, -vacuum_z)
+    exiting = outside(end_u, vacuum_betas[1], final_phase, vacuum_z)
+    if exit_upstream:
+        complete -= transmitted * exiting
+    else:
+        complete -= exiting + reflected * outside(end_u, vacuum_betas[1], final_phase, -vacuum_z)
     return scale * direct, scale * complete
+
+
+def test_complete_upstream_exit_recovers_vacuum_velocity_kink():
+    energy, beta, thickness = 2.0, 0.8, 0.025
+    incoming = np.array([0.0, 0.0, 1.0])
+    outgoing = np.array([0.6, 0.0, -0.8])
+    kink = incoming * 0.008
+    end = kink + outgoing * 0.010
+    ct = 0.008 / beta
+    legs = [
+        (incoming, kink, ct, 0.008, ct),
+        (outgoing, end, ct + 0.010 / beta, 0.010, 0.010 / beta),
+    ]
+    nx = np.array([-0.7, -0.2, 0.3, 0.5])
+    ny = np.array([-0.45, 0.1, 0.4, -0.35])
+    q = np.sqrt(1 - nx**2 - ny**2)
+    direction = np.column_stack((nx, ny, q))
+    rho = np.hypot(nx, ny)
+    basis_s = np.column_stack((-ny / rho, nx / rho, np.zeros_like(q)))
+    basis_p = np.cross(basis_s, direction)
+    k0 = 2 * np.pi * energy / (HC_EV_ANG * 1e-7)
+    phase = np.exp(1j * k0 * (ct - direction @ kink + q * thickness))
+    current = incoming / (1 / beta - direction @ incoming)[:, None]
+    current -= outgoing / (1 / beta - direction @ outgoing)[:, None]
+    projected = np.column_stack(((current * basis_s).sum(axis=1), (current * basis_p).sum(axis=1)))
+    expected = np.sqrt(_ALPHA / energy) / (2j * np.pi) * phase[:, None] * projected
+    _, complete = _reciprocal_current_overlap(
+        nx,
+        ny,
+        index=1,
+        energy_eV=energy,
+        thickness=thickness,
+        legs=legs,
+        vacuum_betas=(beta, beta),
+        exit_upstream=True,
+    )
+    np.testing.assert_allclose(complete, expected, rtol=2e-12, atol=1e-16)
 
 
 def test_piecewise_reciprocal_field_matches_straight_reference_with_absorption():
@@ -547,6 +591,81 @@ def test_local_rays_against_finite_distance_propagating_fields(
     record_property("direct_field_local_cone_excess", excess[0])
     record_property("complete_propagating_field_local_cone_excess", excess[1])
     np.testing.assert_allclose(excess, expected_excess, atol=5e-4, rtol=0)
+
+
+def _propagating_plane_flux(amplitudes, *, energy_eV, distance_mm, nodes, padding=2):
+    """Normal photon flux of an outgoing transverse spectrum on a vacuum plane.
+
+    The callback supplies s and p amplitudes whose squared magnitudes are
+    photons/eV/sr. Use the same propagating-mode normalization as the
+    axisymmetric Hankel integral. Return photons/eV/mm² and pixel spacing.
+    """
+    wavelength = HC_EV_ANG * 1e-7 / energy_eV
+    freq = np.fft.fftfreq(nodes) * 2
+    nx, ny = np.meshgrid(freq, freq, indexing="ij")
+    rho = np.hypot(nx, ny)
+    propagating = rho < 1
+    nx, ny, rho = nx[propagating], ny[propagating], rho[propagating]
+    q = np.sqrt((1 - rho) * (1 + rho))
+    hx = np.divide(nx, rho, out=np.ones_like(rho), where=rho != 0)
+    hy = np.divide(ny, rho, out=np.zeros_like(rho), where=rho != 0)
+    a_s, a_p = amplitudes(nx, ny).T
+
+    # Tangential E and impedance-scaled H of the outgoing s/p basis.
+    # d(nx)d(ny) = q dΩ, so the field spectrum carries 1/q.
+    phase = np.exp(2j * np.pi * distance_mm * q / wavelength)
+    fields = (
+        phase * (-hy * a_s / q + hx * a_p),
+        phase * (hx * a_s / q + hy * a_p),
+        phase * (-hx * a_s - hy * a_p / q),
+        phase * (-hy * a_s + hx * a_p / q),
+    )
+    padded = nodes * padding
+    start = (padded - nodes) // 2
+    window = slice(start, start + nodes)
+    planes = []
+    for component in fields:
+        spectrum = np.zeros((nodes, nodes), dtype=complex)
+        spectrum[propagating] = component
+        expanded = np.zeros((padded, padded), dtype=complex)
+        expanded[window, window] = np.fft.fftshift(spectrum)
+        plane = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(expanded)))
+        planes.append(plane * (4 * padding**2 / wavelength))
+    ex, ey, hx, hy = planes
+    return (ex * hy.conj() - ey * hx.conj()).real, wavelength / (2 * padding)
+
+
+def test_propagating_plane_fft_recovers_axisymmetric_annulus():
+    energy, beta, thickness, distance = 2.0, 0.8, 0.020, 0.012
+    index = 1.46
+    cone = np.arccos(1 / (beta * index))
+    exit_radius = distance * np.tan(np.arcsin(index * np.sin(cone)))
+    inner = exit_radius - 0.001
+    outer = exit_radius + thickness * np.tan(cone) + 0.001
+    direction = np.array([0.0, 0.0, 1.0])
+    ct = thickness / beta
+
+    def complete(nx, ny):
+        return _reciprocal_current_overlap(
+            nx,
+            ny,
+            index=index,
+            energy_eV=energy,
+            thickness=thickness,
+            legs=[(direction, thickness * direction, ct, thickness, ct)],
+            vacuum_betas=(beta, beta),
+        )[1]
+
+    flux, spacing = _propagating_plane_flux(
+        complete, energy_eV=energy, distance_mm=distance, nodes=384
+    )
+    axis = (np.arange(len(flux)) - len(flux) // 2) * spacing
+    radius = np.hypot(axis[:, None], axis[None, :])
+    fft = np.sum(flux[(radius >= inner) & (radius <= outer)]) * spacing**2
+    _, hankel = _normal_plane_annulus(
+        inner, outer, distance, beta=beta, thickness_mm=thickness, nodes=2048
+    )
+    assert fft == pytest.approx(hankel, rel=5e-4)
 
 
 def test_local_cones_against_bent_track_in_far_field_rectangle(record_property):

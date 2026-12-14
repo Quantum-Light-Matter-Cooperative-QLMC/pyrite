@@ -390,7 +390,66 @@ field and 6.66% relative to the complete field. The latter exceeds the
 5% study target even after integrating over the band.
 
 The field comparisons assume lateral translational invariance and measure
-the aperture before detector response. The broadband result uses the same two
-crossing histories as the monochromatic study. It provides no estimate of
-transport-population uncertainty or of the finite-distance error for native
-histories.
+the aperture before detector response. The 20 µm broadband result uses the
+same two crossing histories as the monochromatic study and provides no
+estimate of transport-population uncertainty.
+
+The 25 µm candidate was also tested on four independent seed-29 histories
+with a centered 400 mm square 100 mm downstream. All four exited
+downstream. Across 1.5–3 eV, the first-pass rays, direct field and complete
+field give 0.11360, 0.11002 and 0.10742 photons per incident primary,
+respectively. Refining from 33 to 65 energy nodes and 73 to 97 angular nodes
+per axis changes the complete-field yield by less than 0.01%. The
+complete-field excess is 5.75%, with a paired leave-one-history-out
+standard error of 1.75 percentage points. Individual excesses range
+from 2.9% to 11.9%. This sample does not establish an error bound within
+the 5% study target.
+
+## Native history at a finite observation plane
+
+The same outgoing propagating angular spectrum can be integrated without
+axial symmetry. For direction cosines $(u,v,q)$ in downstream vacuum,
+$q=\sqrt{1-u^2-v^2}$. The angular measure is
+$d\Omega=du\,dv/q$. From the far-field amplitudes $A_s$ and $A_p$, build
+the transverse electric field with spectral coefficients
+$(A_s\hat s+A_p\hat p)_\parallel/q$ and the impedance-scaled magnetic
+field with $(A_p\hat s-A_s\hat p)_\parallel/q$. Propagate each by
+$\exp(ik_0 Dq)$, inverse Fourier transform, and integrate
+$\operatorname{Re}(E_xH_y^*-E_yH_x^*)$ over the rectangle. The
+normalization gives photons/(eV mm²) before aperture integration. In
+the normal-incidence annulus the result agrees with the Hankel
+integration within 0.05%.
+
+For one native 230 keV history in the 25 µm slab (seed 29), an off-axis
+20 µm × 40 µm rectangle 12 µm downstream collects 5.07% more photons
+from the local rays than from the propagating complete field at 2 eV.
+The rectangle is centered 14 µm off axis. Refining the direction-cosine
+grid from 384 to 576 nodes per axis changes the accepted field by less
+than 0.05%. This case lies close to the study target and covers one
+history, one energy and the propagating field in a laterally infinite
+slab. It does not bound the effect of evanescent modes, bound fields or
+detector response.
+
+An independent reviewer checked the outgoing polarization basis,
+Fourier normalization and photon-flux measure against the angular
+spectrum derivation, including a mixed-polarization Parseval check.
+Padding only refines the image-plane pixels. The direction-cosine
+grid refinement also changes the simulated transverse periodicity.
+
+## Upstream return
+
+An electron can enter the upstream face, turn inside the slab and leave
+through that face. For a downstream observer, both exterior legs then
+couple to the transmitted reciprocal wave on the upstream side. They
+carry opposite signs from their incoming and outgoing time integrals.
+An independent review recovered this term, and a vacuum two-leg kink
+test matches the analytic amplitude in both polarizations.
+
+In the 25 µm native sample with seed 47, one of four incident primaries
+returned upstream. The local-ray calculation refuses that history on a
+grazing or sidewall cone. The laterally infinite slab reference gives
+0.01214 photons/eV from the complete field of that history at 2 eV in
+the centered 400 mm square 100 mm downstream. Angular and clock
+refinement change the complete-field result by less than 0.5%. This
+history cannot be removed from the incident denominator or treated as
+zero accepted yield when comparing case-level predictions.

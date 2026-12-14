@@ -12,9 +12,12 @@ from pyrite.materials.optical_media import fused_silica_cherenkov_medium
 from pyrite.montecarlo.spectrum._cherenkov_slab_tracks import _slab_track_tally
 from pyrite.montecarlo.spectrum.cherenkov_tracks import cherenkov_track_rows
 from pyrite.montecarlo.transport import _simulate_trajectories
-from pyrite.montecarlo.transport.events import EVENT_EXIT_BOTTOM
+from pyrite.montecarlo.transport.events import EVENT_EXIT_BOTTOM, EVENT_EXIT_TOP
 from tests.montecarlo.spectrum.test_cherenkov_slab import _medium
-from tests.montecarlo.spectrum.test_cherenkov_slab_reciprocity import _reciprocal_current_overlap
+from tests.montecarlo.spectrum.test_cherenkov_slab_reciprocity import (
+    _propagating_plane_flux,
+    _reciprocal_current_overlap,
+)
 from tests.montecarlo.spectrum.test_cherenkov_tracks import _rows
 
 _GRID = np.array([1.5, 2.0, 3.0])
@@ -78,14 +81,14 @@ def test_empty_emission_preserves_denominator_and_validates_aperture():
         )
 
 
-def _silica_pass(thickness_mm, n_incident):
+def _silica_pass(thickness_mm, n_incident, *, seed=11):
     medium = fused_silica_cherenkov_medium((1.5, 3.0))
     segments = _simulate_trajectories(
         E0_keV=230.0,
         Ne=n_incident,
         thickness_ang=thickness_mm * 1e7,
         composition=list(medium.transport_composition),
-        seed=11,
+        seed=seed,
         crystal_width_mm=4.0,
         crystal_height_mm=4.0,
         energy_model="midpoint",
@@ -155,20 +158,23 @@ def _history_legs(rows, order, subdivisions):
     return legs
 
 
-def _crossing_histories(segments, n_incident, thickness):
+def _slab_histories(segments, n_incident, thickness):
     rows = cherenkov_track_rows(segments)
     ends = rows.start_ang + rows.length_ang[:, None] * rows.direction
     histories = []
     for primary in range(n_incident):
         order = np.flatnonzero(rows.electron_id == primary)
         order = order[np.argsort(segments["t_start_ang"][order])]
-        assert segments["event_kind"][order[-1]] == EVENT_EXIT_BOTTOM
+        exit_event = segments["event_kind"][order[-1]]
+        assert exit_event in (EVENT_EXIT_BOTTOM, EVENT_EXIT_TOP)
+        exit_upstream = exit_event == EVENT_EXIT_TOP
         assert rows.start_ang[order[0], 2] == pytest.approx(0, abs=1e-9)
-        assert ends[order[-1], 2] == pytest.approx(thickness * 1e7)
+        exit_z = 0.0 if exit_upstream else thickness * 1e7
+        assert ends[order[-1], 2] == pytest.approx(exit_z, abs=1e-9)
         np.testing.assert_allclose(rows.start_ang[order[1:]], ends[order[:-1]], atol=1e-9)
         endpoint_keV = [rows.kinetic_start_keV[order[0]], rows.kinetic_end_keV[order[-1]]]
         betas = np.sqrt(1 - (1 + np.asarray(endpoint_keV) * 1e3 / M_E_EV) ** -2)
-        histories.append((order, betas))
+        histories.append((order, betas, exit_upstream))
     return rows, histories
 
 
@@ -178,11 +184,14 @@ def _aperture_fields(rows, histories, medium, thickness, slopes, energies, *, no
     y = np.linspace(ylo, yhi, nodes)[None, :]
     radius = np.sqrt(1 + x**2 + y**2)
     nx, ny = x / radius, y / radius
-    clocked = [(_history_legs(rows, order, subdivisions), betas) for order, betas in histories]
+    clocked = [
+        (_history_legs(rows, order, subdivisions), betas, exit_upstream)
+        for order, betas, exit_upstream in histories
+    ]
     field = np.empty((len(energies), len(histories), 2))
     indices = np.sqrt(medium.response.epsilon(energies))
     for j, (energy, index) in enumerate(zip(energies, indices, strict=True)):
-        for i, (legs, betas) in enumerate(clocked):
+        for i, (legs, betas, exit_upstream) in enumerate(clocked):
             amplitudes = _reciprocal_current_overlap(
                 nx,
                 ny,
@@ -191,6 +200,7 @@ def _aperture_fields(rows, histories, medium, thickness, slopes, energies, *, no
                 thickness=thickness,
                 legs=legs,
                 vacuum_betas=betas,
+                exit_upstream=exit_upstream,
             )
             density = np.sum(np.abs(amplitudes) ** 2, axis=-1) / radius**3
             field[j, i] = np.trapezoid(np.trapezoid(density, y.ravel(), axis=-1), x.ravel())
@@ -213,7 +223,7 @@ def test_native_local_cones_against_reciprocal_far_field(
 ):
     n_incident = 2
     medium, segments = _silica_pass(thickness, n_incident)
-    rows, histories = _crossing_histories(segments, n_incident, thickness)
+    rows, histories = _slab_histories(segments, n_incident, thickness)
     xlo, xhi, ylo, yhi = slopes
     energy, distance = 2.0, 100.0
     center = (distance * (xlo + xhi) / 2, distance * (ylo + yhi) / 2, distance + thickness)
@@ -258,14 +268,24 @@ def test_native_local_cones_against_reciprocal_far_field(
 
 
 @pytest.mark.slow
-def test_native_wide_aperture_against_reciprocal_field_over_optical_band(record_property):
-    thickness, n_incident = 0.020, 2
-    medium, segments = _silica_pass(thickness, n_incident)
-    rows, histories = _crossing_histories(segments, n_incident, thickness)
-    aperture = PlanarPose((0.0, 0.0, 100.0 + thickness)), (200.0, 200.0)
-    slopes = (-1.0, 1.0, -1.0, 1.0)
+@pytest.mark.parametrize(
+    ("thickness", "n_incident", "seed", "half_span", "field_tolerance", "expected_ratios"),
+    [
+        pytest.param(0.020, 2, 11, 1.0, 3e-4, (1.0392, 1.0666), id="20um-seed11"),
+        pytest.param(0.025, 4, 29, 2.0, 5e-3, (1.0325, 1.0575), id="25um-seed29"),
+    ],
+)
+def test_native_wide_aperture_against_reciprocal_field_over_optical_band(
+    thickness, n_incident, seed, half_span, field_tolerance, expected_ratios, record_property
+):
+    medium, segments = _silica_pass(thickness, n_incident, seed=seed)
+    rows, histories = _slab_histories(segments, n_incident, thickness)
+    assert all(not upstream for _, _, upstream in histories)
+    width = 200 * half_span
+    aperture = PlanarPose((0.0, 0.0, 100.0 + thickness)), (width, width)
+    slopes = (-half_span, half_span, -half_span, half_span)
     bands = []
-    for count, nodes, subdivisions, azimuth_samples in ((17, 49, 1, 256), (33, 65, 2, 1024)):
+    for count, nodes, subdivisions, azimuth_samples in ((17, 49, 1, 256), (33, 73, 2, 1024)):
         energies = np.linspace(*medium.band_eV, count)
         tally = _slab_track_tally(
             segments,
@@ -289,10 +309,102 @@ def test_native_wide_aperture_against_reciprocal_field_over_optical_band(record_
         )
         densities = np.column_stack((tally.aperture, fields.mean(axis=1)))
         bands.append(np.trapezoid(densities, energies, axis=0))
-    np.testing.assert_allclose(*bands, rtol=3e-4, atol=0)
+    np.testing.assert_allclose(*bands, rtol=field_tolerance, atol=0)
     rays, direct, complete = bands[-1]
     record_property("band_rays_photons_per_primary", rays)
     record_property("band_direct_photons_per_primary", direct)
     record_property("band_complete_photons_per_primary", complete)
     # The direct field agrees at 5%, while the full crossing exceeds that bias.
-    np.testing.assert_allclose(rays / bands[-1][1:], (1.0392, 1.0666), atol=5e-4, rtol=0)
+    np.testing.assert_allclose(rays / bands[-1][1:], expected_ratios, atol=5e-4, rtol=0)
+
+
+@pytest.mark.slow
+def test_native_history_against_finite_plane_propagating_field(record_property):
+    thickness, distance, energy = 0.025, 0.012, 2.0
+    medium, segments = _silica_pass(thickness, 1, seed=29)
+    rows, [(order, betas, exit_upstream)] = _slab_histories(segments, 1, thickness)
+    assert not exit_upstream
+    legs = _history_legs(rows, order, 2)
+    index = complex(np.sqrt(medium.response.epsilon(energy)))
+    xlo, xhi, ylo, yhi = 0.004, 0.024, -0.020, 0.020
+    aperture = PlanarPose(((xlo + xhi) / 2, 0, thickness + distance)), (xhi - xlo, yhi - ylo)
+
+    def complete(nx, ny):
+        return _reciprocal_current_overlap(
+            nx,
+            ny,
+            index=index,
+            energy_eV=energy,
+            thickness=thickness,
+            legs=legs,
+            vacuum_betas=betas,
+        )[1]
+
+    collected = []
+    for nodes in (384, 576):
+        flux, spacing = _propagating_plane_flux(
+            complete, energy_eV=energy, distance_mm=distance, nodes=nodes
+        )
+        axis = (np.arange(len(flux)) - len(flux) // 2) * spacing
+        low, high = axis - spacing / 2, axis + spacing / 2
+        width_x = np.maximum(0, np.minimum(xhi, high) - np.maximum(xlo, low))
+        width_y = np.maximum(0, np.minimum(yhi, high) - np.maximum(ylo, low))
+        collected.append(width_x @ flux @ width_y)
+    assert collected[0] == pytest.approx(collected[1], rel=5e-4)
+
+    rays = []
+    for path_samples, azimuth_samples in ((2, 2048), (4, 4096)):
+        tally = _slab_track_tally(
+            segments,
+            medium,
+            np.array([1.999, energy]),
+            n_incident=1,
+            size_mm=(4.0, 4.0, thickness),
+            path_samples=path_samples,
+            azimuth_samples=azimuth_samples,
+            aperture=aperture,
+        )
+        rays.append(tally.aperture[-1])
+    assert rays[0] == pytest.approx(rays[1], rel=0.004)
+    record_property("finite_plane_rays_to_complete_propagating_ratio", rays[-1] / collected[-1])
+    assert rays[-1] / collected[-1] == pytest.approx(1.051, abs=0.004)
+
+
+def test_native_upstream_exit_has_downstream_field_when_local_cone_is_refused():
+    thickness = 0.025
+    medium, segments = _silica_pass(thickness, 4, seed=47)
+    rows, histories = _slab_histories(segments, 4, thickness)
+    returning = [history for history in histories if history[-1]]
+    assert len(returning) == 1
+    order, _, _ = returning[0]
+    batch = {
+        key: value[order]
+        for key, value in segments.items()
+        if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+    }
+    with pytest.raises(ValueError, match="grazes the slab plane or can reach a sidewall"):
+        _slab_track_tally(
+            batch,
+            medium,
+            _GRID,
+            n_incident=1,
+            size_mm=(4.0, 4.0, thickness),
+            path_samples=2,
+            azimuth_samples=32,
+        )
+    fields = [
+        _aperture_fields(
+            rows,
+            returning,
+            medium,
+            thickness,
+            (-2.0, 2.0, -2.0, 2.0),
+            np.array([2.0]),
+            nodes=nodes,
+            subdivisions=subdivisions,
+        )[0, 0]
+        for nodes, subdivisions in ((65, 1), (129, 2))
+    ]
+    # Keep the field quadrature error below one tenth of the study target.
+    np.testing.assert_allclose(*fields, rtol=0.005)
+    np.testing.assert_allclose(fields[-1], (0.01355, 0.01214), rtol=0.005)
