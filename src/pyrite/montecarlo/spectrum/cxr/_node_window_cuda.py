@@ -249,7 +249,9 @@ def accumulate_rows(E_r, a_width, weights, E_grid, targets, tail, target_ids):
         tail.deposit(slot, node[keep], *(m[keep] * w[t, keep] for m in mom))
 
 
-def accumulate_flights(lines, d, g_phase, L_esc, coefs, starts, grids, out, weight, tail):
+def accumulate_flights(
+    lines, d, g_phase, L_esc, coefs, starts, grids, out, weight, tail, *, slot=0, layout=None
+):
     """Float32 device formation sum on each flight's planned node support."""
     import cupy as cp
 
@@ -267,6 +269,8 @@ def accumulate_flights(lines, d, g_phase, L_esc, coefs, starts, grids, out, weig
     plan = grouped_window_plan(
         tail, rows[:6], *rows[6:], list(cs), bounds, tail.formation_grids_host
     )
+    if layout is not None:
+        plan = (*layout, *plan[4:])
     acc = cp.zeros(tail.n, dtype=cp.float64)
     nf, nr = bounds.size - 1, rows[0].size
     coef = cp.stack([v for c in coefs for v in (c.real, c.imag)])
@@ -288,7 +292,7 @@ def accumulate_flights(lines, d, g_phase, L_esc, coefs, starts, grids, out, weig
             acc,
         ),
     )
-    tail.correction[0] += acc * weight
+    tail.correction[slot] += acc * weight
     node, _, _, mode, *mom = plan
     keep = mode != 1
-    tail.deposit(0, node[keep], *(m[keep] * weight for m in mom))
+    tail.deposit(slot, node[keep], *(m[keep] * weight for m in mom))

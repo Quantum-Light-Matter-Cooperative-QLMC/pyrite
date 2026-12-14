@@ -156,8 +156,10 @@ def mc_cxr_spectrum(
     components
         Return separate PXR and CBS diagonal contributions with the total.
     stokes
-        Return the intrinsic PXR + CBS Stokes density on the supplied energy
-        grid, with columns I, Q, U, V. I is bitwise equal to the scalar result.
+        ``True`` returns the intrinsic PXR + CBS Stokes density on the supplied
+        energy grid, with columns I, Q, U, V. I is bitwise equal to the scalar
+        result. Use ``"pxr"`` or ``"cbs"`` for the corresponding diagonal
+        channel alone, without PXR/CBS interference.
         Q references sample +x projected onto the sky plane (sample +y
         near the x axis). V is positive for the Jones vector (1, +i) in a
         right-handed transverse frame. With components=True only the total
@@ -293,6 +295,16 @@ def mc_cxr_spectrum(
         phase_retention=phase_retention,
         _fiber_history_rolls=_fiber_history_rolls,
     )
+    if stokes and _fiber_history_rolls is not None:
+        raise ValueError("Stokes output requires the reflection and crystallite orientation route")
+    if stokes in ("pxr", "cbs"):
+        if components or any(
+            x is not None for x in (temporal, coefficient_capture, truncation_audit)
+        ):
+            raise ValueError("single-channel Stokes requests return only the selected spectrum")
+        return _stokes_spectrum(request, stokes)
+    if stokes is not True and stokes is not False:
+        raise ValueError("stokes must be False, True, 'pxr', or 'cbs'")
     if stokes and _audit_skips_reduction(truncation_audit):
         raise ValueError("Stokes output requires a spectrum reduction")
     result = _mc_spectrum(request)
@@ -300,11 +312,11 @@ def mc_cxr_spectrum(
         return result
     if components:
         total, pxr, cbs = result
-        return _stokes_spectrum(request, total), pxr, cbs
-    return _stokes_spectrum(request, result)
+        return _stokes_spectrum(request, "total", total), pxr, cbs
+    return _stokes_spectrum(request, "total", result)
 
 
-def _stokes_spectrum(request, intensity):
+def _stokes_spectrum(request, channel, intensity=None):
     """Reduce signed Stokes densities while preserving the production trace."""
     audit = request.truncation_audit
     if audit is not None and "ceiling_eV" in audit:
@@ -315,19 +327,31 @@ def _stokes_spectrum(request, intensity):
     st = _prepare_spectrum(
         replace(
             request,
-            _stokes=True,
+            _stokes=channel,
             components=False,
             temporal=None,
             coefficient_capture=None,
             truncation_audit=audit,
         )
     )
-    st.stokes = tuple(xp.zeros(st.E_grid.size, dtype=xp.float64) for _ in range(3))
+    n_targets = 4 if intensity is None else 3
+    st.stokes = tuple(xp.zeros(st.E_grid.size, dtype=xp.float64) for _ in range(n_targets))
     st.stokes_basis = tuple(xp.asarray(axis, dtype=REAL) for axis in lab_basis(st.n_hat))
     _accumulate_per_hkl(st)
-    if st.row_tail is not None and not st.grouped:
-        st.row_tail.apply(list(st.stokes))
-    return np.column_stack((intensity, _to_cpu(xp.stack(st.stokes, axis=1) / st.Ne)))
+    if st.node_tail is not None:
+        st.node_tail.apply(st.stokes)
+    reduced = _to_cpu(xp.stack(st.stokes, axis=1) / st.Ne)
+    if intensity is not None:
+        return np.column_stack((intensity, reduced))
+    if request.coherent and request.physical_electrons is not None:
+        require_resolved_power(
+            reduced[:, 0],
+            energy_eV=st.E_grid_host,
+            incident_samples=st.Ne,
+            physical_electrons=request.physical_electrons,
+            quantity=f"{channel}_spectral_power",
+        )
+    return reduced
 
 
 def _finalize_spectrum(st):

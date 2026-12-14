@@ -9,7 +9,7 @@ Validation: line-tabulation-nan-ceiling
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -147,7 +147,7 @@ class SpectrumRequest:
     physical_electrons: Any = None
     coherent_flat_omission_limit: Any = 0.0
     phase_retention: Any = None
-    _stokes: bool = False
+    _stokes: Literal["total", "pxr", "cbs"] | None = None
     _fiber_history_rolls: Any = None  # experimental retained fixed-grid seam
 
 
@@ -535,7 +535,10 @@ def _node_tail(request, E_grid_host):
         x_c = DEFAULT_NODE_SUPPORT_CUTOFF
     if uniform_step(E_grid_host) is None:
         return None
-    n_targets = 3 if request.components or request._stokes else 1
+    if request._stokes in ("pxr", "cbs"):
+        n_targets = 4
+    else:
+        n_targets = 3 if request.components or request._stokes == "total" else 1
     if getattr(xp, "__name__", "") == "cupy":
         if np.dtype(REAL) != np.float32:
             return None

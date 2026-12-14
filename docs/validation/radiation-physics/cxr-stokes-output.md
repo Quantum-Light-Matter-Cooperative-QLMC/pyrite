@@ -30,6 +30,13 @@ retaining its original summation. At a fixed observation direction,
 independent reflections and orientations add as coherencies. Within a
 coherent group the segment fields add before constructing $J$. The same
 scalar mosaic or bunch weights apply to each entry of $J$.
+The coherent distinct-pair estimator can fall outside the physical
+polarization cone at finite sample count. The signed estimates are retained.
+
+The flight-grouped windowed reduction evaluates the orthogonal analyzer
+powers on the trace's common exact-node window. The far-tail moments are
+the same quadratic field products as the trace, projected onto the
+analyzers before taking power differences.
 
 For equal-weight rotationally symmetric populations about the observation
 axis, the azimuthal average cancels the linear coefficients $Q$ and $U$,
@@ -46,5 +53,5 @@ analyzer aligned with the parallel and perpendicular directions, the
 predictions are $Q/I=-0.6$, $U/I=-0.8$, $V/I=0$, and linear degree
 $\sqrt{Q^2+U^2}/I=1$. This is a single-ray analytic reference.
 
-[mishchenko]: https://www.giss.nasa.gov/staff/mmishchenko/books/book_2.pdf
+[mishchenko]: https://www.giss.nasa.gov/pubs/books/2002_Mishchenko_mi06300n/book2_part_i.pdf#page=17
 [shchagin]: https://doi.org/10.3367/UFNe.0185.201508g.0885

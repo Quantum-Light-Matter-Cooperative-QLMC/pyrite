@@ -654,15 +654,33 @@ def _grouped_window_reduce(  # pragma: no cover - numba
                         acc[e] += _tail_value(mom[0, f], mom[1, f], mom[2, f], (e - node[f]) * step)
 
 
-def accumulate_grouped_windowed(lines, d, g_phase, L_esc, coefs, starts, grids, out, weight, tail):
-    """Windowed :func:`._cpu_reduce.accumulate_grouped_formation` (target slot 0).
+def accumulate_grouped_windowed(
+    lines, d, g_phase, L_esc, coefs, starts, grids, out, weight, tail, *, slot=0, layout=None
+):
+    """Windowed :func:`._cpu_reduce.accumulate_grouped_formation`.
+
+    A supplied layout keeps the scalar trace's exact-node window for a
+    polarization analyzer; tail moments still use the analyzer's fields.
 
     Validation: node-support-window-tail, coherent-formation-absorption
     """
     if hasattr(tail, "correction"):
         from ._node_window_cuda import accumulate_flights
 
-        accumulate_flights(lines, d, g_phase, L_esc, coefs, starts, grids, out, weight, tail)
+        accumulate_flights(
+            lines,
+            d,
+            g_phase,
+            L_esc,
+            coefs,
+            starts,
+            grids,
+            out,
+            weight,
+            tail,
+            slot=slot,
+            layout=layout,
+        )
         return
     from ._formation import FORMATION_SERIES_W2
 
@@ -676,6 +694,8 @@ def accumulate_grouped_windowed(lines, d, g_phase, L_esc, coefs, starts, grids, 
     node, lo, hi, mode, m2, m3, m4 = grouped_window_plan(
         tail, f64[:6], f64[6], f64[7], f64[8], list(cstack), starts, grid64
     )
+    if layout is not None:
+        node, lo, hi, mode = layout
     rows = np.diff(starts)
     work = rows * (np.maximum(hi - lo + 1, 0) + np.where(mode == _MODE_DIRECT, tail.n, 0))
     bounds = _chunk_bounds(work.astype(np.float64))
@@ -687,4 +707,4 @@ def accumulate_grouped_windowed(lines, d, g_phase, L_esc, coefs, starts, grids, 
     )  # fmt: skip
     out += acc.sum(0) * weight
     keep = mode != _MODE_DIRECT
-    tail.deposit(0, node[keep], m2[keep] * weight, m3[keep] * weight, m4[keep] * weight)
+    tail.deposit(slot, node[keep], m2[keep] * weight, m3[keep] * weight, m4[keep] * weight)
