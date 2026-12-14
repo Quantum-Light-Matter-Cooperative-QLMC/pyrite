@@ -49,16 +49,11 @@ _ALL_BANDS = False
 _WARP_SIZE = np.uint32(32)
 _WARP_MASK = np.uint32(0xFFFFFFFF)
 _LAST_STRIDE = U32_ZERO
-# #1888 B14 revisit: exact 256-bucket bracket lookup on the packed source
-# route. Trial only (default off); ``_interval_lut`` declines grids where a
-# bucket holds more than one interior knot.
-INTERVAL_LUT = False
+# Exact 256-bucket bracket lookup on the packed source route, on HIP only
+# (#2054: 1.06-1.10x scoring over the shared search on the Radeon 8060S;
+# #1888: 0.85-1.01x on CUDA). ``_interval_lut`` declines grids where a bucket
+# holds more than one interior knot.
 _INTERVAL_LUT = False
-# Trial: admit the shared-bracket and narrow-CTA source route on HIP, keeping
-# the barrier reduction (no warp shuffles).
-HIP_SOURCE = False
-# #2054 B13 trial: also use the 32-lane shuffle tail on HIP (needs wave32).
-HIP_WARP_TAIL = False
 _LUT_BUCKETS = 256
 _F32_LUT_SCALE = np.float32(_LUT_BUCKETS)
 _U32_LUT_LAST = np.uint32(_LUT_BUCKETS - 1)
@@ -458,7 +453,6 @@ def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
     """Device conditions for the shared bracket and warp reduction."""
     return (
         n_threads == 256
-        and (HIP_SOURCE or not xp.cuda.runtime.is_hip)
         and ROW_ACCUMULATION_DTYPE == np.float32
         and not _EVALUATE_ABSORBED
         and unit_transmission
@@ -506,8 +500,6 @@ def _interval_lut(nominal_ratio):
 
 
 _NO_LUT = None
-# Trial observation: launches that used the bucket lookup.
-LUT_LAUNCHES = [0]
 
 
 def _lut_argument(nominal_ratio, enabled):
@@ -551,8 +543,8 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     optimized = optimized and _source_launch_eligible(n_threads, unit_transmission, sorted_nodes)
     # All-short grids need only one launch even on a tail. For mixed
     # grids, amortize the second launch only on full tiles.
-    lut, use_lut = _lut_argument(arguments[18], INTERVAL_LUT and optimized)
-    LUT_LAUNCHES[0] += use_lut
+    hip = xp.cuda.runtime.is_hip
+    lut, use_lut = _lut_argument(arguments[18], optimized and hip)
     args = (*args, lut)
     route = "standard" if optimized else "fallback"
     if optimized and not prefix and n_bands > 1:
@@ -573,7 +565,9 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         optimized=optimized,
         all_bands=route == "all_bands",
         interval_lut=use_lut,
-        warp_tail=optimized and (HIP_WARP_TAIL or not xp.cuda.runtime.is_hip),
+        # HIP keeps the barrier tree: the wave32 shuffle tail was bitwise but
+        # only 1.01-1.02x end to end on the Radeon 8060S (#2054).
+        warp_tail=optimized and not hip,
     )
     if route == "split":
         # All lanes above 31 contribute zero in each short band. Retain

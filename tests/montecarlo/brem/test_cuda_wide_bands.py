@@ -16,7 +16,6 @@ from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from tests.helpers.bremslib import synthetic_bremslib_arrays
 from tests.montecarlo.brem.test_brem_photon_blocking import _segments
 
-_CUDA = pytest.mark.skipif(BACKEND.name != "cuda" or REAL != np.float32, reason="needs CUDA FP32")
 _CUDA_OR_HIP = pytest.mark.skipif(
     BACKEND.name not in ("cuda", "rocm") or REAL != np.float32, reason="needs CuPy FP32"
 )
@@ -205,8 +204,15 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
 
     monkeypatch.setattr(band, "GROUPING", "ordered")
     monkeypatch.setattr(band, "_group_primary_rows", capture)
-    # #2054: on HIP the source route is the B10 trial (barrier tree, no shuffles).
-    monkeypatch.setattr(band, "HIP_SOURCE", True)
+    lookups = []
+    lut_argument = band._lut_argument
+
+    def record_lookup(nominal, enabled):
+        lut, used = lut_argument(nominal, enabled)
+        lookups.append(used)
+        return lut, used
+
+    monkeypatch.setattr(band, "_lut_argument", record_lookup)
 
     def run():
         rows.clear()
@@ -226,11 +232,10 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         control.setattr(band, "_source_launch_eligible", lambda *_: False)
         reference = run()
         expected = rows.copy()
-    if BACKEND.name == "rocm":
-        # Production HIP scores each band separately; the packed route must match.
-        with monkeypatch.context() as control:
-            control.setattr(band, "HIP_SOURCE", False)
-            np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
+    # Scoring each band in its own launch (HIP before #2054) gives the same bits.
+    with monkeypatch.context() as control:
+        control.setattr(brem_events, "_packed_band_backend", lambda: False)
+        np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
     assert reference[0, 0] == 0 < reference[1, 0]
     assert np.all(reference[:4, 2] == 0) and np.all(reference[4:6, 2] > 0)
     assert np.all(np.isfinite(reference)) and np.all(reference >= 0)
@@ -239,8 +244,11 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
         for result, ref in zip(rows, expected, strict=True):
             np.testing.assert_array_equal(result, ref)
+    lookups.clear()
     with _count_band_tiles() as counts:
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
+    # The exact bucket lookup is adopted on HIP only (#2054; rejected on CUDA in #1888).
+    assert lookups and all(used == (BACKEND.name == "rocm") for used in lookups)
     if max(widths) <= 32:
         expected_routes = {"warp": 2}
     elif widths[0] <= 32:
@@ -251,7 +259,7 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
 
 
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 def test_source_launch_requires_supported_device_and_arithmetic(monkeypatch):
     from pyrite.montecarlo.spectrum import brem_band_jit as band
 

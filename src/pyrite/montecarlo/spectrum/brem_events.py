@@ -29,14 +29,8 @@ from .segment_escape import _escape_paths_at
 
 
 def _packed_band_backend():
-    """CUDA, or ROCm under the #2054 ``HIP_SOURCE`` trial flag."""
-    if BACKEND.name == "cuda":
-        return True
-    if BACKEND.name != "rocm":
-        return False
-    from . import brem_band_jit
-
-    return brem_band_jit.HIP_SOURCE
+    """Whether adjacent source bands share one packed CuPy launch (#2054: ROCm too)."""
+    return BACKEND.name in ("cuda", "rocm")
 
 
 def _cutoff_edge(E_grid_eV, cutoff_eV):
@@ -157,7 +151,7 @@ def _score_coupled_brem_bands(
 ):
     """Score adjacent weighted bands for one direction, in original primary order.
 
-    The source tally requests unit transmission on CUDA FP32. Its layers must
+    The source tally requests unit transmission on CUDA/ROCm FP32. Its layers must
     also have zero attenuation for the portable fallback.
     """
     values = np.zeros((segments["Ne"], len(rules)))
