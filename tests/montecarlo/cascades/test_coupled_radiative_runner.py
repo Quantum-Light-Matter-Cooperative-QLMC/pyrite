@@ -580,12 +580,12 @@ def test_cuda_streamed_adaptive_coupled_cone_copies_match_retained(
     synthetic_si_tables, monkeypatch
 ):
     from pyrite._precision import Precision
-    from tests.montecarlo.runner.test_cone_split_option import POLICY, _pin_fp64_brem
+    from tests.helpers.backend import CUPY_DEVICE_SESSION
+    from tests.montecarlo.runner.test_cone_split_option import POLICY, _fold_rtol, _pin_fp64_brem
     from tests.montecarlo.transport.test_streamed_adaptive import _no_headroom
-    from tests.montecarlo.transport.test_transport_continuation_cuda import _HAS_CUDA
 
-    if not _HAS_CUDA:
-        pytest.skip("no CuPy GPU")
+    if not CUPY_DEVICE_SESSION:
+        pytest.skip("requires PYRITE_TEST_BACKEND=cuda or rocm for resident scoring")
 
     n = 2048
     case = {
@@ -597,7 +597,11 @@ def test_cuda_streamed_adaptive_coupled_cone_copies_match_retained(
         "cxr_source": "none",
         "cone_split": POLICY.to_dict(),
         "adaptive_precision": Precision(
-            target_rse=0.01, min_histories=n, max_histories=n, observables=("brem",)
+            target_rse=0.01,
+            min_histories=n,
+            max_histories=n,
+            observables=("brem",),
+            band_eV=(5000.0, 20000.0),
         ).to_dict(),
     }
     _pin_fp64_brem(monkeypatch)
@@ -613,8 +617,14 @@ def test_cuda_streamed_adaptive_coupled_cone_copies_match_retained(
     assert streamed["cone_split"] == reference["cone_split"]
     assert streamed["cone_split"]["copies"] > 0
     assert np.any(streamed["brem_wide"] > 0.0)
+    stats = streamed["adaptive_sampling"]["statistics"]["brem"]
+    expected = reference["adaptive_sampling"]["statistics"]["brem"]
+    assert stats["mean"] > 0.0
+    assert stats["mean"] == pytest.approx(expected["mean"], rel=_fold_rtol(1e-12), abs=0.0)
     for key in ("brem", "brem_wide"):
-        np.testing.assert_allclose(streamed[key], reference[key], rtol=1e-12, atol=0.0, err_msg=key)
+        np.testing.assert_allclose(
+            streamed[key], reference[key], rtol=_fold_rtol(1e-12), atol=0.0, err_msg=key
+        )
 
 
 def test_auto_without_tables_warns_about_uncoupled_radiation():
