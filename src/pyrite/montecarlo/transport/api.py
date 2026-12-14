@@ -79,6 +79,7 @@ def _simulate_trajectories(
     _radiative_moment_policy=None,
     mixed_elastic=None,
     _electron_radiative_layers=None,
+    _crystal_shape="prism",
 ):
     """
     Transport Ne electrons of energy E0_keV [keV] into a slab 0<=z<=thickness.
@@ -399,7 +400,9 @@ def _simulate_trajectories(
     energy_spread_frac
         RMS fractional incident-energy spread.
     crystal_width_mm, crystal_height_mm
-        Paired full transverse prism dimensions in mm.
+        Paired full transverse prism dimensions in mm; with private
+        ``_crystal_shape="cylinder"`` (CPU cores only) both give the diameter
+        of a z-aligned circular cylinder. Validation: cylinder-scene-boundary
     tilt_polar_rad, tilt_azim_rad
         Target tilt used to project the finite entrance beam.
     groove
@@ -533,6 +536,7 @@ def _simulate_trajectories(
         _cone_split=_cone_split,
         mixed_elastic=mixed_elastic,
         _electron_radiative_layers=_electron_radiative_layers,
+        _crystal_shape=_crystal_shape,
     )
     from .cone_split import ConeSplit
 

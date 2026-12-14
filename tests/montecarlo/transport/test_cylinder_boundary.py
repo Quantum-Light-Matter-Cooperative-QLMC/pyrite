@@ -1,0 +1,364 @@
+"""Beam-aligned circular cylinder in coupled charged/photon transport (#2089).
+
+Validation: cylinder-scene-boundary
+"""
+
+import numpy as np
+import pytest
+
+from pyrite.montecarlo.geometry import X_MIN, Z_MAX, Z_MIN
+from pyrite.montecarlo.transport.core_geometry import _first_cylinder_exit_scalar
+from pyrite.montecarlo.transport.photon_histories import ELECTRON, POSITRON
+from pyrite.montecarlo.transport.photon_navigation import (
+    PhotonCylinder,
+    ray_box_intervals,
+    scene_first_interactions,
+    validate_photon_regions,
+)
+from pyrite.montecarlo.transport.photon_reentry import scene_feedback_stage
+from tests.montecarlo.transport.test_photon_coupling import silicon_stage as silicon_stage
+from tests.montecarlo.transport.test_photon_feedback import _closed, _rows
+
+SI = (("Si", 0.05),)
+# Axis midpoint (1, -2, 30), radius 4, axial extent z in [25, 35).
+CYL = PhotonCylinder((1.0, -2.0, 30.0), 4.0, 5.0, SI)
+
+
+def _intervals(origins, directions, cylinder=CYL):
+    origins = np.asarray(origins, dtype=float)
+    directions = np.asarray(directions, dtype=float)
+    directions = directions / np.linalg.norm(directions, axis=1, keepdims=True)
+    start, end = ray_box_intervals(origins, directions, [cylinder])
+    return start[:, 0], end[:, 0]
+
+
+def test_axial_side_grazing_and_parallel_surface_paths():
+    x0, y0 = 1.0, -2.0
+    origins = [
+        [x0, y0, 0.0],  # axial: both caps
+        [x0 - 10.0, y0 + 2.0, 30.0],  # transverse chord at offset 2
+        [x0 - 10.0, y0 + 4.0, 30.0],  # tangent to the side
+        [x0 - 10.0, y0 + 4.0 * (1 - 1e-9), 30.0],  # grazing chord
+        [x0 + 4.0, y0, 0.0],  # along the side surface, parallel to the axis
+        [x0 + 4.0 * (1 - 1e-12), y0, 0.0],  # just inside, parallel to the axis
+        [x0, y0, 40.0],  # beyond the downstream cap, moving away
+    ]
+    directions = [[0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1]]
+    start, end = _intervals(origins, directions)
+    np.testing.assert_allclose(start[:2], [25.0, 10.0 - np.sqrt(12.0)], rtol=1e-15)
+    np.testing.assert_allclose(end[:2], [35.0, 10.0 + np.sqrt(12.0)], rtol=1e-15)
+    assert end[2] == start[2] == 0.0
+    chord = 2.0 * np.sqrt(16.0 - (4.0 * (1 - 1e-9)) ** 2)
+    np.testing.assert_allclose(end[3] - start[3], chord, rtol=1e-6)
+    assert end[4] == start[4] == 0.0
+    assert (start[5], end[5]) == (25.0, 35.0)
+    assert end[6] == start[6] == 0.0
+
+
+def test_oblique_side_entry_and_cap_exit_from_inside_and_outside():
+    # Enter through the curved side, leave through the downstream cap.
+    direction = np.array([0.6, 0.0, 0.8])
+    entry = np.array([1.0 - 4.0, -2.0, 28.0])
+    origin = entry - 10.0 * direction
+    start, end = _intervals([origin], [direction])
+    np.testing.assert_allclose(start, [10.0], rtol=1e-14)
+    np.testing.assert_allclose(end, [10.0 + 7.0 / 0.8], rtol=1e-14)
+    # A scattered ray restarting inside clips at zero and exits through the side.
+    inside = np.array([1.0, -2.0, 30.0])
+    start, end = _intervals([inside], [[1.0, 0.0, 0.0]])
+    assert (start[0], end[0]) == (0.0, 4.0)
+
+
+def test_intervals_match_dense_point_membership_for_random_rays():
+    rng = np.random.default_rng(2089)
+    n = 400
+    origins = np.column_stack(
+        (rng.uniform(-9, 11, n), rng.uniform(-12, 8, n), rng.uniform(15, 45, n))
+    )
+    directions = rng.normal(size=(n, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    start, end = _intervals(origins, directions)
+    t = np.linspace(0.0, 60.0, 600_001)
+    dt = t[1] - t[0]
+    for i in range(n):
+        point = origins[i] + t[:, None] * directions[i]
+        rho2 = (point[:, 0] - 1.0) ** 2 + (point[:, 1] + 2.0) ** 2
+        inside = (rho2 < 16.0) & (point[:, 2] >= 25.0) & (point[:, 2] < 35.0)
+        np.testing.assert_allclose(end[i] - start[i], inside.sum() * dt, atol=3 * dt)
+        if inside.any():
+            np.testing.assert_allclose(start[i], t[inside][0], atol=2 * dt)
+
+
+def test_scene_navigation_sums_slab_gap_and_cylinder_depth():
+    layers = [(-20.0, -10.0, SI), (-10.0, 0.0, ())]
+    cylinder = PhotonCylinder((0.0, 0.0, 10.0), 3.0, 10.0, (("Pb", 0.033),))
+    validate_photon_regions(layers, [cylinder])
+    origins = np.array([[0.0, 0.0, -30.0], [5.0, 0.0, -30.0]])
+    directions = np.tile([0.0, 0.0, 1.0], (2, 1))
+    out = scene_first_interactions(
+        origins, directions, np.full(2, 1e6), np.full((2, 2), [0.999999999, 0.5]), layers,
+        [cylinder],
+    )  # fmt: skip
+    # The off-axis ray crosses the infinite slab but misses the cylinder.
+    assert out["distance_ang"][1] == np.inf
+    with pytest.raises(ValueError, match="overlap"):
+        validate_photon_regions([(0.0, 1.0, SI)], [cylinder])
+
+
+def test_cylinder_rejects_invalid_shapes():
+    for kwargs in (dict(radius_ang=0.0), dict(half_length_ang=-1.0), dict(center_ang=(0, 0))):
+        args = dict(center_ang=(0.0, 0.0, 0.0), radius_ang=1.0, half_length_ang=1.0, composition=SI)
+        with pytest.raises(ValueError, match="cylinder"):
+            PhotonCylinder(**(args | kwargs))
+
+
+def test_scalar_charged_exit_conventions():
+    r = 4.0
+    # Inside moving outward: far root at the side.
+    t, face = _first_cylinder_exit_scalar(1.0, 0.0, 5.0, 1.0, 0.0, 0.0, 0.0, 10.0, r)
+    assert (t, face) == (3.0, X_MIN)
+    # On the side moving inward: the full chord, not zero.
+    t, face = _first_cylinder_exit_scalar(-4.0, 0.0, 5.0, 1.0, 0.0, 0.0, 0.0, 10.0, r)
+    assert (t, face) == (8.0, X_MIN)
+    # On the side moving outward or tangentially: immediate side exit.
+    for dx, dy in ((1.0, 0.0), (0.0, 1.0)):
+        t, face = _first_cylinder_exit_scalar(4.0, 0.0, 5.0, dx, dy, 0.0, 0.0, 10.0, r)
+        assert (t, face) == (0.0, X_MIN)
+    # Axial rows never reach the side.
+    assert _first_cylinder_exit_scalar(0.0, 0.0, 5.0, 0.0, 0.0, 1.0, 0.0, 10.0, r) == (5.0, Z_MAX)
+    assert _first_cylinder_exit_scalar(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, 0.0, 10.0, r) == (5.0, Z_MIN)
+    # Exact rim tie: the side owns it.
+    s = np.sqrt(0.5)
+    t, face = _first_cylinder_exit_scalar(0.0, 0.0, 6.0, s, 0.0, s, 0.0, 10.0, r)
+    assert face == X_MIN and t == pytest.approx(4.0 / s, rel=1e-15)
+    # Outside rows that miss leave immediately.
+    t, _ = _first_cylinder_exit_scalar(5.0, 0.0, 5.0, 0.0, 1.0, 0.0, 0.0, 10.0, r)
+    assert t == 0.0
+    # Near-tangent outward rows retain the cancellation-free root.
+    t, _ = _first_cylinder_exit_scalar(4.0 - 1e-9, 0.0, 5.0, 1.0, 0.0, 0.0, 0.0, 10.0, r)
+    assert t == pytest.approx(1e-9, rel=1e-6)
+
+
+_SLAB = dict(
+    E0_keV=200.0,
+    Ne=48,
+    thickness_ang=2e6,
+    element="Si",
+    n_atoms_per_ang3=0.05,
+    elastic_model="sr",
+    radiative_model="uncoupled",
+    E_cut_keV=20.0,
+    seed=3,
+)
+
+
+def _exit_points(result):
+    """Endpoint of each electron's chronologically last row (either row order)."""
+    end = np.asarray(result["r_mid"]) + 0.5 * np.asarray(result["L_ang"])[:, None] * np.asarray(
+        result["v_hat"]
+    )
+    owner = np.asarray(result["electron_id"])
+    last = np.full(owner.max() + 1, -1)
+    np.maximum.at(last, owner, np.arange(owner.size))
+    return end[last[last >= 0]]
+
+
+@pytest.mark.parametrize("core", ["lockstep", "per-electron"])
+def test_wide_cylinder_is_bitwise_wide_prism(core):
+    from pyrite.montecarlo.transport.api import _simulate_trajectories
+
+    wide = dict(_SLAB, transport_core=core, crystal_width_mm=1e3, crystal_height_mm=1e3)
+    prism = _simulate_trajectories(**wide)
+    cylinder = _simulate_trajectories(**wide, _crystal_shape="cylinder")
+    assert cylinder["crystal_shape"] == "cylinder" and "crystal_shape" not in prism
+    for name in ("r_mid", "v_hat", "L_ang", "E_end_keV", "electron_id"):
+        np.testing.assert_array_equal(np.asarray(prism[name]), np.asarray(cylinder[name]))
+
+
+@pytest.mark.parametrize("core", ["lockstep", "per-electron"])
+def test_narrow_cylinder_exits_through_the_curved_side(core):
+    from pyrite.montecarlo.transport.api import _simulate_trajectories
+
+    diameter_mm = 0.02
+    radius = diameter_mm * 1e7 / 2
+    result = _simulate_trajectories(
+        **_SLAB,
+        transport_core=core,
+        crystal_width_mm=diameter_mm,
+        crystal_height_mm=diameter_mm,
+        _crystal_shape="cylinder",
+    )
+    assert result["n_side_exited"] > 0.9 * _SLAB["Ne"]
+    rho = np.hypot(*_exit_points(result)[:, :2].T)
+    side = np.isclose(rho, radius, rtol=1e-12, atol=0.0)
+    assert side.sum() == result["n_side_exited"]
+    mid = np.hypot(*np.asarray(result["r_mid"])[:, :2].T)
+    assert mid.max() <= radius
+
+
+def test_cylinder_refuses_unsupported_charged_paths():
+    from pyrite.montecarlo.transport.api import _simulate_trajectories
+
+    base = dict(_SLAB, Ne=2, transport_core="per-electron")
+    cases = (
+        (dict(_crystal_shape="cone"), "_crystal_shape"),
+        (dict(_crystal_shape="cylinder"), "diameter"),
+        (dict(crystal_width_mm=1.0, crystal_height_mm=2.0, _crystal_shape="cylinder"), "equal"),
+    )
+    for kwargs, match in cases:
+        with pytest.raises(ValueError, match=match):
+            _simulate_trajectories(**base, **kwargs)
+    with pytest.raises(ValueError, match="CPU lockstep/per-electron"):
+        _simulate_trajectories(
+            **(base | dict(transport_core="cuda")),
+            crystal_width_mm=1.0,
+            crystal_height_mm=1.0,
+            _crystal_shape="cylinder",
+        )
+
+
+def test_cylinder_refuses_cuda_scene_and_photon_navigation():
+    from pyrite.montecarlo.transport.photon_cuda import scene_first_interactions_cuda
+
+    with pytest.raises(ValueError, match="host-only"):
+        scene_first_interactions_cuda(
+            np.zeros((1, 3)), [[0.0, 0.0, 1.0]], [1e6], [[0.5, 0.5]], [], [CYL]
+        )
+    with pytest.raises(ValueError, match="CPU-only"):
+        scene_feedback_stage([], boxes=[CYL], photon_cutoff_eV=1e3, backend="cuda")
+    with pytest.raises(ValueError, match="owned by the charged scene geometry"):
+        scene_feedback_stage([(0.0, 1.0, SI)], photon_cutoff_eV=1e3, _crystal_shape="cylinder")
+
+
+def _cylinder_transport(base):
+    owned = ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    return {k: v for k, v in base.transport.items() if k not in owned}
+
+
+@pytest.mark.parametrize("species", [ELECTRON, POSITRON])
+def test_side_entry_crosses_the_chord_and_replays(silicon_stage, species):
+    _, base = silicon_stage
+    composition = base.transport["layers"][0][2]
+    cylinder = PhotonCylinder((0.0, 0.0, 30.0), 10.0, 5.0, composition)
+    stage = scene_feedback_stage(
+        [], boxes=[cylinder], photon_cutoff_eV=1e3, **_cylinder_transport(base)
+    )
+    assert stage.regions[0].stage.base.transport["_crystal_shape"] == "cylinder"
+    rows = _rows([3e5], species)
+    offset = 6.0  # chord half length 8 at this impact parameter
+    rows["position_ang"][:] = [-30.0, offset, 30.0]
+    rows["direction"][:] = [1.0, 0.0, 0.0]
+    rows["key"][:] = 1
+    result = _closed(stage, rows)
+    assert result.deposited_eV[0] > 0.0
+    exits = result.escaped_particles
+    np.testing.assert_allclose(exits["position_ang"], [[8.0, offset, 30.0]], atol=1e-9, rtol=0.0)
+    repeated = stage(rows, 5)
+    for name in exits:
+        np.testing.assert_array_equal(exits[name], repeated.escaped_particles[name])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("species", [ELECTRON, POSITRON], ids=["electron", "positron"])
+def test_faddegon_pb_cylinder_scene_closes_coupled_ledgers(species):
+    from pyrite.materials import CATALOG
+    from pyrite.materials._composition import resolve_composition
+    from pyrite.montecarlo import shell_configuration
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+    from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
+    from pyrite.xsgen.sbethe.catalog import resolve_composition_table
+
+    if not shell_configuration._default_path().is_file():
+        pytest.skip("pinned SBETHE reference data have not been fetched")
+    # Faddegon et al. (2008), Fig. 2 and Table I: laterally unbounded upstream
+    # absorbers, a 1.6 cm vacuum gap and the 1.583 cm radius, 9.13 g/cm² Pb
+    # cylinder. Catalog compositions; air replaced by vacuum.
+    ang_per_cm = 1e8
+    upstream = (("alpha_ti", -3.313, -3.300), ("silicon", -2.910, -2.900), ("ss304", -1.6051, -1.6))
+    radius_cm, length_cm = 1.583, 9.13 / 11.34
+    keys = [key for key, _, _ in upstream] + ["lead"]
+    compositions = [tuple(resolve_composition(key, catalog=CATALOG)) for key in keys]
+    layers = [
+        (lo * ang_per_cm, hi * ang_per_cm, composition)
+        for (_, lo, hi), composition in zip(upstream, compositions[:-1], strict=True)
+    ]
+    cylinder = PhotonCylinder(
+        (0.0, 0.0, 0.5 * length_cm * ang_per_cm),
+        radius_cm * ang_per_cm,
+        0.5 * length_cm * ang_per_cm,
+        compositions[-1],
+    )
+    elements = sorted({element for composition in compositions for element, _ in composition})
+    try:
+        stopping = [
+            resolve_composition_table(key, composition).arrays()
+            for key, composition in zip(keys, compositions, strict=True)
+        ]
+        elastic = [
+            [dict(element.arrays) for element in resolve_layer_tables(composition)]
+            for composition in compositions
+        ]
+        brems = load_bremsstrahlung_tables(elements)
+    except TableNotFoundError as exc:
+        pytest.skip(str(exc))
+
+    photon_cutoff_eV = 145_000.0
+    stage = scene_feedback_stage(
+        layers,
+        boxes=[cylinder],
+        elastic_tables=elastic,
+        stopping_tables=stopping,
+        bremslib_tables=brems,
+        transport_core="per-electron",
+        energy_model="midpoint",
+        atomic_electron_deflection="kawrakow",
+        inelastic_model="shell-soft-hard",
+        inelastic_materials=keys,
+        inelastic_cutoff_eV=30_000.0,
+        E_cut_keV=100.0,
+        secondary_threshold_eV=100_000.0,
+        radiative_model="bremslib-soft-hard",
+        radiative_cutoff_eV=100_000.0,
+        photon_cutoff_eV=photon_cutoff_eV,
+    )
+    primary = _rows(np.full(4, 15.18e6), species, -3.314 * ang_per_cm)
+    primary["key"] = np.arange(10, 14, dtype=np.uint64)
+    result = _closed(stage, primary, seed=2089)
+    replay = stage(primary, 2089)
+    for name in result.photons:
+        np.testing.assert_array_equal(result.photons[name], replay.photons[name])
+    photons = result.photons
+    keep = photons["energy_eV"] > photon_cutoff_eV
+    assert np.any(keep)
+    coupled = track_coupled_histories(
+        photons["position_ang"][keep],
+        photons["direction"][keep],
+        photons["energy_eV"][keep],
+        np.ones(np.count_nonzero(keep)),
+        photons["parent"][keep],
+        photons["ordinal"][keep],
+        layers,
+        boxes=[cylinder],
+        seed=2090,
+        photon_cutoff_eV=photon_cutoff_eV,
+        charged_stage=stage,
+    )
+    np.testing.assert_allclose(coupled_ledger_residual_eV(coupled.ledger), 0.0, atol=1e-6)
+    assert np.any(coupled.charged["fate"] == "launched")
+    # Every escaping photon that starts inside Pb leaves on its boundary.
+    start, end = ray_box_intervals(
+        coupled.exits["position_ang"], coupled.exits["direction"], [cylinder]
+    )
+    inside = (start[:, 0] == 0.0) & (end[:, 0] > 0.0)
+    leave = coupled.exits["position_ang"] + end * coupled.exits["direction"]
+    assert inside.any()
+    rho = np.hypot(leave[inside, 0], leave[inside, 1])
+    z = leave[inside, 2]
+    side = np.isclose(rho, radius_cm * ang_per_cm, rtol=1e-12)
+    cap = np.isclose(z, 0.0, atol=1e-6) | np.isclose(z, length_cm * ang_per_cm, rtol=1e-12)
+    assert np.all((side | cap) & (rho <= radius_cm * ang_per_cm * (1 + 1e-12)))

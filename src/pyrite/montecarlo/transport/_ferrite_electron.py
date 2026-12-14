@@ -8,6 +8,7 @@ from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
 from ..realization import _FERRITE_COPY_CORE, required_transport_implementation
 from . import _jit_cutoff_bound as cutoff_bound
+from ._footprint import FOOTPRINT_CYLINDER
 from ._host_array_claims import active_transport_reservation, host_array_claims
 from ._host_reservations import ReservationInvariantError
 
@@ -24,6 +25,7 @@ def selected_core(t):
         or t.inputs.mixed_elastic is not None
         or t.transport_lut is not None
         or t.controls.transport_core != "per-electron"
+        or t.controls.footprint == FOOTPRINT_CYLINDER
         or t.inputs.elastic_model != "elsepa"
         or t.inputs.energy_model != "midpoint"
         or not t.controls.shell_mode
