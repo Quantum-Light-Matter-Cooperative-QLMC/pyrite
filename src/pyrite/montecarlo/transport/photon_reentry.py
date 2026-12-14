@@ -272,7 +272,8 @@ def scene_feedback_stage(
     contiguous stage, preserving its composition and table ownership. No
     field acts in gaps. Production filter feedback uses this stage after
     resolving each catalog material and pinning its electron/positron tables.
-    A :class:`PhotonCylinder` box selects the CPU charged cylinder footprint.
+    A :class:`PhotonCylinder` box selects the CPU charged cylinder footprint;
+    an omitted or ``"auto"`` ``transport_core`` runs it per-electron.
     Validation: photon-charged-reentry, cylinder-scene-boundary
     """
     _admit_scene_backend(backend, transport, boxes)
@@ -308,6 +309,10 @@ def scene_feedback_stage(
         if radius is not None:
             # The cascade factory refuses the private shape; this owner sets it.
             transport_kw = {**stage.base.transport, "_crystal_shape": "cylinder"}
+            # Photon-born launches do not resolve "auto", and no device core
+            # has the cylinder, so the default selects the CPU core here.
+            if transport_kw.get("transport_core", "auto") == "auto":
+                transport_kw["transport_core"] = "per-electron"
             stage = replace(stage, base=replace(stage.base, transport=transport_kw))
         sizes = [stage.base.transport[f"crystal_{axis}_mm"] for axis in ("width", "height")]
         half = [np.inf if size is None else size * 1e7 / 2 for size in sizes]

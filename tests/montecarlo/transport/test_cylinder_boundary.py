@@ -235,6 +235,21 @@ def _cylinder_transport(base):
     return {k: v for k, v in base.transport.items() if k not in owned}
 
 
+@pytest.mark.parametrize("core", [{}, {"transport_core": "auto"}], ids=["omitted", "auto"])
+def test_cylinder_scene_runs_with_the_default_core(silicon_stage, core):
+    _, base = silicon_stage
+    composition = base.transport["layers"][0][2]
+    cylinder = PhotonCylinder((0.0, 0.0, 30.0), 10.0, 5.0, composition)
+    transport = _cylinder_transport(base)
+    transport.pop("transport_core", None)
+    stage = scene_feedback_stage([], boxes=[cylinder], photon_cutoff_eV=1e3, **(transport | core))
+    rows = _rows([3e5])
+    rows["position_ang"][:] = [-30.0, 0.0, 30.0]
+    rows["direction"][:] = [1.0, 0.0, 0.0]
+    rows["key"][:] = 1
+    assert _closed(stage, rows).deposited_eV[0] > 0.0
+
+
 @pytest.mark.parametrize("species", [ELECTRON, POSITRON])
 def test_side_entry_crosses_the_chord_and_replays(silicon_stage, species):
     _, base = silicon_stage
