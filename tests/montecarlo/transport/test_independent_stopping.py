@@ -275,6 +275,7 @@ def test_independent_record_does_not_depend_on_the_transport_chunk(chunk):
     assert without_wall_clock(chunked) == without_wall_clock(whole)
 
 
+@pytest.mark.parametrize("recheck", [False, True], ids=["stopping", "range-replay"])
 @pytest.mark.parametrize(
     ("brem_stop", "brem_max", "block_size", "first_stop", "replayed"),
     [
@@ -286,7 +287,9 @@ def test_independent_record_does_not_depend_on_the_transport_chunk(chunk):
         (200, 200, None, 64, False),
     ],
 )
-def test_cap_bounds_live_brem_transport(brem_stop, brem_max, block_size, first_stop, replayed):
+def test_cap_bounds_live_brem_transport(
+    brem_stop, brem_max, block_size, first_stop, replayed, recheck
+):
     settings = _policy(
         target_rse=1e-6,
         brem_min_histories=brem_stop,
@@ -311,6 +314,12 @@ def test_cap_bounds_live_brem_transport(brem_stop, brem_max, block_size, first_s
         sizer = MemoryBlockSizer(1, None) if block_size == "memory" else block_size
         plan = AdaptiveChunkPlan(64, block_limit=sizer)
         monitor = IndependentStoppingMonitor(settings, measure_line, measure_brem)
+        if recheck:
+            # Enter the next pass with a brem count carried from the old table range.
+            monitor.on_block(0, brem_stop, {})
+            monitor.should_stop(brem_stop)
+            assert monitor.brem_count == brem_stop
+            measured.clear()
         transport_monitored_blocks(
             simulate,
             plan,
@@ -320,6 +329,7 @@ def test_cap_bounds_live_brem_transport(brem_stop, brem_max, block_size, first_s
             bunch={},
             consume=lambda block: kept.extend(block["electron_id"]),
             cap_brem_prefix=cap,
+            recheck=recheck,
         )
         if cap and isinstance(sizer, MemoryBlockSizer):
             assert sizer.spans == transported
