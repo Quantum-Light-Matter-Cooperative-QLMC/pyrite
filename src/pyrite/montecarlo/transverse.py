@@ -220,6 +220,11 @@ def sample_transverse(
     from .transport.kinematics import child_stream_root, counter_normals
 
     z = counter_normals(child_stream_root(seed, 5, 4), n_electrons, 4, start=start)
-    x_mm, x_prime = _sample_plane(resolved.x, z[:, 0], z[:, 1])
-    y_mm, y_prime = _sample_plane(resolved.y, z[:, 2], z[:, 3])
+    return transverse_from_normals(resolved, z[:, 0], z[:, 1], z[:, 2], z[:, 3])
+
+
+def transverse_from_normals(resolved, x_position, x_residual, y_position, y_residual):
+    """Transform independent normal draws into the correlated Twiss coordinates."""
+    x_mm, x_prime = _sample_plane(resolved.x, x_position, x_residual)
+    y_mm, y_prime = _sample_plane(resolved.y, y_position, y_residual)
     return x_mm, x_prime, y_mm, y_prime

@@ -1121,8 +1121,9 @@ def case_transport_core(case, requested="auto"):
     if realization is not None:
         return required_core(requested, realization=realization)
 
-    if case.get("transport_mode") == "mixed":
-        # No lockstep specialization: every CPU route is the per-electron core.
+    if case.get("transport_mode") == "mixed" or case.get("entry_sampling") is not None:
+        # No lockstep specialization (mixed transport, #1898 entry designs):
+        # every CPU route is the per-electron core.
         core = resolve_transport_core(requested, max(case.get("Ne") or 0, case.get("Ne_brem") or 0))
         return core if core == "cuda" or requested != "auto" else "per-electron"
     if case.get("adaptive_precision") is not None:
@@ -1187,7 +1188,13 @@ def transport_requested_precision(case, record_timing=False, **options):
 
 
 def attach_sampling(case, transport, output) -> None:
-    """Attach realized statistics and optional final-grid batch means to output."""
+    """Attach realized statistics and optional final-grid batch means to output.
+
+    A scrambled Sobol entrance (#1898) attaches its whole-scramble batch means.
+    """
+    from .entry_sampling import attach_entry_sampling
+
+    attach_entry_sampling(case, transport, output)
     if "adaptive_sampling" not in transport:
         return
     sampling = dict(transport["adaptive_sampling"])
@@ -1196,7 +1203,7 @@ def attach_sampling(case, transport, output) -> None:
         from .lattice_share import selected_case
 
         scored = selected_case(case, output.get("reflection_selection"))
-        sampling["batch_means"] = batch_means(scored, transport, precision)
+        sampling["batch_means"] = batch_means(scored, transport, precision, diffracted_case=case)
     from .adaptive_roulette import reconcile_roulette_precision
 
     output["adaptive_sampling"] = reconcile_roulette_precision(sampling, output, case=case)
@@ -1210,7 +1217,12 @@ def realized_case(case, transport):
 
 
 def validate_directions(case, directions) -> None:
-    """Reject directional scoring before starting an adaptive or split transport."""
+    """Reject directional scoring before an adaptive, split or entry-sampled transport."""
+    if case.get("entry_sampling") is not None and directions is not None:
+        raise ValueError(
+            "entry sampling reports standard errors for the case's single detector "
+            "direction; it does not support observation directions"
+        )
     if case.get("cone_split") is not None and directions is not None:
         raise ValueError(
             "detector-cone splitting biases one transport toward the case's single "

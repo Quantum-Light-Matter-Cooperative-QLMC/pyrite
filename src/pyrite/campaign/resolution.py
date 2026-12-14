@@ -90,6 +90,11 @@ def resolve_models(scene: Scene, numerics: Numerics) -> tuple[Physics, Numerics]
     ):
         # One transport is biased toward one detector direction (#379).
         raise ValueError("cone_split requires a scalar Detector (one detector direction)")
+    if numerics.variance_reduction.entry_sampling is not None and isinstance(
+        scene.detector, PlanarDetector
+    ):
+        # Whole-scramble errors are recorded for one detector direction (#1898).
+        raise ValueError("entry_sampling requires a scalar Detector (one detector direction)")
     return physics, numerics
 
 

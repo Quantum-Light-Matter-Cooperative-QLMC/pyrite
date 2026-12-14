@@ -48,6 +48,8 @@ _RESOLUTION_INPUT_KEYS = (
     "E_cut_brem_keV",
     # Split copies join the measured line population (#379); absent adds nothing.
     "cone_split",
+    # A scrambled entrance moves the electrons the grid is measured on (#1898).
+    "entry_sampling",
 )
 
 

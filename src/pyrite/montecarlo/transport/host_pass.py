@@ -35,15 +35,12 @@ from .batching import (
     resolve_transport_core,
 )
 from .beam_entry import (
+    analytic_primary_entry,
     initial_beam_positions,
-    initial_energies_keV,
-    normalized_beam_dir,
-    primary_directions,
     resolve_bunch_times,
     table_energy_range,
     upper_beam_energy_keV,
 )
-from .beam_prefetch import sample_beam_positions
 from .continuation import effective_schedule, resolve_schedule
 from .core_specializations import (
     _transport_core_grooved,
@@ -238,6 +235,8 @@ def run_transport_pass(p: TransportInputs):
     electron_start = int(p._electron_start)
     launch = None if p._secondary is None else p._secondary.launch
     c = _validated_controls(p, launch, electron_start)
+    if c.transport_core == "lockstep" and p._entry_design is not None:
+        raise ValueError("beam-entry designs require per-electron or CUDA transport")
     if c.transport_core == "lockstep" and p.Ne <= LOCKSTEP_BLOCK_SIZE:
         return replay_fixed_buffers(p, launch, electron_start, c, _run_validated_pass)
     return _run_validated_pass(p, launch, electron_start, c)
@@ -472,40 +471,13 @@ def _layer_stack(p, c):
 
 def _sample_entry(p, c, stack, launch, electron_start):
     """Entrance state, table range, and the energy-dependent tables it selects."""
-    from ..bunch_front import validate_front_source
-
-    bunch_front_tilt = validate_front_source(
-        p.bunch_front_tilt,
-        transverse=p.transverse_distribution,
-        energy_spread=p.energy_spread_frac,
-        source="gpt_gdf" if p.gdf_source is not None else "analytic",
-        longitudinal=p.longitudinal_distribution,
-        offsets=p.long_offsets_fs,
-        shape=p.long_shape,
-        groove=p.groove,
-    )
-    pos, transverse_slopes, beam_entry = sample_beam_positions(
+    pos, dirs, E_keV, beam_entry = analytic_primary_entry(
         initial_beam_positions,
         p,
         c.transport_core,
         replaced=launch is not None or p.gdf_source is not None,
-        transverse_distribution=p.transverse_distribution,
-        beam_fwhm_mm=p.beam_fwhm_mm,
-        beam_fwhm_y_mm=p.beam_fwhm_y_mm,
-        tilt_polar_rad=p.tilt_polar_rad,
-        tilt_azim_rad=p.tilt_azim_rad,
-        groove=p.groove,
         start=electron_start,
-        # Lockstep keeps its sequential phase; the per-electron core takes the
-        # counter-addressed one, so its blocks equal slices of one population.
-        counter_groove_phase=c.transport_core != "lockstep",
-        E0_keV=p.E0_keV,
-        energy_spread_frac=p.energy_spread_frac,
-        bunch_front_tilt=bunch_front_tilt,
     )
-    beam_dir = normalized_beam_dir(p.beam_dir)
-    dirs = primary_directions(beam_dir, transverse_slopes, p.Ne)
-    E_keV = initial_energies_keV(p.E0_keV, p.Ne, p.seed, p.energy_spread_frac, start=electron_start)
     gdf_t0 = None
     if p.gdf_source is not None:
         pos, dirs, E_keV, gdf_t0 = _gdf_entry(p)
