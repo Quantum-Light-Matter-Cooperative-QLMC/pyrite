@@ -523,6 +523,58 @@ def primary_directions(beam_dir, transverse_slopes, Ne):
     return dirs
 
 
+def analytic_primary_entry(sample, p, transport_core, *, replaced, start):
+    """``(pos, dirs, E_keV, beam_entry)`` of one transport pass's analytic beam.
+
+    ``sample`` is :func:`initial_beam_positions` (tests substitute it), served
+    by the active block prefetcher unless the pass is ``replaced`` by a GDF or
+    secondary launch, whose caller then overwrites these states.
+    """
+    from ..bunch_front import validate_front_source
+    from .beam_prefetch import sample_beam_positions
+
+    bunch_front_tilt = validate_front_source(
+        p.bunch_front_tilt,
+        transverse=p.transverse_distribution,
+        energy_spread=p.energy_spread_frac,
+        source="gpt_gdf" if p.gdf_source is not None else "analytic",
+        longitudinal=p.longitudinal_distribution,
+        offsets=p.long_offsets_fs,
+        shape=p.long_shape,
+        groove=p.groove,
+    )
+    pos, transverse_slopes, beam_entry = sample_beam_positions(
+        sample,
+        p,
+        transport_core,
+        replaced=replaced,
+        transverse_distribution=p.transverse_distribution,
+        beam_fwhm_mm=p.beam_fwhm_mm,
+        beam_fwhm_y_mm=p.beam_fwhm_y_mm,
+        tilt_polar_rad=p.tilt_polar_rad,
+        tilt_azim_rad=p.tilt_azim_rad,
+        groove=p.groove,
+        start=start,
+        # Lockstep keeps its sequential phase; the per-electron core takes the
+        # counter-addressed one, so its blocks equal slices of one population.
+        counter_groove_phase=transport_core != "lockstep",
+        E0_keV=p.E0_keV,
+        energy_spread_frac=p.energy_spread_frac,
+        bunch_front_tilt=bunch_front_tilt,
+        entry_design=p._entry_design,
+    )
+    dirs = primary_directions(normalized_beam_dir(p.beam_dir), transverse_slopes, p.Ne)
+    E_keV = initial_energies_keV(
+        p.E0_keV,
+        p.Ne,
+        p.seed,
+        p.energy_spread_frac,
+        start=start,
+        entry_design=p._entry_design,
+    )
+    return pos, dirs, E_keV, beam_entry
+
+
 def sample_primary_entry(
     E0_keV,
     Ne,

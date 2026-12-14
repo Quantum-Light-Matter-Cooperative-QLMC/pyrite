@@ -559,29 +559,7 @@ def _case_result(
             # identity hashes, the resolved record is what the run actually
             # sampled. Both absent for an explicit or stored grid.
             **_cxr_grid_provenance(case, output),
-            **(
-                {"adaptive_sampling": output["adaptive_sampling"]}
-                if "adaptive_sampling" in output
-                else {}
-            ),
-            **({"line_roulette": output["line_roulette"]} if "line_roulette" in output else {}),
-            **({"cone_split": output["cone_split"]} if "cone_split" in output else {}),
-            **({"entry_sampling": output["entry_sampling"]} if "entry_sampling" in output else {}),
-            **(
-                {"absorption_pruning": output["absorption_pruning"]}
-                if "absorption_pruning" in output
-                else {}
-            ),
-            **(
-                {"reflection_selection": output["reflection_selection"]}
-                if "reflection_selection" in output
-                else {}
-            ),
-            **(
-                {"brem_lattice_share": output["brem_lattice_share"]}
-                if "brem_lattice_share" in output
-                else {}
-            ),
+            **{key: output[key] for key in _SAMPLING_RECORDS if key in output},
             # Allocation retries ran smaller chunks than requested; absent when none.
             **(
                 {"spectrum_recovery": {k: output[k] for k in _RECOVERY_KEYS if k in output}}
@@ -596,6 +574,17 @@ def _case_result(
         },
     )
 
+
+#: Optional sampling records passed through to provenance, in record order.
+_SAMPLING_RECORDS = (
+    "adaptive_sampling",
+    "line_roulette",
+    "cone_split",
+    "entry_sampling",
+    "absorption_pruning",
+    "reflection_selection",
+    "brem_lattice_share",
+)
 
 _RECOVERY_KEYS = (
     "_gpu_oom_retries",
