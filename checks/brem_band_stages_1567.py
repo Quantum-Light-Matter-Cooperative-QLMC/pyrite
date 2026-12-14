@@ -115,7 +115,7 @@ def _instrumented(wrap):
             patch.object(
                 band,
                 "_band_kernel",
-                lambda *args: wrap("band_kernel", factory(*args)),
+                lambda *args, **kwargs: wrap("band_kernel", factory(*args, **kwargs)),
             )
         )
         yield
@@ -182,7 +182,7 @@ def _launch_census(arguments, band_weights, row_electron):
     available = arguments[15]
     n_layers = int(arguments[24])
     if isinstance(band_weights, tuple):
-        band_weights, offsets = band_weights
+        band_weights, offsets = band_weights[:2]  # packed launches add route flags
         offsets = cp.asnumpy(offsets).astype(np.int64)
     else:
         offsets = np.array([0, band_weights.size])

@@ -460,8 +460,9 @@ def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
     )
 
 
-# Staged grids are case constants, so one array per table per case. Bound the
-# cache so finished cases' device arrays are released (#2054).
+# One entry per staged-grid object: once per table per case inside a
+# ``case_constants_scope``, once per scorer call without one. The bound
+# releases older grids' device arrays (#2054).
 _LUT_CACHE: OrderedDict[int, tuple] = OrderedDict()
 _LUT_CACHE_SIZE = 8
 
@@ -499,18 +500,14 @@ def _interval_lut(nominal_ratio):
     return lut
 
 
-_NO_LUT = None
-
-
 def _lut_argument(nominal_ratio, enabled):
-    global _NO_LUT
     if enabled:
         lut = _interval_lut(nominal_ratio)
         if lut is not None:
             return lut, True
-    if _NO_LUT is None:
-        _NO_LUT = xp.zeros(1, dtype=np.uint8)
-    return _NO_LUT, False
+    # Unread placeholder, allocated per launch: a process-lifetime one could
+    # pin the pool block it was split from.
+    return xp.empty(1, dtype=np.uint8), False
 
 
 def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads):

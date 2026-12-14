@@ -764,6 +764,7 @@ The device-wide peak was 21.1 GiB on W and 17.1 GiB on Si; the Radeon
 shares this memory with the host. B10 and the lookup each cleared the
 1.05× gate on both scenes and were adopted. The shuffle tail compiled and
 was bitwise on wave32, but it gained only 1.0–2.2% over B10 and is
-archived. The lookup cache is keyed by staged-grid identity, and those
-grids are case constants, so it holds at most eight entries.
+archived. The lookup cache is keyed by staged-grid identity and holds at
+most eight entries. A case scope stages each grid once per case; a caller
+without one restages it, and rebuilds the lookup, on every scorer call.
 [Issue and evidence index](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2054).

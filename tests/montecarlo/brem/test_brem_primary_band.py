@@ -38,7 +38,7 @@ def table():
 
 
 @pytest.mark.parametrize("absorbing", [False, True])
-def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing):
+def test_coupled_bands_share_one_cupy_scorer_call(monkeypatch, table, absorbing):
     segments = _segments(n=97, n_electrons=6)
     segments["elec_id"] %= 5  # Keep primary 5 in the output without any rows.
     segments["E_repr_keV"] = segments["E_keV"] * 0.99
