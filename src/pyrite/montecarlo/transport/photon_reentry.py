@@ -15,6 +15,7 @@ from .photon_coupling import ChargedStageResult, stage_seed
 from .photon_feedback import _charged_rows, _join_emissions, cascade_feedback_stage
 from .photon_histories import POSITRON
 from .photon_navigation import (
+    PhotonCylinder,
     _box_intervals,
     _layer_intervals,
     validate_photon_regions,
@@ -30,18 +31,22 @@ class _Region:
     axes: np.ndarray
     lower: np.ndarray
     upper: np.ndarray
+    radius: float | None = None
 
     def local_rows(self, rows):
-        return {
-            **rows,
-            # The navigator already selected a nonempty material interval.
-            # Roundoff in a rotated boundary transform must not make that
-            # entry miss the kernel's exact local footprint admission.
-            "position_ang": np.clip(
-                (rows["position_ang"] - self.origin) @ self.axes.T, self.lower, self.upper
-            ),
-            "direction": rows["direction"] @ self.axes.T,
-        }
+        """Body-local rows clipped into the box, and radially into a cylinder.
+
+        Validation: cylinder-scene-boundary
+        """
+        # The navigator already selected a nonempty material interval.
+        # Roundoff in a rotated boundary transform must not make that
+        # entry miss the kernel's exact local footprint admission.
+        position = np.clip(
+            (rows["position_ang"] - self.origin) @ self.axes.T, self.lower, self.upper
+        )
+        if self.radius is not None:
+            _clip_radially(position, self.radius)
+        return {**rows, "position_ang": position, "direction": rows["direction"] @ self.axes.T}
 
     def world_rows(self, rows):
         return {
@@ -70,7 +75,9 @@ class SceneFeedbackStage:
     secondary stack. Assumptions: disjoint analytic bodies, no fields or
     interactions in vacuum, inherited condensed charged transport. Energies
     are eV, positions Å. A miss escapes; zero gap gives a direct interface.
-    Validation: photon-charged-reentry
+    A :class:`PhotonCylinder` body runs the CPU charged core with its
+    circular side; its local entry is clipped radially as boxes are clipped.
+    Validation: photon-charged-reentry, cylinder-scene-boundary
     """
 
     layers: tuple
@@ -190,6 +197,24 @@ class SceneFeedbackStage:
         raise AssertionError("unreachable charged queue state")
 
 
+def _clip_radially(position, radius):
+    """Scale rows outside ``radius`` onto it, then step inward until admitted.
+
+    ``radius`` is the charged kernel's own radius (after its mm round trip),
+    and the closed admission is ``hypot(x, y) <= radius``; rescaling alone can
+    leave a row one ulp outside. Validation: cylinder-scene-boundary
+    """
+    rho = np.hypot(position[:, 0], position[:, 1])
+    outside = rho > radius
+    position[outside, :2] *= (radius / rho[outside])[:, None]
+    for _ in range(64):
+        outside = np.hypot(position[:, 0], position[:, 1]) > radius
+        if not outside.any():
+            return
+        position[outside, :2] = np.nextafter(position[outside, :2], 0.0)
+    raise AssertionError("radial clip did not converge")
+
+
 def _cross_gap(rows, distance):
     """Advance at constant charged speed in a field-free vacuum gap.
 
@@ -247,10 +272,13 @@ def scene_feedback_stage(
     contiguous stage, preserving its composition and table ownership. No
     field acts in gaps. Production filter feedback uses this stage after
     resolving each catalog material and pinning its electron/positron tables.
-    Validation: photon-charged-reentry
+    A :class:`PhotonCylinder` box selects the CPU charged cylinder footprint;
+    an omitted or ``"auto"`` ``transport_core`` runs it per-electron.
+    Validation: photon-charged-reentry, cylinder-scene-boundary
     """
-    _admit_scene_backend(backend, transport)
-    for name in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm", "groove"):
+    _admit_scene_backend(backend, transport, boxes)
+    owned = ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm", "groove")
+    for name in (*owned, "_crystal_shape"):
         if transport.get(name) is not None:
             raise ValueError(f"{name} is owned by the charged scene geometry")
     if isinstance(transport.get("inelastic_materials"), str):
@@ -262,17 +290,9 @@ def scene_feedback_stage(
     for name in _PER_LAYER:
         if transport.get(name) is not None and len(transport[name]) != count:
             raise ValueError(f"{name} must cover target layers followed by boxes")
-    specs = []
-    for top, bottom, composition in layers:
-        specs.append(
-            (np.array([0.0, 0.0, top]), np.eye(3), bottom - top, width_ang, height_ang, composition)
-        )
-    for box in boxes:
-        axes, half = np.asarray(box.axes), np.asarray(box.half_extent_ang)
-        origin = np.asarray(box.center_ang) - half[2] * axes[2]
-        specs.append((origin, axes, 2 * half[2], 2 * half[0], 2 * half[1], box.composition))
     regions, indices = [], []
-    for index, (origin, axes, thickness, width, height, composition) in enumerate(specs):
+    for index, spec in enumerate(_body_specs(layers, boxes, width_ang, height_ang)):
+        origin, axes, thickness, width, height, composition, radius = spec
         if not composition:
             continue
         kw = dict(transport)
@@ -286,6 +306,14 @@ def scene_feedback_stage(
             height_ang=height,
             **kw,
         )
+        if radius is not None:
+            # The cascade factory refuses the private shape; this owner sets it.
+            transport_kw = {**stage.base.transport, "_crystal_shape": "cylinder"}
+            # Photon-born launches do not resolve "auto", and no device core
+            # has the cylinder, so the default selects the CPU core here.
+            if transport_kw.get("transport_core", "auto") == "auto":
+                transport_kw["transport_core"] = "per-electron"
+            stage = replace(stage, base=replace(stage.base, transport=transport_kw))
         sizes = [stage.base.transport[f"crystal_{axis}_mm"] for axis in ("width", "height")]
         half = [np.inf if size is None else size * 1e7 / 2 for size in sizes]
         regions.append(
@@ -295,6 +323,7 @@ def scene_feedback_stage(
                 axes,
                 np.array([-half[0], -half[1], 0.0]),
                 np.array([half[0], half[1], thickness]),
+                None if radius is None else half[0],  # the kernel's admitted radius
             )
         )
         indices.append(index)
@@ -312,10 +341,29 @@ def scene_feedback_stage(
     )
 
 
-def _admit_scene_backend(backend, transport):
+def _body_specs(layers, boxes, width_ang, height_ang):
+    """Local frame origin/axes, thickness, footprint, composition and radius per body.
+
+    Validation: cylinder-scene-boundary
+    """
+    specs = [
+        (np.array([0.0, 0.0, top]), np.eye(3), bottom - top, width_ang, height_ang, comp, None)
+        for top, bottom, comp in layers
+    ]
+    for box in boxes:
+        axes, half = np.asarray(box.axes), np.asarray(box.half_extent_ang)
+        origin = np.asarray(box.center_ang) - half[2] * axes[2]
+        radius = box.radius_ang if isinstance(box, PhotonCylinder) else None
+        specs.append((origin, axes, 2 * half[2], 2 * half[0], 2 * half[1], box.composition, radius))
+    return specs
+
+
+def _admit_scene_backend(backend, transport, boxes=()):
     """Require the requested device and matching charged core before geometry setup."""
     if backend not in ("cpu", "cuda"):
         raise ValueError("charged scene backend must be cpu or cuda")
+    if backend == "cuda" and any(isinstance(box, PhotonCylinder) for box in boxes):
+        raise ValueError("charged transport through cylindrical bodies is CPU-only")
     if backend == "cuda":
         from ..._backend import select_cupy_backend
 

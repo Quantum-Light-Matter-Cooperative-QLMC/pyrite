@@ -78,6 +78,8 @@ def test_rejects_formula_mismatch_and_unreachable_mean_excitation():
 def test_packaged_conduction_bands_are_sourced():
     bands = so.load_conduction_bands()
     assert set(bands) == {
+        "alpha_ti",
+        "lead",
         "silicon",
         "diamond",
         "sio2",
@@ -278,3 +280,26 @@ def test_conduction_band_needs_exactly_one_persistent_id(ids):
 def test_conduction_band_accepts_an_osti_record_in_place_of_a_doi():
     bands = so._parse_conduction_bands((_BAND + 'osti = "42"\n').encode(), "fixture")
     assert bands["x"].source == "s; OSTI:42"
+
+
+@pytest.mark.parametrize(
+    ("key", "resonances"),
+    [
+        ("alpha_ti", [17.6]),
+        ("lead", [12.7]),
+        ("ss304", [pytest.approx(30.50, abs=0.01)]),
+        ("air", []),
+    ],
+)
+def test_faddegon_material_shell_inputs(key, resonances):
+    from pyrite.montecarlo.transport.shell_rates import catalog_shell_oscillators
+
+    if not config._default_path().is_file():
+        pytest.skip("pinned SBETHE reference data have not been fetched")
+    model = catalog_shell_oscillators(key)
+    assert [o.resonance_energy_eV for o in model.oscillators if o.atomic_number == 0] == resonances
+    assert sum(o.strength for o in model.oscillators) == pytest.approx(model.electrons_per_formula)
+    assert _closure(model) == pytest.approx(
+        model.electrons_per_formula * np.log(model.mean_excitation_eV), rel=1e-12
+    )
+    validate_shell_cutoff([key], 50.0)

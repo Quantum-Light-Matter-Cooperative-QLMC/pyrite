@@ -164,11 +164,85 @@ class PhotonBox:
         _validate_layers([(0.0, 1.0, self.composition)])
 
 
+@dataclass(frozen=True, slots=True)
+class PhotonCylinder:
+    """Homogeneous finite circular cylinder with its axis along sample z.
+
+    ``center_ang`` is the axis midpoint, ``radius_ang`` the side radius and
+    ``half_length_ang`` half the axial length [Å]; ``composition`` as for
+    :class:`PhotonBox`. Scene ``boxes`` sequences accept it. Its ``axes`` and
+    ``half_extent_ang`` describe the bounding box, so
+    :func:`validate_photon_regions` refuses any overlap of that box
+    (conservative near the rim). Host navigation only.
+
+    Validation: cylinder-scene-boundary
+    """
+
+    center_ang: tuple[float, float, float]
+    radius_ang: float
+    half_length_ang: float
+    composition: tuple[tuple[str, float], ...]
+
+    def __post_init__(self) -> None:
+        center = np.asarray(self.center_ang, dtype=float)
+        if center.shape != (3,) or not np.isfinite(center).all():
+            raise ValueError("cylinder center must be a finite (3,) point")
+        sizes = np.array([self.radius_ang, self.half_length_ang], dtype=float)
+        if not np.isfinite(sizes).all() or np.any(sizes <= 0.0):
+            raise ValueError("cylinder radius and half length must be finite and positive")
+        _validate_layers([(0.0, 1.0, self.composition)])
+
+    @property
+    def axes(self):
+        return ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+    @property
+    def half_extent_ang(self):
+        return (float(self.radius_ang), float(self.radius_ang), float(self.half_length_ang))
+
+
+def _cylinder_intervals(origins, directions, cylinder, *, xp=np, clip=_clip_axes):
+    """Forward [start, end) through a z-aligned cylinder, ``(N, 1)`` each.
+
+    The axial band uses the half-open :func:`_clip_axes` rule. The side chord
+    solves ``|o_xy + t d_xy|^2 = R^2`` with the cancellation-free roots
+    ``q = -(b + sign(b) sqrt(b^2 - a c))``, ``t = q / a`` and ``c / q``.
+    A tangent ray (zero discriminant) has zero path length. A ray parallel to
+    the axis is inside only for ``|o_xy| < R``, so a ray along the side
+    surface carries no material, as for parallel prism faces.
+
+    Source: analytic ray/quadric intersection with the stable quadratic
+    formula; PENELOPE-2024 §1.4.4 interface continuation.
+    Validation: cylinder-scene-boundary
+    """
+    center = xp.asarray(cylinder.center_ang, dtype=float)
+    local = origins - center
+    half = float(cylinder.half_length_ang)
+    start, end = clip(local, directions, [(2, -half, half)], 1, xp=xp)
+    hit = end > start
+    ox, oy, dx, dy = local[:, 0], local[:, 1], directions[:, 0], directions[:, 1]
+    a = dx * dx + dy * dy
+    b = ox * dx + oy * dy
+    c = ox * ox + oy * oy - float(cylinder.radius_ang) ** 2
+    disc = b * b - a * c
+    crossing = (a > 0.0) & (disc > 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = -(b + xp.where(b >= 0.0, 1.0, -1.0) * xp.sqrt(xp.where(crossing, disc, 0.0)))
+        first, second = q / a, c / q
+    lo = xp.where(crossing, xp.minimum(first, second), xp.where(c < 0.0, -np.inf, np.inf))
+    hi = xp.where(crossing, xp.maximum(first, second), xp.where(c < 0.0, np.inf, -np.inf))
+    lo = xp.maximum(start[:, 0], lo)
+    hi = xp.minimum(end[:, 0], hi)
+    hit = hit[:, 0] & (hi > lo)
+    return xp.where(hit, lo, 0.0)[:, None], xp.where(hit, hi, 0.0)[:, None]
+
+
 def ray_box_intervals(origins, directions, boxes: Sequence[PhotonBox]):
     """Forward entry/exit distances [Å] for each ray and oriented box, ``(N, B)``.
 
     Rays are expressed in each box's local frame and clipped with the same
     half-open [lower, upper) parallel-face rule as :func:`ray_layer_intervals`.
+    A :class:`PhotonCylinder` entry uses :func:`_cylinder_intervals`.
     Source: analytic ray/oriented-box slab intersection; rotation preserves
     path length. Validation: photon-scene-navigation
     """
@@ -177,10 +251,17 @@ def ray_box_intervals(origins, directions, boxes: Sequence[PhotonBox]):
 
 
 def _box_intervals(origins, directions, boxes, *, xp=np, clip=_clip_axes):
-    """Clip validated rays/boxes on the selected array backend."""
+    """Clip validated rays/boxes on the selected array backend.
+
+    Validation: photon-scene-navigation, cylinder-scene-boundary
+    """
     start = xp.zeros((origins.shape[0], len(boxes)))
     end = xp.zeros_like(start)
     for j, box in enumerate(boxes):
+        if isinstance(box, PhotonCylinder):
+            lo, hi = _cylinder_intervals(origins, directions, box, xp=xp, clip=clip)
+            start[:, j], end[:, j] = lo[:, 0], hi[:, 0]
+            continue
         axes = xp.asarray(box.axes, dtype=float)
         half = xp.asarray(box.half_extent_ang, dtype=float)
         local_o = (origins - xp.asarray(box.center_ang, dtype=float)) @ axes.T

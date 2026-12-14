@@ -407,7 +407,14 @@ def cascade_charged_stage(layers: Sequence, *, width_ang=None, height_ang=None, 
 
     Validation: photon-charged-coupling
     """
-    for name in ("pair_production_model", "positron_transport", "seed", "Ne", "E0_keV"):
+    for name in (
+        "pair_production_model",
+        "positron_transport",
+        "seed",
+        "Ne",
+        "E0_keV",
+        "_crystal_shape",
+    ):
         if name in transport:
             raise ValueError(f"{name} is owned by the photon coupling, not the charged stage")
     if transport.get("radiative_model") != "bremslib-soft-hard":

@@ -130,8 +130,11 @@ Hard draws use a counter-addressed SplitMix64 stream keyed by the electron's str
 `inelastic_model="shell-soft-hard"` with $W_c=50$ eV. The run requires
 `energy_model="midpoint"`, ungrooved geometry, and a catalog crystal with
 packaged conduction-band shell data for every transport layer. Coverage is
-listed in `src/pyrite/data/conduction_band.toml` (16 records); an amorphous
-absorber layer has no crystal key. Unsupported scenes raise before transport.
+listed in `src/pyrite/data/conduction_band.toml`; an amorphous
+absorber layer has no crystal key. `air` (all bound shells) and `ss304` (a
+free-electron proxy) have no record there: they are accepted only where
+materials are named explicitly, as in charged scene feedback, and are still
+refused as `Sweep` target layers. Unsupported scenes raise before transport.
 Missing installable reference data also raises: absent `pdatconf.p14` names
 `pyrite tables fetch sbethe`. Every layer requires $W_c>W_{cb}$.
 

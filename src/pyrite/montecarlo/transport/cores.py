@@ -21,7 +21,7 @@ from ._layer_cells import layer_row as prefix
 from .cone_split import EXIT_CONE_SPLIT, _event_key, cone_split_event
 from .core_adapters import adapt_cpu_transport_core, validate_core_axes
 from .core_geometry import (
-    _first_prism_exit_scalar,
+    _first_footprint_exit_scalar,
     _groove_reentry_scalar,
     _rotate_direction_scalar,
     _searchsorted_right_scalar,
@@ -561,9 +561,9 @@ def make_cpu_transport_core(
             px, py, pz = pos[e, 0], pos[e, 1], pos[e, 2]
             cross_up_j = cross_dn_j = exit_side_j = False
             if finite_footprint:
-                exit_distance, exit_face = _first_prism_exit_scalar(
-                    px, py, pz, dx, dy, dz, z_top_L, z_bot_L, width_ang, height_ang
-                )
+                exit_distance, exit_face = _first_footprint_exit_scalar(
+                    px, py, pz, dx, dy, dz, z_top_L, z_bot_L, finite_footprint, width_ang, height_ang
+                )  # fmt: skip
                 if step_j > exit_distance:
                     step_j = exit_distance
                     cross_up_j = exit_face == Z_MIN

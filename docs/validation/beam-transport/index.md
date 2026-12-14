@@ -21,6 +21,7 @@ photon-scene-navigation
 photon-history-queue
 photon-charged-coupling
 photon-charged-reentry
+cylinder-scene-boundary
 photon-mc-arrival-time
 photon-secondary-feedback
 linear-bunch-front-tilt

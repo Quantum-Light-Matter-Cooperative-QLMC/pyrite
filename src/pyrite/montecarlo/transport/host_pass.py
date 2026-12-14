@@ -17,6 +17,7 @@ from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..geometry import validate_transverse_dimensions
 from ._continuation_photons import _validate_photon_row_retention
+from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code
 from ._host_array_claims import (
     copy_host_array,
     copy_host_arrays,
@@ -108,6 +109,7 @@ class _Controls:
     transport_core: str
     max_dE_frac: float
     E_cut: np.ndarray
+    footprint: int = 0
 
 
 @dataclass(frozen=True)
@@ -361,6 +363,7 @@ def _validated_controls(p, launch, electron_start):
         radiative_cutoff_eV = DEFAULT_RADIATIVE_CUTOFF_EV
 
     transport_core = _checked_core(p, launch, electron_start, radiative_mode)
+    footprint = footprint_code(p, transport_core, width_mm, height_mm)
     max_dE_frac = float(p.max_dE_frac)
     if max_dE_frac < 0.0:
         raise ValueError("max_dE_frac must be non-negative")
@@ -381,6 +384,7 @@ def _validated_controls(p, launch, electron_start):
         transport_core,
         max_dE_frac,
         resolve_cutoffs_by_electron(p.E_cut_by_electrons, p.E_cut_keV, p.Ne),
+        footprint,
     )
 
 
@@ -534,13 +538,8 @@ def _sample_entry(p, c, stack, launch, electron_start):
         )
         if launch is not None:
             radiative_args = (launch.radiative_keys,) + radiative_args[1:]
-    if c.width_ang is not None:
-        assert c.height_ang is not None
-        alive = (np.abs(pos[:, 0]) <= c.width_ang / 2.0) & (np.abs(pos[:, 1]) <= c.height_ang / 2.0)
-        n_missed = int((~alive).sum())
-    else:
-        alive = np.ones(p.Ne, dtype=bool)
-        n_missed = 0
+    alive = footprint_alive(pos, c)
+    n_missed = int((~alive).sum())
     # per-electron clock: cumulative flight "time" sum(L/beta) [Ang, c=1], the
     # same unit as the radiation interaction time t_L. Recorded at each segment's
     # START so a segment carries (depth, energy, age) -- consumed by the
@@ -834,7 +833,7 @@ def _run_per_electron(t, *, lut):
         _energy_model_code(p),
         c.max_dE_frac,
         s.z_total,
-        c.width_ang is not None,
+        c.footprint,
         0.0 if c.width_ang is None else float(c.width_ang),
         0.0 if c.height_ang is None else float(c.height_ang),
         e.alive,
@@ -970,7 +969,7 @@ def _geometry(t, n_el):
         s.n_layers,
         s.internal_bounds,
         s.z_total,
-        c.width_ang is not None,
+        c.footprint,
         0.0 if c.width_ang is None else float(c.width_ang),
         0.0 if c.height_ang is None else float(c.height_ang),
         n_el,
@@ -1164,6 +1163,7 @@ def _assemble_result(t, o):
         "thickness_ang": s.z_total,
         "crystal_width_ang": c.width_ang,
         "crystal_height_ang": c.height_ang,
+        **({"crystal_shape": "cylinder"} if c.footprint == FOOTPRINT_CYLINDER else {}),
         "n_layers": s.n_layers,
         "beam_entry": e.beam_entry,  # plain-data analytic spot, or None
     }

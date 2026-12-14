@@ -80,6 +80,7 @@ class TransportInputs:
     _radiative_moment_policy: Any = None
     mixed_elastic: Any = None
     _electron_radiative_layers: Any = None
+    _crystal_shape: Any = "prism"
 
     def as_kwargs(self):
         """Shallow ``{parameter: value}`` mapping; arrays and tables are shared."""

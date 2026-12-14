@@ -34,6 +34,7 @@ def _fixed_buffer_case(p, c):
         p.energy_spread_frac,
         c.width_ang,
         c.height_ang,
+        c.footprint,
         p.tilt_polar_rad,
         p.tilt_azim_rad,
         None if groove is None else (groove.spacing_ang, groove.depth_ang, groove.tilt_polar_rad),
