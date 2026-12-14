@@ -559,6 +559,152 @@ yield and benefit of tracking remain undetermined. The closed
 [#527](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/527)
 line-kinematics results supply no correlated event law or stopping partition.
 
+## One h-BN flight rules out sharp Wigner crossings (#2078)
+
+**Scope of the obstruction.** Require a positive outward measure whose
+straight vacuum projection preserves the full equal-energy angular
+correlation in the transverse Wigner convention below. Even one populated
+reflection of one flight fails this requirement. The result depends on the
+assumed within-flight coherence. It leaves open a positive fit to a limited
+set of counts, or a separately justified loss of coherence. The proposed
+claim `cxr-boundary-photon-source` remains unverified.
+
+### A common phase for the trial field
+
+Use the sample entrance center and the transport clock for every direction,
+with no random offset subtraction or direction-dependent rephasing. Rotate
+sample vectors by the same sample-to-lab rotation $R$ as the beam. For one
+flight, one reflection and one orientation, extend the
+[formation integral](../../validation/radiation-physics/coherent-formation-absorption.md)
+to an angular amplitude. Put $k=E/(\hbar c)$ in Å$^{-1}$ and use transport
+time in Å ($ct$). On piece $j$ write the phase and half optical depth as
+affine functions of normalized flight time $u\in[-1,1]$. Integrating the
+exponential gives
+
+$$
+ \mathbf a(\hat n)=\sum_j
+ \sqrt{\frac{\alpha k_{rj}}{4\pi^2\hbar c}}\,T_j
+ \sum_{s=\sigma,\pi} R\mathbf e_{js}
+ (A^{\rm PXR}_{js}+A^{\rm CBS}_{js})
+ e^{i\Phi_j-\tau_j/2}
+ \frac{\sinh(i v_j-q_j)}{i v_j-q_j}.
+$$
+
+Here $k_{rj}$ is the coupling's resonant vacuum wavenumber, $T_j$ is
+piece length divided by speed in units of $c$, and $\tau_j$ is midpoint
+optical depth at resonance. In sample axes let $m=R^T\hat n$. The midpoint
+phase is
+
+$$
+ \Phi_j=k(ct_j-m\cdot r_j+d_{\rm shift})
+ -(\mathbf g\cdot r_j+g_{\rm shift})
+ -\sum_l k\delta_l(E)L_{jl}.
+$$
+
+Use the scorer's recoil shifts and slopes together. With endpoint
+differences taken end minus start, $q_j=\Delta\tau_j/4$ and
+$v_j=a_{\rm vac}(E-E_{\rm vac})-\sum_l k\delta_l\Delta L_{jl}/2$
+use the recoil-adjusted line parameters from the same piece.
+These are the coefficients captured before reduction in
+`cxr._per_hkl`. The ratio tends to one at zero argument and to
+$\sin(v_j)/v_j$ without absorption. Splitting an affine piece just
+partitions the integral. Zero duration gives zero field. Sum pieces and
+channels first, then add outer products across independent flights,
+reflections and mosaic orientations with their intensity weights.
+The trace gives photons per primary per eV per sr after primary normalization.
+Only the single-flight case is exercised here. Treating these amplitudes as
+mutually coherent across directions is an additional hypothesis.
+
+For [#1341](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1341)
+use a right-handed lab frame $(b,\hat n\times b,\hat n)$, with $b$ the
+normalized transverse projection of lab $+x$ (use $+y$ at the pole).
+Project the **vector** onto these axes before forming $J=aa^\dagger$.
+The kernel uses $\pi=\sigma\times m$, so choosing $b=R\sigma$ gives
+components $(a_\sigma,-a_\pi)$. The sign matters for off-diagonal entries.
+The trace is invariant. The probe uses Cartesian vectors across directions.
+
+### A necessary inequality on any exit face
+
+For the rectangular fixture take sample bounds $[-5,5]\,10^6$ Å on
+each lateral axis and $[0,9210]$ Å in depth. From each integration point
+$r$ select the first forward plane by minimizing $(b_i-r_i)/m_i$ over
+nonzero components, using the upper bound for positive components and
+the lower otherwise. Split where the minimizing face changes. This gives
+the escape lengths for all six faces, with outward lab normal
+$N=R\,{\rm sign}(m_i)\mathbf e_i$ and crossing cosine $|m_i|$.
+Count edge ties once. This construction supplies optical paths only.
+For a candidate radiance multiply by that cosine once as above and
+project every forward crossing $x$ to the plane through the origin
+normal to the 119° axis $h$ via $x-\hat n(h\cdot x)/(h\cdot\hat n)$.
+This pushforward preserves positivity regardless of face assignments.
+
+Let $p$ be the two transverse direction cosines, $\mu=h\cdot\hat n>0$,
+and $f(p)=\mathbf a(\hat n)/\sqrt{\mu}$ since $d\Omega=d^2p/\mu$.
+Require the projected transverse measure $B_p$ per $d^2p$ and eV to
+represent the traced correlation by
+
+$$
+ \int e^{-ik d\cdot x_\perp}\,dB_p(x_\perp)
+ = f(p-d/2)^\dagger f(p+d/2).
+$$
+
+This is the sharp Wigner requirement, stronger than matching both
+marginals. At $d=0$ the mass is $\|f(p)\|^2$. By the triangle inequality
+the magnitude at **every** separation must be at most that mass.
+This test needs no inversion, spatial grid or choice of exit positions.
+
+Run `pixi run --locked python -m checks.cxr_crossings_2078` on CPU FP64.
+Take the first 606.91 Å flight from the 20 keV seed-411 benchmark,
+(002) alone, 850.6 eV near a formation minimum, $p=0$ and
+$d=(0.02,0)$ along increasing lab polar angle. The correlation magnitude
+is $1.26014\,10^{-9}$ against mass $5.56757\,10^{-13}$, a factor of
+**2263** too large. The violation persists in a neighborhood by continuity.
+Even rephasing the three vectors cannot change these magnitudes.
+The probe uses the coherent coefficient hook for the isolated flight,
+integrates 48 Gauss points in $u$, and checks the plane trace against
+the production spectrum at every sampled direction. No pilot photons
+or independent PXR and CBS weights enter.
+
+### Finite-aperture fallback and smoothing sensitivity
+
+For this short flight compare with a spherical field integral. At a disk
+point $P=L\hat n$, set $\ell=|P-Rr(u)|$ and multiply the plane integrand by
+
+$$
+ \frac{L}{\ell}\exp[ik(\ell-L+m\cdot r(u))].
+$$
+
+This replaces the vacuum plane phase by the path phase up to a common
+factor. It tends to one as $L$ grows. Keep the directional coupling,
+polarization, escape damping and refractive delay fixed at the sightline
+from the origin. This is a short-source approximation ($|r|/L$ about
+$3\,10^{-6}$ or less), with no bound on relative error near a null.
+It is neither a Maxwell interface solution nor a second attenuation pass.
+Integrate the squared vector norm times $D/L^3$ over physical disk area
+at $D=20$ mm, using consistent lengths and converting mm to Å for phase.
+
+Test independent symmetric two-point shifts along the polar tangent in
+position ($\pm10$ µm) and transverse slope ($\pm0.0005$). Under straight
+propagation each shifts the screen by the same $\pm10$ µm. Together they
+give offsets $-20,0,20$ µm with weights $1/4,1/2,1/4$. These are response
+sensitivity tests, without a claim of positivity after smoothing.
+
+| 119° disk radius | Interpolation order per axis | Sharp | Either blur | Both |
+| --- | ---: | ---: | ---: | ---: |
+| 2.922 mm | 36 | 1.0390867e-10 | 1.0390808e-10 | 1.0390746e-10 |
+| 2.922 mm | 48 | 1.0390873e-10 | 1.0390810e-10 | 1.0390747e-10 |
+| 10 µm | 6 | 1.2768600e-18 | 4.6312398e-18 | 7.9842038e-18 |
+| 10 µm | 10 | 1.2768638e-18 | 4.6312384e-18 | 7.9842050e-18 |
+
+Entries are photons per eV from the selected flight of one primary.
+Integrate the tensor Chebyshev interpolant in squared radius and azimuth.
+Refinement tests screen interpolation only. Both blurs change the large
+disk by about 0.0012% but fill the weak-direct aperture by a factor of
+6.25. Agreement on the large disk alone cannot justify sampling.
+For phase-sensitive measurements retain the complex field through the
+aperture and trace there. No sampled boundary source, ensemble error bound
+or scattered yield follows from this example.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete
@@ -575,7 +721,7 @@ cannot establish that a physical positive boundary radiance exists.
 
 | Gate | Required evidence / decision | Current state |
 | --- | --- | --- |
-| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; synthetic bookkeeping only |
+| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, coarse graining open |
 | PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | **Not implemented** |
 | Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), redistribution open |
 | `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | **Proposed, unverified** |

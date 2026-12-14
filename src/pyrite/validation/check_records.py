@@ -29,6 +29,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/cxr_aperture_411.py": (),  # #411 angular acceptance comparison
     "checks/cxr_batch_411.py": (),  # #411 paired CPU FOM diagnostic
     "checks/cxr_boundary_contract_411.py": (),  # #411 synthetic bookkeeping, no physics claim
+    "checks/cxr_crossings_2078.py": (),  # #2078 counterexample only
     "checks/cxr_flight_sampling_411.py": (),  # #411 escaped sampling diagnostic
     "checks/cxr_filter_first_collision_411.py": (),  # #411 research diagnostic, no physics claim
     "checks/cleo/precision-timing/pruned_scene.py": (),  # #1041 timing only
