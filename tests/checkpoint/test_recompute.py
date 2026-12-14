@@ -33,6 +33,39 @@ def _clear_checkpoint_cache():
     _material_analysis_cache.clear()
 
 
+def test_reline_replaces_stokes_on_the_new_grid(monkeypatch):
+    from tests.montecarlo.coherent.test_coherent_emission import KWARGS, _runner_case, _segments
+
+    segments = _segments(2)
+    case = {**_runner_case(coherent=True), "cxr_stokes": True, "Ne": 2, "Ne_brem": 2}
+    record = {
+        "case": case,
+        "spec": np.zeros(2),
+        "spec_coherent": np.zeros(2),
+        "spec_stokes": np.zeros((2, 4)),
+        "spec_coherent_stokes": np.zeros((2, 4)),
+    }
+    calls = []
+
+    def transport(*args):
+        calls.append(args)
+        return segments, None, KWARGS["n_hat"], None, None
+
+    monkeypatch.setattr(runner.case_driver, "_transport_cxr_for_case", transport)
+    monkeypatch.setattr(
+        runner, "_characteristic_from_segments", lambda s, E, *a, **kw: np.zeros_like(E)
+    )
+    target = np.linspace(1000.0, 1400.0, 40)
+    recompute._repair_cxr_record(record, target)
+    assert len(calls) == 1
+    np.testing.assert_array_equal(record["E_grid"], target)
+    for key in ("spec", "spec_coherent"):
+        stokes = record[f"{key}_stokes"]
+        assert stokes.shape == (target.size, 4)
+        assert stokes[:, 0].max() > 0
+        np.testing.assert_array_equal(stokes[:, 0], record[key])
+
+
 def _fake_case(
     name: str, E0_keV: float, tilt_deg: float = 0.0, crystal: str = "hopg"
 ) -> dict[str, Any]:

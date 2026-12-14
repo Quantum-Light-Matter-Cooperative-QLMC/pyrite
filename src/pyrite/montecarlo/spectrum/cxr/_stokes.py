@@ -46,3 +46,12 @@ def stokes_fields(x, y):
     yy = y.real**2 + y.imag**2
     yx = y * x.conjugate()
     return xx + yy, xx - yy, 2.0 * yx.real, 2.0 * yx.imag
+
+
+def _add_stokes(st, powers, weight):
+    for target, power in zip(st.stokes, powers, strict=True):
+        target += power * weight
+
+
+def _stokes_powers(st, x, y):
+    return stokes_fields(x, y)[-len(st.stokes) :]

@@ -330,3 +330,21 @@ def _delta_omega_max(st):
     if grid.ndim == 2:
         return xp.abs(grid).max(axis=1) if st.E_grid.size else xp.zeros(grid.shape[0])
     return float(_to_cpu(xp.abs(grid).max())) if st.E_grid.size else 0.0
+
+
+def _formation_good(amp, t_L, cxr_rows, coefs):
+    """Live lines: finite positive amplitude, finite complex polarization
+    coefficients, and a finite, non-vanishing attenuation profile (``apb = 0``
+    only where both ends are opaque).
+
+    A line whose coupling reads past the atomic data's end has a NaN
+    coefficient while its scalar amplitude stays finite; it is dropped here
+    rather than poisoning the field sum. Validation: line-grid-emission-ceiling
+    """
+    _, _, _, apb, bma, _ = cxr_rows
+    good = (
+        xp.isfinite(amp) & (amp > 0) & (t_L > 0) & xp.isfinite(apb) & (apb > 0) & xp.isfinite(bma)
+    )
+    for c in coefs:
+        good &= xp.isfinite(c)
+    return good
