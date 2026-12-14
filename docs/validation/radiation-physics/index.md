@@ -24,6 +24,8 @@ diffracted-bremsstrahlung
 diffracted-characteristic-radiation
 photon-bragg-reciprocity
 photon-dynamical-selection
+photon-reflection-isolation
+photon-isolated-joint-field
 strain-quasi-static-ensemble
 cxr-fiber-line-grid
 node-support-window-tail

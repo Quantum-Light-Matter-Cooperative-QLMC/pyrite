@@ -172,9 +172,9 @@ def resolved_physics_view(
 
         markers["transition_model"] = TRANSITION_MODEL
         if transition["model"] == "two-beam":
-            from .montecarlo.spectrum.dtr_history import DTR_MODEL
+            from .montecarlo.spectrum.dtr_history import dtr_model_marker
 
-            markers["transition_model"] = DTR_MODEL
+            markers["transition_model"] = dtr_model_marker(resolved)
     return ResolvedPhysicsView(
         descriptor_ids=tuple(descriptor.id for descriptor in descriptors),
         model_markers=tuple(markers.items()),

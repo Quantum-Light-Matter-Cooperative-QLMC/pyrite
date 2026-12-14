@@ -164,6 +164,7 @@ _CASE_KEY_ORDER = (
     "absorption_pruning",
     "entry_sampling",
     "cxr_stokes",
+    "photon_reflection_isolation",
 )
 
 
@@ -491,13 +492,16 @@ class Case(Mapping[str, Any]):
     cxr_stokes: Literal[True] | _Absent = _ABSENT
     """Request intrinsic kinematic PXR + CBS Stokes densities on the line grid."""
 
+    photon_reflection_isolation: dict[str, Any] | _Absent = _ABSENT
+    """Resolved isolation decision for a joint multi-reflection request."""
+
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Only cxr_stokes, entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
+        # Only photon_reflection_isolation, cxr_stokes, entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
         # characteristic_chunk, cone_split and transport_realization postdate
         # the legacy layout.
-        for _ in range(9):
+        for _ in range(10):
             if state[-1] is not _ABSENT:
                 break
             state.pop()

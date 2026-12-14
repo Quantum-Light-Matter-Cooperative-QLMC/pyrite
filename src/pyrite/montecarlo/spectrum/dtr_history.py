@@ -20,6 +20,16 @@ from .dtr_two_beam import _boundary_response, _embed, _maxwell, _modes
 from .transition_radiation import _particular_field
 
 DTR_MODEL = "two-beam-transported-current-v1"
+ISOLATED_DTR_MODEL = "isolated-two-beam-transported-current-v2"
+
+
+def dtr_model_marker(case):
+    """Keep single-reflection case identities compatible with prior artifacts."""
+    layers = case.get("layer_radiators")
+    radiator = case if layers is None else next(layer for layer in layers if layer is not None)
+    if len({tuple(hkl) for hkl in radiator["hkl_list"]}) > 1:
+        return ISOLATED_DTR_MODEL
+    return DTR_MODEL
 
 
 @dataclass(frozen=True)
@@ -226,13 +236,15 @@ def two_beam_current_fields(
     potential_transfer_over_m: complex = 0,
     potential_reverse_over_m: complex = 0,
     lattice_origin_ang: Any = (0, 0, 0),
-) -> tuple[np.ndarray, np.ndarray]:
+    solve_bare: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
     """Return coupled and uncoupled charge fields [energy, history, Cartesian].
 
     Vacuum surrounds the finite stack; n_z>0, lengths in Å, potentials in
     units of electron rest energy. The coupled field includes CBS when either
     potential is nonzero; the uncoupled field never includes CBS. Both fields
-    have the existing TR normalization [1/eV]. Subtract the uncoupled charge
+    have the existing TR normalization [1/eV]. With solve_bare=False the
+    caller supplies the shared uncoupled field. Subtract the uncoupled charge
     field to remove ordinary acceleration radiation before adding the existing
     per-crossing TR field. No inter-electron reduction is performed here.
 
@@ -260,5 +272,6 @@ def two_beam_current_fields(
         media = [1.0, *(e[i] for e in eps), 1.0]
         args = (omega, n, media, heights, crystal_layer, g)
         coupled.append(_solve_current(*args, (transfer[i], reverse[i]), potential, origin, current))
-        bare.append(_solve_current(*args, (0, 0), None, origin, current))
-    return np.asarray(coupled), np.asarray(bare)
+        if solve_bare:
+            bare.append(_solve_current(*args, (0, 0), None, origin, current))
+    return np.asarray(coupled), np.asarray(bare) if solve_bare else None

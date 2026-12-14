@@ -315,8 +315,8 @@ def test_automatic_selection_falls_back_on_unsupported_routes(mode):
         if mode == "channeling"
         else None
     )
-    # Two-beam TR already requires exactly one reflection, independently of
-    # the selection policy. Keep that existing admission contract.
+    # Use one row to exercise the selection-policy refusal independently
+    # of the multi-reflection isolation gate.
     reflections = pr.config.CxrReflections(max_reflections=1 if mode == "two-beam" else None)
     options, radiation = {}, {}
     if mode == "two-beam":
