@@ -1,0 +1,63 @@
+{
+  "backend": "rocm",
+  "science_env": "runtime-amd",
+  "fixture": {
+    "factory": "scripts.reliable_precision.fixtures:silicon_slab",
+    "options": {
+      "tilt_deg": 85.0,
+      "spot_fwhm_mm": 1.0,
+      "footprint_mm": [1.0, 1.0],
+      "thickness_ang": 10000.0,
+      "energy_keV": 30.0,
+      "brem_grid_eV": [1000.0, 20000.0, 191]
+    }
+  },
+  "arms": {
+    "conditioned-iid": {
+      "method": "iid",
+      "seed": 18980127,
+      "explicit_entry": true,
+      "conditioned": true,
+      "unit": "iid_realization",
+      "draws": 512,
+      "looks": [8, 12, 16, 24, 32],
+      "warmup_offset": 1979000,
+      "campaign_starts": {"first": 1980000, "stride": 32, "count": 400}
+    }
+  },
+  "scoring": {
+    "full": {
+      "reflection_cap": 48, "line_density": 16, "brem_density": 1,
+      "line_grid": [[1400.0, 3200.0, 5.0], [1700.0, 1780.0, 0.25]]
+    },
+    "output": {
+      "reflection_cap": 28, "line_density": 2, "brem_density": 1,
+      "line_grid": [[1400.0, 3200.0, 5.0], [1700.0, 1780.0, 0.25]]
+    }
+  },
+  "observables": {
+    "cxr": {"grid": "E_grid", "field": "spec", "band_eV": [1400.0, 3200.0], "method": "trapezoid", "rtol": 3e-14},
+    "si_k": {"grid": "E_grid", "field": "spec_characteristic", "band_eV": [1700.0, 1780.0], "method": "trapezoid", "rtol": 3e-14},
+    "brem": {"grid": "E_grid_brem", "field": "brem_wide", "band_eV": [2000.0, 8000.0], "method": "trapezoid", "rtol": 3e-14},
+    "cxr_1836_1838": {"grid": "E_grid", "field": "spec", "band_eV": [1836.0, 1838.0], "method": "trapezoid", "rtol": 3e-14},
+    "si_k_lower": {"grid": "E_grid", "field": "spec_characteristic", "band_eV": [1736.4375, 1736.5625], "method": "bin_mass", "rtol": 3e-12},
+    "si_k_upper": {"grid": "E_grid", "field": "spec_characteristic", "band_eV": [1742.6875, 1742.8125], "method": "bin_mass", "rtol": 3e-12}
+  },
+  "budget_s": 300.0,
+  "cap_scale": 2.75,
+  "coverage": 0.99,
+  "relative_target": 0.05,
+  "variance_target": 0.25,
+  "min_realizations": 8,
+  "max_centered_variance_share": 0.35,
+  "reference_requirements": {
+    "status": "nominal fixed-budget pilot",
+    "complete": 384,
+    "max_half_width_percent": 1.0
+  },
+  "confirmation": {
+    "alpha_per_bound": 0.025,
+    "attainment_floor": 0.90,
+    "conditional_coverage_floor": 0.95
+  }
+}
