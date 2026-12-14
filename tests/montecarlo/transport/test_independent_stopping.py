@@ -10,11 +10,15 @@ import pytest
 
 from pyrite._precision import Precision
 from pyrite.montecarlo import runner
-from pyrite.montecarlo.runner.adaptive import run_stopping_rule, without_wall_clock
+from pyrite.montecarlo.runner.adaptive import (
+    run_case_adaptive,
+    run_stopping_rule,
+    without_wall_clock,
+)
 from pyrite.montecarlo.runner.block_transport import transport_monitored_blocks
 from pyrite.montecarlo.runner.independent import IndependentStoppingMonitor
 from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan, MemoryBlockSizer
-from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _case
+from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _assert_identical, _case
 
 _TARGET = "brem_target_rse must be a positive finite number"
 _ORDERED = "need 2 <= brem_min_histories <= brem_max_histories"
@@ -392,6 +396,23 @@ def test_brem_only_observable_keeps_the_shared_rule_on_brem():
     assert brem_only.brem_target_rse is None
     assert "brem_target_rse" not in brem_only.to_dict()
     assert brem_only.to_dict()["observables"] == ("brem",)
+
+
+@pytest.mark.parametrize("observable", ["brem", "cxr"])
+def test_prefix_cap_preserves_single_observable_spectra(monkeypatch, observable):
+    case = dict(_case())
+    if observable == "brem":
+        case["cxr_source"] = "none"
+    settings = Precision(
+        target_rse=1.0, min_histories=4, max_histories=8, observables=(observable,), **_RULE_ONLY
+    )
+    monkeypatch.delenv("PYRITE_EXPERIMENT_BREM_PREFIX_CAP", raising=False)
+    reference, reference_record = run_case_adaptive(case, settings, transport_core="per-electron")
+    monkeypatch.setenv("PYRITE_EXPERIMENT_BREM_PREFIX_CAP", "1")
+    candidate, candidate_record = run_case_adaptive(case, settings, transport_core="per-electron")
+
+    assert without_wall_clock(candidate_record) == without_wall_clock(reference_record)
+    _assert_identical(candidate, reference)
 
 
 def test_brem_cannot_exceed_the_cxr_maximum():
