@@ -489,3 +489,40 @@ def test_device_blocks_match_the_unbounded_terms(germanium, monkeypatch):
         assert got.shape == grid.shape
     for got, ref in zip((*blocked, retried), (*want, want[0]), strict=True):
         np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-14 * np.abs(ref).max())
+
+
+@pytest.mark.parametrize("quadrature", ["node", "bin-mean"])
+def test_narrow_diffracted_grid_matches_full_window(quadrature, monkeypatch):
+    """Node interpolation needs only its bracketing samples. Bin means use the full integral."""
+    thickness = 1000.0
+    edges = np.linspace(0, thickness, 65)
+    weights = np.linspace(0.3, 1.1, 64)
+    grid = E_B + np.arange(-4.0, 7.2, 0.13)
+    reflect = (G, 3e-5, complex(-2e-5, 4e-7))
+    kossel_reflect = (*reflect, {"Si": 1j})
+    lines = [(E_B + 1.0, 1.2, weights, "Si")]
+
+    def score():
+        return (
+            db.dbr_from_depth_weights(
+                [weights], grid, [reflect], N_HAT, thickness, quadrature=quadrature
+            ),
+            dc.kossel_from_yields(
+                edges, lines, grid, [kossel_reflect], N_HAT, quadrature=quadrature
+            ),
+        )
+
+    got = score()
+
+    def full_window(window, _grid):
+        assert quadrature == "node"
+        return window
+
+    monkeypatch.setattr(db, "_node_deposition_window", full_window)
+    monkeypatch.setattr(dc, "_node_deposition_window", full_window)
+    for actual, reference in zip(got, score(), strict=True):
+        peak = np.max(np.abs(reference))
+        assert peak > 0.0
+        # GEMV can group the 64 depth terms differently on a narrower matrix.
+        tolerance = weights.size * np.finfo(float).eps * peak if quadrature == "node" else 0.0
+        np.testing.assert_allclose(actual, reference, rtol=0.0, atol=tolerance)

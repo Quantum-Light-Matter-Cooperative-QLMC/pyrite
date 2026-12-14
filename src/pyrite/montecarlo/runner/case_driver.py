@@ -26,6 +26,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._device_access import guard_runner_entry, guard_scoring_entry
+from ..._device_constants import case_constants_scope
 from ..._math_mode import with_case_math_mode
 from ..._physics_fallback import collect_physics_fallbacks
 from ..case import (
@@ -907,6 +908,7 @@ def _cxr_pair_for_case(
 @guard_scoring_entry
 @with_case_math_mode
 @with_realization
+@case_constants_scope()
 def _spectrum_case(case, tp, record_timing=False):
     """GPU phase of run_case: CXR spectrum + brem from the already-transported
     segments ``tp`` (from _transport_case). Runs in the main process, so only one
