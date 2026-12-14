@@ -7,6 +7,7 @@ from the portable FP32 GEMV.
 Memory is linear in escaped rows plus staged EEDL panels and layer paths.
 """
 
+from collections import OrderedDict
 from functools import cache
 from types import FunctionType
 
@@ -465,7 +466,10 @@ def _source_launch_eligible(n_threads, unit_transmission, sorted_nodes):
     )
 
 
-_LUT_CACHE: dict[int, tuple] = {}
+# Staged grids are case constants, so one array per table per case. Bound the
+# cache so finished cases' device arrays are released (#2054).
+_LUT_CACHE: OrderedDict[int, tuple] = OrderedDict()
+_LUT_CACHE_SIZE = 8
 
 
 def _interval_lut(nominal_ratio):
@@ -479,6 +483,7 @@ def _interval_lut(nominal_ratio):
     key = int(nominal_ratio.data.ptr)
     hit = _LUT_CACHE.get(key)
     if hit is not None and hit[0] is nominal_ratio:
+        _LUT_CACHE.move_to_end(key)
         return hit[1]
     knots = xp.asnumpy(nominal_ratio).astype(np.float32)
     last = int(U32_LAST_INNER_NODE)
@@ -492,7 +497,11 @@ def _interval_lut(nominal_ratio):
             left = edges[:-1].astype(np.float32)
             lower = np.searchsorted(interior, left, side="right")
             lut = xp.asarray(lower.astype(np.uint8))
+    # Holding the array keeps its pointer from being reused while cached.
     _LUT_CACHE[key] = (nominal_ratio, lut)
+    _LUT_CACHE.move_to_end(key)
+    while len(_LUT_CACHE) > _LUT_CACHE_SIZE:
+        _LUT_CACHE.popitem(last=False)
     return lut
 
 

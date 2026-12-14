@@ -143,6 +143,26 @@ def test_interval_lookup_preserves_shared_bracket_bits_on_gpu(grid):
     )
 
 
+@pytest.mark.hardware
+@_CUDA_OR_HIP
+def test_interval_lookup_cache_is_bounded_and_identity_keyed(monkeypatch):
+    """#2054: one entry per staged grid object, evicted least recently used."""
+    from pyrite.montecarlo.spectrum import brem_band_jit as band
+
+    monkeypatch.setattr(band, "_LUT_CACHE", type(band._LUT_CACHE)())
+    cp = BACKEND.xp
+    host = _cells("library")[0]
+    first = cp.asarray(host)
+    lut = band._interval_lut(first)
+    assert lut is not None and band._interval_lut(first) is lut
+    grids = [cp.asarray(host) for _ in range(2 * band._LUT_CACHE_SIZE)]
+    for grid in grids:
+        np.testing.assert_array_equal(cp.asnumpy(band._interval_lut(grid)), cp.asnumpy(lut))
+    assert len(band._LUT_CACHE) == band._LUT_CACHE_SIZE
+    kept = [entry[0] for entry in band._LUT_CACHE.values()]
+    assert all(a is b for a, b in zip(kept, grids[-band._LUT_CACHE_SIZE :], strict=True))
+
+
 @pytest.mark.slow
 @pytest.mark.hardware
 @_CUDA_OR_HIP
