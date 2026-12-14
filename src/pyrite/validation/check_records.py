@@ -88,6 +88,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/detector_cone_acceptance_379.py": (),
     "checks/detector_cone_fom_379.py": (),
     "checks/detector_cone_stage3_1533.py": (),
+    "checks/detector_cone_conditional_1533.py": (),
     "checks/weighted_descendant_cost_1571.py": (),
     "checks/transport_core_parity_1618.py": (),  # #1618 measurement; verdict in ledger text
     # #879 fixed-population spectral/timing diagnostics, not a physics claim.
