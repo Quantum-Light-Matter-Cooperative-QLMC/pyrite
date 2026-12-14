@@ -134,7 +134,7 @@ def _print_row(row: dict, note: str = "") -> None:
 
 def _outside_thermal_window(crystal: str, temperature_K: float) -> str:
     """Return why a single-temperature thermal row excludes ``temperature_K``, or ``""``."""
-    for (name, element), site in load_thermal_sites().items():
+    for (name, element, *_), site in load_thermal_sites().items():
         if (
             name == crystal
             and isinstance(site, UniaxialThermalSite)

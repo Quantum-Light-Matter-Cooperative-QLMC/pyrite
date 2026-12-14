@@ -1054,7 +1054,9 @@ def _line_adapter(edges, flushes):
         rows = batch.segments
         n = int(rows["Ne"] if batch.electron_limit is None else batch.electron_limit)
         st = SimpleNamespace(
-            bin_edges=edges, Ne=n, request=SimpleNamespace(components=False, coherent=False)
+            bin_edges=edges,
+            Ne=n,
+            request=SimpleNamespace(components=False, coherent=False, _stokes=None),
         )
         target = np.zeros(edges.size - 1)
         queues = _bin_queue._host_queues(st, Counted(*resolve_host_bin_reduction(edges)))

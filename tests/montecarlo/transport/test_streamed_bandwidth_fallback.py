@@ -23,7 +23,7 @@ from pyrite._cxr_grid_policy import (
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
 from pyrite.montecarlo import runner
-from pyrite.montecarlo.runner import case_driver, cxr_grid, diffracted_brem
+from pyrite.montecarlo.runner import cxr_grid, cxr_phase, diffracted_brem
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.paths import cache_dir
 
@@ -63,7 +63,7 @@ def _strict_check(monkeypatch, refusals):
     # leave no second extension. Score it, but do not let it set the line stop.
     monkeypatch.setattr(diffracted_brem, "bragg_support_stop_eV", lambda *a: None)
     # The retained route binds the name at import; the streamed one reads cxr_grid.
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     monkeypatch.setattr(cxr_grid, "check_cxr_truncation", strict)
     return stops
 
