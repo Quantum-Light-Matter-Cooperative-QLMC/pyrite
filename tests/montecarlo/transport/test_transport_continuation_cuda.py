@@ -816,6 +816,7 @@ def test_direct_photon_rows_preserve_discrete_forward_scores():
         np.testing.assert_array_equal(direct.primary[key], full.primary[key])
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="compact path statistics require NVIDIA CUDA")
 @pytest.mark.parametrize(("quantum", "lanes", "shell"), [(1, 7, False), (None, 31, True)])
 def test_compact_path_statistics_match_full_rows(quantum, lanes, shell):
