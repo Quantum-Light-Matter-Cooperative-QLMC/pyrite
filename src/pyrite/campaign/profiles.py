@@ -47,7 +47,7 @@ from ..materials.crystal import CRYSTALS, structure_factor_marker
 from ..materials.photon_cross_sections import ATTENUATION_MODEL
 from ..montecarlo._lockstep import LOCKSTEP_BLOCK_MODEL
 from ..montecarlo.case import Case
-from ..montecarlo.channeling.handoff import CHANNELING_MODEL
+from ..montecarlo.channeling.handoff import planar_model_marker
 from ..montecarlo.groove import GROOVED_TRANSPORT_MODEL
 from ..montecarlo.spectrum import BREMSSTRAHLUNG_MODEL, CHARACTERISTIC_MODEL, CXR_ESCAPE_MODEL
 from ..montecarlo.spectrum.brem_bremslib import BREMSSTRAHLUNG_BREMSLIB_MODEL
@@ -371,7 +371,7 @@ def _axial_marker(spec: Mapping[str, object]) -> str:
     return AXIAL_FIBRE_MODEL_MARKER if spec["version"] == 2 else AXIAL_MODEL_MARKER
 
 
-def _channeling_identity(settings_payload: dict[str, Any]) -> dict[str, object]:
+def _channeling_identity(settings_payload: dict[str, Any], crystal: str) -> dict[str, object]:
     """Pop the channeling settings; return their hashed identity, empty when off.
 
     Channeling is opt-in: every inert field is stripped before hashing, and the
@@ -388,7 +388,7 @@ def _channeling_identity(settings_payload: dict[str, Any]) -> dict[str, object]:
         model_marker = _axial_marker(channeling["channeling_axial"])
     else:
         channeling.pop("channeling_axial", None)  # planar identity remains bit-for-bit
-        model_marker = CHANNELING_MODEL
+        model_marker = planar_model_marker(crystal)
     return {"channeling": channeling, "channeling_model": model_marker}
 
 
@@ -449,7 +449,7 @@ def _identity_v1(
     if catalog_profile != "standard":
         resolved["catalog_profile"] = catalog_profile
     settings_payload = resolved["settings"]
-    resolved.update(_channeling_identity(settings_payload))
+    resolved.update(_channeling_identity(settings_payload, crystallography["crystal"]))
     # Transition radiation (#103) is opt-in on the same divergence-only rule.
     transition = settings_payload.pop("transition_radiation", "off")
     origin = settings_payload.pop("transition_lattice_origin_ang", None)
@@ -712,7 +712,7 @@ def case_content_key(
         if case["channeling"].get("model") == "axial":
             payload["channeling_model"] = case["channeling"].get("model_marker", AXIAL_MODEL_MARKER)
         else:
-            payload["channeling_model"] = CHANNELING_MODEL
+            payload["channeling_model"] = planar_model_marker(case.get("crystal"))
     if case.get("transition_radiation") is not None:
         payload["transition_model"] = TRANSITION_MODEL
         if case["transition_radiation"]["model"] == "two-beam":

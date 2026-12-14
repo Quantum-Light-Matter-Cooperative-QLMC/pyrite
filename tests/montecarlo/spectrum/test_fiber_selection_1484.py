@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from pyrite.config import FiberAverage
-from pyrite.materials.channeling.thermal import thermal_site
+from pyrite.materials._reflection_thermal import reflection_thermal_site
 from pyrite.materials.crystal import CRYSTALS, reciprocal_g_vector
 from pyrite.montecarlo.runner.reflection_cutoff import geometric_tail_fraction
 from pyrite.montecarlo.spectrum.cxr import fiber_selection
@@ -21,7 +21,7 @@ _BACKGROUND = 50.0
 
 def _model(cutoff=16.0, rolls=3):
     average = FiberAverage(cutoff_invang=cutoff, azimuth_count=rolls)
-    return FiberCXRModel(average, thermal_site("hopg", "C").temperature_K)
+    return FiberCXRModel(average, reflection_thermal_site("hopg", "C").temperature_K)
 
 
 def _norm(hkl):

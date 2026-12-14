@@ -58,6 +58,14 @@ import numpy as np
 #: record, so channeling-off identities are unchanged. v12 (#522): default
 #: dechanneling margin ``4.125 psi_c`` (``(a^2 - 1) D``) instead of a fixed 300 eV.
 CHANNELING_MODEL = "planar-density-matrix-emission-v12"
+#: The resolved 2b/2c tensors change graphite alone (#1335).
+GRAPHITE_CHANNELING_MODEL = "planar-density-matrix-emission-v12-graphite-site-thermal-v1"
+
+
+def planar_model_marker(crystal: str | None, model: str = "planar") -> str:
+    """Select the graphite revision for planar channeling provenance."""
+    return GRAPHITE_CHANNELING_MODEL if (crystal, model) == ("hopg", "planar") else CHANNELING_MODEL
+
 
 #: Per-electron fates, in sampling order.
 FATE_ENTRY, FATE_FREE, FATE_OVERFLOW, FATE_BOUND = 0, 1, 2, 3

@@ -53,6 +53,7 @@ from pathlib import Path
 import numpy as np
 
 from pyrite.materials.channeling import planar_profile
+from pyrite.materials.channeling.thermal import basis_thermal_groups, thermal_group_element
 from pyrite.materials.crystal import (
     CRYSTALS,
     HBARC_EV_ANG,
@@ -162,7 +163,7 @@ def crystal_atoms(profile, cfg, rng):
     normal, ``z`` along the beam. A high-index beam keeps atom strings along
     ``z`` incoherent (planar, not axial, channeling). Atoms keep the lattice's
     row correlations; each configuration displaces every atom by a Gaussian
-    with the profile's per-element Cartesian covariance (Einstein model),
+    with the profile's Cartesian covariance by thermal group (Einstein model),
     rotated into the cell frame.
     """
     from ase import Atoms
@@ -181,7 +182,11 @@ def crystal_atoms(profile, cfg, rng):
         int(np.ceil(cfg["thickness_ang"] / lengths[2])),
     )
     basis = CRYSTALS[profile.crystal]["basis"]
-    elements = np.array([element for element, _ in basis])
+    resolved = {key[0] for key in profile.covariances_ang2 or {} if isinstance(key, tuple)}
+    groups = basis_thermal_groups(profile.crystal, basis, resolved)
+    keys = sorted(set(groups), key=lambda group: (thermal_group_element(group), str(group)))
+    index = {key: i for i, key in enumerate(keys)}
+    elements = np.array([thermal_group_element(key) for key in keys])
     fractions = np.array([position for _, position in basis], dtype=float)
     # Integer lattice translations covering the orthogonal cell.
     span = int(np.abs(rows).sum(axis=0).max()) + 1
@@ -189,7 +194,7 @@ def crystal_atoms(profile, cfg, rng):
         -1, 3
     )
     fractional = (grid[:, None, :] + fractions[None, :, :]).reshape(-1, 3)
-    labels = np.tile(elements, grid.shape[0])
+    labels = np.tile([index[group] for group in groups], grid.shape[0])
     # Coordinates along the orthogonal axes, as fractions of each cell length.
     cart = (fractional @ lattice) @ unit.T / lengths
     inside = np.all((cart >= -1e-9) & (cart < 1 - 1e-9), axis=1)
@@ -202,31 +207,31 @@ def crystal_atoms(profile, cfg, rng):
         * lengths
     )
     positions = (shifts[:, None, :] + cell_positions[None, :, :]).reshape(-1, 3)
-    symbols = np.tile(cell_labels, shifts.shape[0])
+    classes = np.tile(cell_labels, shifts.shape[0])
     extent = lengths * np.array(repeat)
     keep = positions[:, 2] < cfg["thickness_ang"]
-    positions, symbols = positions[keep], symbols[keep]
-    for element in np.unique(symbols):
-        mask = symbols == element
-        covariance = unit @ _site_covariance(profile, element) @ unit.T
+    positions, classes = positions[keep], classes[keep]
+    for i in np.unique(classes):
+        mask = classes == i
+        covariance = unit @ _site_covariance(profile, keys[i]) @ unit.T
         factor = np.linalg.cholesky(covariance)
         positions[mask] += rng.standard_normal((int(mask.sum()), 3)) @ factor.T
     positions[:, :2] %= extent[:2]
     # Displacements may push entrance/exit atoms just outside the slab.
     positions[:, 2] = np.clip(positions[:, 2], 0.0, np.nextafter(cfg["thickness_ang"], 0.0))
     return Atoms(
-        symbols=symbols.tolist(),
+        symbols=elements[classes].tolist(),
         positions=positions,
         cell=[extent[0], extent[1], cfg["thickness_ang"]],
         pbc=True,
     )
 
 
-def _site_covariance(profile, element):
+def _site_covariance(profile, group):
     """Cartesian displacement covariance [angstrom^2] in the catalog lattice frame."""
     if profile.covariances_ang2 is not None:
-        return profile.covariances_ang2[element]
-    return profile.b_factors_ang2[element] / (8.0 * np.pi**2) * np.eye(3)
+        return profile.covariances_ang2[group]
+    return profile.b_factors_ang2[group] / (8.0 * np.pi**2) * np.eye(3)
 
 
 def random_string_atoms(profile, cfg, rng):

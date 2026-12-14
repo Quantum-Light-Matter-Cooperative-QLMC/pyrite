@@ -22,12 +22,12 @@ from typing import Any
 import numpy as np
 
 from ..channeling.handoff import (
-    CHANNELING_MODEL,
     FATE_BOUND,
     FATE_ENTRY,
     FATE_NAMES,
     beta_from_keV,
     handoff_directions,
+    planar_model_marker,
     sample_handoffs,
     solve_zone,
     warn_overflow,
@@ -311,7 +311,7 @@ def transport_channeling_case(
     probabilities = ensemble.probabilities
     handed_psi = sample.psi_rad[handed & (fate != FATE_ENTRY)]
     out["channeling"] = {
-        "model": CHANNELING_MODEL,
+        "model": planar_model_marker(case["crystal"]),
         "fates": dict(zip(FATE_NAMES, (int(c) for c in counts), strict=True)),
         "probabilities": dict(zip(FATE_NAMES, (float(p) for p in probabilities), strict=True)),
         "balance_defect": ensemble.balance_defect,

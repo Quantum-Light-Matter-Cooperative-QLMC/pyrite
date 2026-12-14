@@ -14,7 +14,8 @@ import numpy as np
 
 from ...._fiber_average import FiberAverage
 from ...._numerics import CxrReflections, Numerics
-from ....materials.channeling.thermal import UniaxialThermalSite, thermal_site
+from ....materials._reflection_thermal import reflection_thermal_site
+from ....materials.channeling.thermal import UniaxialThermalSite
 from ....materials.crystal import CRYSTALS, _reflection_families, reciprocal_g_vector
 from ...progress_spans import share, steps
 from ..brem_lattice_share import _lattice_share_tables, _reflection_shell_weights
@@ -79,7 +80,7 @@ class FiberCXRModel:
                 raise ValueError("CxrReflections.fiber is None (basal-only domain)")
             source = source.fiber
         if temperature_K is None:
-            site = thermal_site(crystal, "C")
+            site = reflection_thermal_site(crystal, "C")
             if not isinstance(site, UniaxialThermalSite):
                 raise ValueError("a measured uniaxial carbon tensor is required")
             temperature_K = site.temperature_K
@@ -163,7 +164,7 @@ class FiberCXRModel:
         self._site().b_factor_along(1.0, self.temperature_K)
 
     def _site(self) -> UniaxialThermalSite:
-        site = thermal_site(self.crystal, "C")
+        site = reflection_thermal_site(self.crystal, "C")
         if not isinstance(site, UniaxialThermalSite):
             raise ValueError("a measured uniaxial carbon tensor is required")
         return site

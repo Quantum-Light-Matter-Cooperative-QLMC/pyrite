@@ -60,6 +60,7 @@ import numpy as np
 
 from ...materials.atomic import Z_TABLE, cromer_mann_f0
 from ...materials.channeling.potential import F0_S_MAX_INV_ANG, PlanarProfile
+from ...materials.channeling.thermal import thermal_group_element
 from ...materials.crystal import HBARC_EV_ANG, M_E_EV
 
 #: Column key of the incoherent-bremsstrahlung weight.
@@ -128,10 +129,12 @@ def _element_densities(profile: PlanarProfile, max_harmonic: int) -> dict[str, n
 
     sites = _site_densities(profile, max_harmonic)
     s = np.arange(max_harmonic + 1) * profile.g_inv_ang / (4.0 * np.pi)
-    return {
-        el: density[max_harmonic:] * np.exp(-profile.b_factors_ang2[el] * s**2)
-        for el, density in sites.items()
-    }
+    densities = {}
+    for group, density in sites.items():
+        element = thermal_group_element(group)
+        smeared = density[max_harmonic:] * np.exp(-profile.b_factors_ang2[group] * s**2)
+        densities[element] = densities[element] + smeared if element in densities else smeared
+    return densities
 
 
 def _shell_harmonics(profile, oscillators, kinetic_eV, densities, g):

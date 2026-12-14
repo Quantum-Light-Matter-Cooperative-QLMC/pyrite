@@ -159,9 +159,11 @@ def resolved_physics_view(
         markers["line_escape_model"] = COHERENT_CXR_ESCAPE_MODEL
         markers["coherent_population_model"] = COHERENT_POPULATION_MODEL
     if channeling is not None:
-        from .montecarlo.channeling.handoff import CHANNELING_MODEL
+        from .montecarlo.channeling.handoff import planar_model_marker
 
-        markers["channeling_model"] = CHANNELING_MODEL
+        markers["channeling_model"] = planar_model_marker(
+            resolved.get("crystal"), channeling["model"]
+        )
         source = resolved.get("channeling_source")
         if source is not None:
             markers["channeling_source_model"] = source["model"]

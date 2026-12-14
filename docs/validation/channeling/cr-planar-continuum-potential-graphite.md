@@ -2,6 +2,10 @@
 
 Verifier: fresh context (2026-11-19). Ledger: `docs/validation/ledger-channeling.md` (`cr-planar-continuum-potential`, `cr-uniaxial-thermal-projection`). Code: `src/pyrite/materials/channeling/potential.py::{planar_profile,_normal_b_factors}`, `src/pyrite/materials/channeling/thermal.py::UniaxialThermalSite`, `src/pyrite/data/channeling_thermal.toml::hopg`, catalog crystal `hopg` (`src/pyrite/data/cifs/hopg.cif`, `materials/crystal.py::CRYSTALS["hopg"]`). Issue #540. Complements [the Si/diamond write-up](cr-planar-continuum-potential.md) and [the MoS$_2$ projection write-up](cr-uniaxial-thermal-projection.md); it does not repeat their general derivations.
 
+The original review below used the mean carbon covariance. The
+[site-resolved follow-up](#graphite-site-resolved-1335) records the current
+planar profile and TDS model.
+
 Independence note. The extinction analysis, period reduction, projected $B$ and numerical rebuild below were done from the ledger claim, the Trucano and Chen paper and my own $P6_3/mmc$ basis before I read the bodies of `planar_profile`, `_normal_b_factors` and `UniaxialThermalSite`. I had read the ledger rows, the two earlier write-ups, the TOML row and the CIF (data only) beforehand. The implementation's $f_0$ is `xraydb` (Waasmaier–Kirfel), the same package I used for the primary rebuild, so the WK form factor is not independent. I therefore also repeated the sums with the 1968 Cromer–Mann carbon coefficients ($a=2.31,1.02,1.5886,0.865$; $b=20.8439,10.2075,0.5687,51.6512$; $c=0.2156$), typed in from memory of International Tables Vol. IV and only validated against `xraydb` (agreement in the table below). All numerics are in `scratch/v540g/` (`indep.py`, `indep_run.py`, `cmp.py`, `extras.py`, `sens.py`), not committed.
 
 ## 1. Source transcription (Trucano and Chen 1975)
@@ -119,3 +123,74 @@ Temperature. $\partial\ln(\text{depth})/\partial\ln U\approx-0.12$ to $-0.14$ fo
 Re-derivation matches the implementation in factor, sign, units, phase convention, thermal exponent, plane-normal projection, extinctions and true period, to $\le9\times10^{-8}$ eV in $U_n$ and $\le3.3\times10^{-7}$ eV in $U(x)$ for the three requested planes. Existing tests also pass (10 selected graphite/uniaxial tests, rc 0). Verdict: `rederived` for `cr-planar-continuum-potential` (2H graphite, planes $(001)$, $(100)$, $(110)$) and `cr-uniaxial-thermal-projection` (graphite row). Not applicable: any `signed-off` transition, which remains human-only.
 
 Suggested ledger edit (task owner applies; not `signed-off`): in the `cr-uniaxial-thermal-projection` and `cr-planar-continuum-potential` Notes, replace "have not had a fresh-context `rederived` review" by "2026-11-19 fresh-context verdict `rederived` for 2H graphite `(001)`, `(100)`, `(110)` and the uniaxial row ([write-up](cr-planar-continuum-potential-graphite.md)): independent hexagonal rebuild matches to <9e-8 eV in `U_n` (depths 49.444, 11.730, 13.913 eV); Trucano–Chen Table 2 re-read and matches; carbon mean-vs-two-class <= 2e-3 eV in depth; 300 K remains an assumption with <0.4% depth effect per 10 K." Keep the temperature assumption and #1335 notes.
+
+(graphite-site-resolved-1335)=
+## 7. Site-resolved planar profiles and TDS (#1335)
+
+Trucano–Chen Table 2 gives $U_{33}=0.016(2)$ and $0.017(2)$ Å$^2$ for
+$2b$ and $2c$, with $U_{11}=0.0031$ Å$^2$ fixed for both. The nominal
+split is smaller than either reported standard uncertainty. The paper
+describes a natural single crystal and leaves its measurement temperature
+and mosaic spread unspecified. The diagnostic rows use the declared
+$300\pm10$ K window as an assumption. They describe an ideal lattice
+and do not admit a production HOPG channeling case or select a mosaic grade.
+[Trucano and Chen, Nature (1975), Table 2](https://doi.org/10.1038/258136a0).
+The graphite-only planar model marker distinguishes persisted opt-in results
+using these class tensors from results generated with the mean.
+
+The two Wyckoff orbits match catalog atoms by their fractional positions
+modulo lattice translations. For harmonic $n$ of $(hkl)$, let
+$p=(-1)^{nl}$ and $A=2\pi n(h+2k)/3$. The respective phases are
+$P_{2b}=1+p$ and $P_{2c}=e^{-iA}+p e^{iA}$. Each orbit carries its own
+$e^{-g_n^2 u_{n,j}/2}$, where $u_{n,j}$ is the variance along the plane
+normal for class $j$. Odd basal harmonics vanish in both orbits and retain
+the $c/2$ period. Prismatic projections share the basal variance exactly.
+For $(101)$ the third harmonic vanishes in both orbits, while the first
+harmonic isolates $2c$.
+
+At 295 K, substituting these rows for the mean increases the $(001)$ well
+depth from 49.443901 to 49.445842 eV. The $(100)$ and $(110)$ depths remain
+11.729508 and 13.913453 eV. Changing the common $U_{33}$ by its quoted
+$\pm0.002$ Å$^2$ moves the $(001)$ depth by $+0.775/-0.712$ eV.
+
+For TDS, project each class covariance into the transverse beam frame
+to obtain $S_j$. The independent Gaussian displacements give one jump
+covariance per class, with
+$M_j(q-q')-M_j(q)M_j(q')$, where $M_j(q)=\exp(-q^T S_j q/2)$.
+Both gain and full loss sum over classes with the associated static site
+density $P_j/V$. With midpoint transfer $k=(q+q')/2$ and
+$q-q'=(G,0)$, the full-loss integrand has the thermal bracket
+
+$$
+e^{-G^2 S_{j,xx}/2}-e^{-k^T S_j k-G^2 S_{j,xx}/4}.
+$$
+
+The untruncated transverse integral of this bracket times the two atomic
+potentials at $k\pm(G/2,0)$ gives the loss coefficient, with the
+$(2\pi\hbar v)^{-2}$ factor and class density giving units Å$^{-1}$.
+Equal tensors recover the element sum. Zero displacement makes the
+bracket vanish.
+
+At 295 K and 17 MeV the mean TDS loss rate for $(001)$ and the two prismatic
+planes with a basal beam drops from $4.491359\times10^{-5}$ to
+$4.490889\times10^{-5}$ Å$^{-1}$ (0.0105%). Moving the common $U_{33}$
+by $\pm0.002$ Å$^2$ moves that mean by $-5.99$% to $+5.65$%.
+For $(100)/[120]$ the full loss varies locally by up to 1.64% relative to
+the local mean-row result. Its peak absolute change is
+$2.54\times10^{-6}$ Å$^{-1}$, or 5.66% of the cell-averaged loss.
+The local effect exceeds the existing 0.2% Hall–Hirsch coefficient
+comparison tolerance. A prismatic beam along $[001]$ sees only the
+shared basal variance and the split gives the same TDS loss.
+
+A fresh verifier derived the separate orbit phases and the TDS gain and
+loss before inspecting the implementation, and reread Table 2.
+For $(001)$, $(100)$, $(110)$ and $(101)$ at 300 K and 17 MeV, the first
+five potential coefficients matched within $3.3\times10^{-9}$ eV.
+An independent 512-angle polar integration matched the first four
+full-loss coefficients within $2.0\times10^{-6}$ of the mean loss. For
+$(101)/[010]$, the tested gain entries matched within
+$3.9\times10^{-6}$ relative, using sixteen transfer-bin quadrature nodes
+in the independent calculation. Tested momentum blocks were positive
+semidefinite. Verdict `rederived` for the site-resolved projection,
+potential and TDS contributions. The mixed-plane tests pin the phases,
+loss and gain, and check the bitwise equal-class limit.

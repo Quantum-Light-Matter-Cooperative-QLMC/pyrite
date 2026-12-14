@@ -55,8 +55,9 @@ doi = "10.1107/S0108767308031437"
 
 # Uniaxial single-temperature rows (#535). `model = "uniaxial_c"` gives the
 # mean-square displacement <u^2> [angstrom^2] along one basal axis
-# (`u_basal_ang2`) and along c (`u_c_ang2`); every site of the element must be
-# symmetry-equivalent. Valid only at `temperature_K +- tolerance_K`; never
+# (`u_basal_ang2`) and along c (`u_c_ang2`). Use [crystal.element.class] for
+# inequivalent sites, with class positions defined in materials/channeling/thermal.py.
+# Valid only at `temperature_K +- tolerance_K`; never
 # extrapolated (ADR-0018). The planar potential uses their plane-normal
 # projection; TDS uses the transverse block of the full covariance (#535).
 # Validation: cr-uniaxial-thermal-projection
@@ -88,11 +89,33 @@ doi = "10.1107/S0108768183002645"
 # one natural single crystal (neutron). Basal U11 = U22 = 0.0031 angstrom^2 is
 # NOT refined there: it is fixed from Ludsteck (1972) for both carbons. U33 is
 # 0.016(2) (C1, 2b) and 0.017(2) (C2, 2c) angstrom^2, "not significantly
-# different"; the row is their multiplicity-weighted mean 0.0165, a declared
-# approximation that does not resolve the two classes (#1335).
+# different". The specimen's mosaic spread is unreported. These rows supply
+# ideal-crystal planar profiles and TDS; they do not admit a production HOPG
+# channeling case or select a commercial HOPG mosaic grade.
 # ASSUMPTION: the letter states no measurement temperature. 300 K is assumed
 # (room temperature) with a 10 K window; it is not a sourced value.
-[hopg.C]
+[hopg.C.2b]
+model = "uniaxial_c"
+atomic_weight = 12.011
+temperature_K = 300.0
+tolerance_K = 10.0
+u_basal_ang2 = 0.0031
+u_c_ang2 = 0.016
+source = "P. Trucano, R. Chen, Nature 258, 136 (1975), Table 2 (P6_3/mmc, natural single crystal, neutron; C1 2b; U11 fixed from Ludsteck 1972; temperature 300 K assumed, not stated in the source)"
+doi = "10.1038/258136a0"
+
+[hopg.C.2c]
+model = "uniaxial_c"
+atomic_weight = 12.011
+temperature_K = 300.0
+tolerance_K = 10.0
+u_basal_ang2 = 0.0031
+u_c_ang2 = 0.017
+source = "P. Trucano, R. Chen, Nature 258, 136 (1975), Table 2 (P6_3/mmc, natural single crystal, neutron; C2 2c; U11 fixed from Ludsteck 1972; temperature 300 K assumed, not stated in the source)"
+doi = "10.1038/258136a0"
+
+# The scalar diffraction bridge retains the existing equal-multiplicity mean.
+[hopg.C.reflection_mean]
 model = "uniaxial_c"
 atomic_weight = 12.011
 temperature_K = 300.0

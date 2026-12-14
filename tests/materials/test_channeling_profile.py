@@ -122,22 +122,31 @@ def test_mos2_prismatic_extinctions_and_cutoff_convergence():
 
 
 @pytest.mark.parametrize(
-    ("hkl", "period_of", "b_ang2"),
+    ("hkl", "period_of", "u_ang2"),
     # 2H graphite P6_3/mmc: odd 00l extinct (c/2); (100) has no extinction among
     # m = 1, 2 (|F| = 1 for m not a multiple of 3); every atom lies on a (110)
     # plane (a/2). Basal normal sees U33, prismatic normals see U11 (#540).
     [
-        ((0, 0, 1), lambda a, c: c / 2, 8 * np.pi**2 * 0.0165),
-        ((1, 0, 0), lambda a, c: a * np.sqrt(3) / 2, 8 * np.pi**2 * 0.0031),
-        ((1, 1, 0), lambda a, c: a / 2, 8 * np.pi**2 * 0.0031),
+        ((0, 0, 1), lambda a, c: c / 2, (0.016, 0.017)),
+        ((1, 0, 0), lambda a, c: a * np.sqrt(3) / 2, (0.0031, 0.0031)),
+        ((1, 1, 0), lambda a, c: a / 2, (0.0031, 0.0031)),
     ],
 )
-def test_graphite_planar_periods_and_projected_b(hkl, period_of, b_ang2):
+def test_graphite_planar_periods_and_projected_b(hkl, period_of, u_ang2):
     lattice = CRYSTALS["hopg"]["lattice"]
     profile = planar_profile("hopg", hkl, 300.0)
     assert profile.period_ang == pytest.approx(period_of(lattice["a"], lattice["c"]))
     assert profile.thermal_projected
-    assert profile.b_factors_ang2["C"] == pytest.approx(b_ang2)
+    for label, u in zip(("2b", "2c"), u_ang2, strict=True):
+        assert profile.b_factors_ang2["C", label] == pytest.approx(8 * np.pi**2 * u)
+
+
+def test_graphite_mixed_plane_weights_each_class():
+    profile = planar_profile("hopg", (1, 0, 1), 295.0)
+    # Independent 2b/2c orbit sums and Waasmaier–Kirfel f0, at the catalog origin.
+    assert profile.potential_eV[1:4] == pytest.approx(
+        [2.742661814j, -0.533433890, 0j], rel=1e-6, abs=1e-8
+    )
 
 
 def test_graphite_extinctions_match_structure_factor():

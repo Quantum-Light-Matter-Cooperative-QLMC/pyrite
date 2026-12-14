@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from pyrite.materials._reflection_thermal import common_uniaxial_b
-from pyrite.materials.channeling.thermal import ChannelingDataError, thermal_site
+from pyrite.materials._reflection_thermal import common_uniaxial_b, reflection_thermal_site
+from pyrite.materials.channeling.thermal import ChannelingDataError
 from pyrite.materials.crystal import CRYSTALS, U_g, debye_waller, reciprocal_g_vector
 from pyrite.montecarlo.spectrum.brem_lattice_share import (
     _reflection_shell_weights,
@@ -17,7 +17,7 @@ def test_graphite_projection_matches_cartesian_exponent(hkl):
     lattice = CRYSTALS["hopg"]["lattice"]
     g, norm = reciprocal_g_vector(hkl, lattice)
     axis, _ = reciprocal_g_vector((0, 0, 1), lattice)
-    site = thermal_site("hopg", "C")
+    site = reflection_thermal_site("hopg", "C")
     covariance = site.covariance(axis, 300.0)
     b = common_uniaxial_b("hopg", hkl, 300.0)
     assert debye_waller(norm, b) == pytest.approx(np.exp(-0.5 * g @ covariance @ g))
