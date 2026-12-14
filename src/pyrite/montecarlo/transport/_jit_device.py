@@ -107,6 +107,14 @@ def _store_segment_row(
 
 
 @jit.rawkernel(device=True)
+def _smooth_path_increment(length, vx, vy, vz, nx, ny, nz, width):
+    """Frozen #1901 proxy on the clipped, pre-event material row."""
+    cosine = vx * nx + vy * ny + vz * nz
+    cosine = xp.maximum(-F64_ONE, xp.minimum(F64_ONE, cosine))
+    return length * xp.exp2((cosine - F64_ONE) / width)
+
+
+@jit.rawkernel(device=True)
 def _save_continuation(
     offset, integers, counters, depths, step, flight, substep,
     elastic_draw, hard_draw, radiative_draw, elastic_depth, hard_depth, radiative_depth,

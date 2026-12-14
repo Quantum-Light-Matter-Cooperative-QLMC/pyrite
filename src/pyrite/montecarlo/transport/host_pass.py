@@ -17,6 +17,11 @@ from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..geometry import validate_transverse_dimensions
 from ._continuation_photons import _validate_photon_row_retention
+from ._continuation_statistics import (
+    PathStatistics,
+    assemble_path_statistics,
+    validate_path_statistics_core,
+)
 from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code
 from ._host_array_claims import (
     copy_host_array,
@@ -314,6 +319,8 @@ def _run_validated_pass(p, launch, electron_start, c):
 
     if outcome.n_step_limited:
         raise TransportStepLimitError(outcome.n_step_limited, p.Ne, p.max_steps)
+    if isinstance(outcome.dev_segs, PathStatistics):
+        return assemble_path_statistics(prepared, outcome)
     return _assemble_result(prepared, outcome)
 
 
@@ -839,6 +846,7 @@ def _run_per_electron(t, *, lut):
         "on_batch": p.transport_progress,
     }
     _validate_photon_row_retention(t, options["config"], lut)
+    validate_path_statistics_core(p, options["config"], lut=lut, radiative=c.radiative_mode)
     options["config"] = _with_row_sink(t, options["config"], core_xp, lut)
     if lut:
         lut_tables = (t.transport_lut.n_el, s.L_top, s.L_bot, t.transport_lut, e.E_keV)

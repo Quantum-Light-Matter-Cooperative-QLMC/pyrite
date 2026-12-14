@@ -19,6 +19,7 @@ import pytest
 
 from pyrite.montecarlo.groove import GrooveSpec
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from pyrite.montecarlo.transport._continuation_statistics import smooth_path_reference
 from pyrite.montecarlo.transport.batching import (
     PerElectronTransportConfig,
     _alloc_hard_scratch,
@@ -55,7 +56,7 @@ def _value(history, ordinal):
 def _fake_core(lengths, launches):
     """NumPy core with the continuation kernel's slot/state/row contract."""
 
-    def core(run, *args, continuation):
+    def core(run, *args, continuation, path_statistics=None):
         _start, count, cap, _keys = run
         scratch, (seg_count, exit_code) = args[0], args[1]
         slots, state_i32, _state_u64, _state_f64 = continuation
@@ -64,13 +65,20 @@ def _fake_core(lengths, launches):
             history = int(slots[lane])
             done = int(state_i32[history, 0])  # the stand-in's step is its row count
             emit = min(cap, int(lengths[history]) - done)
-            for j in range(emit):
-                slot = lane * cap + j
-                scratch[0][slot] = _value(history, done + j)
-                scratch[2][slot] = done + j
-                scratch[5][slot] = history
-                scratch[7][slot] = -_value(history, done + j)
-                scratch[12][slot] = 0.5 * (done + j)
+            if path_statistics is None:
+                for j in range(emit):
+                    slot = lane * cap + j
+                    scratch[0][slot] = _value(history, done + j)
+                    scratch[2][slot] = done + j
+                    scratch[5][slot] = history
+                    scratch[7][slot] = -_value(history, done + j)
+                    scratch[12][slot] = 0.5 * (done + j)
+            else:
+                _, stats = path_statistics
+                assert all(column.size == 0 for column in scratch)
+                stats.physical_rows[history] += emit
+                for ordinal in range(done, done + emit):
+                    stats.smooth_path_ang[history] += _value(history, ordinal)
             seg_count[lane] = emit
             if lengths[history] == 0:
                 exit_code[lane] = EXIT_NOT_ENTERED
@@ -136,6 +144,65 @@ def _drive(
     )
     rows = counts[6] if keep_on_device else out
     return counts, rows, launches, progress
+
+
+@pytest.mark.parametrize("quantum", [1, None, 32])
+def test_path_statistics_use_original_history_and_allocate_no_row_arena(quantum):
+    records = []
+    cont = TransportContinuationConfig(
+        rows_per_round=quantum,
+        active_histories=3,
+        on_round=records.append,
+        _path_proxy_direction=(0.0, 0.0, 1.0),
+    )
+    counts, statistics, _, _ = _drive(cont, keep_on_device=True, order=np.arange(NE)[::-1])
+    reference, _, _, _ = _drive(replace(cont, _path_proxy_direction=None))
+    assert counts[0] == 0
+    assert counts[1:6] == reference[1:6]
+    np.testing.assert_array_equal(statistics.physical_rows, LENGTHS)
+    expected = [sum(_value(i, j) for j in range(n)) for i, n in enumerate(LENGTHS)]
+    np.testing.assert_array_equal(statistics.smooth_path_ang, expected)
+    rounds = [r for r in records if r["phase"] == "round"]
+    compact_rounds = [r for r in rounds if r["scratch_bytes"] == 0]
+    assert compact_rounds
+    assert sum(r["rows"] for r in compact_rounds) == LENGTHS.sum()
+    assert sum(r["retained_rows"] for r in compact_rounds) == 0
+
+
+def test_full_row_smooth_path_reference_preserves_zero_histories_and_half_weight():
+    angle = np.deg2rad(18)
+    rows = {
+        "Ne": 3,
+        "electron_id": np.array([0, 0, 2]),
+        "L_ang": np.array([2.0, 6.0, 1.0]),
+        "v_hat": np.array([[0, 0, 1], [np.sin(angle), 0, np.cos(angle)], [0, 0, -1]]),
+    }
+    result = smooth_path_reference(rows, (0, 0, 1))
+    np.testing.assert_array_equal(result.physical_rows, [2, 0, 1])
+    np.testing.assert_array_equal(result.smooth_path_ang[:2], [5, 0])
+    assert 0 < result.smooth_path_ang[2] < 1e-10
+
+
+@pytest.mark.parametrize("direction", [(0, 0, 0), (0, 0, np.nan), (0, 1), (1, 1, 0)])
+def test_path_statistics_refuse_invalid_detector_direction(direction):
+    with pytest.raises(ValueError, match="unit sample-frame direction"):
+        TransportContinuationConfig(_path_proxy_direction=direction)
+
+
+def test_path_statistics_refuse_cpu_transport_before_execution():
+    config = PerElectronTransportConfig(
+        continuation=TransportContinuationConfig(_path_proxy_direction=(0, 0, 1))
+    )
+    with pytest.raises(ValueError, match="path statistics require device-resident exact CUDA"):
+        simulate_trajectories(
+            30.0,
+            2,
+            1e3,
+            element="C",
+            n_atoms_per_ang3=0.1,
+            transport_core="per-electron",
+            per_electron_config=config,
+        )
 
 
 @pytest.mark.parametrize("quantum", [1, 4, 64, 1000])

@@ -1,8 +1,4 @@
-"""CUDA transport kernel: one thread owns one electron, start to finish.
-
-Each thread uses counter-addressed SplitMix64 streams as on the CPU.
-See ``docs/repo-design/compute/transport-jit-kernel-walkthrough.md`` for the
-kernel modes, branch order, and launch contract.
+"""Counter-addressed CUDA electron transport. See the transport JIT kernel walkthrough.
 
 Validation: energy-controlled-propagation
 Validation: energy-loss-straggling
@@ -62,6 +58,7 @@ from ._jit_device import (
     _rate_sr,
     _save_continuation,
     _searchsorted_right,
+    _smooth_path_increment,
     _sr_energy_factor,
     _store_segment_row,
     _stream_uniform,
@@ -117,7 +114,6 @@ from ._jit_shell_device import (
 
 F64_EV_PER_KEV = np.float64(1e3)
 
-
 # Switch globals bound to the `*_arg` parameters; see `_jit_kernel_variants`.
 elastic_model_code = kernel_parameter("elastic_model_code_arg", np.int32)
 energy_model_code = kernel_parameter("energy_model_code_arg", np.int32)
@@ -132,9 +128,9 @@ mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
 grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
 photon_rows_on = I32_ZERO
+path_statistics_on = I32_ZERO
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
-
 table_real = math_real = np.float64
 
 
@@ -163,12 +159,9 @@ def _transport_kernel(
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
     photon_floor, photon_cap, photon_count,
+    path_x, path_y, path_z, path_width, path_sum, path_rows,
 ):  # fmt: skip
-    """One electron per thread, run to completion or to a continuation yield.
-
-    Phase-space and layer-element arrays are flattened C-order. The launch
-    contract and mode-specific arguments live in ``run_transport_kernel``.
-    ``_jit_kernel_variants`` binds feature switches as module globals.
+    """One electron per thread, with a flattened ABI defined by ``run_transport_kernel``.
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge
@@ -251,6 +244,8 @@ def _transport_kernel(
         elastic_optical_depth = cont_f64[electron_offset]
         hard_optical_depth = cont_f64[electron_offset + I32_ONE]
         radiative_optical_depth = cont_f64[electron_offset + I32_TWO]
+    if path_statistics_on == I32_ONE:
+        path_total = path_sum[electron_index]
     running = True
     while running and step < max_steps:
         step += I32_ONE
@@ -905,7 +900,9 @@ def _transport_kernel(
                 segment_event >= events.EVENT_EXIT_TOP and segment_event <= events.EVENT_CUTOFF
             )
             local_photon_count += np.int32(store_row)
-        if store_row:
+        if path_statistics_on == I32_ONE:
+            path_total += _smooth_path_increment(step_length_ang, direction_x, direction_y, direction_z, path_x, path_y, path_z, path_width)  # fmt: skip
+        elif store_row:
             slot = local_electron_index * row_cap + row_index
             segment_offset = slot * I32_THREE
             _store_segment_row(
@@ -1244,6 +1241,9 @@ def _transport_kernel(
                 cont_groove[electron_index, 1] = zero_surface_events
 
     seg_count[local_electron_index] = local_segment_count
+    if path_statistics_on == I32_ONE:
+        path_sum[electron_index] = path_total
+        path_rows[electron_index] += np.int64(local_segment_count)
     if photon_rows_on == I32_ONE:
         photon_count[local_electron_index] = local_photon_count
     if grooved_on == I32_ONE:
