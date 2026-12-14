@@ -68,6 +68,7 @@ physics/photon-secondary-feedback
 
 instrumentation/grazing-grating
 instrumentation/target-filter-bodies
+instrumentation/general-geometry
 ```
 
 ```{toctree}
