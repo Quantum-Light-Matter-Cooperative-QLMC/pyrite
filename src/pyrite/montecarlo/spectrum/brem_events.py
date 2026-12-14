@@ -28,6 +28,17 @@ from .cxr import _observation_direction, _validate_groove_escape_direction
 from .segment_escape import _escape_paths_at
 
 
+def _packed_band_backend():
+    """CUDA, or ROCm under the #2054 ``HIP_SOURCE`` trial flag."""
+    if BACKEND.name == "cuda":
+        return True
+    if BACKEND.name != "rocm":
+        return False
+    from . import brem_band_jit
+
+    return brem_band_jit.HIP_SOURCE
+
+
 def _cutoff_edge(E_grid_eV, cutoff_eV):
     """Bin edges, widths and the bin containing the soft/hard split."""
     edges, widths = node_bin_edges_and_widths(E_grid_eV)
@@ -162,7 +173,7 @@ def _score_coupled_brem_bands(
     if (
         active
         and (len(active) > 1 or unit_transmission)
-        and BACKEND.name == "cuda"
+        and _packed_band_backend()
         and _jit_reduction_enabled()
         and all(element in bremslib_tables for element, _ in composition)
     ):

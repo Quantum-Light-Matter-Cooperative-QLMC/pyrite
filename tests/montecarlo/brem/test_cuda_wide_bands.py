@@ -206,6 +206,11 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         control.setattr(band, "_source_launch_eligible", lambda *_: False)
         reference = run()
         expected = rows.copy()
+    if BACKEND.name == "rocm":
+        # Production HIP scores each band separately; the packed route must match.
+        with monkeypatch.context() as control:
+            control.setattr(band, "HIP_SOURCE", False)
+            np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
     assert reference[0, 0] == 0 < reference[1, 0]
     assert np.all(reference[:4, 2] == 0) and np.all(reference[4:6, 2] > 0)
     assert np.all(np.isfinite(reference)) and np.all(reference >= 0)
