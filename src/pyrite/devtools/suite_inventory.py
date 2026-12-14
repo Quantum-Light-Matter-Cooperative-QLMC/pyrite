@@ -44,11 +44,14 @@ ONLINE_SHARDS = {
     "core": ("core",),
 }
 
-# These modules dominate their JIT-disabled suites in runs 46052539664 and 46590328382.
+# Timed JIT-disabled runs 46052539664, 46590328382 and 49361866896 identify
+# these modules as the largest contributors to their shard runtimes.
 # Compiled jobs still use the full primary suite.
 ONLINE_SPLIT_SHARDS = {
     "transport-selection": ("transport", "montecarlo/transport/test_streamed_selection.py"),
     "transport-line-grid": ("transport", "montecarlo/transport/test_streamed_line_grid.py"),
+    "transport-streamed-adaptive": ("transport", "montecarlo/transport/test_streamed_adaptive.py"),
+    "transport-groove": ("transport", "montecarlo/transport/test_groove.py"),
     "runner-selection": (
         "transport-runner",
         "montecarlo/runner/test_reflection_selection_spectrum.py",
