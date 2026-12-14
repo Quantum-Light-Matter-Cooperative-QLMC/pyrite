@@ -183,6 +183,7 @@ EPDL2025 subshell photoionization (EADL designators and binding energies), coher
 first-flight reference: sample-frame stack/prism ray intervals, vacuum entry
 and gaps, and EPDL channel/element competition from explicit uniforms. It has
 a production caller through `photon_histories`; the existing primary pair/annihilation route remains separate.
+`transport/_region_intervals.py` reduces forward intervals to directional ownership, next crossing, escape lengths and material-stage entry. Host and array CUDA first flights and charged re-entry share `photon_navigation._scene_intervals` (see [ADR-0025](../adr/0025-general-geometry.md)).
 
 `transport/photon_cuda.py::scene_first_interactions_cuda` adds explicit CUDA
 first flights: `_photon_cuda_kernel.py` owns fused binary64 clipping and stable

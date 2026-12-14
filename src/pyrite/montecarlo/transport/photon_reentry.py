@@ -16,8 +16,7 @@ from .photon_feedback import _charged_rows, _join_emissions, cascade_feedback_st
 from .photon_histories import POSITRON
 from .photon_navigation import (
     PhotonCylinder,
-    _box_intervals,
-    _layer_intervals,
+    _scene_intervals,
     validate_photon_regions,
 )
 
@@ -114,19 +113,10 @@ class SceneFeedbackStage:
 
             xp = select_cupy_backend().xp
         position, direction = xp.asarray(rows["position_ang"]), xp.asarray(rows["direction"])
-        lo, hi = _layer_intervals(
-            position, direction, self.layers, self.width_ang, self.height_ang, xp=xp
+        rays = _scene_intervals(
+            position, direction, self.layers, self.boxes, self.width_ang, self.height_ang, xp=xp
         )
-        blo, bhi = _box_intervals(position, direction, self.boxes, xp=xp)
-        lo, hi = xp.column_stack([lo, blo]), xp.column_stack([hi, bhi])
-        indices = xp.asarray(self.material_indices)
-        distance = xp.where(hi[:, indices] > lo[:, indices], lo[:, indices], xp.inf)
-        if previous is not None:
-            previous = xp.asarray(previous)
-            valid = previous >= 0
-            distance[xp.flatnonzero(valid), previous[valid]] = xp.inf
-        chosen = xp.argmin(distance, axis=1)
-        distance = distance[xp.arange(len(chosen)), chosen]
+        chosen, distance = rays.next_material(self.material_indices, previous)
         from .secondaries import _host
 
         return _host(chosen), _host(distance)
