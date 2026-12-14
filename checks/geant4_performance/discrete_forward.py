@@ -88,6 +88,7 @@ class DiscreteForward:
         self.edges = np.asarray(request["fine_edges_keV"])
         self.floor_eV = 1e3 * request["score_floor_keV"]
         requested = request["acceptance"]
+        self.request_angle = requested["half_angle_deg"]
         self.cosines = {
             angle: math.cos(math.radians(angle)) for angle in sorted(set(additional_angles))
         }
@@ -252,3 +253,74 @@ class DiscreteForward:
                 for angle, stages in self.moments.items()
             },
         }
+
+
+class DiagnosticForward(DiscreteForward):
+    """Collect primary-level terminal and cone diagnostics outside timing runs."""
+
+    def start(self, seed):
+        from pyrite.montecarlo.runner.adaptive import RunningMoments
+
+        super().start(seed)
+        self.stats = {
+            name: RunningMoments()
+            for name in (
+                "transmitted",
+                "backscattered",
+                "side_exited",
+                "stopped",
+                "transmitted_energy_keV",
+                "source_yield",
+                "escape_yield",
+                "source_escape_product",
+            )
+        }
+
+    def block(self, rows, first, n):
+        from pyrite.montecarlo.transport.events import SegmentEvent as Event
+
+        kind = _host(rows["event_kind"])
+        terminal = (kind >= Event.EXIT_TOP) & (kind <= Event.CUTOFF)
+        owner = _host(rows["electron_id"])[terminal].astype(np.int64, copy=False)
+        if owner.size != n or not np.all(np.bincount(owner, minlength=n) == 1):
+            raise RuntimeError("every primary needs exactly one terminal row")
+        fate = kind[terminal]
+        for name, code in (
+            ("transmitted", Event.EXIT_BOTTOM),
+            ("backscattered", Event.EXIT_TOP),
+            ("side_exited", Event.EXIT_SIDE),
+            ("stopped", Event.CUTOFF),
+        ):
+            self.stats[name].add_block(fate == code)
+        energy = _host(rows["E_end_keV"])[terminal]
+        self.stats["transmitted_energy_keV"].add_block(
+            np.where(fate == Event.EXIT_BOTTOM, energy, 0)
+        )
+        self.counts = {stage: np.zeros(n) for stage in ("source", "escape")}
+        super().block(rows, first, n)
+        for stage, values in self.counts.items():
+            self.stats[stage + "_yield"].add_block(values)
+        self.stats["source_escape_product"].add_block(self.counts["source"] * self.counts["escape"])
+
+    def _add(self, angle, stage, owner, bins, energy, weight=None):
+        super()._add(angle, stage, owner, bins, energy, weight)
+        if angle == self.request_angle:
+            np.add.at(self.counts[stage], owner, 1 if weight is None else weight)
+
+    def record(self):
+        return dict(
+            super().record(),
+            diagnostics={
+                name: dict(
+                    n=s.n,
+                    mean=s.mean,
+                    m2=s.m2,
+                    m3=s.m3,
+                    m4=s.m4,
+                    rse=s.relative_se(),
+                    vov=s.variance_of_variance(),
+                    effective_count=s.effective_sample_size(),
+                )
+                for name, s in self.stats.items()
+            },
+        )

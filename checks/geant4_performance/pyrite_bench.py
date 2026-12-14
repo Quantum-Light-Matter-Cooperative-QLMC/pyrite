@@ -1273,6 +1273,11 @@ def main():
     )
     parser.add_argument("--forward-discrete", action="store_true", help="unit-weight D photons")
     parser.add_argument(
+        "--discrete-diagnostics",
+        action="store_true",
+        help="collect terminal and paired yield moments",
+    )
+    parser.add_argument(
         "--discrete-add-angle",
         type=float,
         action="append",
@@ -1490,7 +1495,8 @@ def main():
             )
         args.device_segments = "on"
     elif (
-        args.discrete_add_angle
+        args.discrete_diagnostics
+        or args.discrete_add_angle
         or args.discrete_retain_all
         or args.discrete_split_draws
         or args.discrete_direct_rows is not None
@@ -1675,9 +1681,10 @@ def main():
 
     discrete = None
     if args.forward_discrete:
-        from discrete_forward import DiscreteForward
+        from discrete_forward import DiagnosticForward, DiscreteForward
 
-        discrete = DiscreteForward(
+        scorer = DiagnosticForward if args.discrete_diagnostics else DiscreteForward
+        discrete = scorer(
             forward_request,
             args.discrete_add_angle,
             comp,
@@ -2273,6 +2280,8 @@ def main():
     if discrete is not None:
         if discrete.n != args.histories:
             raise RuntimeError("discrete score population did not match the transport")
+        if args.discrete_diagnostics:
+            record["timing_comparison_eligible"] = False
         retention = "photon-and-terminal" if sparse else "all"
         if args.discrete_direct_rows is not None:
             retention = "direct-photon-and-terminal"
