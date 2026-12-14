@@ -173,6 +173,7 @@ the same catalog, precision and GPU.
 | `slow_test_audit/` | Linux per-test/process-tree RSS sampling, duration summaries and axial eigensolve profiling for the remote CPU test audit (#646). See its README for environment isolation and reproduction; no physics-validation claim. |
 | `cxr_aperture_411.py` | Compare direct, cone-targeted and full-sphere sampled band yield versus angular acceptance (#411). Run `pixi run --locked python -m checks.cxr_aperture_411`. |
 | `cxr_batch_411.py` | Paired CPU scoring FOM for batched escaped CXR draws vs direct band integration (#411). Run `pixi run --locked python -m checks.cxr_batch_411`. |
+| `cxr_streaming_2077.py` | CPU replay of bounded pre-discard selection for escaped PXR/CBS. Run `pixi run --locked python -m checks.cxr_streaming_2077`. |
 | `cxr_boundary_contract_411.py` | Discrete escaped boundary-source bookkeeping (#411): validates supplied joint surface cells and resamples them with conserved weight per primary; the entry point runs a synthetic identity. Research only; no PXR/CBS source or physics-validation claim. |
 | `cxr_crossings_2078.py` | Test a positive Wigner representation for one combined h-BN line and compare aperture smoothing. Run `pixi run --locked python -m checks.cxr_crossings_2078`. |
 | `cxr_flight_sampling_411.py` | Compare one weighted direction and energy draw per unsplit h-BN flight with combined escaped CXR quadrature (#411). Use `--resonance` for joint flight and direction sampling with exact line integrals. Research only. |
@@ -578,6 +579,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `fourier_host_1540.py` | Remote CPU for large captures; synthetic smoke is local | Pixi CPU environment, optional `flush-*.npz` from #1481/#1320/#1296; one fresh process per arm | Diagnostic: factor and mode oracles, paired spectral differences and phase/RSS timings; no adoption claim |
 | `cxr_aperture_411.py` | Local CPU, tens of seconds | Bundled h-BN data, seeds 421–452 | Angular vacuum scoring FOM and refinement diagnostic. No finite-position or scattered yield claim. |
 | `cxr_batch_411.py` | Local CPU, tens of seconds | Bundled h-BN data, seeds 421–452 | Checks per-draw weights and band sums, reports conditional variance and scoring FOM. No physical event claim. |
+| `cxr_streaming_2077.py` | CPU, minutes | Bundled h-BN data, seeds 421–452 and 1421–1452 | Compares bounded replay, retained sampling and continuous scoring with conditional uncertainty and traced scratch. |
 | `cxr_boundary_contract_411.py` | Local CPU, under 1 s | None (synthetic cells) | Assertion gate on the synthetic weight identity only; no ledger claim |
 | `cxr_crossings_2078.py` | Local CPU FP64, tens of seconds plus cold JIT | Bundled h-BN, seed 411 | Fourier inequality violation and two disk refinements. Research only, no ledger claim. |
 | `cxr_flight_sampling_411.py` | Local CPU, tens of seconds | Bundled h-BN data, seed 411 | Fixed-grid expectation closure, conditional yield SD, angular refinement and timing. No physical event claim. |

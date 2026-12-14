@@ -57,7 +57,7 @@ def _check_rows(rows):
     size = rows["L_ang"].size
     if (
         rows["Ne"] != 1
-        or size < 2
+        or size < 1
         or np.any(rows["substep_id"] != 0)
         or not np.array_equal(rows["flight_id"], np.arange(size))
     ):
