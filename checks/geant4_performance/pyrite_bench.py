@@ -424,6 +424,16 @@ def forward_scene_inputs(request, legacy_scenes):
     return scene, [(element, float(material["number_density_ang3"]))]
 
 
+def forward_workload(workload, population):
+    """Allow paired source diagnostics on D without changing timing workloads."""
+    stages = {name.split("_", 1)[0] for name in population["fine"]}
+    if workload == "D" and population["role"] == "numerical" and stages == {"source", "escape"}:
+        return "CD"
+    if stages != {{"C": "source", "D": "escape"}[workload]}:
+        raise ValueError("frozen fine fields do not match this request's workload")
+    return workload
+
+
 def frozen_forward_shard(args, request, forward):
     """Validate the population and bind the requested transport to its shard."""
     from pyrite.perf._spectral_primary import (
@@ -450,9 +460,7 @@ def frozen_forward_shard(args, request, forward):
         raise ValueError("frozen population scene is not this request's digest")
     if args.purpose is not None and args.purpose != pop["role"]:
         raise ValueError("purpose differs from the frozen population role")
-    stage = {"C": "source_", "D": "escape_"}[request["workload"]]
-    if not all(name.startswith(stage) for name in pop["fine"]):
-        raise ValueError("frozen fine fields do not match this request's workload")
+    forward["workload"] = forward_workload(request["workload"], pop)
     shard = next((row for row in pop["shards"] if row["id"] == args.population_shard), None)
     if shard is None:
         raise ValueError("unknown frozen shard")
@@ -1618,7 +1626,7 @@ def main():
                 bin_edges_eV=[1e3 * edge for edge in forward_request["fine_edges_keV"]],
                 score_floor_eV=1e3 * forward_request["score_floor_keV"],
                 half_angle_deg=forward_request["acceptance"]["half_angle_deg"],
-                workload=forward_request["workload"],
+                workload=forward_request["workload"] if reducer is None else forward["workload"],
             )
             try:
                 check_forward_stages(forward)
