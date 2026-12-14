@@ -10,12 +10,14 @@ Validation: dtr-transported-current, line-tr-phase-reconciliation
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
 
-from ...materials.crystal import CRYSTALS, M_E_EV, U_g, _orientation_R, chi_g, reciprocal_g_vector
+from ...materials.crystal import M_E_EV, U_g, chi_g
 from ..spectrum.dtr_history import TransportedCurrent, two_beam_current_fields
+from ..spectrum.dtr_isolation import reflection_isolation, reflection_vector
 from ..spectrum.transition_radiation_crossings import (
     _charges,
     _host,
@@ -30,9 +32,9 @@ def validate_dtr_case(case) -> None:
     """Refuse unsupported two-beam configurations before starting transport."""
     radiators = case.get("layer_radiators")
     active = [case] if radiators is None else [r for r in radiators if r is not None]
-    if len(active) != 1 or len(active[0]["hkl_list"]) != 1:
+    if len(active) != 1 or not active[0]["hkl_list"]:
         raise ValueError(
-            "two-beam transition radiation requires one crystal layer and one reflection"
+            "two-beam transition radiation requires one crystal layer and at least one reflection"
         )
     if case["Ne"] != case["Ne_brem"]:
         raise ValueError(
@@ -45,6 +47,8 @@ def validate_dtr_case(case) -> None:
     ):
         if case.get(key) is not None:
             raise ValueError(f"two-beam transition radiation does not support {key}")
+    if case.get("cxr_stokes"):
+        raise ValueError("cxr_stokes is unavailable for the two-beam source")
     if case.get("mosaic_fwhm_rad") or case.get("mosaic_mc_fwhm_rad"):
         raise ValueError("two-beam transition radiation currently requires a perfect crystal")
     origin = np.asarray(case["transition_radiation"]["lattice_origin_ang"], float)
@@ -90,24 +94,96 @@ def _radiator(case):
     return next((i, row) for i, row in enumerate(radiators) if row is not None)
 
 
-def _row_parameters(case, energy):
+def canonical_joint_rows(case):
+    """Normalize the active radiator rows for the CXR fallback alone."""
+    layer, radiator = _radiator(case)
+    rows = sorted({tuple(hkl) for hkl in radiator["hkl_list"]})
+    if list(radiator["hkl_list"]) == rows:
+        return {}
+    if case.get("layer_radiators") is None:
+        return {"hkl_list": rows}
+    radiators = list(case["layer_radiators"])
+    radiators[layer] = {**radiator, "hkl_list": rows}
+    return {"layer_radiators": radiators}
+
+
+class PhotonReflectionIsolationWarning(UserWarning):
+    """Independent two-beam scoring could not establish photon isolation."""
+
+
+def isolation_decision(case, energy, directions, fallback):
+    """Check the full scored support without starting a transport or field solve."""
+    layer, radiator = _radiator(case)
+    if len({tuple(hkl) for hkl in radiator["hkl_list"]}) < 2:
+        return None
+    energy = np.asarray(energy, dtype=float)
+    directions = np.atleast_2d(np.asarray(directions, dtype=float))
+    lo, hi, _ = case_layers(case)[layer]
+    try:
+        eps = case_layer_eps(case, energy)[layer]
+    except ValueError:
+        eps = None
+    decision = reflection_isolation(case, radiator, energy, directions, hi - lo, eps)
+    decision["fallback_transition"] = fallback
+    decision["selected"] = "two-beam" if decision["status"] == "isolated" else "kinematic"
+    return decision
+
+
+def warn_isolation(case, decision):
+    """Emit one warning for all problematic pairs in this case."""
+    threshold = decision["threshold"]
+    affected = []
+    for pair in decision["pairs"]:
+        if "reason" in pair:
+            detail = pair["reason"]
+        elif pair["separation"] < threshold:
+            detail = f"separation={pair['separation']:.5g} < threshold={threshold:g}"
+        else:
+            continue
+        affected.append(f"{tuple(pair['hkls'][0])}/{tuple(pair['hkls'][1])} ({detail})")
+    fallback = decision["fallback_transition"]
+    tr = "TR off" if fallback is None else f"{fallback['coherence']} planar TR"
+    warnings.warn(
+        f"photon reflection isolation: {case['name']} at {case['E0_keV']:g} keV, "
+        f"{', '.join(affected)}. Scoring all lines kinematically with {tr}.",
+        PhotonReflectionIsolationWarning,
+        stacklevel=3,
+    )
+
+
+def dtr_scoring_case(case, energy, directions):
+    """Recheck when a scorer supplies its own photon energy or angular support."""
+    if (case.get("transition_radiation") or {}).get("model") != "two-beam":
+        return case
+    from ..case import transition_case_record
+
+    original = case.get("photon_reflection_isolation")
+    fallback = (
+        transition_case_record("history") if original is None else original["fallback_transition"]
+    )
+    decision = isolation_decision(case, energy, directions, fallback)
+    if decision is None:
+        return case
+    if decision["status"] == "isolated":
+        return {**case, "photon_reflection_isolation": decision}
+    warn_isolation(case, decision)
+    effective = {**case, "photon_reflection_isolation": decision}
+    if fallback is None:
+        effective.pop("transition_radiation", None)
+    else:
+        effective["transition_radiation"] = fallback
+    return effective
+
+
+def _row_parameters(case, energy, hkl=None):
     """Resolve transfer harmonics in the production Maxwell phase convention.
 
     Validation: line-tr-phase-reconciliation
     """
     layer, radiator = _radiator(case)
-    crystal, hkl = radiator["crystal"], tuple(radiator["hkl_list"][0])
-    lattice = CRYSTALS[crystal]["lattice"]
-    g, _ = reciprocal_g_vector(hkl, lattice)
-    rotation = _orientation_R(
-        lattice,
-        radiator.get("beam_uvw"),
-        radiator.get("azimuth_rad", case.get("azimuth_rad", 0.0)),
-        radiator.get("recip_miscut_rad", case.get("recip_miscut_rad")),
-        surface_hkl=radiator.get("surface_hkl"),
-    )
-    if rotation is not None:
-        g = rotation @ g
+    crystal = radiator["crystal"]
+    hkl = tuple(radiator["hkl_list"][0]) if hkl is None else hkl
+    g = reflection_vector(case, radiator, hkl)
     # Positive hkl is the production outgoing-transfer row. The Maxwell
     # convention uses the conjugated Friedel mate for its transfer harmonic.
     mate = tuple(-h for h in hkl)
@@ -123,9 +199,9 @@ def _row_parameters(case, energy):
     )
 
 
-def _emitting_frame(current, n, layers, params):
+def _emitting_frame(current, n, layers):
     if n[2] > 0:
-        return n, layers, params, np.ones(3)
+        return n, layers, np.ones(3), 0.0
     flip, depth = np.array([1.0, -1.0, -1.0]), sum(d for _, d in layers)
     for value in (current.position, current.boundary_position):
         value *= flip
@@ -134,13 +210,18 @@ def _emitting_frame(current, n, layers, params):
     current.boundary_velocity[:] *= flip
     current.layer[:] = len(layers) - 1 - current.layer
     current.boundary_side[:] = 1 - current.boundary_side
-    params = {
+    return n * flip, layers[::-1], flip, depth
+
+
+def _flip_row(params, stack_size, flip, depth):
+    if flip[2] > 0:
+        return params
+    return {
         **params,
-        "crystal_layer": len(layers) - 1 - params["crystal_layer"],
+        "crystal_layer": stack_size - 1 - params["crystal_layer"],
         "reciprocal_vector_ang": params["reciprocal_vector_ang"] * flip,
         "lattice_origin_ang": params["lattice_origin_ang"] * flip + np.array([0.0, 0.0, depth]),
     }
-    return n * flip, layers[::-1], params, flip
 
 
 def _power(fields, count, population=None):
@@ -192,9 +273,6 @@ def case_dtr_spectrum(
         tr[:, history] += amplitude[:, i]
     current = _transport_current(segs, layers, crossings, count)
     stack = [(e, row[1] - row[0]) for e, row in zip(eps, layers, strict=True)]
-    n_frame, stack, params, flip = _emitting_frame(current, n, stack, _row_parameters(case, energy))
-    coupled, bare = two_beam_current_fields(energy, n_frame, stack, current, **params)
-    joint = tr + (coupled - bare) * flip
     population = None
     if coherent:
         from ..spectrum.coherent_population import physical_bunch_electrons
@@ -202,7 +280,54 @@ def case_dtr_spectrum(
         population = physical_bunch_electrons(case)
         population = count if population is None else population
     scale = energy * n[2] ** 2 / (16 * np.pi**4)
-    result = scale * (_power(joint, count, population) - _power(tr, count))
+    result = scale * _independent_corrections(case, energy, n, stack, current, tr, population)
     if not np.all(np.isfinite(result)):
         raise ValueError("two-beam scoring produced a nonfinite density")
     return result
+
+
+def _independent_corrections(case, energy, n, stack, current, tr, population):
+    """Add Q(T + delta_g) - Q(T) from the transported-current equation.
+
+    All rows share the same baseline T and the same uncoupled current solve.
+    This retains each row's interference with T. Omitting the sideband cross
+    terms has absolute error bounded by twice the pairwise products of the
+    correction field norms. For history power, project negative approximate
+    totals to zero per history, which preserves additivity under streaming
+    and cannot increase the absolute error against nonnegative joint power.
+
+    Validation: photon-isolated-joint-field
+    """
+    _, radiator = _radiator(case)
+    hkls = sorted({tuple(hkl) for hkl in radiator["hkl_list"]})
+    n, stack, flip, depth = _emitting_frame(current, n, stack)
+    count = current.histories
+    if len(hkls) == 1:
+        params = _flip_row(_row_parameters(case, energy), len(stack), flip, depth)
+        coupled, bare = two_beam_current_fields(energy, n, stack, current, **params)
+        joint = tr + (coupled - bare) * flip
+        return _power(joint, count, population) - _power(tr, count, population)
+
+    corrections = np.zeros(tr.shape[:2] if population is None else energy.shape)
+    baseline = _history_power(tr) if population is None else _power(tr, count, population)
+    bare = None
+    for hkl in hkls:
+        params = _flip_row(_row_parameters(case, energy, hkl), len(stack), flip, depth)
+        coupled, row_bare = two_beam_current_fields(
+            energy, n, stack, current, **params, solve_bare=bare is None
+        )
+        if row_bare is not None:
+            bare = row_bare
+        assert bare is not None
+        delta = (coupled - bare) * flip
+        if population is None:
+            corrections += _history_power(delta) + 2 * np.real(np.sum(tr.conj() * delta, axis=2))
+        else:
+            corrections += _power(tr + delta, count, population) - baseline
+    if population is None:
+        return np.maximum(corrections, -baseline).mean(axis=1)
+    return corrections
+
+
+def _history_power(fields):
+    return np.sum(np.abs(fields) ** 2, axis=2)

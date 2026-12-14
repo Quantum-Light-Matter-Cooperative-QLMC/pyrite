@@ -199,3 +199,56 @@ def test_high_order_silicon_set_stays_kinematic_and_ranks_with_born_parameter():
     low, high = dyn[g <= 6.0], dyn[g >= 18.0]
     assert low.size and high.size
     assert np.median(high) < 1e-2 * np.median(low)
+
+
+@pytest.mark.parametrize(("coupling", "expected"), [(0.024, "isolated"), (0.026, "overlap")])
+def test_pair_threshold_resolves_between_energy_nodes(monkeypatch, coupling, expected):
+    """Validation: photon-reflection-isolation"""
+    from pyrite.montecarlo.spectrum import dtr_isolation as screen
+
+    rows = [(1, 0, 0), (2, 0, 0)]
+    vectors = dict(zip(rows, (np.array([0, 0, -2]), np.array([1, 0, -2])), strict=True))
+    monkeypatch.setattr(screen, "reflection_vector", lambda case, radiator, row: vectors[row])
+    monkeypatch.setattr(
+        screen,
+        "_coupling_envelope",
+        lambda radiator, rows, energy: dict.fromkeys(rows | {(-1, 0, 0)}, coupling / 2),
+    )
+    energy = np.array([0.9, 1.4]) * HBARC_EV_ANG
+    audit = screen.reflection_isolation(
+        {}, {"hkl_list": rows}, energy, np.array([[0.0, 0.0, 1.0]]), 1e8, np.ones(2)
+    )
+    assert audit["status"] == expected
+    # The two normalized vacuum detunings meet at k=9/8 A^-1.
+    # The small finite-slab addition is negligible at this thickness.
+    assert audit["pairs"][0]["separation"] == pytest.approx(0.5 / coupling, rel=1e-5)
+
+
+def test_isolation_angular_overlap_degeneracy_and_unknown_widths(monkeypatch):
+    """A second ray can bring a weak row into exact Bragg coincidence."""
+    from pyrite.montecarlo.spectrum import dtr_isolation as screen
+
+    rows = [(1, 0, 0), (2, 0, 0)]
+    vectors = dict(zip(rows, (np.array([0, 0, -2]), np.array([1, 0, -2])), strict=True))
+    monkeypatch.setattr(screen, "reflection_vector", lambda case, radiator, row: vectors[row])
+    monkeypatch.setattr(
+        screen, "_coupling_envelope", lambda *args: {rows[0]: 0.001, rows[1]: 0.0, (-1, 0, 0): 0.0}
+    )
+    energy = np.array([0.9, 1.4]) * HBARC_EV_ANG
+    rays = np.array([[0.0, 0.0, 1.0], [-1 / np.sqrt(5), 0.0, 2 / np.sqrt(5)]])
+
+    def audit(hkls, directions, eps):
+        return screen.reflection_isolation({}, {"hkl_list": hkls}, energy, directions, 1e5, eps)
+
+    isolated = audit(rows, rays[:1], np.ones(2))
+    assert isolated["status"] == "isolated"
+    overlap = audit(rows, rays, np.ones(2))
+    assert overlap["status"] == "overlap"
+    assert overlap["pairs"][0]["ray"] == 1
+    assert overlap["pairs"][0]["separation"] < 1e-10
+    assert audit(rows[::-1] + rows, rays, np.ones(2)) == overlap
+    assert audit([rows[0], rows[0]], rays, None)["status"] == "isolated"
+    assert audit(rows, rays, None)["pairs"][0]["reason"] == "missing mean optical data"
+    assert audit(rows, np.array([[1.0, 0.0, 0.0]]), np.ones(2))["status"] == "unknown"
+    vectors[rows[1]] = vectors[rows[0]]
+    assert audit(rows, rays[:1], np.ones(2))["status"] == "overlap"

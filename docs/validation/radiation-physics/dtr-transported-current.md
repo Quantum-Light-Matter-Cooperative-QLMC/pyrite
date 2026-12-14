@@ -195,7 +195,7 @@ finite-segment integral and subtraction expressions were unchanged.
 | Trajectory grouping | `_transport_current` retains each row's path-clock duration and signed charge; `_segment_rhs` accumulates face fields into columns indexed by history before solving. Exterior events alone supply own fields. | Matches |
 | Ordinary-current removal | `joint = tr + (coupled - bare) * flip`; charge-only uncoupled fields use the same histories, with zero harmonic coupling and no CBS potential. | Matches |
 | Incoherent line slot | `case_dtr_spectrum` returns $a[Q_1(A)-Q_1(T)]$, $a=E n_z^2/(16\pi^4)$; adding stored TR returns $aQ_1(A)$. | Matches |
-| Coherent line slot | `_power` gives $Q_P$ with pair weight $(P-1)/(N-1)$. The returned slot is $a[Q_P(A)-Q_1(T)]$, because stored TR remains history-only. Adding stored TR returns $aQ_P(A)$. Subtracting $Q_P(T)$ here would fail that component contract. | Matches |
+| Coherent line slot | `_power` gives $Q_P$ with pair weight $(P-1)/(N-1)$. The existing line slot uses $a[Q_P(A)-Q_P(T)]$, so zero Fourier coupling and CBS potential give zero coherent line correction. The stored history TR adds $aQ_1(T)$. | Signed difference matches. The original write-up attributed a different stored baseline to the implementation. |
 | Backward observation | `_emitting_frame` makes a proper rotation with diagonal $(1,-1,-1)$, reverses the layer order and shifts both positions and lattice origin to the new slab bottom. `crossing_amplitudes` uses the same emitting-face phase convention; its crossing phase depends only on transverse position and time. | Matches |
 
 The exterior own field can be checked directly, without its implementation
@@ -302,7 +302,7 @@ updating that status language and navigation belongs to the task owner.
 
 - **Claim**: `dtr-transported-current` — `src/pyrite/montecarlo/spectrum/dtr_history.py` and `src/pyrite/montecarlo/runner/dtr_emission.py` — Maxwell curl equations, the finite point-current modal Green integral, and signed field accounting derived above.
 - **Filters**: units `pass`; limits `pass`; signs/conventions `pass`.
-- **Re-derivation**: `matches` — longitudinal source contact term, finite modal integral, exterior own fields, field subtraction, history grouping and stored-baseline population convention agree; no divergent term found.
+- **Re-derivation**: `matches` — longitudinal source contact term, finite modal integral, exterior own fields, field subtraction and history grouping agree. The coherent line slot subtracts the bare TR field under the same population estimator, as clarified in the table.
 - **Verdict**: `rederived`.
 - **Write-up**: `docs/validation/radiation-physics/dtr-transported-current.md`.
 - **Suggested ledger change**: owner changes this row from `unverified` to `rederived`, links this derivation and records the six-case error bounds and attribution limits. Retain the existing internal-consistency anchor classification and all scope restrictions. Human sign-off remains pending.

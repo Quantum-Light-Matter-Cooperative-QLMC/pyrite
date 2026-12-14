@@ -161,12 +161,14 @@ class BlockSpectrumScorer:
         selection: tuple[Mapping[str, Any], dict] | None = None,
     ):
         from .cxr_grid import cxr_truncation_audit
+        from .dtr_emission import dtr_scoring_case
         from .emission_adapters import select_emission
         from .lattice_share import continuum_case
         from .line_roulette import line_screen_for
         from .stream_sizing import ScoringBatchTuner
         from .streamed_recovery import EscapeScoringRecovery, RowScoringRecovery
 
+        case = dtr_scoring_case(case, inputs["E_grid"], inputs["n_hat"])
         self.case = _streaming_case(case)
         self.selection = None if selection is None else selection[1]
         self.line_case = self.case if selection is None else _streaming_case(selection[0])
@@ -606,6 +608,8 @@ class BlockSpectrumScorer:
             out["reflection_selection"] = self.selection
         if events := self.fallbacks.events():
             out["physics_fallbacks"] = events
+        if (isolation := self.case.get("photon_reflection_isolation")) is not None:
+            out["photon_reflection_isolation"] = isolation
         return out
 
 

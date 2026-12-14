@@ -14,6 +14,7 @@ from .._sampling import FixedSampling, case_budget
 from .._spectral_precision import supports_spectral_precision
 from ..instrument import PlanarDetector
 from ..montecarlo import Case
+from ..observations.plan import PixelSampling
 from ..observations.spec import Observation
 from ..quantum import Channeling
 from .channeling_cases import resolve_channeling
@@ -133,7 +134,9 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
     from .photon_cases import resolve_photon_transport
 
     case = resolve_photon_transport(scene, case, numerics)
-    case = resolve_dynamical_diffraction(case)
+    case = resolve_dynamical_diffraction(
+        case, lambda: _observation_directions(scene.detector, case)
+    )
     if _uses_default_spectral_precision(request, case):
         policy = DEFAULT_JOINT_HISTORY_PRECISION
         return replace(
@@ -143,6 +146,16 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
             adaptive_precision=policy.to_dict(),
         )
     return case
+
+
+def _observation_directions(detector, case):
+    """Actual detector tile rays, in the same sample frame as the Maxwell solve."""
+    if not isinstance(detector, PlanarDetector):
+        return None
+    shape = (1, 1) if detector.scorer is None else detector.scorer.angular_shape
+    return PixelSampling.of(detector, shape).directions_sample(
+        tilt_deg=case["tilt_deg"], tilt_azim_deg=case["tilt_azim_deg"]
+    )
 
 
 def _uses_default_spectral_precision(request: ResolvedSimulation, case: Case) -> bool:
@@ -331,7 +344,12 @@ def build_sweep_cases(
         )
         cases = _with_run_options(cases, resolved_numerics)
         if check_kinematic_validity:
-            return [resolve_dynamical_diffraction(case) for case in cases]
+            return [
+                resolve_dynamical_diffraction(
+                    case, lambda case=case: _observation_directions(request.scene.detector, case)
+                )
+                for case in cases
+            ]
         return cases
     if not check_kinematic_validity:
         raise ValueError("check_kinematic_validity=False requires a configured legacy sweep")

@@ -457,9 +457,9 @@ def _identity_v1(
         resolved["transition_radiation"] = transition
         resolved["transition_model"] = TRANSITION_MODEL
         if transition == "two-beam":
-            from ..montecarlo.spectrum.dtr_history import DTR_MODEL
+            from ..montecarlo.spectrum.dtr_history import ISOLATED_DTR_MODEL
 
-            resolved["transition_model"] = DTR_MODEL
+            resolved["transition_model"] = ISOLATED_DTR_MODEL
             resolved["transition_lattice_origin_ang"] = origin or (0.0, 0.0, 0.0)
     resolved.update(_cxr_source_identity(settings_payload.pop("cxr_source", "mc")))
     shell_ionization = _shell_ionization_identity(
@@ -718,9 +718,9 @@ def case_content_key(
     if case.get("transition_radiation") is not None:
         payload["transition_model"] = TRANSITION_MODEL
         if case["transition_radiation"]["model"] == "two-beam":
-            from ..montecarlo.spectrum.dtr_history import DTR_MODEL
+            from ..montecarlo.spectrum.dtr_history import dtr_model_marker
 
-            payload["transition_model"] = DTR_MODEL
+            payload["transition_model"] = dtr_model_marker(case)
     if case.get("math", "reproducible") != "reproducible":  # #1469, divergence-only
         from .._math_mode import MATH_FAST_MODEL
 

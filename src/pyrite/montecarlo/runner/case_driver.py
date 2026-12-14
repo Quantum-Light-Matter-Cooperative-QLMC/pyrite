@@ -668,6 +668,11 @@ def _cxr_for_segments_once(
 
     ``truncation_audit`` is forwarded to every ``mc_cxr_spectrum`` call (#192), and
     so is the opt-in ``temporal`` profile, which every layer adds into (#292)."""
+    if (case.get("photon_reflection_isolation") or {}).get("selected") == "kinematic":
+        from .dtr_emission import canonical_joint_rows
+
+        # Keep the underlying decomposition for DBR and Kossel untouched.
+        case = {**case, **canonical_joint_rows(case)}
     radiators = case.get("layer_radiators")
     mosaic_kw = dict(
         mosaic_fwhm_rad=case.get("mosaic_mc_fwhm_rad"),
@@ -848,12 +853,14 @@ def _cxr_pair_for_case(
     the Stokes record after those components."""
     from dataclasses import replace
 
+    from .dtr_emission import dtr_scoring_case
     from .emission_adapters import EmissionBatch, cxr_stokes_requested, select_emission
     from .line_roulette import line_screen_for
 
+    segs, _E_brem, n_hat, abs_layers, groove = _transport_cxr_for_case(case, E_grid)
+    case = dtr_scoring_case(case, E_grid, n_hat)
     emission = select_emission(case)
     stokes = return_stokes and cxr_stokes_requested(case)
-    segs, _E_brem, n_hat, abs_layers, groove = _transport_cxr_for_case(case, E_grid)
     # Both kernels read the same segments; stage one device copy as the live
     # sweep does rather than uploading the pair separately.
     host_segs = segs
@@ -906,6 +913,12 @@ def _spectrum_case(case, tp, record_timing=False):
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
     case = _adaptive.realized_case(case, tp)
+    if (case.get("transition_radiation") or {}).get("model") == "two-beam" and not tp.get(
+        "_dtr_isolation_checked"
+    ):
+        from .dtr_emission import dtr_scoring_case
+
+        case = dtr_scoring_case(case, tp["E_grid"], tp["n_hat"])
     diagnostics = _pkg._TIMING or record_timing is True
     if diagnostics:
         _cxr_setup.SETUP_STATS.clear()
@@ -925,6 +938,8 @@ def _spectrum_case(case, tp, record_timing=False):
         from .photon_aperture import cached_photon_aperture
 
         out["photon_aperture"] = cached_photon_aperture(case, tp)
+    if (isolation := case.get("photon_reflection_isolation")) is not None:
+        out["photon_reflection_isolation"] = isolation
     out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})
     return out
 

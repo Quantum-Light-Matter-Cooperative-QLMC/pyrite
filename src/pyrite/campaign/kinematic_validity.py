@@ -195,12 +195,15 @@ def case_kinematic_validity(case: Mapping[str, Any]) -> dict[str, Any]:
             {"layer": layer, "crystal": radiator["crystal"], **record, "hkl": list(record["hkl"])}
             for record in records
         )
-    return {
+    audit = {
         "model": "central-ray-vacuum-born-screen-v1",
         "dyn_limit": KINEMATIC_DYN_LIMIT,
         "extinction_ratio_limit": KINEMATIC_EXTINCTION_RATIO_LIMIT,
         "reflections": reflections,
     }
+    if (isolation := case.get("photon_reflection_isolation")) is not None:
+        audit["photon_reflection_isolation"] = isolation
+    return audit
 
 
 def _indices(value):

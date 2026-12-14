@@ -1072,10 +1072,31 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `photon-dynamical-selection`
 
-- **Claim:** campaign lowering selects joint Maxwell scoring when the same supported reflection trips both central-ray Born tests.
+- **Claim:** campaign lowering selects joint Maxwell scoring when the same supported reflection trips both central-ray Born tests. For multiple reflections, explicit and automatic requests also require isolation of the selected set.
 - **Code:** `campaign/transition_cases.py::resolve_dynamical_diffraction`
 - **Source:** [Selection derivation](radiation-physics/photon-dynamical-selection.md) from `kinematic-validity-envelope` and `dtr-transported-current`.
-- **Status:** anchored
-- **Checks:** weak coupling preserves the requested model, thick silicon selects two-beam and multiple reflections retain the warning.
+- **Status:** rederived
+- **Checks:** single and weak-only recovery, automatic and explicit agreement, and kinematic fallback with the selected planar TR policy.
 - **Anchor:** `tests/montecarlo/spectrum/test_dtr_production.py`
-- **Notes:** #2058. Dispatch policy only. The experimental joint spectrum lacks a published-spectrum anchor.
+- **Notes:** #2058 independently verified single-reflection dispatch. Independent review for #2060 also verified the multi-reflection dispatch and Fourier-data fallback.
+
+## `photon-reflection-isolation`
+
+- **Claim:** independent two-wave fields require mutual separation of the selected sidebands in units of their combined Fourier-coupling, refraction and finite-slab detuning scales.
+- **Code:** `montecarlo/spectrum/dtr_isolation.py::{reflection_isolation,_pair_separation}`
+- **Source:** [Isolation derivation](radiation-physics/photon-reflection-isolation.md) from the two-wave Maxwell dispersion relation and finite-layer phase integral.
+- **Status:** rederived
+- **Assumptions:** one homogeneous, perfect crystalline layer, propagating observed branch, explicit photon node grid and scored rays. The slab contribution vanishes at infinite thickness.
+- **Checks:** analytic interval minimum, near-threshold, exact degeneracy, angular coincidence, missing optics and row deduplication.
+- **Anchor:** `tests/campaign/test_kinematic_validity.py`
+- **Notes:** #2060 local photon screening tolerance. Independent source-to-code check completed for #2060.
+
+## `photon-isolated-joint-field`
+
+- **Claim:** the signed independent correction retains each sideband's interference with shared planar TR. The mutual cross terms in the sum of the independent fields are bounded by the pairwise products of the correction field norms.
+- **Code:** `montecarlo/runner/dtr_emission.py::_independent_corrections`
+- **Source:** [Signed field corrections](radiation-physics/photon-isolated-joint-field.md) from `dtr-transported-current`, expansion of the squared field and the Cauchy–Schwarz inequality.
+- **Status:** rederived
+- **Checks:** shared single-row reference spectra, zero harmonics, nonnegative total power and whole-history replay.
+- **Anchor:** `tests/montecarlo/spectrum/test_dtr_production.py`
+- **Notes:** #2060. This bound applies to the computed single-sideband fields. Independent source-to-code check completed for #2060.

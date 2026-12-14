@@ -34,6 +34,7 @@ def directional_outputs(case, transport, n_hats, spectrum) -> dict[str, Any]:
     pipeline passes its recovery policy).
     """
     from ..case import refuse_axial_directions
+    from .dtr_emission import dtr_scoring_case
     from .photon_aperture import cached_photon_aperture
 
     refuse_axial_directions(case)
@@ -48,6 +49,7 @@ def directional_outputs(case, transport, n_hats, spectrum) -> dict[str, Any]:
         case.get("abs_layers"),
         transport.get("groove"),
     )
+    case = dtr_scoring_case(case, E_grid, directions)
     outputs, E_grid, grid_record = _joint_directional_spectra(
         case, transport, directions, spectrum, E_grid, grid_record
     )
@@ -127,7 +129,7 @@ def _joint_directional_spectra(case, transport, directions, spectrum, E_grid, gr
         try:
             outputs = []
             for direction in directions:
-                directional_transport = dict(transport)
+                directional_transport = dict(transport, _dtr_isolation_checked=True)
                 if temporal_grid is not None:
                     directional_transport["temporal_grid"] = temporal_grid
                 directional_transport["n_hat"] = direction

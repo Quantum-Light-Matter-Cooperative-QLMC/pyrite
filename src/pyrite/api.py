@@ -575,6 +575,7 @@ def _case_result(
             # Channeling-zone fates and angles (#506); absent when off.
             **({"channeling": output["channeling"]} if "channeling" in output else {}),
             **run_provenance(case, xsgen_tables, resolved_numerics),
+            **_photon_isolation_provenance(case, output),
         },
     )
 
@@ -825,10 +826,21 @@ def _simulate_planar(
                 else {}
             ),
             **run_provenance(case, xsgen_tables, request.numerics),
+            **_photon_isolation_provenance(case, output),
         },
         spatial=(spatial if detector.pixels is not None or scene.acquisition is not None else None),
         aperture=_aperture_result(output),
     )
+
+
+def _photon_isolation_provenance(case, output):
+    if (
+        decision := output.get(
+            "photon_reflection_isolation", case.get("photon_reflection_isolation")
+        )
+    ) is None:
+        return {}
+    return {"photon_reflection_isolation": decision}
 
 
 def _aperture_result(output):

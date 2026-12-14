@@ -307,10 +307,13 @@ class Physics:
         coherent bunch (CTR) terms. Requires ``energy_model="midpoint"``;
         excludes :class:`~pyrite.quantum.Channeling`.
         ``"two-beam"`` opts into experimental transported-history Maxwell
-        PXR/DTR/CBS scoring (CPU, one perfect crystal layer and reflection).
+        PXR/DTR/CBS scoring (CPU, isolated reflections in one perfect crystal layer).
         It replaces the line scorer and retains signed TR/line interference.
-        In eligible single-reflection cases the central-ray mixing and extinction
+        In eligible cases the central-ray mixing and extinction
         tests also select this solver automatically for ``"none"`` and ``"history"``.
+        Overlap or unknown isolation for multiple rows falls back to kinematic
+        lines and the requested planar TR policy, using history TR for explicit
+        ``"two-beam"`` requests.
     transition_lattice_origin_ang
         Lattice origin relative to the entrance face, in Å, for ``"two-beam"``;
         omitted means (0, 0, 0). It changes the surface-termination phase.

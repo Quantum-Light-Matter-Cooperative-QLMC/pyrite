@@ -346,24 +346,33 @@ a fresh spectral-grid convergence check.
 `Validation: dtr-transported-current`
 
 `Physics(transition_radiation="two-beam")` replaces the production PXR/CBS
-line scorer with the experimental CPU transported-current solve. The default
-remains `"off"`: no two-beam field is computed and existing default cache
-identities are preserved. `"history"` and `"bunch"` retain their earlier
-homogeneous-stack TR behavior. The transported charge-current claim is
+line scorer with the experimental CPU transported-current solve. Eligible
+cases also use the joint solver automatically when the same reflection trips
+both central-ray Born tests. Outside joint scoring,
+`"history"` and `"bunch"` select homogeneous-stack TR.
+The transported charge-current claim is
 **rederived**: its [independent Maxwell derivation](../../validation/radiation-physics/dtr-transported-current.md)
 checks the modal source, exterior continuations and field/power accounting.
 The locally straight crossing-TR baseline remains an approximation. The
 consistency checks below do not establish a published DTR/PXR anchor,
 transport accuracy or hardware parity.
 
-The first production scope is one reflection in one perfect crystal layer,
-with homogeneous outer layers, planar faces, equal line/continuum trial counts
-and an explicit node-sampled energy grid. Multiple crystal layers/reflections,
-mosaicity, automatic/bin-mean line grids, secondary cascades, adaptive precision,
-temporal output and electron-block transport are refused. A track leaving a
-side face is refused during scoring. CUDA transport can supply rows, but this
-new scorer is CPU-only; earlier homogeneous TR/CTR hardware parity does not
-validate it. The supplied grid must resolve the requested spectrum.
+Production supports distinct isolated reflections in one perfect crystalline
+layer, with homogeneous outer layers, planar faces, equal line and continuum
+trial counts, and an explicit node-sampled energy grid. Multiple reflections
+use [independent signed corrections](../../validation/radiation-physics/photon-isolated-joint-field.md)
+against one shared planar TR baseline. The [isolation screen](../../validation/radiation-physics/photon-reflection-isolation.md)
+uses every selected pair and scored ray across the energy band. Overlap or
+unknown isolation warns and restores the entire case's kinematic lines
+along with its requested planar TR treatment. An explicit two-beam request
+falls back to history TR. Planar TR still requires mean optical data on its
+scored band. The decision is recorded as `photon_reflection_isolation`.
+
+Multiple crystalline layers, mosaicity, automatic and bin-mean line grids,
+secondary cascades, adaptive precision, temporal output and electron-block
+transport are refused. A track leaving a side face is refused during
+scoring. CUDA transport can supply rows for the CPU scorer. The supplied
+grid must resolve the requested spectrum.
 
 ```python
 import numpy as np
@@ -398,8 +407,9 @@ result = pr.simulate(
 
 This is a small execution smoke, not a converged spectral prediction.
 The origin defaults to zero only in the opt-in model; changing it changes the
-case/content/dataset identities. The model marker is
-`two-beam-transported-current-v1`. Live scoring, observation directions,
+case/content/dataset identities. Single-reflection cases carry
+`two-beam-transported-current-v1`. Multi-reflection joint cases carry
+`isolated-two-beam-transported-current-v2`. Live scoring, observation directions,
 line recomputation and trajectory replay share the same scorer. History-mode
 streaming adds whole-electron blocks with the original incident normalization;
 coherent replay needs all histories at once.
@@ -505,11 +515,13 @@ positive photon source. Adding the two components gives the joint density.
 a physical disabled comparison requires rerunning with the Physics option off.
 Checkpoint round trips preserve the signed arrays and selected model.
 
-The coherent companion applies the existing distinct-pair population estimator
-to the joint per-history Cartesian fields, including their sampled space/time
-offsets. It subtracts the same history-TR baseline, so adding the one stored
-`spec_transition` component gives the coherent joint density. An analytic
-offset factor is not applied again. Undersampled negative pair estimates warn
-and remain unclipped. Neither this path nor its consistency tests provide a
+The coherent companion uses the existing distinct-pair population estimator
+to score the change from the bare TR field to the joint field, including
+sampled position and time offsets. It subtracts the bare field under the
+same estimator, so zero Fourier coupling and CBS potential give zero
+coherent line correction. The stored `spec_transition` component remains
+history TR. A combined result using the coherent line slot includes
+diffraction's effect on the coherent field and the history TR baseline.
+Undersampled negative pair estimates warn and remain unclipped. Neither this path nor its consistency tests provide a
 TR energy-loss/recoil bound, a published dynamical extinction anchor, or
 independent sign-off. Those requirements remain open in #103/#581.

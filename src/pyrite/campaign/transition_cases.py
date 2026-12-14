@@ -48,30 +48,60 @@ def resolve_transition_radiation(cases: list[Case], physics: Physics) -> list[Ca
     return [replace(case, transition_radiation=record) for case in cases]
 
 
-def resolve_dynamical_diffraction(case: Case) -> Case:
-    """Use the joint field only where both central-ray Born tests trip.
+def resolve_dynamical_diffraction(case: Case, directions=None) -> Case:
+    """Use the joint field when requested or when both Born tests trip.
 
-    Source: kinematic-validity-envelope. Zero coupling leaves the requested
-    case unchanged. A central ray cannot certify the full acceptance.
+    Source: kinematic-validity-envelope and photon-reflection-isolation.
+    Automatic zero-coupling cases preserve the requested planar TR policy.
+    A multi-reflection request additionally requires pairwise isolation.
 
     Validation: photon-dynamical-selection
     """
     from .kinematic_validity import case_kinematic_validity, warn_kinematic_validity
 
-    record = case.get("transition_radiation") or {}
-    if record.get("model") == "two-beam" or case.get("cxr_source") == "none":
+    record = case.get("transition_radiation")
+    explicit = (record or {}).get("model") == "two-beam"
+    if case.get("photon_reflection_isolation") is not None or case.get("cxr_source") == "none":
         return case
-    if record.get("coherence") != "bunch" and _joint_geometry(case):
-        reflections = case_kinematic_validity(case)["reflections"]
-        if any(r.get("photon_mixing") and r.get("extinction_reachable") for r in reflections):
-            try:
-                return replace(case, transition_radiation=transition_case_record("two-beam"))
-            except ValueError:
-                # Case validation owns incompatible transport and scoring options.
-                warn_kinematic_validity(case)
+    if explicit:
+        return _resolve_isolated_joint(case, case, transition_case_record("history"), directions)
+    if (record or {}).get("coherence") == "bunch" or not _joint_geometry(case):
+        warn_kinematic_validity(case)
         return case
-    warn_kinematic_validity(case)
-    return case
+    reflections = case_kinematic_validity(case)["reflections"]
+    if not any(r.get("photon_mixing") and r.get("extinction_reachable") for r in reflections):
+        return case
+    try:
+        joint = replace(case, transition_radiation=transition_case_record("two-beam"))
+    except ValueError:
+        # Case validation owns incompatible transport and scoring options.
+        warn_kinematic_validity(case)
+        return case
+    return _resolve_isolated_joint(case, joint, record, directions)
+
+
+def _resolve_isolated_joint(original, joint, fallback, directions):
+    from ..montecarlo.runner._case_geometry import _case_geometry
+    from ..montecarlo.runner.dtr_emission import (
+        _radiator,
+        isolation_decision,
+        warn_isolation,
+    )
+
+    _, radiator = _radiator(joint)
+    if len({tuple(hkl) for hkl in radiator["hkl_list"]}) < 2:
+        return joint
+    energy, _, _, central, _ = _case_geometry(joint)
+    extra = None if directions is None else directions()
+    support = [central] if extra is None else extra
+    decision = isolation_decision(joint, energy, support, fallback)
+    if decision["status"] == "isolated":
+        return replace(joint, photon_reflection_isolation=decision)
+    warn_isolation(original, decision)
+    resolved = original
+    if (original.get("transition_radiation") or {}).get("model") == "two-beam":
+        resolved = replace(original, transition_radiation=fallback)
+    return replace(resolved, photon_reflection_isolation=decision)
 
 
 def _joint_geometry(case: Case) -> bool:
@@ -89,6 +119,7 @@ def _joint_geometry(case: Case) -> bool:
             "photon_transport",
             "line_roulette",
             "cone_split",
+            "cxr_stokes",
         )
     ):
         return False
