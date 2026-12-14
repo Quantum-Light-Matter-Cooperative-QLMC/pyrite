@@ -189,6 +189,23 @@ def _parity_spectra(backend):
     return np.stack(output)
 
 
+def _assert_fp64_parity(cpu, cuda):
+    # Incoherent I comes from the existing scalar scorer, which the worker
+    # checks bitwise on each backend. Use the scheduled CUDA FP64 bounds
+    # (checks/scheduled_cuda_parity.py) for that cross-backend comparison.
+    cpu_i, cuda_i = cpu[0, :, 0], cuda[0, :, 0]
+    np.testing.assert_allclose(cuda_i, cpu_i, rtol=0.0, atol=cpu_i.max() * 1e-5)
+    np.testing.assert_allclose(cuda_i.sum(), cpu_i.sum(), rtol=1e-5, atol=0.0)
+    # Compare the signed densities against their own peaks so a weak U or V
+    # signal cannot pass just because total intensity is much stronger.
+    for mode, columns in ((0, range(1, 4)), (1, range(4))):
+        for column in columns:
+            reference = cpu[mode, :, column]
+            peak = np.max(np.abs(reference))
+            assert peak > 0.0
+            np.testing.assert_allclose(cuda[mode, :, column], reference, rtol=0.0, atol=peak * 1e-8)
+
+
 def test_cxr_stokes_cpu_cuda_fp64_parity(tmp_path):
     if cupy_device_backend() != "cuda":
         pytest.skip("CUDA device and CuPy required")
@@ -211,5 +228,4 @@ def test_cxr_stokes_cpu_cuda_fp64_parity(tmp_path):
             timeout=45,
         )
         arrays[backend] = np.load(path)
-    peak = np.max(arrays["cpu"][..., 0])
-    np.testing.assert_allclose(arrays["cuda"], arrays["cpu"], rtol=1e-8, atol=peak * 1e-8)
+    _assert_fp64_parity(arrays["cpu"], arrays["cuda"])

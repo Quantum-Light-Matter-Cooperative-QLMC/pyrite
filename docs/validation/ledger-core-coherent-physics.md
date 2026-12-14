@@ -467,7 +467,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** anchored
 - **Checks:** circular sign, common phase, transverse basis, rotational symmetry, bitwise preservation of the scalar trace, and common exact-node support and far-tail approximation for a windowed polarized flight. The production single-ray PXR calculation exercises the signed near-Bragg ratio and unit linear degree of Shchagin's small-angle result.
 - **Anchor:** `tests/montecarlo/spectrum/test_cxr_stokes.py` (`test_pxr_production_near_bragg_matches_shchagin`, `test_windowed_flight_uses_one_support_for_all_stokes`)
-- **Notes:** Independently rederived on 2026-12-14 after correcting the grouped-analyzer support. [Derivation and conventions](radiation-physics/cxr-stokes-output.md).
+- **Notes:** Independently rederived on 2026-12-14 after correcting the grouped-analyzer support. FP64 RTX 5080 replay (Slurm 23672, revision `f6cbeeacae71`): Stokes I matched the legacy scalar trace bitwise on each backend. Across CPU and CUDA, incoherent I differed by `7.70e-8` of its peak and `7.49e-8` of integrated intensity. Both meet the existing `1e-5` scalar FP64 bounds. The largest peak-relative discrepancy for Q, U or V was `1.21e-15`, and coherent I differed by `8.58e-16`. The archived arrays were checked again after applying the scalar bounds only to incoherent I. [Derivation and conventions](radiation-physics/cxr-stokes-output.md).
 
 ## `line-amplitude-fusion`
 
