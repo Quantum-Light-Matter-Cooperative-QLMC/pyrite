@@ -32,7 +32,7 @@ def sphere(order):
     ) * np.pi / order
 
 
-def prefix(count=4):
+def prefix(count=4, *, seed=411):
     beam, _ = tilted_geometry(*np.deg2rad([119, 17, 130]))
     rows = _simulate_trajectories(
         20,
@@ -40,7 +40,7 @@ def prefix(count=4):
         9210,
         composition=PARAMS["composition"],
         beam_dir=beam,
-        seed=411,
+        seed=seed,
         transport_core="lockstep",
         crystal_width_mm=1,
         crystal_height_mm=1,
@@ -181,8 +181,8 @@ def flight_masses(rows, direction):
     return mass
 
 
-def proposal(rows, directions, omega):
-    """Interpolate a coarse polar scan and mix with 10% uniform support."""
+def pilot_weights(rows, directions, omega):
+    """Interpolate a coarse polar scan on the target quadrature."""
     mu = np.polynomial.legendre.leggauss(4)[0]
     pilot = []
     for z in mu:
@@ -191,10 +191,18 @@ def proposal(rows, directions, omega):
             np.mean([flight_masses(rows, np.array([sign * x, 0, z])) for sign in (-1, 1)], axis=0)
         )
     proxy = np.array([np.interp(directions[:, 2], mu, m) for m in np.array(pilot).T])
-    raw = proxy * omega
+    return proxy * omega
+
+
+def normalize_proposal(raw, omega):
+    """Mix one primary’s pilot with 10% uniform support."""
     if raw.sum() == 0:
         return np.broadcast_to(omega / (omega.sum() * len(raw)), raw.shape)
     return 0.9 * raw / raw.sum() + 0.1 * omega / (omega.sum() * len(raw))
+
+
+def proposal(rows, directions, omega):
+    return normalize_proposal(pilot_weights(rows, directions, omega), omega)
 
 
 def energy_bin(center, width, fraction):

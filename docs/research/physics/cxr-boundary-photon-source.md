@@ -268,6 +268,63 @@ RSE excludes angular bias, spectral-bin precision and population uncertainty.
 The experiment establishes neither a 10% total error bound nor a general
 throughput advantage.
 
+### Batched scoring efficiency
+
+Run `pixi run --locked python -m checks.cxr_batch_411` for two independent
+batches of 16 h-BN primaries. Both methods reuse the same complete
+trajectories and 128-direction grid. Direct scoring evaluates the continuous
+band integral at every direction for all primaries together. Sampling
+shares the eight pilot calls across primaries, normalizes the proposal
+separately for each primary, then groups draws by occupied direction.
+A temporary draw ID keeps repeated selections of one flight distinct.
+Each draw gets its own combined-line cumulative distribution. Vectorized
+bisection converts the selected resonances to energy bins.
+
+For primary $i$, let $Y_i$ be the direct band yield and $V_i$ the conditional
+variance of one importance draw, evaluated by exhaustive quadrature outside
+the timed region. With $N$ independent draws per primary, the estimated
+relative figure of merit for the **total escaped band yield** is
+
+$$
+ \frac{\mathrm{FOM}_{\rm sampled}}{\mathrm{FOM}_{\rm direct}}
+ =\frac{t_{\rm direct}}{t_{\rm sampled}}
+  \frac{s_Y^2}{s_Y^2+\overline V/N}.
+$$
+
+Here $s_Y^2$ is the sample variance across primaries. This uses total
+variance at equal primary count. The repeats measure runtime spread.
+They do not add independent electron histories. Philox uses the primary
+seed, repeat index and 411. The check compares each sampled weight times
+its proposal probability against the selected quadrature mass and the
+direct band integral against the sum over flights, both at relative
+tolerance $10^{-10}$. Reversing primary order must reproduce the flight,
+direction, energy bin and weight exactly for the 48-draw replay.
+
+CPU FP64 scoring times below are ms per batch, median [min, max] for five
+rotated warm repeats after one warm-up. Sampling includes the pilot, joint
+draws, line evaluation, energy sampling and per-primary mean. Both methods
+exclude transport, initial packing, diagnostic reference construction
+and checks. Seed sets A (421–436) and B (437–452) had primary yield
+coefficients of variation of 30.5% and 12.1% respectively.
+
+| Draws per primary | A time | A relative FOM | B time | B relative FOM |
+| ---: | ---: | ---: | ---: | ---: |
+| Direct | 658 [654, 754] | 1.00 | 640 [632, 645] | 1.00 |
+| 12 | 239 [226, 296] | 2.10 | 243 [233, 277] | 0.97 |
+| 24 | 291 [286, 310] | 1.96 | 291 [281, 301] | 1.19 |
+| 48 | 322 [313, 353] | 1.90 | 321 [313, 329] | 1.39 |
+| 96 | 363 [340, 379] | 1.75 | 343 [334, 351] | 1.54 |
+| 192 | 363 [356, 407] | 1.78 | 356 [351, 370] | 1.63 |
+
+Peak RSS was 275068 KiB for the entire command. With lower primary variance
+in B, sampling noise consumed more of the variance budget. The 12-draw
+result crossed below parity. The 48-draw setting beat direct scoring in
+both batches and keeps fewer records than the 192-draw setting. Carry
+both into the next memory comparison. Two small batches cannot establish
+an optimal budget. The calculation assumes the same fixed angular grid
+and says nothing about per-bin or detector FOM, GPU throughput or physical
+photon multiplicities. All rows and proposal arrays remain resident.
+
 ### Streaming constraint for #2073
 
 The joint proposal above needs all flights for its normalization. Its

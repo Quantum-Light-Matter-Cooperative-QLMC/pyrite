@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from checks import cxr_batch_411 as batch
 from checks import cxr_flight_sampling_411 as study
 from checks.cxr_flight_sampling_411 import draw, select, sphere
 
@@ -106,3 +107,67 @@ def test_joint_weight_uses_selected_flight_and_all_lines(monkeypatch):
         i, j, k, w = study.resonance_draw(rows, directions, omega, q, rng)
         assert 0 <= k < study.ENERGY.size
         assert w * q[i, j] == pytest.approx(omega[j] * mass * (1 + i) * (2 + directions[j, 2]))
+
+
+def test_batch_proposals_are_primary_local_and_replay_under_permutation(monkeypatch):
+    d, w = sphere(2)
+    raw = np.arange(1.0, 41.0).reshape(5, 8)
+
+    def run(parts, seeds):
+        monkeypatch.setattr(study, "pilot_weights", lambda rows, n, omega: np.vstack(parts))
+        edges = np.cumsum([0, *map(len, parts)])
+        qs = batch.plans({}, edges, d, w)
+        for q, part in zip(qs, parts, strict=True):
+            np.testing.assert_allclose(q.sum(), 1)
+            np.testing.assert_allclose(q, 0.9 * part / part.sum() + 0.1 / (len(part) * 8))
+        i, *rest = batch.draw_pairs(qs, edges, seeds, 10, 2)
+        return np.array([i - np.repeat(edges[:-1], 10), *rest]).reshape(5, 2, 10)
+
+    first = run([raw[:2], raw[2:]], [42, 43])
+    second = run([raw[2:], raw[:2]], [43, 42])
+    np.testing.assert_array_equal(first, second[:, ::-1, :])
+
+
+def test_batch_inverse_matches_scalar_across_band_and_tails():
+    rng = np.random.default_rng(411)
+    centers = rng.uniform(100, 1700, 32)
+    widths = np.geomspace(0.01, 100, 32)
+    u = rng.random(32)
+    expected = [study.energy_bin(*args) for args in zip(centers, widths, u, strict=True)]
+    np.testing.assert_array_equal(batch.quantiles(centers, widths, u), expected)
+
+
+def test_batched_draw_ownership_for_repeats_empty_and_split_lines(monkeypatch):
+    directions, omega = sphere(2)
+
+    def capture(slots, indices, n):
+        if np.array_equal(n, directions[1]):
+            return []
+        np.testing.assert_array_equal(indices, [3, 3, 1])
+        # Draw 1 has no line. The other two are interleaved across chunks.
+        return [
+            dict(
+                electron=np.array([2, 0]),
+                E_res_eV=np.array([500.0, 900.0]),
+                width_eV=np.ones(2),
+                weight=np.array([2.0, 1.0]),
+            ),
+            dict(
+                electron=np.array([0]),
+                E_res_eV=np.array([500.0]),
+                width_eV=np.ones(1),
+                weight=np.array([3.0]),
+            ),
+        ]
+
+    monkeypatch.setattr(batch, "lines", capture)
+    ids = np.array([3, 2, 3, 1])
+    j = np.array([0, 1, 0, 0])
+    q = np.array([0.1, 0.2, 0.1, 0.3])
+    bins, weights = batch.score(
+        {}, directions, omega, (ids, j, q, np.full(4, 0.9), np.full(4, 0.75))
+    )
+    k = study.energy_bin(500.0, 1.0, 0.75)
+    np.testing.assert_array_equal(bins, [k, -1, -1, k])
+    m = study.line_band_masses(np.pi, np.array([500.0, 900.0]), 1.0, *study.BAND)
+    np.testing.assert_allclose(weights * q, omega[0] * np.array([3 * m[0] + m[1], 0, 0, 2 * m[0]]))
