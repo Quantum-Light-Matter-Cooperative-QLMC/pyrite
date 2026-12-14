@@ -67,6 +67,7 @@ def _retained(case):
 def test_streamed_adaptive_matches_retained(monkeypatch, spread, brem):
     case = _requested(spread, brem=brem)
     reference = _retained(case)
+    monkeypatch.setenv("PYRITE_EXPERIMENT_BREM_PREFIX_CAP", "1")
 
     def no_join(*args, **kwargs):
         raise AssertionError("streamed adaptive joined kept blocks")

@@ -90,8 +90,8 @@ def _settings(**extra):
     )
 
 
-@pytest.mark.parametrize("independent", [False, True])
-def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_path, independent):
+@pytest.mark.parametrize("mode", ["cxr", "independent", "capped"])
+def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_path, mode):
     _run_directory(monkeypatch, tmp_path)
 
     def measure(start, stop, block):
@@ -102,7 +102,7 @@ def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_p
 
     def monitor():
         settings = _settings(pilot_histories=8)
-        if independent:
+        if mode != "cxr":
             from dataclasses import replace
 
             settings = replace(
@@ -110,7 +110,7 @@ def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_p
                 observables=("cxr", "brem"),
                 brem_target_rse=1.0,
                 brem_min_histories=8,
-                brem_max_histories=32,
+                brem_max_histories=8 if mode == "capped" else 32,
             )
             return IndependentStoppingMonitor(settings, measure, brem_measure)
         return StoppingMonitor(settings, measure)
@@ -130,12 +130,13 @@ def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_p
         with checkpoint.checkpoint_pass({}, "adaptive" if persistent else "reference", owner):
             counts = bt.transport_monitored_blocks(
                 simulate,
-                AdaptiveChunkPlan(4, block_limit=4),
+                AdaptiveChunkPlan(12 if mode == "capped" else 4),
                 current,
                 32,
                 seed=1,
                 bunch={},
                 consume=owner.add,
+                cap_brem_prefix=mode == "capped",
             )
         return counts
 
@@ -151,8 +152,10 @@ def test_monitored_restart_restores_decisions_and_brem_freeze(monkeypatch, tmp_p
     assert counts == expected
     assert owner.total == reference_owner.total == sum(range(32))
     assert without_wall_clock(resumed.record()) == without_wall_clock(reference.record())
-    if independent:
+    if mode != "cxr":
         assert resumed.brem_count == 8
+    if mode == "capped":
+        assert first_attempt[0] == (0, 8)
 
 
 def test_atomic_checkpoint_failure_preserves_previous_commit(monkeypatch, tmp_path):

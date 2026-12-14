@@ -483,6 +483,7 @@ def transport_monitored_blocks(
     consume: Callable[[dict[str, Any]], None] | None = None,
     recovery=None,
     stream_route: bool = False,
+    cap_brem_prefix: bool = False,
 ) -> dict[str, Any]:
     """Transport ``[0, n)`` in chunks under a stopping monitor; return the fixed-``n`` join.
 
@@ -536,7 +537,9 @@ def transport_monitored_blocks(
         return counts
     while start < limit:
         point = monitor.next_point()
-        stop = _chunk_stop(plan, consume, start, point, limit)
+        stop = _chunk_stop(
+            plan, consume, start, point, limit, monitor=monitor, cap_brem_prefix=cap_brem_prefix
+        )
         if consume is None:
             admission.check(blocks, start)
         block = simulate(start, stop)
@@ -584,9 +587,14 @@ def transport_monitored_blocks(
     )
 
 
-def _chunk_stop(plan, consume, start, point, limit):
-    """The plan's chunk end, capped by a sink scoring in fixed-route blocks (#1461)."""
+def _chunk_stop(plan, consume, start, point, limit, *, monitor=None, cap_brem_prefix=False):
+    """Apply the live brem ceiling before the plan records a memory-sized span."""
+    if cap_brem_prefix:
+        cap = getattr(monitor, "brem_chunk_limit", None)
+        if cap is not None:
+            limit = cap(start, limit)
     stop = plan.next_stop(start, point, limit)
+    # A sink may also need chunks aligned with fixed-route scoring blocks (#1461).
     bound = getattr(consume, "chunk_bound", None)
     return stop if bound is None else min(stop, bound(start))
 
@@ -785,6 +793,7 @@ def _transport_case_blocks(
             replay_block=partial(simulate_block, keep=False) if keep and consume else None,
         )
 
+    from .independent import experimental_brem_prefix_cap
     from .recovery import ResidentBlockRecovery
     from .stream_sizing import AdaptiveChunkPlan
 
@@ -799,6 +808,7 @@ def _transport_case_blocks(
     recovery = ResidentBlockRecovery(simulate_block, keep)
 
     measure_only = consume is not None
+    cap_brem_prefix = experimental_brem_prefix_cap(case)
 
     def monitored(n, recheck=False):
         from . import _announce_transport_pass
@@ -814,7 +824,7 @@ def _transport_case_blocks(
             # Measure-only streamed pass on a fresh run-wide track budget (#1240).
             budgets.append(_TrackBudget(n_electrons))
             sink = budgets[-1].wrap(consume or _discard)
-        with checkpoint_segment((n, recheck, energy_range)):
+        with checkpoint_segment((n, recheck, energy_range, cap_brem_prefix)):
             return transport_monitored_blocks(
                 simulate_block,
                 plan,
@@ -827,6 +837,7 @@ def _transport_case_blocks(
                 consume=sink,
                 recovery=None if cascade else recovery,
                 stream_route=stream_route,
+                cap_brem_prefix=cap_brem_prefix,
             )
 
     result = monitored(n_electrons)
