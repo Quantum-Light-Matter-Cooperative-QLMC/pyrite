@@ -3,7 +3,7 @@
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -18,6 +18,7 @@ from ...materials.crystal import ALPHA_FS
 from .._endf import endf_tape
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
+from ._brem_absorption_certificate import prepare_capture
 from ._brem_block_setup import (
     EscapeRows,
     cached_brem_setup,
@@ -835,7 +836,9 @@ def _jit_reduction_enabled() -> bool:
     return _USE_JIT_BREM_REDUCTION and BACKEND.name in CUPY_BACKENDS and fp32
 
 
-def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, model, weights):
+def _prepare_brem_escape(
+    segments, rows, n_hat, layers, groove, *, grid, stage, model, weights, certificate=None
+):
     """Prepare scored rows and attenuation, or keep source rows whole at unit transmission.
 
     At zero optical depth, every piece has unit transmission and its length
@@ -859,6 +862,7 @@ def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, 
         geometry=segment_escape_paths,
         stage=(stage_bremslib_elements, comp, tables, seg_energy, plasma_eV),
         attenuation=(mu, layer_mu), electron_band_weights=weights,
+        certificate=None if certificate is None else partial(certificate, grid=axis),
     )  # fmt: skip
     return escape, axis, mu, layer_mu
 
@@ -1020,6 +1024,8 @@ def mc_brem_spectrum(
     escape, E_grid, mu, layer_mu = _prepare_brem_escape(
         segments, brem_idx, n_hat, layers, groove, grid=E_grid_eV, model=cross_section_model,
         stage=(comp, supplied_bremslib, seg_E, plasma_eV), weights=electron_band_weights,
+        certificate=prepare_capture(segments, brem_idx, seg_E, seg_L, n_hat, comp,
+                                    (cross_section_model, electron_band_weights, isotropic_lattice_share, Ne), xp),
     )  # fmt: skip
     owner, fraction, path_start, path_end = escape.pieces
     bremslib_staged, bremslib_covers = escape.staged, escape.covers

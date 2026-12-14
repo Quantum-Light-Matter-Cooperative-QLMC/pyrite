@@ -115,16 +115,21 @@ def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
 
     Validation: absorption-pruning-escape-bound
     """
+    return _piece_screen(path_start, path_end, mu, threshold, xp=xp)[0]
+
+
+def _piece_screen(path_start, path_end, mu, threshold, *, xp):
+    """The existing decision plus its shared depth for an optional certificate."""
     mu = xp.asarray(mu, dtype=xp.float64)
     start = xp.asarray(path_start, dtype=xp.float64)
     end = xp.asarray(path_end, dtype=xp.float64)
     if mu.ndim != 2 or mu.shape[1] == 0 or not bool(xp.all(xp.isfinite(mu) & (mu >= 0))):
-        return xp.ones(start.shape[0], dtype=bool)
+        return xp.ones(start.shape[0], dtype=bool), xp.zeros(start.shape[0], dtype=xp.float64)
     minimum = xp.min(mu, axis=1)
     valid = xp.all(xp.isfinite(start) & xp.isfinite(end) & (start >= 0) & (end >= 0), axis=1)
     lower = _piece_depth_lower(start, end, minimum, xp)
     limit = -log(threshold)
-    return ~valid | ~xp.isfinite(lower) | (lower <= limit * 1.00001 + 1e-8)
+    return ~valid | ~xp.isfinite(lower) | (lower <= limit * 1.00001 + 1e-8), lower
 
 
 def _policy_for(route: str) -> EscapePruning | None:
@@ -256,6 +261,7 @@ def prune_brem_pieces(
     xp,
     plasma_eV=0.0,
     model="bremslib",
+    certificate=None,
 ):
     """Drop continuum escape pieces opaque at every node of this call's grid.
 
@@ -274,7 +280,10 @@ def prune_brem_pieces(
     # in [0, 1]; the escape bound is unchanged. Coverage was checked first.
     policy.dielectric_brem_calls += int(bool(plasma_eV))
     coeff = xp.stack(layer_mu, axis=0) if layer_mu else mu[None, :]
-    keep = xp.flatnonzero(piece_keep(start, end, coeff, policy.threshold, xp=xp))
+    mask, depth = _piece_screen(start, end, coeff, policy.threshold, xp=xp)
+    if certificate is not None:
+        certificate(owner, fraction, mask, depth, int(coeff.shape[0]))
+    keep = xp.flatnonzero(mask)
     policy.record("brem", int(owner.size), int(keep.size), int(mu.size))
     if keep.size == owner.size:
         return owner, fraction, start, end
