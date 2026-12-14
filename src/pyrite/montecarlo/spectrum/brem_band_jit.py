@@ -56,6 +56,8 @@ _INTERVAL_LUT = False
 # Trial: admit the shared-bracket and narrow-CTA source route on HIP, keeping
 # the barrier reduction (no warp shuffles).
 HIP_SOURCE = False
+# #2054 B13 trial: also use the 32-lane shuffle tail on HIP (needs wave32).
+HIP_WARP_TAIL = False
 _LUT_BUCKETS = 256
 _F32_LUT_SCALE = np.float32(_LUT_BUCKETS)
 _U32_LUT_LAST = np.uint32(_LUT_BUCKETS - 1)
@@ -562,7 +564,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         optimized=optimized,
         all_bands=route == "all_bands",
         interval_lut=use_lut,
-        warp_tail=optimized and not xp.cuda.runtime.is_hip,
+        warp_tail=optimized and (HIP_WARP_TAIL or not xp.cuda.runtime.is_hip),
     )
     if route == "split":
         # All lanes above 31 contribute zero in each short band. Retain
