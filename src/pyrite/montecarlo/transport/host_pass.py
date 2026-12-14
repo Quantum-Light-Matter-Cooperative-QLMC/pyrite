@@ -351,7 +351,7 @@ def _validated_controls(p, launch, electron_start):
         p.bremslib_tables,
         energy_model=p.energy_model,
         keep_segments_on_device=p.keep_segments_on_device,
-        cascade=p._secondary is not None,
+        cascade=p._secondary is not None and p._secondary.cascade,
     )
     validate_candidate_radiative_args(p, radiative_mode, shell_mode)
     from .radiative_moment_transport import validate_moment_policy

@@ -490,14 +490,131 @@ def test_coupled_cuda_segments_stay_resident_outside_cascades(
     assert seen == [resident]
 
 
-def test_resident_coupled_cascade_passes_are_refused():
-    from pyrite.montecarlo.transport.hard_radiative import validate_radiative_args
+@pytest.mark.parametrize("cascade", [False, True], ids=["cone-copy", "cascade-root"])
+def test_resident_coupled_launch_admission(monkeypatch, synthetic_si_tables, cascade):
+    from pyrite.montecarlo.transport import _simulate_trajectories as simulate
+    from pyrite.montecarlo.transport import host_pass
+    from pyrite.montecarlo.transport.secondaries import LaunchState, SecondaryPass
 
-    args = ("bremslib-soft-hard", 1000.0, {"Si": object()})
-    shared = dict(energy_model="midpoint", keep_segments_on_device=True)
-    assert validate_radiative_args(*args, **shared)
-    with pytest.raises(ValueError, match="cascades join photon rows on the host"):
-        validate_radiative_args(*args, **shared, cascade=True)
+    def checked_core(inputs, launch, start, radiative):
+        assert inputs.keep_segments_on_device and radiative
+        assert launch is copy_launch and start == 0
+        raise RuntimeError("ready for core")
+
+    keys = np.array([123], dtype=np.uint64)
+    copy_launch = (
+        None
+        if cascade
+        else LaunchState(
+            np.array([[0.0, 0.0, 1.0]]),
+            np.array([[0.0, 0.0, 1.0]]),
+            np.array([40.0]),
+            np.zeros(1),
+            np.zeros(1),
+            keys,
+            keys,
+        )
+    )
+    monkeypatch.setattr(host_pass, "_checked_core", checked_core)
+    error = (
+        pytest.raises(ValueError, match="cascades join photon rows on the host")
+        if cascade
+        else pytest.raises(RuntimeError, match="ready for core")
+    )
+    with error:
+        simulate(
+            40.0,
+            1,
+            1e4,
+            composition=[("Si", 0.05)],
+            energy_model="midpoint",
+            transport_core="cuda",
+            keep_segments_on_device=True,
+            bremslib_tables=synthetic_si_tables,
+            _secondary=SecondaryPass(copy_launch, (5.0, 40.0), 0, lineage=True, cascade=cascade),
+            **COUPLED,
+        )
+
+
+@pytest.mark.hardware
+@pytest.mark.slow
+def test_cuda_resident_coupled_cone_copies_match_host_rows(synthetic_si_tables):
+    from pyrite.montecarlo.transport import _simulate_trajectories as simulate
+    from pyrite.montecarlo.transport.cone_split import ConeSplit
+    from tests.montecarlo.test_cone_split import N_HAT, THETA_C, _kw
+    from tests.montecarlo.transport.test_transport_continuation_cuda import (
+        _HAS_CUDA,
+        REFERENCE,
+        _assert_identical,
+    )
+
+    if not _HAS_CUDA:
+        pytest.skip("no CuPy GPU")
+    import cupy as cp
+
+    kw = _kw(
+        3,
+        48,
+        E_cut_keV=5.0,
+        composition=[("Si", 0.05)],
+        transport_core="cuda",
+        transport_precision="fp64",
+        per_electron_config=REFERENCE,
+        bremslib_tables=synthetic_si_tables,
+        _cone_split=ConeSplit(N_HAT, THETA_C, 0.05),
+        **COUPLED,
+    )
+    reference = simulate(**kw)
+    resident = simulate(**kw, keep_segments_on_device=True)
+    copies = resident["cone_split"]["copies"]
+    assert isinstance(resident["L_ang"], cp.ndarray)
+    assert isinstance(copies["L_ang"], cp.ndarray)
+    assert bool(cp.any(copies["hard_radiative_k_eV"] > 0.0))
+    _assert_identical(reference, resident)
+
+
+@pytest.mark.hardware
+@pytest.mark.slow
+@pytest.mark.filterwarnings("ignore::pyrite._cone_splitting.ConeSplitLowGainWarning")
+def test_cuda_streamed_adaptive_coupled_cone_copies_match_retained(
+    synthetic_si_tables, monkeypatch
+):
+    from pyrite._precision import Precision
+    from tests.montecarlo.runner.test_cone_split_option import POLICY, _pin_fp64_brem
+    from tests.montecarlo.transport.test_streamed_adaptive import _no_headroom
+    from tests.montecarlo.transport.test_transport_continuation_cuda import _HAS_CUDA
+
+    if not _HAS_CUDA:
+        pytest.skip("no CuPy GPU")
+
+    n = 2048
+    case = {
+        **_coupled_case(),
+        "seed": 3,
+        "Ne": n,
+        "Ne_brem": n,
+        "elastic_model": "elsepa",
+        "cxr_source": "none",
+        "cone_split": POLICY.to_dict(),
+        "adaptive_precision": Precision(
+            target_rse=0.01, min_histories=n, max_histories=n, observables=("brem",)
+        ).to_dict(),
+    }
+    _pin_fp64_brem(monkeypatch)
+    monkeypatch.setenv("PYRITE_STREAMED_ADAPTIVE", "off")
+    reference = runner.run_case(case, transport_core="cuda")
+    monkeypatch.setenv("PYRITE_STREAMED_ADAPTIVE", "auto")
+    # Select the production streaming route on any GPU memory size.
+    _no_headroom(monkeypatch)
+    with pytest.warns(RuntimeWarning, match="streamed adaptive"):
+        streamed = runner.run_case(case, transport_core="cuda")
+    assert streamed["_adaptive_route"]["route"] == "streamed"
+    assert streamed["adaptive_sampling"]["realized_electrons_brem"] == n
+    assert streamed["cone_split"] == reference["cone_split"]
+    assert streamed["cone_split"]["copies"] > 0
+    assert np.any(streamed["brem_wide"] > 0.0)
+    for key in ("brem", "brem_wide"):
+        np.testing.assert_allclose(streamed[key], reference[key], rtol=1e-12, atol=0.0, err_msg=key)
 
 
 def test_auto_without_tables_warns_about_uncoupled_radiation():
