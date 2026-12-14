@@ -82,7 +82,7 @@ the channeling-plane normal. Plane reachability is discussed below.
 | `hfs2` | model-gap; T: Hf, S; E; whole-shell partition | `(0,0,1)`; (0,1,0), (1,0,0), (1,1,0) | L | R: `hfs2-structure`; Bell–Liang (E); shell-model change needed; O |
 | `hfse2` | model-gap; T: Hf, Se; E; whole-shell partition | `(0,0,1)`; (0,1,0), (1,0,0), (1,1,0) | L | R: `hfse2-cif-migration`; Bell–Liang (E); shell-model change needed; O |
 | `hfte2` | model-gap; T: Hf, Te; E | `(0,0,1)`; (0,1,0), (1,0,0), (1,1,0) | L | R: `hfte2-001-structure`; E source not established; O |
-| `hopg` | model-gap; 300 K (assumed) uniaxial row (static profile; mean of the two C classes, #540/#1335); A; #524 | `(0,0,1)`; (0,1,0), (1,0,0), (1,1,0) | H | [R: COD 9011577](https://www.crystallography.net/cod/9011577.html); Trucano/Chen (T), Taft (E); O |
+| `hopg` | model-gap; 300 K (assumed) uniaxial row (static profile; separate 2b/2c carbon classes, #1335); A; #524 | `(0,0,1)`; (0,1,0), (1,0,0), (1,1,0) | H | [R: COD 9011577](https://www.crystallography.net/cod/9011577.html); Trucano/Chen (T), Taft (E); O |
 | `lif` | data-gap; T: F, Li; E | `(1,0,0)`; (0,0,1), (0,1,0) | L | [R: COD 1010990](https://www.crystallography.net/cod/1010990.html); E source not established; O |
 | `mos2` | model-gap; 295 ± 10 K uniaxial rows (static profile and anisotropic TDS); A | `(0,0,2)`; (0,1,0), (1,0,0), (1,1,0) | L | [R: COD 9007660](https://www.crystallography.net/cod/9007660.html); Schönfeld/Feldman (T), Moynihan (E); O |
 | `mose2` | model-gap; T: Mo, Se; A | `(0,0,2)`; (0,1,0), (1,0,0), (1,1,0) | L | R: `mose2-cif-migration`; Bell–Liang (E); O |
@@ -128,7 +128,7 @@ of bulk `mote2`.
 ### Graphite and HOPG
 
 Trucano and Chen's neutron refinement {cite:p}`trucano1975` refines only
-U₃₃ (0.016–0.017 Å² at room temperature). It fixes the basal U₁₁ = 0.0031 Å²
+U₃₃ (0.016–0.017 Å²). It fixes the basal U₁₁ = 0.0031 Å²
 from Ludsteck (1972), and its two carbon sites do not differ significantly.
 Chen and Trucano's comparison of diffraction and phonon-spectrum thermal motion
 {cite:p}`chen1978` (Zotero `TZ6JDZSL`, read for #540) tabulates, at 300 K and
@@ -150,8 +150,8 @@ for C(1) at (0, 0, 1/4) and 0.017(2) for C(2) at (1/3, 2/3, 1/4); the other
 refinements quote ±0.001. U₁₁ = U₂₂ = 0.0031 Å² is **not refined**: it is fixed
 from Ludsteck for both sites. The authors state that C(1) and C(2) are "not
 significantly different" (Debye temperatures 490 ± 40 and 470 ± 40 K). **The
-letter states no measurement temperature**, so a row cannot yet declare the
-window that `UniaxialThermalSite` requires.
+letter states neither the measurement temperature nor the mosaic spread.**
+The ideal-lattice diagnostic rows assume 300 ± 10 K.
 
 Ludsteck 1972 (Zotero `2PTDUCU5`, DOI `10.1107/S0567739472000130`, read for
 #540) is not a usable series. It measured elastic 002/004/110 intensities of
@@ -164,16 +164,12 @@ interval (300–1150 K: Θ∥c = 670 K, within 600–770 K; Θ⊥c = 1300 K, wit
 that Chen and Trucano compute through their eq. (1), assumes a Debye form.
 No graphite temperature series is therefore admissible.
 
-The catalog's `hopg` CIF has four P1 carbons (two 2b-type, two 2c-type). A
-per-element uniaxial row would collapse the C(1)/C(2) U₃₃ difference of 0.001
-Å², which is half the quoted uncertainty; whether that justifies a per-site
-schema is the first item of
-[#1335](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1335).
-The [existing basal diffraction record](../../validation/materials/hopg-debye-waller-00l.md)
-already distinguishes two carbon sites with different normal displacements.
-The channeling thermal loader currently groups by element, so a single C row
-also erases that distinction. Neither the diffraction scalar nor diamond's
-isotropic C row supplies graphite's temperature dependence.
+The catalog's `hopg` CIF has four P1 carbons, two from each Wyckoff class.
+The planar profile and thermal diffuse scattering use separate 2b and 2c
+covariances. The [graphite validation](../../validation/channeling/cr-planar-continuum-potential-graphite.md#graphite-site-resolved-1335)
+quantifies the effect of the split and the source uncertainty. The
+[basal diffraction record](../../validation/materials/hopg-debye-waller-00l.md)
+retains the multiplicity-weighted scalar for diffraction workflows.
 
 The packaged electronic row uses Taft and Philipp's in-plane optical response
 (DOI `10.1103/PhysRev.138.A197`); it represents the combined valence loss by one

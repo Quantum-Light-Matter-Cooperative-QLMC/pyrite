@@ -41,7 +41,14 @@ from ..crystal import (
     bonding_charge_correction,
     reciprocal_g_vector,
 )
-from .thermal import ChannelingDataError, UniaxialThermalSite, thermal_site
+from .thermal import (
+    ChannelingDataError,
+    ThermalGroup,
+    UniaxialThermalSite,
+    planar_thermal_groups,
+    thermal_group_element,
+    thermal_site,
+)
 
 # Waasmaier--Kirfel f0 fits are valid to s = sin(theta)/lambda = 6 / angstrom.
 F0_S_MAX_INV_ANG = 6.0
@@ -74,7 +81,8 @@ class PlanarProfile:
     temperature_K
         Crystal temperature [K] of the thermal smearing.
     b_factors_ang2
-        Site Debye--Waller ``B`` per element at ``temperature_K``. When
+        Site Debye--Waller ``B`` at ``temperature_K``, keyed by element or
+        ``(element, site_class)`` for distinct covariances. When
         ``thermal_projected`` is true it is ``8 pi^2 n.U.n`` along the plane
         normal ``n`` only, not an isotropic ``B``.
     thermal_projected
@@ -82,7 +90,7 @@ class PlanarProfile:
         anisotropic displacement; transverse scattering then needs
         ``covariances_ang2`` and a beam direction.
     covariances_ang2
-        Per-element Cartesian displacement covariance ``U`` [angstrom^2] in the
+        Cartesian displacement covariance ``U`` [angstrom^2] by thermal group in the
         frame of the catalog direct-lattice vectors; ``None`` when every
         element is isotropic (``U = B / 8 pi^2 I``).
     normal
@@ -97,9 +105,9 @@ class PlanarProfile:
     nuclear_density: np.ndarray
     electron_density: np.ndarray
     temperature_K: float
-    b_factors_ang2: dict[str, float]
+    b_factors_ang2: dict[ThermalGroup, float]
     thermal_projected: bool = False
-    covariances_ang2: dict[str, np.ndarray] | None = None
+    covariances_ang2: dict[ThermalGroup, np.ndarray] | None = None
     normal: np.ndarray | None = None
 
     @property
@@ -169,7 +177,7 @@ def planar_profile(
     Parameters
     ----------
     crystal
-        Catalog crystal key with channeling thermal data (Si, diamond).
+        Catalog crystal key with channeling thermal data.
     hkl
         Miller indices of the plane family; reduced to coprime form. Extinct
         harmonics are detected numerically and set the true period.
@@ -225,10 +233,11 @@ def _planar_profile_from_info(
     volume = float(info["V_cell"])
     hkl_c = _coprime(hkl)
     g_vec, g_prim = reciprocal_g_vector(hkl_c, info["lattice"])
-    elements = sorted({el for el, _ in basis})
+    groups = planar_thermal_groups(crystal, basis)
     b_factors, covariances = _normal_b_factors(
-        crystal, info["lattice"], g_vec, elements, temperature_K
+        crystal, info["lattice"], g_vec, dict.fromkeys(groups), temperature_K
     )
+    groups = _merge_equal_covariances(groups, b_factors, covariances)
 
     n_max = max(1, int(np.floor(4.0 * np.pi * s_max_inv_ang / g_prim)))
     n = np.arange(n_max + 1)
@@ -240,9 +249,10 @@ def _planar_profile_from_info(
     potential = np.zeros(n.size, dtype=complex)
     nuclear = np.zeros(n.size, dtype=complex)
     electrons = np.zeros(n.size, dtype=complex)
-    for el in elements:
-        mask = np.array([e == el for e, _ in basis])
-        site_sum = phases[:, mask].sum(axis=1) * np.exp(-b_factors[el] * s_n**2)
+    projected = [(thermal_group_element(group), b_factors[group]) for group in groups]
+    for el, b_factor in sorted(set(projected)):
+        mask = np.array([site == (el, b_factor) for site in projected])
+        site_sum = phases[:, mask].sum(axis=1) * np.exp(-b_factor * s_n**2)
         f0 = np.empty(n.size)
         f0[0] = Z_TABLE[el]
         f0[1:] = cromer_mann_f0(el, g_n[1:])
@@ -251,7 +261,7 @@ def _planar_profile_from_info(
         with np.errstate(divide="ignore", invalid="ignore"):
             potential[1:] += (Z_TABLE[el] - f0[1:]) / g_n[1:] ** 2 * site_sum[1:]
     if bonding_charge:
-        _add_bonding_charge(crystal, hkl_c, n, g_n, s_n, basis, b_factors, potential, electrons)
+        _add_bonding_charge(crystal, hkl_c, n, g_n, s_n, groups, b_factors, potential, electrons)
     potential *= -4.0 * np.pi * E2_EV_ANG / volume
     nuclear /= volume
     electrons /= volume
@@ -275,7 +285,28 @@ def _planar_profile_from_info(
     )
 
 
-def _add_bonding_charge(crystal, hkl_c, n, g_n, s_n, basis, b_factors, potential, electrons):
+def _merge_equal_covariances(groups, b_factors, covariances):
+    """Reuse the element summation when all its class tensors are identical."""
+    if covariances is None:
+        return groups
+    by_element: dict[str, list[tuple[str, str]]] = {}
+    for group in covariances:
+        if isinstance(group, tuple):
+            by_element.setdefault(group[0], []).append(group)
+    merged: dict[ThermalGroup, ThermalGroup] = {}
+    for element, keys in by_element.items():
+        first = keys[0]
+        if all(np.array_equal(covariances[first], covariances[key]) for key in keys[1:]):
+            b_factors[element] = b_factors[first]
+            covariances[element] = covariances[first]
+            for key in keys:
+                del covariances[key]
+                del b_factors[key]
+                merged[key] = element
+    return tuple(merged.get(group, group) for group in groups)
+
+
+def _add_bonding_charge(crystal, hkl_c, n, g_n, s_n, groups, b_factors, potential, electrons):
     """Add ``dF(-n hkl)`` (this module's ``exp(-i g.R)`` convention) to the planar sums in place.
 
     ``f -> f + dF`` in the electron density and ``Z - f -> Z - f - dF`` in the
@@ -283,7 +314,7 @@ def _add_bonding_charge(crystal, hkl_c, n, g_n, s_n, basis, b_factors, potential
 
     Validation: bonding-charge-structure-factors
     """
-    debye = np.mean([np.exp(-b_factors[el] * s_n**2) for el, _ in basis], axis=0)
+    debye = np.mean([np.exp(-b_factors[group] * s_n**2) for group in groups], axis=0)
     for m in n[1:]:
         delta = bonding_charge_correction(crystal, [-int(m) * v for v in hkl_c]) * debye[m]
         if delta:
@@ -302,8 +333,8 @@ def _is_hexagonal(lattice) -> bool:
     )
 
 
-def _normal_b_factors(crystal, lattice, g_vec, elements, temperature_K):
-    """Return per-element ``B`` along the plane normal and, if any is anisotropic, every ``U``.
+def _normal_b_factors(crystal, lattice, g_vec, groups, temperature_K):
+    """Return each group's ``B`` along the plane normal and, if anisotropic, every ``U``.
 
     The Debye--Waller factor of a Fourier component ``g`` is
     ``exp(-g.U.g / 2) = exp(-B_n s^2)`` with ``B_n = 8 pi^2 n.U.n`` and
@@ -313,14 +344,15 @@ def _normal_b_factors(crystal, lattice, g_vec, elements, temperature_K):
 
     Validation: cr-uniaxial-thermal-projection
     """
-    b_factors: dict[str, float] = {}
-    covariances: dict[str, np.ndarray] = {}
+    b_factors: dict[ThermalGroup, float] = {}
+    covariances: dict[ThermalGroup, np.ndarray] = {}
     c_axis = None
-    for el in elements:
-        site = thermal_site(crystal, el)
+    for group in groups:
+        el = thermal_group_element(group)
+        site = thermal_site(crystal, el, site_class=group[1] if isinstance(group, tuple) else None)
         if not isinstance(site, UniaxialThermalSite):
-            b_factors[el] = site.b_factor(temperature_K)
-            covariances[el] = b_factors[el] / (8.0 * np.pi**2) * np.eye(3)
+            b_factors[group] = site.b_factor(temperature_K)
+            covariances[group] = b_factors[group] / (8.0 * np.pi**2) * np.eye(3)
             continue
         if c_axis is None:
             # Judged on the unstrained cell: a basal-plane biaxial strain breaks a == b.
@@ -330,6 +362,6 @@ def _normal_b_factors(crystal, lattice, g_vec, elements, temperature_K):
             cos2_c = float(
                 np.dot(g_vec, c_axis) ** 2 / (np.dot(g_vec, g_vec) * np.dot(c_axis, c_axis))
             )
-        b_factors[el] = site.b_factor_along(cos2_c, temperature_K)
-        covariances[el] = site.covariance(c_axis, temperature_K)
+        b_factors[group] = site.b_factor_along(cos2_c, temperature_K)
+        covariances[group] = site.covariance(c_axis, temperature_K)
     return b_factors, (covariances if c_axis is not None else None)

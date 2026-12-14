@@ -69,7 +69,12 @@ from scipy.special import ive, j0, jv
 
 from ...materials.atomic import Z_TABLE, cromer_mann_f0
 from ...materials.channeling.potential import F0_S_MAX_INV_ANG, PlanarProfile
-from ...materials.channeling.thermal import ChannelingDataError
+from ...materials.channeling.thermal import (
+    ChannelingDataError,
+    ThermalGroup,
+    basis_thermal_groups,
+    thermal_group_element,
+)
 from ...materials.crystal import (
     CRYSTALS,
     E2_EV_ANG,
@@ -140,8 +145,8 @@ def _potential(element: str, q) -> np.ndarray:
     return np.interp(np.log(q), log_q, values)
 
 
-def _site_densities(profile: PlanarProfile, max_harmonic: int) -> dict[str, np.ndarray]:
-    """Static per-element site-density coefficients ``n_h`` [1/angstrom^3].
+def _site_densities(profile: PlanarProfile, max_harmonic: int) -> dict[ThermalGroup, np.ndarray]:
+    """Static site-density coefficients ``n_h`` by thermal group [1/angstrom^3].
 
     Index ``h + max_harmonic`` holds harmonic ``h`` of the true period, in the
     phase convention of :func:`~pyrite.materials.channeling.potential.planar_profile`.
@@ -154,18 +159,22 @@ def _site_densities(profile: PlanarProfile, max_harmonic: int) -> dict[str, np.n
     _, g_coprime = reciprocal_g_vector(profile.hkl, info["lattice"])
     step = int(round(profile.g_inv_ang / g_coprime))
     harmonics = np.arange(-max_harmonic, max_harmonic + 1) * step
-    out: dict[str, np.ndarray] = {}
-    for element, position in info["basis"]:
+    out: dict[ThermalGroup, np.ndarray] = {}
+    resolved = {key[0] for key in profile.covariances_ang2 or {} if isinstance(key, tuple)}
+    groups = basis_thermal_groups(profile.crystal, info["basis"], resolved)
+    for group, (_, position) in zip(groups, info["basis"], strict=True):
         phase = np.exp(-2j * np.pi * harmonics * float(np.dot(profile.hkl, position)))
-        out[element] = out.get(element, 0.0) + phase / float(info["V_cell"])
+        out[group] = out.get(group, 0.0) + phase / float(info["V_cell"])
     return out
 
 
 Covariance = tuple[float, float, float]
 
 
-def _transverse_covariances(profile: PlanarProfile, beam_uvw=None) -> dict[str, Covariance]:
-    """Per-element transverse displacement covariance ``(S_xx, S_xy, S_yy)`` [angstrom^2].
+def _transverse_covariances(
+    profile: PlanarProfile, beam_uvw=None
+) -> dict[ThermalGroup, Covariance]:
+    """Transverse displacement covariance ``(S_xx, S_xy, S_yy)`` per group [angstrom^2].
 
     ``x`` is the plane normal and ``y = x cross b`` with ``b`` the in-plane
     projection of the beam direction ``beam_uvw`` (direct-lattice indices of
@@ -207,7 +216,7 @@ def _transverse_covariances(profile: PlanarProfile, beam_uvw=None) -> dict[str, 
         if np.linalg.norm(along) <= 1e-9 * np.linalg.norm(beam):
             raise ValueError("beam_uvw must not be parallel to the plane normal")
         y = np.cross(n, along / np.linalg.norm(along))
-    out: dict[str, Covariance] = {}
+    out: dict[ThermalGroup, Covariance] = {}
     for el, u in profile.covariances_ang2.items():
         sxx, sxy, syy = float(n @ u @ n), float(n @ u @ y), float(y @ u @ y)
         if sxx <= 0.0 or sxx * syy - sxy**2 <= 0.0:
@@ -654,8 +663,9 @@ def _tds_diagonal(profile, sites, covariances, hbar_v, max_harmonic):
     r2 = radius[:, None] ** 2
     m = np.arange(max_harmonic + 1)
     coefficients = np.zeros(m.size, dtype=complex)
-    for element, density in sites.items():
-        sxx, sxy, syy = covariances[element]
+    for group, density in sites.items():
+        element = thermal_group_element(group)
+        sxx, sxy, syy = covariances[group]
         k_s_k = r2 * (sxx * cos_t**2 + syy * sin_t**2)[None, :]
         k_cross = r2 * (2.0 * sxy * cos_t * sin_t)[None, :]
         for index in m:
@@ -721,7 +731,7 @@ def tds_kernel(
     """Return the Einstein-model thermal diffuse scattering kernel.
 
     Implements the phase-covariance kernel of the module docstring with
-    static site densities from the crystal basis, per-element transverse
+    static site densities from the crystal basis, per-class transverse
     covariance ``S`` from the profile (``a^2 I``, ``a^2 = B(T) / 8 pi^2``, for
     isotropic sites; rotated into the beam frame for anisotropic ones, so
     ``beam_uvw`` is required when ``S`` depends on the beam azimuth) and the
@@ -771,8 +781,10 @@ def tds_kernel(
     bra_order = (bins - residue) // n_cells
     harmonics = range(-min(max_harmonic, 2 * max_order), min(max_harmonic, 2 * max_order) + 1)
     strengths = {
-        element: _tds_order_strengths(element, covariances[element], p, g, n_cells, harmonics, q_y)
-        for element in sites
+        group: _tds_order_strengths(
+            thermal_group_element(group), covariances[group], p, g, n_cells, harmonics, q_y
+        )
+        for group in sites
     }
     for n in harmonics:
         ket_order = bra_order + n
@@ -780,8 +792,8 @@ def tds_kernel(
         if not keep.any():
             continue
         entry = np.zeros(int(keep.sum()), dtype=complex)
-        for element, density in sites.items():
-            strength = strengths[element][n]
+        for group, density in sites.items():
+            strength = strengths[group][n]
             binned = strength.reshape(-1, sub.size) @ (0.5 * width * sub_w)
             entry += density[max_harmonic + n] * binned
         kernel[residue[keep], ket_order[keep] + max_order, bra_order[keep] + max_order] += entry
@@ -1130,8 +1142,9 @@ def decoherence_rate(
     def tds_density(q, separation=None):
         """``q dq`` density of the mean TDS rate, or of its overlap at ``separation``."""
         total = np.zeros_like(q)
-        for element, density in sites.items():
-            cov = covariances[element]
+        for group, density in sites.items():
+            element = thermal_group_element(group)
+            cov = covariances[group]
             lam = _min_eigenvalue(cov)
             rho = 0.5 * (cov[0] + cov[2]) - lam
             if rho == 0.0:

@@ -8,7 +8,8 @@ import xraydb
 from scipy import integrate
 
 from pyrite.materials.atomic import Z_TABLE
-from pyrite.materials.channeling import ChannelingDataError, planar_profile
+from pyrite.materials.channeling import ChannelingDataError, planar_profile, potential
+from pyrite.materials.channeling.thermal import thermal_site
 from pyrite.materials.crystal import (
     CRYSTALS,
     HBARC_EV_ANG,
@@ -24,6 +25,7 @@ from pyrite.montecarlo.channeling import (
     tds_kernel,
 )
 from pyrite.montecarlo.channeling import operators as op
+from pyrite.montecarlo.channeling.flux_weights import _element_densities
 from pyrite.montecarlo.channeling.operators import (
     _kinematics,
     _site_densities,
@@ -490,6 +492,48 @@ def test_anisotropic_mean_loss_depends_only_on_eigenvalues(mos2_tilted):
     b = _tds_diagonal(mos2_tilted, sites, rotated, hbar_v, 4)
     assert a[0].real == pytest.approx(b[0].real, rel=1e-6)
     assert abs(a[1] / b[1] - 1.0) > 1e-3
+
+
+def test_graphite_tds_uses_class_phases_and_covariances():
+    profile = planar_profile("hopg", (1, 0, 1), 295.0)
+    beam = (0, 1, 0)
+    kernel = tds_kernel(profile, ENERGY_EV, beam_uvw=beam, n_cells=5, max_order=2)
+    # Direct Hall–Hirsch polar integral, with 512 angles and separate 2b/2c
+    # weights (see graphite validation write-up). The first harmonic has
+    # contributions from 2c only. Allow for tabulation and quadrature error.
+    assert kernel.diagonal_coefficients[:3] == pytest.approx(
+        [4.490880341e-5, -1.736459931e-5j, 7.123924741e-6], rel=2e-4
+    )
+    # The 2c-only adjacent-order jump at residue 1, from an independent
+    # sixteen-node quadrature over that transfer bin.
+    assert kernel.momentum_kernel[1, kernel.max_order + 1, kernel.max_order] == pytest.approx(
+        -6.611045480e-7j, rel=2e-4
+    )
+    assert np.linalg.eigvalsh(kernel.momentum_kernel).min() > -1e-15
+    densities = _element_densities(profile, 4)
+    assert densities.keys() == {"C"}
+    np.testing.assert_allclose(densities["C"], profile.nuclear_density[:5], atol=1e-15)
+
+
+def test_graphite_equal_class_limit_is_bitwise_element_path(monkeypatch):
+    # Substitute the same reported mean for each class. The potential and
+    # scattering must reduce to the element path, including summation order.
+    site = thermal_site("hopg", "C", site_class="reflection_mean")
+    monkeypatch.setattr(potential, "thermal_site", lambda *_args, **_kw: site)
+    equal_classes = planar_profile("hopg", (1, 0, 1), 295.0)
+    monkeypatch.setattr(
+        potential, "planar_thermal_groups", lambda _crystal, basis: ("C",) * len(basis)
+    )
+    common = planar_profile("hopg", (1, 0, 1), 295.0)
+    assert equal_classes.period_ang == common.period_ang
+    assert equal_classes.b_factors_ang2 == common.b_factors_ang2
+    for field in ("potential_eV", "nuclear_density", "electron_density"):
+        np.testing.assert_array_equal(getattr(equal_classes, field), getattr(common, field))
+    kwargs = {"beam_uvw": (0, 1, 0), **SMALL}
+    resolved = tds_kernel(equal_classes, ENERGY_EV, **kwargs)
+    reference = tds_kernel(common, ENERGY_EV, **kwargs)
+    np.testing.assert_array_equal(resolved.momentum_kernel, reference.momentum_kernel)
+    np.testing.assert_array_equal(resolved.diagonal_coefficients, reference.diagonal_coefficients)
 
 
 def test_anisotropic_tds_recovers_isotropic_limit(si110):

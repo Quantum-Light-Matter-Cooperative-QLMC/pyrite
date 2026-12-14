@@ -13,12 +13,14 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
+from pyrite.campaign import profiles
 from pyrite.campaign.profiles import case_content_key
 from pyrite.config import RadiationNumerics, TransportNumerics
 from pyrite.materials.channeling import planar_profile
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case, channeling_case_record
 from pyrite.montecarlo.channeling import CHANNELING_MODEL, dechanneling_margin_eV
+from pyrite.montecarlo.channeling.handoff import GRAPHITE_CHANNELING_MODEL
 from pyrite.montecarlo.transport import SegmentEvent, check_segment_event_contract
 from pyrite.quantum import Channeling, ChannelingNumerics
 
@@ -93,6 +95,23 @@ def test_numerics_fields_enter_the_record_and_key(planar_case):
     assert case["channeling"]["basis_size"] == 12
     assert case["channeling"]["zone_max_ang"] == 1e4
     assert case_content_key(case) != case_content_key(planar_case)
+
+
+def test_graphite_planar_thermal_marker_is_material_specific(planar_case, monkeypatch):
+    from pyrite._physics_provenance import resolved_physics_view
+
+    graphite = {**dict(planar_case), "crystal": "hopg"}
+    off = {k: v for k, v in graphite.items() if k != "channeling"}
+    graphite_key = case_content_key(graphite)
+    off_key = case_content_key(off)
+    silicon_key = case_content_key(planar_case)
+    view = resolved_physics_view(graphite, table_markers={})
+    assert ("channeling_model", GRAPHITE_CHANNELING_MODEL) in view.model_markers
+
+    monkeypatch.setattr(profiles, "planar_model_marker", lambda _crystal: CHANNELING_MODEL)
+    assert case_content_key(graphite) != graphite_key
+    assert case_content_key(off) == off_key
+    assert case_content_key(planar_case) == silicon_key
 
 
 @pytest.mark.parametrize(

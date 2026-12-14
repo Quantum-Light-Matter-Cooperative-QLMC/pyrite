@@ -300,7 +300,8 @@ def file_digest(path):
 
 def run(args):
     from pyrite.energy_grid.convergence import require_identical_segments, segment_fingerprint
-    from pyrite.materials.channeling.thermal import UniaxialThermalSite, thermal_site
+    from pyrite.materials._reflection_thermal import reflection_thermal_site
+    from pyrite.materials.channeling.thermal import UniaxialThermalSite
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner.case_tables import _case_bremslib_tables
     from pyrite.montecarlo.runner.emission import _layer_brem_from_segments
@@ -331,7 +332,7 @@ def run(args):
     n_hat, groove, count = tp["n_hat"], tp.get("groove"), int(tp["Ne_lines"])
     basal, full = reflection_domain(case["crystal"], args.cutoff)
     nonbasal = [h for h in full if h[:2] != (0, 0)]
-    site = thermal_site(case["crystal"], "C")
+    site = reflection_thermal_site(case["crystal"], "C")
     if not isinstance(site, UniaxialThermalSite):
         raise ValueError("verified uniaxial carbon tensor required")
     b33 = float(site.b_factor_along(1.0, args.temperature))

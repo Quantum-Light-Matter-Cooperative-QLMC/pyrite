@@ -9,6 +9,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from .channeling.thermal import thermal_site
+
+
+def reflection_thermal_site(crystal: str, element: str):
+    """Return the thermal row used by the scalar diffraction projection."""
+    site_class = "reflection_mean" if (crystal, element) == ("hopg", "C") else None
+    return thermal_site(crystal, element, site_class=site_class)
+
 
 def common_uniaxial_b(crystal: str, hkl, temperature_K: float) -> float:
     """Project a common uniaxial covariance onto a nonzero reflection [A^2].
@@ -21,7 +29,7 @@ def common_uniaxial_b(crystal: str, hkl, temperature_K: float) -> float:
 
     Validation: cxr-fiber-intensity-average
     """
-    from .channeling.thermal import ChannelingDataError, UniaxialThermalSite, thermal_site
+    from .channeling.thermal import ChannelingDataError, UniaxialThermalSite
     from .crystal import CRYSTALS, reciprocal_g_vector
 
     info = CRYSTALS[crystal]
@@ -33,7 +41,7 @@ def common_uniaxial_b(crystal: str, hkl, temperature_K: float) -> float:
     cos2_c = float((g @ axis / (norm * axis_norm)) ** 2)
     if not np.isfinite(temperature_K):
         raise ValueError("temperature_K must be finite")
-    sites = [thermal_site(crystal, el) for el in sorted({el for el, _ in info["basis"]})]
+    sites = [reflection_thermal_site(crystal, el) for el in sorted({el for el, _ in info["basis"]})]
     if not sites or not all(isinstance(site, UniaxialThermalSite) for site in sites):
         raise ChannelingDataError(f"{crystal}: common uniaxial thermal data required")
     # Compare the full covariance, not just its projection for this reflection.

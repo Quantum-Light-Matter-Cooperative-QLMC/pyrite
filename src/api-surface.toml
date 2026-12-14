@@ -210,6 +210,8 @@ entry_populations = { target = "pyrite.montecarlo.channeling.bloch:entry_populat
 line_energy_eV = { target = "pyrite.montecarlo.channeling.bloch:line_energy_eV", status = "experimental" }
 longitudinal_kinematics = { target = "pyrite.montecarlo.channeling.bloch:longitudinal_kinematics", status = "experimental" }
 planar_fiber_inputs = { target = "pyrite.montecarlo.channeling.planar_fiber:planar_fiber_inputs", status = "experimental" }
+# Planar profile thermal mappings use element keys, or (element, Wyckoff class)
+# when a catalog crystal has distinct site covariances.
 planar_profile = { target = "pyrite.materials.channeling.potential:planar_profile", status = "experimental" }
 transverse_states = { target = "pyrite.montecarlo.channeling.bloch:transverse_states", status = "experimental" }
 unravel_fiber_outgoing = { target = "pyrite.montecarlo.channeling.axial_fiber_unraveling:unravel_fiber_outgoing", status = "experimental" }

@@ -9,9 +9,10 @@ al. 1996, Eq. 8). A single-parameter Debye fit is a poor global model for Si
 (about 11% low at 180 K when fitted at 280 K), so it is used only outside the
 tabulated range.
 
-Data live in the packaged ``channeling_thermal.toml``, keyed by catalog crystal
-and element. Crystals without an entry are ineligible for channeling profiles
-(ADR-0018); the catalog scalar ``B_ang2`` used by PXR/CBS is not consulted.
+Data live in the packaged ``channeling_thermal.toml``, keyed by catalog crystal,
+element, and Wyckoff class where needed. Crystals without an entry are
+ineligible for channeling profiles (ADR-0018). PXR/CBS use a catalog scalar
+``B_ang2``.
 
 Layered hexagonal crystals carry :class:`UniaxialThermalSite` rows instead: a
 single-temperature measurement of the mean-square displacement in the basal
@@ -108,11 +109,11 @@ class ThermalSite:
 
 @dataclass(frozen=True)
 class UniaxialThermalSite:
-    """Single-temperature uniaxial thermal displacement of one element.
+    """Single-temperature uniaxial thermal displacement of one site class.
 
     The Cartesian covariance is ``diag(u_basal, u_basal, u_c)`` with ``c``
-    along the hexagonal axis, as site symmetry requires for an element whose
-    sites are all symmetry-equivalent on a 3-, 4- or 6-fold axis. The row
+    along the hexagonal axis. An element-level row covers a single
+    symmetry-equivalent class on a 3-, 4- or 6-fold axis. The row
     holds at ``temperature_K +- tolerance_K`` only; it is never extrapolated
     (ADR-0018: no Debye curve from a single refinement).
 
@@ -271,28 +272,72 @@ def fit_debye_temperature(B_ang2, temperature_K, atomic_weight):
 
 
 AnyThermalSite = ThermalSite | UniaxialThermalSite
+ThermalKey = tuple[str, str] | tuple[str, str, str]
+ThermalGroup = str | tuple[str, str]
+
+# Trucano–Chen (1975), Table 2, in the catalog CIF origin (z shifted by -1/4).
+# Explicit positions survive both P1 expansion and reordering of the basis.
+_SITE_CLASSES = {
+    ("hopg", "C"): {
+        "2b": ((0, 0, 0), (0, 0, 0.5)),
+        "2c": ((1 / 3, 2 / 3, 0), (2 / 3, 1 / 3, 0.5)),
+    },
+}
+
+
+def _uniaxial_row(crystal, element, row) -> UniaxialThermalSite:
+    return UniaxialThermalSite(
+        crystal=crystal,
+        element=element,
+        atomic_weight=float(row["atomic_weight"]),
+        temperature_K=float(row["temperature_K"]),
+        tolerance_K=float(row["tolerance_K"]),
+        u_basal_ang2=float(row["u_basal_ang2"]),
+        u_c_ang2=float(row["u_c_ang2"]),
+        source=str(row["source"]),
+        doi=str(row["doi"]),
+    )
+
+
+def _class_rows(crystal, element, rows) -> dict[ThermalKey, UniaxialThermalSite]:
+    key = (crystal, element)
+    classes = _SITE_CLASSES.get(key, {})
+    if "model" in rows or "temperatures_K" in rows:
+        raise ChannelingDataError(
+            f"{crystal}.{element}: inequivalent CIF sites require thermal rows "
+            f"for site classes {', '.join(classes)}"
+        )
+    declared = set(rows) - {"reflection_mean"}
+    if declared != classes.keys():
+        raise ChannelingDataError(
+            f"{crystal}.{element}: expected thermal rows for site classes "
+            f"{', '.join(classes)}, got {', '.join(sorted(declared)) or 'none'}"
+        )
+    result: dict[ThermalKey, UniaxialThermalSite] = {}
+    for label, row in rows.items():
+        if not isinstance(row, dict) or row.get("model") != "uniaxial_c":
+            raise ChannelingDataError(
+                f"{crystal}.{element}.{label}: expected a uniaxial_c thermal row"
+            )
+        result[crystal, element, label] = _uniaxial_row(crystal, element, row)
+    return result
 
 
 @lru_cache(maxsize=4)
-def _load(path: Path) -> dict[tuple[str, str], AnyThermalSite]:
+def _load(path: Path) -> dict[ThermalKey, AnyThermalSite]:
     with path.open("rb") as handle:
         raw = tomllib.load(handle)
-    sites: dict[tuple[str, str], AnyThermalSite] = {}
+    sites: dict[ThermalKey, AnyThermalSite] = {}
     for crystal, elements in raw.items():
         for element, row in elements.items():
-            if row.get("model") == "uniaxial_c":
-                sites[crystal, element] = UniaxialThermalSite(
-                    crystal=crystal,
-                    element=element,
-                    atomic_weight=float(row["atomic_weight"]),
-                    temperature_K=float(row["temperature_K"]),
-                    tolerance_K=float(row["tolerance_K"]),
-                    u_basal_ang2=float(row["u_basal_ang2"]),
-                    u_c_ang2=float(row["u_c_ang2"]),
-                    source=str(row["source"]),
-                    doi=str(row["doi"]),
-                )
+            if (crystal, element) in _SITE_CLASSES:
+                sites.update(_class_rows(crystal, element, row))
                 continue
+            if row.get("model") == "uniaxial_c":
+                sites[crystal, element] = _uniaxial_row(crystal, element, row)
+                continue
+            if any(isinstance(value, dict) for value in row.values()):
+                raise ChannelingDataError(f"{crystal}.{element}: no catalog site-class mapping")
             sites[crystal, element] = ThermalSite(
                 crystal=crystal,
                 element=element,
@@ -305,22 +350,71 @@ def _load(path: Path) -> dict[tuple[str, str], AnyThermalSite]:
     return sites
 
 
-def load_thermal_sites(path: Path | None = None) -> dict[tuple[str, str], AnyThermalSite]:
-    """Return packaged thermal sites keyed by ``(crystal, element)``."""
+def load_thermal_sites(path: Path | None = None) -> dict[ThermalKey, AnyThermalSite]:
+    """Return thermal rows keyed by ``(crystal, element[, site_class])``.
+
+    The reserved ``reflection_mean`` row supplies scalar diffraction and is
+    excluded from the planar site assignment.
+    """
     return dict(_load(Path(path) if path is not None else THERMAL_DATA_PATH))
 
 
-def thermal_site(crystal: str, element: str, path: Path | None = None) -> AnyThermalSite:
-    """Return one crystal/element thermal site or raise ``ChannelingDataError``."""
-    sites = load_thermal_sites(path)
+def thermal_site(
+    crystal: str, element: str, path: Path | None = None, *, site_class: str | None = None
+) -> AnyThermalSite:
+    """Return one thermal row, requiring the class for inequivalent sites."""
+    sites = _load(Path(path) if path is not None else THERMAL_DATA_PATH)
+    key = (crystal, element) if site_class is None else (crystal, element, site_class)
     try:
-        return sites[crystal, element]
+        return sites[key]
     except KeyError:
-        eligible = sorted({key for key, _ in sites})
+        classes = _SITE_CLASSES.get((crystal, element))
+        if classes:
+            raise ChannelingDataError(
+                f"{crystal}.{element}: select a thermal site class ({', '.join(classes)})"
+            ) from None
+        eligible = sorted({row_key[0] for row_key in sites})
         raise ChannelingDataError(
             f"crystal {crystal!r} has no channeling thermal data for {element!r}; "
             f"eligible crystals: {', '.join(eligible)}"
         ) from None
+
+
+def thermal_group_element(group: ThermalGroup) -> str:
+    return group if isinstance(group, str) else group[0]
+
+
+def basis_thermal_groups(crystal, basis, resolved_elements: set[str]) -> tuple[ThermalGroup, ...]:
+    """Map the basis to thermal groups by periodic fractional coordinates."""
+    groups: list[ThermalGroup] = [element for element, _ in basis]
+    for element in resolved_elements:
+        classes = _SITE_CLASSES[crystal, element]
+        indices = [i for i, (symbol, _) in enumerate(basis) if symbol == element]
+        positions = np.asarray([basis[i][1] for i in indices])
+        matched = []
+        for label, orbit in classes.items():
+            for position in orbit:
+                delta = (positions - position + 0.5) % 1.0 - 0.5
+                hits = np.flatnonzero(np.all(np.abs(delta) <= 1e-8, axis=1))
+                if hits.size != 1:
+                    raise ChannelingDataError(
+                        f"{crystal}.{element}.{label}: expected one CIF atom at {position}"
+                    )
+                i = indices[int(hits[0])]
+                groups[i] = (element, label)
+                matched.append(i)
+        if sorted(matched) != indices:
+            raise ChannelingDataError(
+                f"{crystal}.{element}: site classes do not cover the CIF basis"
+            )
+    return tuple(groups)
+
+
+def planar_thermal_groups(crystal, basis) -> tuple[ThermalGroup, ...]:
+    elements = {element for element, _ in basis}
+    return basis_thermal_groups(
+        crystal, basis, {element for element in elements if (crystal, element) in _SITE_CLASSES}
+    )
 
 
 def thermal_b_factor(crystal: str, element: str, temperature_K: float) -> float:

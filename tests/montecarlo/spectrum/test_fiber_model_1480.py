@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pyrite.config import CxrReflections, FiberAverage, Numerics, RadiationNumerics
-from pyrite.materials.channeling.thermal import thermal_site
+from pyrite.materials._reflection_thermal import reflection_thermal_site
 from pyrite.materials.crystal import (
     CRYSTALS,
     dominant_reflections,
@@ -20,13 +20,13 @@ def _model(**kwargs):
     numerics = {"cutoff_invang": 4.0, "azimuth_count": 4} | {
         k: kwargs.pop(k) for k in _NUMERICS if k in kwargs
     }
-    model = dict(temperature_K=thermal_site("hopg", "C").temperature_K) | kwargs
+    model = dict(temperature_K=reflection_thermal_site("hopg", "C").temperature_K) | kwargs
     return fiber.FiberCXRModel(FiberAverage(**numerics), **model)
 
 
 def test_full_domain_is_opt_in_and_thermal_projection():
     domain = _model().prepare()
-    site = thermal_site("hopg", "C")
+    site = reflection_thermal_site("hopg", "C")
     temperature = domain.model.temperature_K
     values = domain._thermal_lookup()
     assert CRYSTALS["hopg"]["texture"] == "fiber"
@@ -262,7 +262,7 @@ def test_fiber_numerics_sit_beside_mosaic_controls():
     assert CxrReflections().fiber is None
     with pytest.raises(TypeError):
         CxrReflections(fiber={"cutoff_invang": 8.0})
-    site = thermal_site("hopg", "C")
+    site = reflection_thermal_site("hopg", "C")
     for source in (
         average,
         controls,

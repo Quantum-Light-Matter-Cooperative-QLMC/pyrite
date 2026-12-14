@@ -87,7 +87,7 @@ def test_refuses_mismatched_populations():
 
 
 def test_production_domain_and_tensor_projection():
-    from pyrite.materials.channeling.thermal import thermal_site
+    from pyrite.materials._reflection_thermal import reflection_thermal_site
     from pyrite.materials.crystal import CRYSTALS
 
     basal, full = reflection_domain("hopg", 8.0)
@@ -96,7 +96,7 @@ def test_production_domain_and_tensor_projection():
     assert (1, 0, 2) in full
     assert all(tuple(-i for i in h) in full for h in full)
     assert CRYSTALS["hopg"]["texture"] == "fiber"
-    site = thermal_site("hopg", "C")
+    site = reflection_thermal_site("hopg", "C")
     groups = tensor_groups("hopg", full, site, 300.0)
     b33 = site.b_factor_along(1.0, 300.0)
     assert set(groups[b33]) == set(basal)
