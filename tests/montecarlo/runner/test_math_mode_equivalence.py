@@ -22,7 +22,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite._math_mode import case_math_mode, resolve_math_mode
-from pyrite.config import FixedSampling, RadiationNumerics
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.montecarlo import run_case
 
 HISTORIES = 24
@@ -46,7 +46,9 @@ def _case(math):
         seed=7,
         execution=pr.KernelTuning(math=math),
         radiation=RadiationNumerics(
-            energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID)
+            # Compare math modes on the same reflection families.
+            cxr_reflections=CxrReflections(n_families=4),
+            energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID),
         ),
     )
     return api.build_case(scene, numerics)

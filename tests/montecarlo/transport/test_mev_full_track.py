@@ -447,10 +447,15 @@ def test_geant4_bulk_control_records():
         assert count[case, "rel-off"] == count[case, "rel-on"]
 
 
-def test_finite_foil_current_limits():
-    import runpy
+@pytest.fixture(scope="module")
+def finite_foil_score():
+    from checks.mev_full_track.finite_foil import _score_ray
 
-    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+    return getattr(_score_ray, "py_func", _score_ray)
+
+
+def test_finite_foil_current_limits(finite_foil_score):
+    score = finite_foil_score
     path = np.array([[0.0, 0.0, 0.0]])
     angle = np.array([1.0, 0.0])
     # The interface current is 1/3 - 1/2 = -1/6 and the phase is 3 times depth.
@@ -468,10 +473,8 @@ def test_finite_foil_current_limits():
     np.testing.assert_allclose(score(kick, np.array([2.0]), angle, 1.0, 0.0)[0, 3], 0.25)
 
 
-def test_finite_foil_current_matches_piecewise_velocity_integral():
-    import runpy
-
-    score = runpy.run_path(str(BENCH / "finite_foil.py"))["_score_ray"].py_func
+def test_finite_foil_current_matches_piecewise_velocity_integral(finite_foil_score):
+    score = finite_foil_score
     path = np.array([[0.0, 0.0, 0.0], [1.1, 0.8, 0.2], [1.9, -0.5, 0.6], [2.2, 0.3, -0.1]])
     angle = np.array([0.4, -0.2])
     for dielectric in (0.0, 0.7, 4.0):
