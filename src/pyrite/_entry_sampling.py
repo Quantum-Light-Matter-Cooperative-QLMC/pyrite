@@ -1,8 +1,8 @@
 """Opt-in scrambled Sobol sampling of the analytic beam entrance (#1898).
 
 A case holding ``entry_sampling`` draws each incident primary's entrance
-coordinates (Gaussian spot or Twiss positions, Twiss slope residuals, energy
-spread and groove phase) from independently scrambled Sobol point sets of
+coordinates (Gaussian spot or Twiss positions, Twiss slope residuals and energy
+spread) from independently scrambled Sobol point sets of
 ``scramble_size`` points instead of independent pseudo-random draws. Electron
 ``i`` takes point ``i mod scramble_size`` of scramble ``i // scramble_size``;
 transport after entry keeps its ordinary counter-addressed streams. The record

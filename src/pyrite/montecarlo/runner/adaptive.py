@@ -1217,7 +1217,12 @@ def realized_case(case, transport):
 
 
 def validate_directions(case, directions) -> None:
-    """Reject directional scoring before starting an adaptive or split transport."""
+    """Reject directional scoring before an adaptive, split or entry-sampled transport."""
+    if case.get("entry_sampling") is not None and directions is not None:
+        raise ValueError(
+            "entry sampling reports standard errors for the case's single detector "
+            "direction; it does not support observation directions"
+        )
     if case.get("cone_split") is not None and directions is not None:
         raise ValueError(
             "detector-cone splitting biases one transport toward the case's single "

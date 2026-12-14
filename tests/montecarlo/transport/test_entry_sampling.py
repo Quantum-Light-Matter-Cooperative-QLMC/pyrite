@@ -217,3 +217,72 @@ def test_batch_means_include_diffracted_brem_and_kossel(monkeypatch, n_brem):
         np.testing.assert_allclose(means[key]["mean"], output[key], rtol=0, atol=1e-12 * scale)
         assert means[key]["unscored_max_relative"] < 1e-12
         assert np.all(np.isfinite(means[key]["standard_error"]))
+
+
+def _entry_beam():
+    from pyrite.beams import Beam, PointBunch, Spot
+
+    return Beam(30.0, transverse=Spot(), longitudinal=PointBunch())
+
+
+def _entry_slab():
+    from pyrite.geometry import Footprint, Slab
+
+    return Slab("hopg", 1000.0, tilt_deg=30.0, footprint=Footprint(5.0, 5.0))
+
+
+def _entry_numerics():
+    from pyrite.config import FixedSampling
+
+    return Numerics(
+        sampling=FixedSampling(cxr_histories=32, brem_histories=32),
+        variance_reduction=VarianceReduction(entry_sampling=EntrySampling(scramble_size=16)),
+    )
+
+
+def test_grid_cache_key_separates_entrance_designs():
+    from pyrite.montecarlo.runner.cxr_grid import _policy_cache_key
+
+    payload = {"bandwidth": {"policy": "fixed"}, "resolution": {"policy": "fixed"}}
+    case = _base_case()
+    opted = replace(case, entry_sampling={"scramble_size": 16})
+    keys = [_policy_cache_key(payload, c, (), observation=False)[0] for c in (case, opted)]
+    assert keys[0] != keys[1]
+
+
+def test_planar_detectors_and_observation_directions_are_refused():
+    import pyrite
+    from pyrite.detectors import PlanarDetector, PlanarPose
+    from pyrite.montecarlo.runner.adaptive import validate_directions
+
+    planar = PlanarDetector(PlanarPose.from_observation(100.0, 60.0), size_mm=(2.0, 2.0))
+    with pytest.raises(ValueError, match="entry_sampling requires a scalar Detector"):
+        pyrite.simulate(_entry_beam(), _entry_slab(), planar, numerics=_entry_numerics())
+    case = _base_case(entry_sampling={"scramble_size": 16})
+    validate_directions(case, None)
+    with pytest.raises(ValueError, match="does not support observation directions"):
+        validate_directions(case, [(0.0, 0.0, 1.0)])
+
+
+@pytest.mark.slow
+def test_pool_worker_overrides_the_automatic_lockstep_pin(monkeypatch):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.scheduling import _pool_worker
+
+    # What _worker_init leaves behind in a pool worker with no explicit core.
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    monkeypatch.setattr(runner, "_WORKER_INHERITED_CORE", "", raising=False)
+    case = dict(_base_case(entry_sampling={"scramble_size": 16}))
+    transport = _pool_worker(case, transport=True)(case)
+    assert transport["segs"]["beam_entry"]["entry_design"]["scramble_size"] == 16
+
+
+@pytest.mark.slow
+def test_explicit_cutoff_trajectories_keep_the_entry_design():
+    from pyrite.transport import simulate_trajectories
+
+    trajectories = simulate_trajectories(
+        _entry_beam(), _entry_slab(), numerics=_entry_numerics(), E_cut_keV=5.0
+    )
+    record = trajectories._transport["segs"]["beam_entry"]["entry_design"]
+    assert record["scramble_size"] == 16

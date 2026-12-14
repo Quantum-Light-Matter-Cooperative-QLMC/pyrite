@@ -42,6 +42,7 @@ def attach_entry_sampling(case, transport, output) -> None:
     record = case.get("entry_sampling")
     if record is None:
         return
+    from .fiber_emission import streamed_table_cache
     from .lattice_share import selected_case
 
     policy = EntrySampling.from_dict(record)
@@ -54,7 +55,13 @@ def attach_entry_sampling(case, transport, output) -> None:
     extra = ("spec_characteristic", "diffracted_brem", "diffracted_characteristic")
     # Diffracted terms score the unselected case, as the production spectrum does.
     parts = scored_batches(
-        scored, transport, cxr_spans, brem_spans, extra=extra, diffracted_case=case
+        scored,
+        transport,
+        cxr_spans,
+        brem_spans,
+        extra=extra,
+        diffracted_case=case,
+        table_cache=streamed_table_cache(scored),  # one table build for all spans
     )
     E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
     brem_sizes = [b - a for a, b in brem_spans]

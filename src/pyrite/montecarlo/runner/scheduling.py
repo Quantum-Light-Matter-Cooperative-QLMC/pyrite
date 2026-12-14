@@ -36,7 +36,11 @@ from . import (
     run_case,
 )
 from ._lazy_device_imports import _complete_lazy_device_imports
-from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
+from .adaptive import (
+    _run_adaptive_case_worker,
+    _transport_adaptive_case_worker,
+    validate_directions,
+)
 from .recovery import RECOVERY_KEYS, recovery_engine
 from .stage_chunks import _resolve_brem_chunk, _resolve_spec_chunk
 from .timing import _SUMMARY_TIMING, _TimingMode
@@ -586,6 +590,10 @@ def run_cases(
     if observation_directions is not None and len(observation_directions) != n:
         raise ValueError("observation_directions must align with cases")
     _refuse_adaptive_conflicts(cases, trajectory_capture, transport_only, observation_directions)
+    # The GPU pipeline scores directions without run_case's check (#1898).
+    for case, directions in zip(cases, observation_directions or (), strict=False):
+        if case.get("entry_sampling") is not None:
+            validate_directions(case, directions)
 
     fallback_reason = None
     if use_gpu:
@@ -706,13 +714,14 @@ def _pool_worker(case, *, transport):
     """The pool entry point for one case: adaptive or fixed, transport or full case.
 
     Resolved per call, so the plain workers are read from this module's globals.
-    A detector-cone split case (#379) also needs the per-electron core the
-    pool's automatic lockstep pin would override.
+    A detector-cone split (#379) or entry-sampled (#1898) case also needs the
+    per-electron core the pool's automatic lockstep pin would override.
     """
     if (
         case.get("adaptive_precision") is not None
         or "transport_realization" in case
         or case.get("cone_split") is not None
+        or case.get("entry_sampling") is not None
     ):
         return _transport_adaptive_case_worker if transport else _run_adaptive_case_worker
     return _transport_case if transport else run_case

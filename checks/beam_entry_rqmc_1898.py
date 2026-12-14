@@ -379,6 +379,8 @@ def main():
         parser.error("conditional arms require the grazing fixture")
     if args.replicates < 1 or args.offset < 0:
         parser.error("replicates must be positive and offset must be non-negative")
+    if args.reference_replicates and "reference" in arms:
+        parser.error("--reference-replicates cannot be combined with --arm reference")
     core = "cuda" if BACKEND.name != "cpu" else "per-electron"
     case_options = {
         "automatic": args.automatic,

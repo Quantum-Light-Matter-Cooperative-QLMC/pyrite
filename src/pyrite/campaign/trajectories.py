@@ -195,10 +195,10 @@ def _engine_transport(
     """One flat-engine call with explicit cutoff or step limit (not scorable)."""
     from ..montecarlo.runner.adaptive import case_transport_core
     from ..montecarlo.runner.case_driver import electron_cutoffs
-    from ..montecarlo.runner.transport_options import per_electron_config
+    from ..montecarlo.runner.transport_options import entry_transport_kwargs, per_electron_config
 
     tuning = numerics.execution.transport
-    kwargs = case_transport_kwargs(case)
+    kwargs = {**case_transport_kwargs(case), **entry_transport_kwargs(case)}
     core = case_transport_core(case, numerics.execution.transport_core)
     # Mirror the case driver: the CUDA LUT kernel lacks explicit inelastic
     # modes, so those runs select the exact CUDA kernel.
