@@ -102,13 +102,14 @@ The inner sum is one pass over the dropped pieces. The certificate then costs $O
 
 An implementation must reuse the scorer's own row and angle-cell indices (`lower_row`, `cell`) rather than re-binning $T$ and $\theta$, and should inflate $\bar v$ by about $10^{-12}$ relative, because a floating-point convex combination can exceed its node maximum by a few ulps.
 
-Use the depth-weighted or threshold certificate wherever the envelope's atomic
-DDCS assumptions are unavailable. The envelope excludes lattice-share
-corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks.
-The check script evaluates the envelope on the fused atomic BremsLib route and
-reports fallback calls. Its optional coarsening merges adjacent incident-row
+Use the depth-weighted or threshold certificate wherever the envelope's
+positive nodal-DDCS assumptions are unavailable. The original #1570 host audit
+excluded lattice-share corrections, coupled soft–hard continua, and the EEDL
+or Bethe–Heitler fallbacks. Its optional coarsening merges adjacent incident-row
 and angle cells and takes the maximum over every staged node those brackets
-can read.
+can read. The #1939 collector below admits fixed nonnegative nodal corrections
+and the full expected-value continuum on coupled histories; it still excludes
+live source subtraction and the soft-plus-event estimator.
 
 ### Error budget and measured cost
 
@@ -138,6 +139,134 @@ GPU reduction roundoff level. On thick targets, the unmerged envelope was
 was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
 shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
 for the job revisions and case settings.
+
+### Device-resident audit certificate (#1939)
+
+The private
+{source}`src/pyrite/montecarlo/spectrum/_brem_absorption_certificate.py::brem_certificate_scope`
+collects the existing pruning mask and FP64 endpoint depth before compaction.
+It adds no second transport, geometry, pruning or dropped-piece scoring pass.
+{source}`src/pyrite/montecarlo/spectrum/_brem_certificate_kernels.py`
+keeps the piece histogram and envelope reduction on CUDA/HIP devices; the final
+node bounds are read back when the request is complete. This is an opt-in audit
+implementation of {eq}`eq-pruning-cell-certificate`, not a new pruning rule.
+
+**Independent coarsening derivation.** Let a supercell contain incident
+brackets $r_0,\ldots,r_0+15$ and angular brackets $a_0,\ldots,a_0+15$.
+Every interpolant reads vertices in $r_0,\ldots,r_0+16$ and
+$a_0,\ldots,a_0+16$, clipped only at the table boundary. Maximizing all these
+$17\times17$ vertices at each reduced-energy node therefore bounds every
+constituent cell. With $V_{e,c,j}$ that maximum, the coefficient of the
+reduced-energy range maximum is
+
+$$
+B_{e,c}=\frac{10^{-11}Z_e^2 n_e}{N_e}
+\sum_{p\in c\cap\mathrm{dropped}(\mathcal B)}
+L_p f_p e^{-\lambda_{p,\mathcal B}},\qquad
+C(k)=\frac1k\sum_{e,c}\mathbf1[k\le T_c^+]
+B_{e,c}\max_{j\in J_c(k)}V_{e,c,j}.
+$$
+
+Here $n_e$ is in atoms/Å³, $L_p$ in Å, $k$ and $T_c^\pm$ in eV, and
+$N_e$ is the incident-primary count, not the piece count. The factor
+$10^{-11}=10^{24}10^{-8}10^{-27}$ converts density, length and millibarns;
+the scorer's internal $4\pi$ cancels its final $1/(4\pi)$.
+$C$ has units photons/(eV sr incident electron). The actual dropped-piece
+energy extrema and the scorer's own row and angular brackets determine the
+cells and $J_c$. Outward energy endpoints and one extra neighboring reduced
+knot on either side enclose the division and reciprocal evaluation routes.
+
+**Source and route scope.** The proof uses the actual finite nonnegative
+staged DDCS nodes and their convex interpolator. A fixed nonnegative correction
+already tabulated into those nodes is covered; this does not validate that
+correction's physical model. Live isotropic-share subtraction, unavailable
+BremsLib coverage, FP32 source rows, per-history bands, channeling flux and
+externally weighted cone-split copies are refused. Ordinary nonnegative
+element compositions and affine multilayer escape use the same sum. Table
+maxima come from the exact staged snapshot, not its mutable host parent;
+cached inputs retain the case-constant no-mutation contract. Axis shapes,
+ordering, knot identity and positive top-interval widths are checked before
+use. Dropped incident energies below the scorer's $10^{-30}$ eV kinematic
+floor, or above $2^{1022}$ eV where their reciprocal would be subnormal,
+are refused. These guards preserve the support mask and the outward
+reduced-energy interval.
+
+In the admitted normal-reciprocal domain, round-to-nearest binary64 obeys
+$1/\operatorname{nextup}(T)\le\operatorname{fl}(1/T)
+\le1/\operatorname{nextdown}(T)$. To see this, write $T=m2^e$ with
+$1<m<2$ and $h=2^{-52}$. The upward-endpoint reciprocal gap is
+$2^{-e}h/[m(m+h)]$, greater than the half-ulp reciprocal rounding error
+$2^{-e}h/4$ because $m\le2-h$; the downward-endpoint gap is larger.
+At powers of two the reciprocal is exact. Monotonicity of rounded positive
+multiplication therefore places the scorer's reciprocal product inside the
+outward division interval regardless of how tightly the table knots are
+spaced. Neighbor-knot padding is additional margin.
+
+The full expected-value coupled wrapper
+{source}`src/pyrite/montecarlo/spectrum/brem_events.py::mc_coupled_brem_spectrum`
+also preserves this factorization: once its histories are frozen, it scores the
+same full DDCS with no photon-cutoff mask. Hard-event recoil only changed the
+supplied histories. Thus $\Delta Y\le C$ holds for each realized history set,
+without an expectation or compensator argument. The soft partition and sampled
+hard-event estimator are refused, including their early-zero paths. Their
+equality in expectation to a track-length estimator does not give a
+sample-by-sample omission certificate.
+
+**Outward numerical evaluation.** With binary64 machine epsilon
+$\varepsilon_{64}=2^{-52}$, define
+$\Gamma_m=m\varepsilon_{64}/(1-m\varepsilon_{64})$. The implementation rounds
+this guard upward and refuses $m\varepsilon_{64}\ge1/8$. For $n$ absorber
+layers it divides the computed depth by an upward-rounded
+$1+\Gamma_{2n+2}$, rounds downward and clamps at zero to obtain
+$\lambda_{\mathrm{lo}}\le\lambda$. Histogram and cell sums receive
+an upward-rounded multiplier
+$(1+10^{-12})/(1-\Gamma_{4P+8C+128})$, where $P$ is the supplied piece count
+and $C$ the number of supercells. These counts overbound the positive
+reductions; the $10^{-12}$ term covers interpolation-level rounding.
+
+The exponential bound avoids assumptions about device-library exponential
+accuracy. Set $x=\min(\lambda_{\mathrm{lo}},700)$ and use the upper binary64
+constant $a=\texttt{0x1.62e42fefa39f0p-1}\ge\ln2$. For the selected integer
+$n$, the outward remainder $r_\uparrow=\max(0,\operatorname{up}(na-x))$
+satisfies $r_\uparrow\ge n\ln2-x$. When $r_\uparrow\le1$,
+
+$$
+e^{-\lambda}\le e^{-x}
+\le 2^{-n}\left(\sum_{j=0}^{16}\frac{r_\uparrow^j}{j!}
++8.5\times10^{-15}\right),
+\qquad
+\frac{e}{17!}<\frac3{17!}<8.5\times10^{-15}.
+$$
+
+Each positive polynomial product, division and sum is rounded upward.
+The final power-of-two scaling remains normal for $x\le700$. Source products,
+physical normalization and final additions likewise round upward, including
+positive products that round to zero. Nonfinite bounds, missing scoring calls
+or missing photon blocks refuse the certificate. Zero dropped source returns
+exact zero.
+
+**Interpretation and evidence.** This is a mathematical omission bound on the
+stored source and attenuation inputs. It does not include differences caused
+by changing reduction order, prepared coefficients or the production
+`auto` scorer's admitted FP32 escape calculation. Pruning can change the
+retained rows' tile-dependent precision admission, so that numerical term must
+be checked separately. The scope is `matched_sample`: it cannot be promoted
+to a population-uniform bound or replace full-estimator uncertainty with a
+pruned-estimator confidence interval in the #1938 procedure.
+
+{source}`tests/montecarlo/spectrum/test_brem_absorption_certificate.py`
+provides analytic constant-source normalization, cell/kinematic boundaries,
+multilayer composition, refusal and scoring-invariance anchors. Its general
+source comparison uses the production interpolator and is not an independent
+validation of the DDCS physics.
+{source}`checks/absorption_pruning_certificate_1939.py`
+compares analog, pruned and pruned-plus-certificate arms with identical frozen
+inputs, plus separate all-FP64 and depth-weighted audits. Its timing boundary
+includes certificate reduction and readback. The engineering overhead is
+$(t_{P+C}-t_P)/t_A$; the target below 25% of analog scoring is unvalidated.
+The independent source review rederived the algebra and inspected the device
+kernels. CUDA/HIP compilation, hardware containment and matched-backend timing
+remain unvalidated; the historical #1570 jobs do not qualify these new kernels.
 
 ## Incoherent CXR lines (#1600)
 

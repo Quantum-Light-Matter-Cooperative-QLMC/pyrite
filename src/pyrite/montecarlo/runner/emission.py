@@ -45,7 +45,10 @@ def _brem_wide_from_segments(
     Detector-cone copies (#379) fold here once, per weight stratum, outside
     the electron blocks: every block scores primaries only."""
     if electron_band_weights is None and segs_b.get("cone_split") is not None:
+        from ..spectrum._brem_absorption_certificate import refuse_certificate
         from .cone_split_strata import fold_copies
+
+        refuse_certificate("cone splitting needs a separately qualified certificate")
 
         def brem(segments, n):
             return _brem_wide_from_segments(segments, E_brem, case, n_hat, abs_layers, groove, n)

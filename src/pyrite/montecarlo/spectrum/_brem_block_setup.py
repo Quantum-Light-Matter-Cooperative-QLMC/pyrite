@@ -170,6 +170,7 @@ def staged_escape_rows(
     stage,
     attenuation,
     electron_band_weights,
+    certificate=None,
 ):
     """Split rows into escape pieces with ``geometry``, stage coverage on all, then prune.
 
@@ -197,6 +198,9 @@ def staged_escape_rows(
         plasma_eV,
     )
     unpruned = int(owner.size)
+    capture = None
+    if certificate is not None:
+        capture = partial(certificate, staged, covers)
     pieces = timed_brem_setup(
         "screen_and_compact",
         prune_brem_pieces,
@@ -210,5 +214,6 @@ def staged_escape_rows(
         xp=xp,
         plasma_eV=plasma_eV,
         model=model,
+        certificate=capture,
     )
     return EscapeRows(tuple(pieces), staged, covers, unpruned)
