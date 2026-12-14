@@ -55,6 +55,7 @@ from .diffracted_brem import (
     _DEPTH_BINS,
     _HBARC_EV_ANG,
     _depth_histogram,
+    _node_deposition_window,
     _slab_modes,
     bragg_window,
     deposit,
@@ -247,6 +248,10 @@ def kossel_from_yields(
         ]
         if not reach:
             continue
+        if quadrature != "bin-mean":
+            window = _node_deposition_window(window, grid)
+            if window.size == 0:
+                continue
         intensity, cross = _kossel_modes(edges, n, g, s, window, chi_g_abs, chi_0)
         S = np.zeros(window.size)
         for energy, fwhm, depth_weight, element in reach:

@@ -66,8 +66,9 @@ from ..._util.env import env_value
 from ._ordered_bincount import ordered_bincount
 
 #: Native two-beam slab model marker: DBR in the line spectra (#1166) and the
-#: Kossel term of the characteristic spectrum (v2, #1176).
-DIFFRACTED_BREM_MODEL = "two-beam-slab-dbr-kossel-v3"
+#: Kossel term of the characteristic spectrum (v2, #1176). Restricting the
+#: mode solve to node interpolation support changes GEMV roundoff in v4 (#2092).
+DIFFRACTED_BREM_MODEL = "two-beam-slab-dbr-kossel-v4"
 
 _HBARC_EV_ANG = 1973.269804
 _DEPTH_BINS = 64
@@ -396,6 +397,20 @@ def bragg_window_upper_eV(thickness, n_hat, g, s_hat, E_B, chi_g_abs, chi_0):
     return upper + 1e-12 * abs(upper)
 
 
+def _node_deposition_window(window, grid):
+    """Keep both fine nodes bracketing the output endpoints for interpolation."""
+    if grid.size == 0:
+        return window[:0]
+    lower, upper = np.min(grid), np.max(grid)
+    if np.isnan(lower):
+        return window
+    if upper < window[0] or lower > window[-1]:
+        return window[:0]
+    lo = max(int(window.searchsorted(lower, side="left")) - 1, 0)
+    hi = int(window.searchsorted(upper, side="right")) + 1
+    return window[lo:hi]
+
+
 def reflection_line(depth_weight, edges, energy_grid, n_hat, g, s_hat, E_B, chi_g_abs, chi_0):
     """``(E_fine, S)`` of one reflection: the depth-weighted DBR line [photons/eV/sr].
 
@@ -405,9 +420,19 @@ def reflection_line(depth_weight, edges, energy_grid, n_hat, g, s_hat, E_B, chi_
 
     Validation: diffracted-bremsstrahlung
     """
+    return _reflection_line(depth_weight, edges, n_hat, g, s_hat, E_B, chi_g_abs, chi_0)
+
+
+def _reflection_line(
+    depth_weight, edges, n_hat, g, s_hat, E_B, chi_g_abs, chi_0, *, node_grid=None
+):
     thickness = float(edges[-1])
     u = thickness - 0.5 * (edges[:-1] + edges[1:])
     E = bragg_window(thickness, n_hat, g, s_hat, E_B, chi_g_abs, chi_0)
+    if node_grid is not None:
+        E = _node_deposition_window(E, node_grid)
+    if E.size == 0:
+        return E, np.empty(0)
     S = depth_weight @ _slab_modes(E, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness)[1]
     return E, S
 
@@ -535,8 +560,12 @@ def dbr_from_depth_weights(
         if not np.any(weight > 0.0):
             continue
         E_B = _bragg_energy(g, n)
-        E, S = reflection_line(weight, edges, grid, n, g, s, E_B, chi_g_abs, chi_0)
-        out += deposit(E, S, grid, quadrature)
+        E, S = _reflection_line(
+            weight, edges, n, g, s, E_B, chi_g_abs, chi_0,
+            node_grid=grid if quadrature != "bin-mean" else None,
+        )  # fmt: skip
+        if E.size:
+            out += deposit(E, S, grid, quadrature)
     return out
 
 
