@@ -190,7 +190,8 @@ def _launch_census(kernel, arguments, band_weights):
     """Per-node counts and yields for one band launch (untimed)."""
     import cupy as cp
 
-    values, offsets = band_weights if isinstance(band_weights, tuple) else (band_weights, None)
+    # Packed launches add route flags after the offsets.
+    values, offsets = band_weights[:2] if isinstance(band_weights, tuple) else (band_weights, None)
     offsets = (
         np.array([0, values.size]) if offsets is None else cp.asnumpy(offsets).astype(np.int64)
     )

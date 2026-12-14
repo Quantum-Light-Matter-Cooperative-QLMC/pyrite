@@ -28,6 +28,11 @@ from .cxr import _observation_direction, _validate_groove_escape_direction
 from .segment_escape import _escape_paths_at
 
 
+def _packed_band_backend():
+    """Whether adjacent source bands share one packed CuPy launch (#2054: ROCm too)."""
+    return BACKEND.name in ("cuda", "rocm")
+
+
 def _cutoff_edge(E_grid_eV, cutoff_eV):
     """Bin edges, widths and the bin containing the soft/hard split."""
     edges, widths = node_bin_edges_and_widths(E_grid_eV)
@@ -146,7 +151,7 @@ def _score_coupled_brem_bands(
 ):
     """Score adjacent weighted bands for one direction, in original primary order.
 
-    The source tally requests unit transmission on CUDA FP32. Its layers must
+    The source tally requests unit transmission on CUDA/ROCm FP32. Its layers must
     also have zero attenuation for the portable fallback.
     """
     values = np.zeros((segments["Ne"], len(rules)))
@@ -162,7 +167,7 @@ def _score_coupled_brem_bands(
     if (
         active
         and (len(active) > 1 or unit_transmission)
-        and BACKEND.name == "cuda"
+        and _packed_band_backend()
         and _jit_reduction_enabled()
         and all(element in bremslib_tables for element, _ in composition)
     ):

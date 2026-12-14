@@ -16,7 +16,9 @@ from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from tests.helpers.bremslib import synthetic_bremslib_arrays
 from tests.montecarlo.brem.test_brem_photon_blocking import _segments
 
-_CUDA = pytest.mark.skipif(BACKEND.name != "cuda" or REAL != np.float32, reason="needs CUDA FP32")
+_CUDA_OR_HIP = pytest.mark.skipif(
+    BACKEND.name not in ("cuda", "rocm") or REAL != np.float32, reason="needs CuPy FP32"
+)
 
 
 @pytest.mark.parametrize(
@@ -76,7 +78,7 @@ def _cells(grid):
 
 
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 @pytest.mark.parametrize("grid", ["library", "linear", "duplicate"])
 def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
     from pyrite.montecarlo._cupy_jit import jit
@@ -93,7 +95,7 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
             b = _bremslib_scaled_scalar(x, tops[1], row, upper, nominal)
             expected[index] = a + mix[row] * (b - a)
             actual[index] = _bremslib_scaled_pair(
-                x, tops[0], tops[1], row, lower, upper, nominal, mix[row]
+                x, tops[0], tops[1], row, lower, upper, nominal, mix[row], nominal
             )
 
     cp = BACKEND.xp
@@ -106,9 +108,63 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
     )
 
 
+@pytest.mark.hardware
+@_CUDA_OR_HIP
+@pytest.mark.parametrize("grid", ["library", "linear", "duplicate"])
+def test_interval_lookup_preserves_shared_bracket_bits_on_gpu(grid):
+    """#1888 B14 revisit: the bucket lookup must return the search's bracket."""
+    from pyrite.montecarlo._cupy_jit import jit
+    from pyrite.montecarlo.spectrum.brem_band_jit import _interval_lut, _scaled_pair
+
+    search, lookup = _scaled_pair(False), _scaled_pair(True)
+
+    @jit.rawkernel()
+    def evaluate(nominal, reduced, tops, mix, lower, upper, lut, expected, actual):
+        index = jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x
+        if index < actual.size:
+            row = index // reduced.size
+            x = reduced[index % reduced.size]
+            expected[index] = search(x, tops[0], tops[1], row, lower, upper, nominal, mix[row], lut)
+            actual[index] = lookup(x, tops[0], tops[1], row, lower, upper, nominal, mix[row], lut)
+
+    cp = BACKEND.xp
+    data = tuple(cp.asarray(x) for x in _cells(grid))
+    lut = _interval_lut(data[0])
+    if grid == "duplicate":
+        assert lut is None
+        return
+    assert lut is not None
+    count = data[1].size * data[3].size
+    expected, actual = cp.empty(count, dtype=cp.float32), cp.empty(count, dtype=cp.float32)
+    evaluate(((count + 127) // 128,), (128,), (*data, lut, expected, actual))
+    np.testing.assert_array_equal(
+        cp.asnumpy(actual).view(np.uint32), cp.asnumpy(expected).view(np.uint32)
+    )
+
+
+@pytest.mark.hardware
+@_CUDA_OR_HIP
+def test_interval_lookup_cache_is_bounded_and_identity_keyed(monkeypatch):
+    """#2054: one entry per staged grid object, evicted least recently used."""
+    from pyrite.montecarlo.spectrum import brem_band_jit as band
+
+    monkeypatch.setattr(band, "_LUT_CACHE", type(band._LUT_CACHE)())
+    cp = BACKEND.xp
+    host = _cells("library")[0]
+    first = cp.asarray(host)
+    lut = band._interval_lut(first)
+    assert lut is not None and band._interval_lut(first) is lut
+    grids = [cp.asarray(host) for _ in range(2 * band._LUT_CACHE_SIZE)]
+    for grid in grids:
+        np.testing.assert_array_equal(cp.asnumpy(band._interval_lut(grid)), cp.asnumpy(lut))
+    assert len(band._LUT_CACHE) == band._LUT_CACHE_SIZE
+    kept = [entry[0] for entry in band._LUT_CACHE.values()]
+    assert all(a is b for a, b in zip(kept, grids[-band._LUT_CACHE_SIZE :], strict=True))
+
+
 @pytest.mark.slow
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 @pytest.mark.parametrize(
     ("symbol", "z", "widths"),
     [
@@ -148,6 +204,15 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
 
     monkeypatch.setattr(band, "GROUPING", "ordered")
     monkeypatch.setattr(band, "_group_primary_rows", capture)
+    lookups = []
+    lut_argument = band._lut_argument
+
+    def record_lookup(nominal, enabled):
+        lut, used = lut_argument(nominal, enabled)
+        lookups.append(used)
+        return lut, used
+
+    monkeypatch.setattr(band, "_lut_argument", record_lookup)
 
     def run():
         rows.clear()
@@ -167,6 +232,10 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         control.setattr(band, "_source_launch_eligible", lambda *_: False)
         reference = run()
         expected = rows.copy()
+    # Scoring each band in its own launch (HIP before #2054) gives the same bits.
+    with monkeypatch.context() as control:
+        control.setattr(brem_events, "_packed_band_backend", lambda: False)
+        np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
     assert reference[0, 0] == 0 < reference[1, 0]
     assert np.all(reference[:4, 2] == 0) and np.all(reference[4:6, 2] > 0)
     assert np.all(np.isfinite(reference)) and np.all(reference >= 0)
@@ -175,8 +244,11 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
         for result, ref in zip(rows, expected, strict=True):
             np.testing.assert_array_equal(result, ref)
+    lookups.clear()
     with _count_band_tiles() as counts:
         np.testing.assert_array_equal(run().view(np.uint64), reference.view(np.uint64))
+    # The exact bucket lookup is adopted on HIP only (#2054; rejected on CUDA in #1888).
+    assert lookups and all(used == (BACKEND.name == "rocm") for used in lookups)
     if max(widths) <= 32:
         expected_routes = {"warp": 2}
     elif widths[0] <= 32:
@@ -187,7 +259,7 @@ def test_automatic_bands_match_ordered_rows_and_tail(monkeypatch, symbol, z, wid
 
 
 @pytest.mark.hardware
-@_CUDA
+@_CUDA_OR_HIP
 def test_source_launch_requires_supported_device_and_arithmetic(monkeypatch):
     from pyrite.montecarlo.spectrum import brem_band_jit as band
 

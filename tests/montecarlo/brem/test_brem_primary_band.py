@@ -38,7 +38,7 @@ def table():
 
 
 @pytest.mark.parametrize("absorbing", [False, True])
-def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing):
+def test_coupled_bands_share_one_cupy_scorer_call(monkeypatch, table, absorbing):
     segments = _segments(n=97, n_electrons=6)
     segments["elec_id"] %= 5  # Keep primary 5 in the output without any rows.
     segments["E_repr_keV"] = segments["E_keV"] * 0.99
@@ -85,7 +85,7 @@ def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing)
     values = brem_events._score_coupled_brem_bands(
         segments, rules, unit_transmission=not absorbing, **kwargs
     )
-    if BACKEND.name == "cuda" and brem._jit_reduction_enabled():
+    if brem_events._packed_band_backend() and brem._jit_reduction_enabled():
         assert calls == [126]
     else:
         assert calls == [19, 41, 66]
@@ -98,8 +98,8 @@ def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing)
 
 @pytest.mark.parametrize("n_bands", [1, 2])
 def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_bands):
-    if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
-        pytest.skip("unit-transmission band kernel requires CUDA FP32")
+    if not brem_events._packed_band_backend() or not brem._jit_reduction_enabled():
+        pytest.skip("unit-transmission band kernel requires CUDA/ROCm FP32")
     from pyrite.montecarlo.spectrum import brem_band_jit
     from pyrite.montecarlo.spectrum._brem_band_batch import band_batch_override
 
@@ -139,8 +139,8 @@ def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_band
 
 @pytest.mark.slow
 def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, table):
-    if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
-        pytest.skip("unit-transmission band kernel requires CUDA FP32")
+    if not brem_events._packed_band_backend() or not brem._jit_reduction_enabled():
+        pytest.skip("unit-transmission band kernel requires CUDA/ROCm FP32")
     from pyrite.montecarlo.spectrum import brem_band_jit
     from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS
     from pyrite.montecarlo.spectrum._brem_primary_bands import _count_band_tiles

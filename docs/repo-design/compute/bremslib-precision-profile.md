@@ -723,3 +723,48 @@ non-cone arrays matched byte for byte. The largest full-request cone
 difference was 6.11e-16 relative with FP64 atomic grouping. The 119
 focused CUDA tests passed, including the ordered grouping checks.
 [Issue and evidence index](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2055).
+
+## HIP source-band route (#2054)
+
+Before #2054, ROCm scored each continuous source band in its own fallback
+launch. That launch did two linear `k/T` scans per cell and used the full
+256-lane halving tree. ROCm now uses the packed FP32 source-band route
+from #2040 and #2055, with the shared bracket and the narrow and
+all-bands layouts. It keeps the barrier reduction tree and adds the exact
+256-bucket bracket lookup (B14). That lookup is HIP only, because it
+missed the gate on CUDA (#1888, job 22908). Every route keeps each band's
+node stride and halving order, and ROCm groups primaries in row order. The
+default output bits are therefore unchanged.
+
+Job 23662 (Radeon 8060S, `bfcbfed59cf0`, warp size 32) passed the focused
+ROCm tests, including the packed-versus-per-band and route checks. It
+replayed the #1997 tile in 13 band layouts, with 12 alternating pairs of
+ten calls. Every arm matched the fallback row sums bitwise and won every
+pair. Paired median speedups over the fallback were 1.04–2.36× for the
+shared bracket with barrier tree (B10), 1.15–2.43× with the lookup added,
+and 1.07–2.35× with the wave32 shuffle tail (B13).
+
+Job 23676 ran the Geant4 point-cone requests from #2055: continuous source
+scoring at 3 MeV, seed 107 and a 1,000,000-row chunk, with 7 rotating warm
+rounds of all four arms. Each request asserted its route: main used only
+per-band fallback launches, and every candidate used only packed launches.
+Every score array in every candidate request matched main byte for byte.
+Ratios are main over the candidate, with ranges over the paired requests.
+
+| Scene | Main scoring | B10 | B10 + lookup | B10 + B13 | Lookup over B10 | B13 over B10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| W 3 MeV / 100 µm, 42,951 histories | 60.17 s | 2.582× [2.572, 2.591] | 2.765× [2.758, 2.780] | 2.606× [2.596, 2.627] | 1.073× [1.068, 1.075] | 1.010× [1.008, 1.017] |
+| Si 3 MeV / 1 mm, 23,314 histories | 22.15 s | 3.151× [3.113, 3.180] | 3.403× [3.383, 3.483] | 3.218× [3.153, 3.251] | 1.088× [1.064, 1.102] | 1.022× [1.011, 1.033] |
+
+With the lookup, warm request wall time improved 2.217× on W
+(69.75 → 31.46 s) and 2.557× on Si (25.74 → 10.03 s). W used the
+all-bands route for all 5,371 calls. Si used 1,933 split and 8 standard
+calls per request. Peak host RSS was 1.99 GiB on W and 1.14 GiB on Si.
+The device-wide peak was 21.1 GiB on W and 17.1 GiB on Si; the Radeon
+shares this memory with the host. B10 and the lookup each cleared the
+1.05× gate on both scenes and were adopted. The shuffle tail compiled and
+was bitwise on wave32, but it gained only 1.0–2.2% over B10 and is
+archived. The lookup cache is keyed by staged-grid identity and holds at
+most eight entries. A case scope stages each grid once per case; a caller
+without one restages it, and rebuilds the lookup, on every scorer call.
+[Issue and evidence index](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2054).

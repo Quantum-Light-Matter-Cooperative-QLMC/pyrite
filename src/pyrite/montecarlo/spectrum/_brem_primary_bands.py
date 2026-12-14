@@ -14,7 +14,7 @@ _BAND_TILES: ContextVar[dict[str, int] | None] = ContextVar("band_tiles", defaul
 
 @contextmanager
 def _count_band_tiles():
-    """Collect actual CUDA launch routes for one request."""
+    """Collect actual CuPy (CUDA/ROCm) launch routes for one request."""
     counts = {"split": 0, "warp": 0, "standard": 0, "all_bands": 0, "fallback": 0}
     token = _BAND_TILES.set(counts)
     try:
