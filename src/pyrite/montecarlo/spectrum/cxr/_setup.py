@@ -147,6 +147,7 @@ class SpectrumRequest:
     physical_electrons: Any = None
     coherent_flat_omission_limit: Any = 0.0
     phase_retention: Any = None
+    _stokes: bool = False
     _fiber_history_rolls: Any = None  # experimental retained fixed-grid seam
 
 
@@ -241,6 +242,8 @@ class _SpectrumSetup:
     # Per-hkl route under the device Fourier bin reduction (#1192) only: queued
     # lines per target spectrum, reduced together once all rows are scored.
     bin_line_queues: Any = None
+    stokes: Any = None
+    stokes_basis: Any = None
     # Opt-in temporal profile only: this call's float64 buffer and the
     # realized / offset-free retarded arrival times per row.
     # Validation: temporal-intensity-profile
@@ -532,7 +535,7 @@ def _node_tail(request, E_grid_host):
         x_c = DEFAULT_NODE_SUPPORT_CUTOFF
     if uniform_step(E_grid_host) is None:
         return None
-    n_targets = 3 if request.components else 1
+    n_targets = 3 if request.components or request._stokes else 1
     if getattr(xp, "__name__", "") == "cupy":
         if np.dtype(REAL) != np.float32:
             return None

@@ -364,7 +364,7 @@ def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
     return keep
 
 
-def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp):
+def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp, record=True):
     """Keep mask over one reflection's rows on the per-hkl route, within ``good``.
 
     Validation: absorption-pruning-escape-bound
@@ -373,7 +373,8 @@ def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp):
     if policy is None:
         return good
     keep = good & _line_keep(transmission, fraction, policy.threshold, xp)
-    policy.record("cxr", int(xp.count_nonzero(good)), int(xp.count_nonzero(keep)))
+    if record:
+        policy.record("cxr", int(xp.count_nonzero(good)), int(xp.count_nonzero(keep)))
     return keep
 
 

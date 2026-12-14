@@ -314,7 +314,7 @@ def shared_bin_lines() -> Generator[SharedLineSink]:
 def _host_queues(st, queues):
     """``queues``, or a shared-sink view of them for a single-target incoherent call."""
     sink = _SHARED_SINK.get()
-    if sink is None or st.request.components or st.request.coherent:
+    if sink is None or st.request.components or st.request.coherent or st.request._stokes:
         return queues
     return sink.bind(st, queues)
 

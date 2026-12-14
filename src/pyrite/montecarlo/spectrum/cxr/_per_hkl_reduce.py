@@ -40,6 +40,12 @@ def commit_reflection_lines(st, lines):
     """
     if lines is None:
         return
+    if st.stokes is not None:
+        targets, E_r, a_width, weight, idx, T_abs = lines
+        good = xp.isfinite(weight) & (weight > 0)
+        good = cxr_per_hkl_keep(st, T_abs, st.piece_fraction[idx], good, xp=xp, record=False)
+        _reduce_lineshapes(st, targets, E_r, a_width, good)
+        return
     # NVTX sub-ranges are a no-op off the profiled GPU path. Lazy import:
     # runner imports this module, so a top-level import would be circular.
     from ...runner import _nsys_pop, _nsys_push
