@@ -30,6 +30,9 @@ Reusable Python implementations invoked by `pyrite-dev` live in
 - `__init__.py` makes the directory importable for wrapper tests.
 - `hooks/sync-skills.sh` is the pre-commit hook that regenerates
   `.claude/skills` from `.agents/skills`.
+- [`reliable_precision/`](reliable_precision/README.md) seals and runs paired
+  reliable-precision confirmations, resumes interrupted campaigns, records
+  per-unit memory, and replays archived decisions on CPU.
 - One-off benchmarks and evidence scripts belong in `checks/`, not here.
 
 Prefer the canonical `pyrite-dev ...` commands listed in `AGENTS.md`.

@@ -159,6 +159,8 @@ def test_sync_paths_ship_checks_entry_shims_and_build_metadata():
     # The entry shims live under src/pyrite/_entry/ now, so they travel via "src";
     # checks/ still ships the real reproduce_all logic.
     assert "checks" in remote.SYNC_PATHS
+    assert "scripts/__init__.py" in remote.SYNC_PATHS
+    assert "scripts/reliable_precision" in remote.SYNC_PATHS
     assert "src" in remote.SYNC_PATHS
     assert "pyproject.toml" in remote.SYNC_PATHS
     assert "README.md" in remote.SYNC_PATHS

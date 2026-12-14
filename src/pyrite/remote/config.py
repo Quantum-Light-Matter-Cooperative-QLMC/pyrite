@@ -88,6 +88,8 @@ ZHAI_STEM = "zhai"
 SYNC_PATHS = [
     "src",
     "checks",
+    "scripts/__init__.py",
+    "scripts/reliable_precision",
     "pyproject.toml",
     "pixi.lock",
     "README.md",
