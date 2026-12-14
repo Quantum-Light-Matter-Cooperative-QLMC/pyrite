@@ -166,10 +166,10 @@ def slot_timer(log):
     """Time top-level adapter calls per slot and count nested (stratum) calls."""
     from pyrite._backend import BACKEND
     from pyrite._cxr_grid_policy import CxrGridToleranceError
-    from pyrite.montecarlo.runner import case_driver
+    from pyrite.montecarlo.runner import cxr_phase
     from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter
 
-    check_truncation = case_driver.check_cxr_truncation
+    check_truncation = cxr_phase.check_cxr_truncation
     original = EmissionAdapter.evaluate
     depth = [0]
 
@@ -199,12 +199,12 @@ def slot_timer(log):
             return None
 
     EmissionAdapter.evaluate = evaluate
-    case_driver.check_cxr_truncation = check
+    cxr_phase.check_cxr_truncation = check
     try:
         yield
     finally:
         EmissionAdapter.evaluate = original
-        case_driver.check_cxr_truncation = check_truncation
+        cxr_phase.check_cxr_truncation = check_truncation
 
 
 def replay_once(name, case, tp):

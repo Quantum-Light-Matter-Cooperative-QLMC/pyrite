@@ -28,15 +28,14 @@ from ._formation import (
     _delta_omega_max,
     _escape_phase,
     _formation_cxr,
+    _formation_good,
     _formation_SP,
     formation_window_half_width,
 )
-from ._grouped import accumulate_flight_grouped
+from ._grouped import _accumulate_grouped_row, _reduce_grouped_fields
 from ._host_lines import host_lines_apply, host_reflection_lines
 from ._kernels import (
     _cxr_amp_sq_core,
-    _energy_slices,
-    _flight_blocks,
     _in_medium_kinematics,
     _interp_elemental_mu,
     _interp_gather1d,
@@ -57,32 +56,13 @@ from ._recoil import (
     _recoil_line_allowed,
     _recoil_slope_factor,
 )
+from ._stokes import _add_stokes, _stokes_powers, lab_fields, stokes_fields
 from ._temporal import (
     CoherentRow,
-    add_boxes,
     add_coherent_row,
     coherent_offset_chi,
     delta_omega_on_profile,
-    formation_mean_transmission,
 )
-
-
-def _formation_good(amp, t_L, cxr_rows, coefs):
-    """Live lines: finite positive amplitude, finite complex polarization
-    coefficients, and a finite, non-vanishing attenuation profile (``apb = 0``
-    only where both ends are opaque).
-
-    A line whose coupling reads past the atomic data's end has a NaN
-    coefficient while its scalar amplitude stays finite; it is dropped here
-    rather than poisoning the field sum. Validation: line-grid-emission-ceiling
-    """
-    _, _, _, apb, bma, _ = cxr_rows
-    good = (
-        xp.isfinite(amp) & (amp > 0) & (t_L > 0) & xp.isfinite(apb) & (apb > 0) & xp.isfinite(bma)
-    )
-    for c in coefs:
-        good &= xp.isfinite(c)
-    return good
 
 
 def _row_decoherence_factor(st, g_vec_d):
@@ -422,7 +402,7 @@ def _decoherence_blend(st, F, grouped, flat, keep):
 
 
 def _coherent_electron_grouped_row(
-    st, elec_id_sel, cxr_rows_sel, d_geom_sel, g_phase_sel, L_esc_sel, coefs_sel
+    st, elec_id_sel, cxr_rows_sel, d_geom_sel, g_phase_sel, L_esc_sel, coefs_sel, *, stokes=False
 ):
     """sum_e |sum_{j in e} E_j|^2 for one row's kept, finite segments,
     using the SAME group-then-reduce-then-square pattern as the
@@ -431,37 +411,22 @@ def _coherent_electron_grouped_row(
     :class:`_FormationLines` ``lines_sel``) is already restricted to this
     row's kept, finite segments and shares one length; ``coefs_sel``:
     per-polarization complex per-segment coefficients (same restriction)."""
-    req = st.request
-    chunk = req.chunk
-    E_grid = st.E_grid
-    omega_grid = st.omega_grid
-    delta_omega_grid = st.delta_omega_grid
-    sinc_cutoff = req.sinc_cutoff
-
     gid = _to_cpu(elec_id_sel)
     perm = np.argsort(gid, kind="stable")
     gid = gid[perm]
     starts = np.flatnonzero(np.concatenate(([True], gid[1:] != gid[:-1])))
     bounds = np.append(starts, gid.size)
-    row_total = xp.zeros(E_grid.size, dtype=REAL)
     perm_xp = xp.asarray(perm)
-    cxr_rows_p = cxr_rows_sel.take(perm_xp)
-    d_p = d_geom_sel[perm_xp]
-    gp_p = g_phase_sel[perm_xp]
-    Lesc_p = L_esc_sel[perm_xp]
-    coefs_p = [c[perm_xp] for c in coefs_sel]
-    for ka, kb in _flight_blocks(bounds, chunk):
-        rows = slice(bounds[ka], bounds[kb])
-        block_lines = cxr_rows_p.take(rows)
-        offsets = bounds[ka:kb] - bounds[ka]
-        for e_sl in _energy_slices(bounds[kb] - bounds[ka], chunk, E_grid.size):
-            arg = d_p[rows][:, None] * omega_grid[None, e_sl] - gp_p[rows][:, None]
-            arg = arg - _escape_phase(Lesc_p[rows], delta_omega_grid[..., e_sl])
-            SP = _formation_SP(st, block_lines, e_sl, sinc_cutoff=sinc_cutoff) * xp.exp(1j * arg)
-            for c in coefs_p:
-                field = xp.add.reduceat(c[rows][:, None] * SP, offsets, axis=0)
-                row_total[e_sl] += (xp.abs(field) ** 2).sum(axis=0)
-    return row_total
+    return _reduce_grouped_fields(
+        st,
+        bounds,
+        cxr_rows_sel.take(perm_xp),
+        d_geom_sel[perm_xp],
+        g_phase_sel[perm_xp],
+        L_esc_sel[perm_xp],
+        [c[perm_xp] for c in coefs_sel],
+        stokes=stokes,
+    )
 
 
 def _coherent_jit_grouped_row(st, elec_id_sel, per_cxr_sel, L_esc_sel, formation_sel, out):
@@ -634,7 +599,8 @@ def _accumulate_reflection_coherent(
     # than being absorbed into that slope; the formation factor's
     # refractive slope ``half_dL`` is a third such product.
     _use_jit_coherent_reduction = (
-        _policy._USE_JIT_COHERENT_REDUCTION
+        st.stokes is None
+        and _policy._USE_JIT_COHERENT_REDUCTION
         and getattr(xp, "__name__", "") == "cupy"
         and np.dtype(REAL) == np.dtype(np.float32)
     )
@@ -751,22 +717,49 @@ def _accumulate_reflection_coherent(
             ) * xp.exp(1j * arg)
             for c, f in zip(coefs, fields, strict=True):
                 f[i0:i1] += c[sel] @ SP
-    flat_total = sum(xp.abs(f) ** 2 for f in fields)
-    if decoherence_active:
+    _commit_coherent_fields(
+        st,
+        fields,
+        wm,
+        decoherence_active,
+        F_row,
+        keep,
+        good,
+        idx,
+        cxr_rows,
+        d,
+        g_phase,
+        L_esc,
+        coefs,
+    )
+
+
+def _commit_coherent_fields(
+    st, fields, wm, active, factor, keep, good, idx, lines, d, phase, L_esc, coefs
+):
+    """Commit the flat field and optional per-electron floor in the same basis."""
+    polarized = st.stokes is not None
+    if polarized:
+        flat = xp.stack(_stokes_powers(st, *fields))
+    else:
+        flat = sum(xp.abs(f) ** 2 for f in fields)
+    if active:
         sel_full = xp.flatnonzero(good)
         grouped_total = _coherent_electron_grouped_row(
             st,
-            seg_elec_id[idx][sel_full],
-            cxr_rows.take(sel_full),
+            st.seg_elec_id[idx][sel_full],
+            lines.take(sel_full),
             d[sel_full],
-            g_phase[sel_full],
+            phase[sel_full],
             L_esc[sel_full],
             [c[sel_full] for c in coefs],
+            stokes=polarized,
         )
-        spec[:] += _decoherence_blend(st, F_row, grouped_total, flat_total, keep) * wm
+        flat = _decoherence_blend(st, factor, grouped_total, flat, keep)
+    if polarized:
+        _add_stokes(st, flat, wm)
     else:
-        spec[:] += flat_total * wm
-    return
+        st.spec[:] += flat * wm
 
 
 def _accumulate_reflection(
@@ -849,14 +842,11 @@ def _reflection_lines(
     Validation: temporal-intensity-profile
     Validation: cbs-amplitude
     """
-    if host_lines_apply(st, mu_tables):
+    polarized = st.stokes is not None
+    if not polarized and host_lines_apply(st, mu_tables):
         return host_reflection_lines(st, g_vec_d, e_s, e_p, g2, (chi_re, chi_im, u_re, u_im), wm)
     req = st.request
-    components = req.components
     coherent = req.coherent
-    spec = st.spec
-    spec_pxr = st.spec_pxr
-    spec_cbs = st.spec_cbs
     cxr_electron = st.cxr_electron
     v_all = st.v_all
     gamma_all = st.gamma_all
@@ -944,16 +934,14 @@ def _reflection_lines(
     for e_d, g_dot_e in ((e_s, g_dot_es), (e_p, g_dot_ep)):
         v_dot_e = dot_g(v, e_d)
         k_dot_e = om * delta * dot_g(grad[idx], e_d)
-        if coherent or grouped:
+        if coherent or grouped or polarized:
             # Complex amplitudes retained verbatim -- the phased-field paths
             # (global-coherent and flight-grouped) keep the un-reassociated
             # expression and their goldens are unaffected.
             pxr_num, f_cbs = _quantum_line_factors(
                 h, gamma, vdg, k_dot_v, k_dot_g, g2, k_mag**2, v_dot_e, g_dot_e, k_dot_e
             )
-            pol_A.append(
-                chi / detuning * pxr_num + eUg_over_m * f_cbs
-            )  # keep phase: orthogonal pols still add incoherently
+            pol_A.append(_cxr_field(req._stokes, chi, detuning, pxr_num, eUg_over_m, f_cbs))
             continue
         # Incoherent |A|^2 in one fused real kernel (reassociated, NOT
         # bit-for-bit; ledger + regen required -- see _cxr_amp_sq_core,
@@ -978,6 +966,9 @@ def _reflection_lines(
         A2 += a2
         A2_pxr += a2_pxr
         A2_cbs += a2_cbs
+
+    if polarized and not grouped:
+        pol_A = lab_fields(st.stokes_basis, e_s, e_p, *pol_A)
 
     # -- 6. Beer-Lambert escape factor ----------------------------------------
     # Straight path along n_hat to whichever face the photon exits. The escape
@@ -1020,26 +1011,9 @@ def _reflection_lines(
     # only the quadrature of the energy sweep along the flight -- which is
     # the point -- and not the number of independent emitters.
     if gid_all is not None:  # i.e. ``grouped``, narrowed for the gather below
-        amp = xp.sqrt(ALPHA_FS * om / (4.0 * xp.pi**2 * HBARC_EV_ANG))
-        coefs = [(amp * t_L) * A_e for A_e in pol_A]
-        good = _formation_good(amp, t_L, cxr_rows, coefs)
-        sel = xp.flatnonzero(good)
-        if sel.size == 0:
-            return None
-        if st.temporal_buf is not None:
-            # Substep pieces tile their flight's pulse in arrival time, so
-            # per-piece boxes square per flight. Validation: temporal-intensity-profile
-            _, a_vac, _, apb, bma, q = (a[sel] for a in cxr_rows)
-            c2 = sum(xp.abs(c[sel]) ** 2 for c in coefs)
-            mass = c2 * xp.pi * formation_mean_transmission(apb, bma, q) / a_vac * wm
-            add_boxes(
-                req.temporal,
-                st.temporal_buf,
-                st.temporal_tau[idx[sel]],
-                HBARC_EV_ANG * a_vac,
-                mass,
-            )
-        accumulate_flight_grouped(st, idx, sel, coefs, cxr_rows, L_esc, recoil_phase, g_vec_d, wm)
+        _accumulate_grouped_row(
+            st, idx, om, t_L, pol_A, cxr_rows, L_esc, recoil_phase, g_vec_d, wm, e_s, e_p
+        )
         return None
 
     # -- 7c. coherent (phased) accumulation -----------------------------------
@@ -1062,14 +1036,37 @@ def _reflection_lines(
     # weight = everything except the sinc^2 (times the mosaic weight wm);
     # a_width converts (E - E_res) to the sinc argument: P t_L = a_width(E - E_res).
     pref = ALPHA_FS * om / (4.0 * xp.pi**2 * HBARC_EV_ANG) * t_L**2 * T_abs
-    weight = pref * A2 * wm
-    targets = [(weight, spec)]
-    if components:
-        targets += [(pref * A2_pxr * wm, spec_pxr), (pref * A2_cbs * wm, spec_cbs)]
+    weight, targets = _incoherent_targets(st, pol_A, A2, A2_pxr, A2_cbs, pref, wm)
     # Exact slope kappa D at the root: the sinc width and its energy Jacobian.
     # Validation: line-recoil-in-medium-root
     a_width = (dnm * kappa) * t_L / (2.0 * HBARC_EV_ANG)
     return ReflectionLines(targets, E_r, a_width, weight, idx, T_abs)
+
+
+def _cxr_field(channel, chi, detuning, pxr_num, eUg_over_m, f_cbs):
+    if channel == "pxr":
+        return chi / detuning * pxr_num
+    if channel == "cbs":
+        return eUg_over_m * f_cbs
+    return chi / detuning * pxr_num + eUg_over_m * f_cbs
+
+
+def _incoherent_targets(st, pol_A, A2, A2_pxr, A2_cbs, pref, wm):
+    if st.stokes is not None:
+        weight_scale = pref * wm
+        powers = stokes_fields(*pol_A)
+        return (
+            weight_scale * powers[0],
+            [
+                (weight_scale * s, out)
+                for s, out in zip(powers[-len(st.stokes) :], st.stokes, strict=True)
+            ],
+        )
+    weight = pref * A2 * wm
+    targets = [(weight, st.spec)]
+    if st.request.components:
+        targets += [(pref * A2_pxr * wm, st.spec_pxr), (pref * A2_cbs * wm, st.spec_cbs)]
+    return weight, targets
 
 
 def _accumulate_per_hkl(st):

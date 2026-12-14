@@ -590,6 +590,7 @@ def test_selected_reflections_feed_the_measured_bandwidth_audit(monkeypatch):
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
 
     sweep = material_sweep("mos2")
     sweep = replace(
@@ -604,13 +605,13 @@ def test_selected_reflections_feed_the_measured_bandwidth_audit(monkeypatch):
     # This test checks what the audit sees, not that share, so widen it.
     case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 1e-3
     seen = {}
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
 
     def spy(case, audit):
         seen.update(audit)
         return check(case, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", spy)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", spy)
     result = case_driver.run_case(case, transport_core="lockstep")
     selected = result["reflection_selection"]["radiators"][0]["reflections"]
     assert selected > 100 * len(case["hkl_list"])
@@ -664,15 +665,16 @@ def test_defaulted_refusal_rescores_on_the_ceiling_and_explicit_refusal_raises(m
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
 
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
 
     def strict(case, audit):
         payload = case["line_grid_policy"]
         bandwidth = {**payload["bandwidth"], "truncation_limit": 1e-300}
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     case = _hbn_case(1000.0)
     ceiling = case["line_grid_policy"]["bandwidth"]["stop_eV"]
     with pytest.warns(CxrGridTruncationWarning, match="rescoring on the kinematic-ceiling"):
@@ -749,8 +751,9 @@ def test_defaulted_refusal_rescores_on_the_extended_stop(monkeypatch):
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
 
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
     seen = {}
 
     def strict(case, audit):
@@ -764,7 +767,7 @@ def test_defaulted_refusal_rescores_on_the_extended_stop(monkeypatch):
         bandwidth = {**payload["bandwidth"], "truncation_limit": limit}
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     # Isolate native-line extension from the wider perfect-slab Bragg windows.
     case = {**_hbn_case(1000.0), "mosaic_fwhm_rad": 1e-6}
     ceiling = case["line_grid_policy"]["bandwidth"]["stop_eV"]
@@ -789,8 +792,9 @@ def test_a_refused_rescore_extends_again(monkeypatch):
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
 
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
     calls = []
 
     def strict(case, audit):
@@ -804,7 +808,7 @@ def test_a_refused_rescore_extends_again(monkeypatch):
         bandwidth = {**payload["bandwidth"], "truncation_limit": 0.5 * share}
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     # Isolate native-line extension from the wider perfect-slab Bragg windows.
     case = {**_hbn_case(1000.0), "mosaic_fwhm_rad": 1e-6}
     ceiling = case["line_grid_policy"]["bandwidth"]["stop_eV"]
@@ -849,6 +853,7 @@ def test_observation_directions_extend_one_joint_axis(monkeypatch):
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
     from pyrite.montecarlo.runner.artifacts import _case_geometry
 
     case = _hbn_case(1000.0)
@@ -856,7 +861,7 @@ def test_observation_directions_extend_one_joint_axis(monkeypatch):
     c, s = np.cos(0.05), np.sin(0.05)
     n1 = np.array([c * n0[0] - s * n0[1], s * n0[0] + c * n0[1], n0[2]])
     directions = np.stack([n0, n1 / np.linalg.norm(n1)])
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
     calls = []
 
     def strict(case, audit):
@@ -869,7 +874,7 @@ def test_observation_directions_extend_one_joint_axis(monkeypatch):
         bandwidth = {**payload["bandwidth"], "truncation_limit": 0.5 * share}
         return check({**case, "line_grid_policy": {**payload, "bandwidth": bandwidth}}, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     with pytest.warns(CxrGridTruncationWarning, match="rescoring on"):
         result = case_driver.run_case(
             case, transport_core="lockstep", observation_directions=directions
@@ -942,10 +947,11 @@ def test_fallback_rescore_survives_an_allocation_retry(monkeypatch):
     Validation: line-grid-resonance-bandwidth
     """
     import pyrite.montecarlo.runner.case_driver as case_driver
+    import pyrite.montecarlo.runner.cxr_phase as cxr_phase
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner.oom import _SpectrumPhaseOOM
 
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
 
     def strict(case, audit):
         payload = case["line_grid_policy"]
@@ -965,7 +971,7 @@ def test_fallback_rescore_survives_an_allocation_retry(monkeypatch):
                 raise _SpectrumPhaseOOM("characteristic", DummyOOM())
         return characteristic(emission, batch, Ne_brem)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", strict)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", strict)
     monkeypatch.setattr(case_driver, "_characteristic_phase", flaky)
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu_oom", (DummyOOM,))
     # Route through the allocation-retry driver the GPU path uses.

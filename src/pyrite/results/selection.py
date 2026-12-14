@@ -238,6 +238,8 @@ _RECORD_ARRAY_FIELDS = (
     "E_grid_brem",
     "brem_wide",
     "spec_coherent",
+    "spec_stokes",
+    "spec_coherent_stokes",
     "spec_characteristic",
     "spec_channeling",
     "spec_transition",
@@ -250,6 +252,8 @@ CXR_RECORD_KEYS = (
     "spec",
     "E_grid",
     "spec_coherent",
+    "spec_stokes",
+    "spec_coherent_stokes",
     "spec_characteristic",
     "spec_channeling",
     "spec_transition",
@@ -306,6 +310,8 @@ def merge_dataset(local, incoming, dataset, force=False):
             if dataset == "line" and "spec" in inc:
                 for companion in (
                     "spec_coherent",
+                    "spec_stokes",
+                    "spec_coherent_stokes",
                     "spec_characteristic",
                     "spec_channeling",
                     "spec_transition",

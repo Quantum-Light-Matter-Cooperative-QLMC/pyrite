@@ -131,6 +131,7 @@ def test_case_old_slot_pickle_and_marked_io_round_trips(tmp_path, monkeypatch):
                     "cxr_fiber_batch_size",
                     "absorption_pruning",
                     "entry_sampling",
+                    "cxr_stokes",
                 )
             ],
         )
@@ -153,9 +154,9 @@ def test_cone_split_case_pickles_with_and_without_a_realization():
     plain = Case(**_legacy_case(), cone_split=split)
     # A split case keeps an absent realization slot before its own field; the
     # later absent characteristic chunk (#1455), math mode (#1468), fiber
-    # domain fields (#1483), absorption pruning (#1568) and entry sampling
-    # (#1898) are dropped.
-    assert len(plain.__getstate__()) == len(fields(Case)) - 6
+    # domain fields (#1483), absorption pruning (#1568), entry sampling
+    # (#1898) and CXR Stokes (#1341) are dropped.
+    assert len(plain.__getstate__()) == len(fields(Case)) - 7
     assert pickle.loads(pickle.dumps(plain)) == plain
     marked = bind_realization(plain, MARKER)
     restored = pickle.loads(pickle.dumps(marked))

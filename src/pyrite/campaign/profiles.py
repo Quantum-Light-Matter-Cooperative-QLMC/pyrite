@@ -706,6 +706,8 @@ def case_content_key(
         payload["line_escape_model"] = COHERENT_CXR_ESCAPE_MODEL
         payload["coherent_population_model"] = COHERENT_POPULATION_MODEL
         payload["physical_bunch_electrons"] = physical_bunch_electrons(case)
+    if not case.get("cxr_stokes"):
+        payload["case"].pop("cxr_stokes", None)
     # Planar channeling zone (#506): divergence-only, so channeling-off keys
     # are unchanged. The record itself (plane, margin, numerics) is in "case".
     if case.get("channeling") is not None:

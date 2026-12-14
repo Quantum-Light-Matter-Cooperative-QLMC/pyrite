@@ -108,6 +108,31 @@ def test_spectrum_bytes_roundtrip_bit_for_bit(tmp_path):
     assert loaded.tobytes() == spectrum.tobytes()
 
 
+def test_stokes_record_roundtrips_in_line_component_and_cas(tmp_path):
+    from pyrite.checkpoints import _checkpoint_store, persistence
+    from pyrite.results.selection import project_dataset
+
+    stokes = np.array([[1.0, -0.1, 0.2, -0.3], [2.0, 0.5, -0.7, 0.1]])
+    record = {
+        "E_grid": np.array([1000.0, 1100.0]),
+        "spec": stokes[:, 0],
+        "spec_coherent": stokes[:, 0] * 2,
+        "spec_stokes": stokes,
+        "spec_coherent_stokes": stokes * 2,
+        "brem": np.zeros(2),
+        "eta": 0.0,
+        "case": {"crystal": "hopg", "cxr_stokes": True},
+    }
+    results = {"cfg": {30.0: record}}
+    _checkpoint_store.save("hopg", tmp_path, results)
+    loaded = _checkpoint_store.load("hopg", tmp_path)
+    view = project_dataset(loaded, "line")["cfg"][30.0]
+    payload = persistence._cas_payload_from_record(loaded["cfg"][30.0])
+    for key in ("spec_stokes", "spec_coherent_stokes"):
+        assert view[key].tobytes() == record[key].tobytes()
+        assert payload[key].tobytes() == record[key].tobytes()
+
+
 def test_dump_load_preserves_container_kinds_nulls_and_numpy_dtypes(tmp_path):
     path = tmp_path / "shapes.pkl"
     payload = {

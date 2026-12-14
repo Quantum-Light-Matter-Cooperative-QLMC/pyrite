@@ -120,7 +120,7 @@ susceptibility/refraction onset for default anomalous HOPG.
 The first failure in the ledger's *universal rejection* implication is the
 predicate: the coherent route tests the scalar positive prefactor `amp`, time,
 and finite formation attenuation, **not** the complex coefficients
-`pol_A`/`coefs`. See `_per_hkl.py::_formation_good` and
+`pol_A`/`coefs`. See `_formation.py::_formation_good` and
 `_accumulate_reflection_coherent`, and `_batched.py::_batched_coherent_block`.
 The current `coherent_jit_kernel.py` reads the polarization coefficients
 without the ledger's claimed `amp != amp` rejection guard. A NaN coefficient
@@ -323,7 +323,7 @@ Fresh context, worktree `issue-1101-ceiling-reverify` at `e45ebefbd`. Read
 first: the ledger row's Claim/Code/Source/Checks/Anchor and the signatures
 and docstrings of `campaign/sweep.py::_automatic_cxr_grid_policy`,
 `_kernels.py::_cxr_emission_ceiling`, `::_cxr_table_nan_onsets` and
-`_per_hkl.py::_formation_good`. The derivation below was fixed before the
+`_formation.py::_formation_good`. The derivation below was fixed before the
 implementation bodies and the earlier sections of this page were read. The
 nominal-energy premise of `line-grid-kinematic-bandwidth` is a separate, known
 discrepancy and is not adjudicated here; the energy-conservation cap below
@@ -775,7 +775,7 @@ Scripts are in the session scratchpad; none are committed.
   (`_batched_coherent_block`); it is verified here by inspection and by
   probe 4.
 - **Code field.** The ledger `Code` field omits marker-bearing owners:
-  `_per_hkl.py::_formation_good`, `_batched.py::_batched_coherent_block`,
+  `_formation.py::_formation_good`, `_batched.py::_batched_coherent_block`,
   and `directional.py::line_window_ceiling_eV`. The last is an upper-only
   warning helper that omits the data cap by design. The ledger tests pass.
 

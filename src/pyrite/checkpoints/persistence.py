@@ -103,6 +103,8 @@ _CAS_OPTIONAL_PAYLOAD_KEYS = frozenset(
         "brem_wide",
         "hit_frac",
         "spec_coherent",
+        "spec_stokes",
+        "spec_coherent_stokes",
         "spec_characteristic",
         "spec_channeling",
         "channeling_diagnostics",

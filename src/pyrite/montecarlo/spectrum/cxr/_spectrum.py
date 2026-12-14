@@ -6,6 +6,8 @@ route, and finalizes. :func:`mc_cxr_spectrum_solid_angle` integrates the result
 over a detector solid angle.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
@@ -18,8 +20,10 @@ from ._coverage import (
     line_data_coverage_enabled,
     publish_line_data_coverage,
 )
+from ._kernels import _audit_skips_reduction
 from ._per_hkl import _accumulate_per_hkl
 from ._setup import SpectrumRequest, _prepare_spectrum
+from ._stokes import lab_basis
 
 
 def mc_cxr_spectrum(
@@ -60,6 +64,8 @@ def mc_cxr_spectrum(
     coherent_flat_omission_limit=0.0,
     phase_retention=None,
     _fiber_history_rolls=None,
+    *,
+    stokes=False,
 ):
     """
     Per-electron CXR spectrum d2N/dE dOmega [photons / eV / sr / electron] on
@@ -149,6 +155,15 @@ def mc_cxr_spectrum(
         Validation: node-support-window-tail
     components
         Return separate PXR and CBS diagonal contributions with the total.
+    stokes
+        ``True`` returns the intrinsic PXR + CBS Stokes density on the supplied
+        energy grid, with columns I, Q, U, V. I is bitwise equal to the scalar
+        result. Use ``"pxr"`` or ``"cbs"`` for the corresponding diagonal
+        channel alone, without PXR/CBS interference.
+        Q references sample +x projected onto the sky plane (sample +y
+        near the x axis). V is positive for the Jones vector (1, +i) in a
+        right-handed transverse frame. With components=True only the total
+        is replaced by its Stokes density. Validation: cxr-stokes-output
     mosaic_fwhm_rad, mosaic_nodes
         Mosaic rocking-curve FWHM and quadrature nodes per tilt axis.
     mosaic_sampling, mosaic_seed
@@ -280,7 +295,63 @@ def mc_cxr_spectrum(
         phase_retention=phase_retention,
         _fiber_history_rolls=_fiber_history_rolls,
     )
-    return _mc_spectrum(request)
+    if stokes and _fiber_history_rolls is not None:
+        raise ValueError("Stokes output requires the reflection and crystallite orientation route")
+    if stokes in ("pxr", "cbs"):
+        if components or any(
+            x is not None for x in (temporal, coefficient_capture, truncation_audit)
+        ):
+            raise ValueError("single-channel Stokes requests return only the selected spectrum")
+        return _stokes_spectrum(request, stokes)
+    if stokes is not True and stokes is not False:
+        raise ValueError("stokes must be False, True, 'pxr', or 'cbs'")
+    if stokes and _audit_skips_reduction(truncation_audit):
+        raise ValueError("Stokes output requires a spectrum reduction")
+    result = _mc_spectrum(request)
+    if not stokes:
+        return result
+    if components:
+        total, pxr, cbs = result
+        return _stokes_spectrum(request, "total", total), pxr, cbs
+    return _stokes_spectrum(request, "total", result)
+
+
+def _stokes_spectrum(request, channel, intensity=None):
+    """Reduce signed Stokes densities while preserving the production trace."""
+    audit = request.truncation_audit
+    if audit is not None and "ceiling_eV" in audit:
+        # Preserve the production line window without writing the caller's audit.
+        audit = {"ceiling_eV": audit["ceiling_eV"]}
+    else:
+        audit = None
+    st = _prepare_spectrum(
+        replace(
+            request,
+            _stokes=channel,
+            components=False,
+            temporal=None,
+            coefficient_capture=None,
+            truncation_audit=audit,
+        )
+    )
+    n_targets = 4 if intensity is None else 3
+    st.stokes = tuple(xp.zeros(st.E_grid.size, dtype=xp.float64) for _ in range(n_targets))
+    st.stokes_basis = tuple(xp.asarray(axis, dtype=REAL) for axis in lab_basis(st.n_hat))
+    _accumulate_per_hkl(st)
+    if st.node_tail is not None:
+        st.node_tail.apply(st.stokes)
+    reduced = _to_cpu(xp.stack(st.stokes, axis=1) / st.Ne)
+    if intensity is not None:
+        return np.column_stack((intensity, reduced))
+    if request.coherent and request.physical_electrons is not None:
+        require_resolved_power(
+            reduced[:, 0],
+            energy_eV=st.E_grid_host,
+            incident_samples=st.Ne,
+            physical_electrons=request.physical_electrons,
+            quantity=f"{channel}_spectral_power",
+        )
+    return reduced
 
 
 def _finalize_spectrum(st):
@@ -475,6 +546,8 @@ def mc_cxr_spectrum_solid_angle(
         raise ValueError("n_hats must be (N, 3)")
     if weights.shape != (n_hats.shape[0],):
         raise ValueError("weights must be (N,) matching n_hats")
+    if kwargs.get("stokes") and n_hats.shape[0] > 1:
+        raise ValueError("Stokes output needs a single observation direction")
     if groove is not None and n_hats.shape[0] > 1:
         raise ValueError(
             "groove escape supports n_side=1 only -- detector tiles break "

@@ -309,6 +309,10 @@ class CxrSpectra:
     """Incoherent PXR/CBS density; always present."""
     coherent: SpectralDensity | None = None
     """Coherent PXR/CBS density on the same grid, or ``None`` if not requested."""
+    incoherent_stokes: np.ndarray | None = None
+    """Intrinsic kinematic PXR/CBS density with columns ``I, Q, U, V``."""
+    coherent_stokes: np.ndarray | None = None
+    """Intrinsic coherent kinematic PXR/CBS Stokes density, when requested."""
 
     def __post_init__(self) -> None:
         if not isinstance(self.incoherent, SpectralDensity):
@@ -321,6 +325,19 @@ class CxrSpectra:
                 or self.incoherent.normalization != self.coherent.normalization
             ):
                 raise ValueError("CXR modes must share their photon-energy grid and normalization")
+        for key, spectrum in (
+            ("incoherent_stokes", self.incoherent),
+            ("coherent_stokes", self.coherent),
+        ):
+            values = getattr(self, key)
+            if values is None:
+                continue
+            array = np.asarray(values, dtype=np.float64)
+            if spectrum is None or array.shape != (spectrum.photon_energy_eV.size, 4):
+                raise ValueError(f"{key} must have four columns on its CXR energy grid")
+            if not np.isfinite(array).all():
+                raise ValueError(f"{key} must contain finite Stokes densities")
+            object.__setattr__(self, key, array)
 
 
 @dataclass(frozen=True, init=False)

@@ -854,6 +854,7 @@ class Numerics:
                         else {}
                     ),
                     **({"temporal_profile": True} if radiation.temporal_profile else {}),
+                    **({"cxr_stokes": True} if radiation.cxr_stokes else {}),
                 },
             },
             "execution": {

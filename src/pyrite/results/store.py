@@ -444,6 +444,9 @@ def store_result(results, case, out):
     # overlay, run.repair_cxr_spec) gates on its presence.
     if out.get("spec_coherent") is not None:
         results[name][E0]["spec_coherent"] = out["spec_coherent"]
+    for key in ("spec_stokes", "spec_coherent_stokes"):
+        if key in out:
+            results[name][E0][key] = out[key]
     for key in LINE_COMPONENT_KEYS:
         if out.get(key) is not None:
             results[name][E0][key] = out[key]

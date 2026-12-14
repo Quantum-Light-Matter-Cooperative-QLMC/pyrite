@@ -97,7 +97,7 @@ def test_selection_refuses_coherent_emission():
 def test_automatic_bandwidths_select_the_same_reflections(bandwidth, monkeypatch):
     """A shorter production axis must not change the net selector's band (#1243)."""
     from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
-    from pyrite.montecarlo.runner import case_driver, diffracted_brem
+    from pyrite.montecarlo.runner import cxr_phase, diffracted_brem
 
     # DBR has its own build-time reflection set, outside the selected native-line audit.
     monkeypatch.setattr(
@@ -105,13 +105,13 @@ def test_automatic_bandwidths_select_the_same_reflections(bandwidth, monkeypatch
     )
 
     masses = []
-    check = case_driver.check_cxr_truncation
+    check = cxr_phase.check_cxr_truncation
 
     def capture_audit(case, audit):
         masses.append(float(audit["line_mass"]))
         return check(case, audit)
 
-    monkeypatch.setattr(case_driver, "check_cxr_truncation", capture_audit)
+    monkeypatch.setattr(cxr_phase, "check_cxr_truncation", capture_audit)
 
     case, tp = _transported()
     policy = resolve_cxr_grid_policy(

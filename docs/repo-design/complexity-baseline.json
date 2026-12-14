@@ -422,7 +422,7 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_per_hkl.py",
       "name": "_accumulate_reflection_coherent",
-      "cc": 30
+      "cc": 28
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_setup.py",

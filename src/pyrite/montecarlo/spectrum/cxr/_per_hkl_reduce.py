@@ -40,6 +40,12 @@ def commit_reflection_lines(st, lines):
     """
     if lines is None:
         return
+    if st.stokes is not None:
+        targets, E_r, a_width, weight, idx, T_abs = lines
+        good = xp.isfinite(weight) & (weight > 0)
+        good = cxr_per_hkl_keep(st, T_abs, st.piece_fraction[idx], good, xp=xp, record=False)
+        _reduce_lineshapes(st, targets, E_r, a_width, good)
+        return
     # NVTX sub-ranges are a no-op off the profiled GPU path. Lazy import:
     # runner imports this module, so a top-level import would be circular.
     from ...runner import _nsys_pop, _nsys_push
@@ -120,9 +126,12 @@ def _reduce_lineshapes(st, targets, E_r, a_width, good):
             range(len(targets)),
         )
     elif sinc_cutoff is None and numpy_backend():
-        accumulate_sincsq(
-            E_r[good], a_width[good], [w[good] for w, _ in targets], E_grid, [t for _, t in targets]
-        )
+        energy, width = E_r[good], a_width[good]
+        for start in range(0, len(targets), 3):
+            block = targets[start : start + 3]
+            accumulate_sincsq(
+                energy, width, [w[good] for w, _ in block], E_grid, [t for _, t in block]
+            )
     elif sinc_cutoff is None:
         for j0 in range(0, n_rows, chunk):
             sl = slice(j0, min(j0 + chunk, n_rows))

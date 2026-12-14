@@ -59,9 +59,10 @@ from .case_tables import (
 )
 from .chunking import _RESOURCE_POLICY
 from .cutoffs import electron_cutoffs
-from .cxr_grid import check_cxr_truncation, cxr_truncation_audit, resolve_cxr_grid
 from .cxr_grid import coherent_flat_omission_limit as _coherent_flat_omission_limit
+from .cxr_grid import cxr_truncation_audit, resolve_cxr_grid
 from .cxr_grid import longitudinal_rms_fs as _longitudinal_rms_fs
+from .cxr_phase import _line_phase, _stokes_record
 from .directions import directional_outputs, validated_directions
 from .electron_blocks import (
     MAX_ELECTRON_BLOCKS,
@@ -142,6 +143,10 @@ def run_case(
         Line and bremsstrahlung arrays and grids, transport fractions, segment
         count, resolved crystal, incident energy, and optional timing metrics.
     """
+    if case.get("cxr_stokes"):
+        from .emission_adapters import cxr_stokes_requested
+
+        cxr_stokes_requested(case)
     _adaptive.validate_directions(case, observation_directions)
     if observation_directions is not None:
         refuse_axial_directions(case)
@@ -496,6 +501,7 @@ def _cxr_for_segments(
     truncation_audit=None,
     temporal=None,
     coefficient_capture=None,
+    stokes=False,
 ):
     """:func:`_cxr_for_segments_once` in electron-aligned device blocks (#192).
 
@@ -517,6 +523,7 @@ def _cxr_for_segments(
     from ..._mixed_elastic_policy import refuse_mixed_cxr
 
     refuse_mixed_cxr(case)
+    stokes_kw = {"stokes": True} if stokes else {}
     extras = (coherent, truncation_audit, temporal, coefficient_capture, table_cache)
     if whole := _whole_case_lines(segs, E_grid, case, n_hat, abs_layers, groove, Ne, extras):
         return whole[0]
@@ -538,6 +545,7 @@ def _cxr_for_segments(
             truncation_audit=truncation_audit,
             temporal=temporal,
             coefficient_capture=coefficient_capture,
+            **stokes_kw,
         )
     once = partial(
         _cxr_for_segments_once,
@@ -552,6 +560,7 @@ def _cxr_for_segments(
         truncation_audit=truncation_audit,
         temporal=temporal,
         coefficient_capture=coefficient_capture,
+        **stokes_kw,
     )
     wants_coherent = case.get("coherent_emission", False) if coherent is None else coherent
     # An in-place temporal profile (#292) cannot be split and retried.
@@ -638,6 +647,7 @@ def _cxr_for_segments_once(
     truncation_audit=None,
     temporal=None,
     coefficient_capture=None,
+    stokes=False,
 ):
     """Coherent CXR spectrum on ``E_grid`` from already-transported line
     segments ``segs``. Single slab (``layer_radiators`` absent) radiates from
@@ -663,6 +673,8 @@ def _cxr_for_segments_once(
         mosaic_fwhm_rad=case.get("mosaic_mc_fwhm_rad"),
         mosaic_nodes=case.get("mosaic_mc_nodes", 1),
     )
+    if stokes:
+        mosaic_kw["stokes"] = True
     if case.get("mosaic_mc_sampling") == "history":
         # One crystallite per history from the run seed's own child stream;
         # transport draws are untouched. Validation: mosaic-mc-sampled
@@ -716,7 +728,7 @@ def _cxr_for_segments_once(
     if coefficient_capture is not None:
         raise ValueError("coefficient_capture supports single-radiator cases only")
     assert case.get("groove_spacing_ang") is None
-    spec = np.zeros(E_grid.shape, dtype=float)
+    spec = np.zeros((E_grid.size, 4) if stokes else E_grid.shape, dtype=float)
     layer_lines = tracked(mc_cxr_spectrum, sum(r is not None for r in radiators), "layers")
     for L, rad in enumerate(radiators):
         if rad is None:
@@ -815,7 +827,13 @@ def _cxr_for_case(case, E_grid, *, coherent=None):
 @with_case_math_mode
 @with_realization
 def _cxr_pair_for_case(
-    case, E_grid, *, want_coherent, return_characteristic=False, return_transition=False
+    case,
+    E_grid,
+    *,
+    want_coherent,
+    return_characteristic=False,
+    return_transition=False,
+    return_stokes=False,
 ):
     """Reline mirror of the runner's one-transport / dual-kernel invariant: one
     re-transport of ``case`` yields the incoherent ``spec`` and (when
@@ -825,13 +843,16 @@ def _cxr_pair_for_case(
     Returns ``(spec, spec_coherent_or_None)``, both PXR/CBS only. With
     ``return_characteristic=True``, append the separate characteristic
     component as a third item; ``return_transition=True`` then also appends
-    ``spec_transition`` from the same transport."""
+    ``spec_transition`` from the same transport. With both
+    ``return_characteristic`` and ``return_stokes``, an opted-in case appends
+    the Stokes record after those components."""
     from dataclasses import replace
 
-    from .emission_adapters import EmissionBatch, select_emission
+    from .emission_adapters import EmissionBatch, cxr_stokes_requested, select_emission
     from .line_roulette import line_screen_for
 
     emission = select_emission(case)
+    stokes = return_stokes and cxr_stokes_requested(case)
     segs, _E_brem, n_hat, abs_layers, groove = _transport_cxr_for_case(case, E_grid)
     # Both kernels read the same segments; stage one device copy as the live
     # sweep does rather than uploading the pair separately.
@@ -849,26 +870,31 @@ def _cxr_pair_for_case(
         electron_limit=Ne_lines,
         table_cache=table_cache,
         line_screen=line_screen_for(case, Ne_lines),
+        stokes=stokes,
     )
-    spec = emission.cxr.evaluate(batch, "spec").values
-    spec_coherent = (
-        emission.cxr.evaluate(replace(batch, coherent=True), "spec_coherent").values
+    incoherent = emission.cxr.evaluate(batch, "spec")
+    coherent = (
+        emission.cxr.evaluate(replace(batch, coherent=True), "spec_coherent")
         if want_coherent
         else None
     )
+    specs = (incoherent.values, None if coherent is None else coherent.values)
     if not return_characteristic:
-        return spec, spec_coherent
+        return specs
     characteristic = emission.characteristic.evaluate(
         replace(batch, electron_limit=case["Ne_brem"]), "spec_characteristic"
     ).values
-    if not return_transition:
-        return spec, spec_coherent, characteristic
-    from .transition_emission import case_transition_spectrum
+    specs += (characteristic,)
+    if return_transition:
+        from .transition_emission import case_transition_spectrum
 
-    # TR scores boundary crossings against z = 0 at ~1e-5 Ang; score the
-    # transport's own rows, not the REAL-cast device copy (float32 rounds ~1e-3 Ang).
-    transport = dict(segs=host_segs, E_grid=E_grid, n_hat=n_hat, Ne_brem=case["Ne_brem"])
-    return spec, spec_coherent, characteristic, case_transition_spectrum(case, transport)
+        # TR scores boundary crossings against z = 0 at ~1e-5 Ang; score the
+        # transport's own rows, not the REAL-cast device copy (float32 rounds ~1e-3 Ang).
+        transport = dict(segs=host_segs, E_grid=E_grid, n_hat=n_hat, Ne_brem=case["Ne_brem"])
+        specs += (case_transition_spectrum(case, transport),)
+    if stokes:
+        specs += (_stokes_record(incoherent, coherent),)
+    return specs
 
 
 @guard_scoring_entry
@@ -912,93 +938,6 @@ def _finished_or_run(phase_cache, phase, run):
     return phase_cache[phase]
 
 
-def _line_phase(
-    case,
-    emission,
-    batch,
-    E_grid,
-    Ne_lines,
-    want_coherent,
-    temporal_profiles,
-    truncation_audit,
-    coherent_audit,
-    Ne_brem=None,
-    pruning=None,
-):
-    """Score the line spectra and run their audits; tag an allocator OOM by phase.
-
-    A case with ``reflection_selection`` scores its incoherent lines shell by
-    shell on ``E_grid`` and returns the selection record. Its net metric
-    scores the continuum share on the ``Ne_brem`` continuum electrons, as the
-    corrected continuum removes it.
-
-    An absorption-pruning record with ``lines`` (#1600) prunes only the final
-    incoherent evaluation and merges its diagnostics into ``pruning``.
-
-    Validation: reflection-yield-tolerance-selector
-    """
-    from dataclasses import replace as batch_replace
-
-    from .absorption_pruning import final_lines, line_pruning_session
-
-    temporal, temporal_coherent = temporal_profiles
-    spec_coherent = selection = pruned_case = None
-    if case.get("reflection_selection") is not None:
-        if want_coherent or temporal is not None:
-            raise ValueError(
-                "reflection_selection scores incoherent lines only; it refuses coherent "
-                "emission and temporal profiles"
-            )
-        from .reflection_cutoff import selected_batch_spectrum
-    with (
-        _pkg._nsys_range("pyrite.lines"),
-        collect_line_data_coverage() as line_coverage,
-        line_pruning_session(case, pruning),
-    ):
-        evaluate = tracked(emission.cxr.evaluate, 1 + want_coherent, "line spectra")
-        try:
-            if case.get("reflection_selection") is None:
-                with final_lines():
-                    spec = evaluate(batch, "spec").values
-            else:
-                spec, selection, pruned_case = selected_batch_spectrum(emission, batch, Ne_brem)
-
-            if want_coherent:
-                spec_coherent = evaluate(
-                    batch_replace(
-                        batch,
-                        coherent=True,
-                        temporal=temporal_coherent,
-                        coefficient_capture=None
-                        if coherent_audit is None
-                        else coherent_audit.capture,
-                    ),
-                    "spec_coherent",
-                ).values
-        except Exception as error:
-            if not _pkg._is_gpu_oom(error):
-                raise
-            raise _SpectrumPhaseOOM("line", error) from error
-    # Refuse a truncating measured bandwidth before the other components run.
-    truncation_record = (
-        None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)
-    )
-    coherent_yield_record = (
-        None if coherent_audit is None else coherent_audit.check(E_grid, spec_coherent, Ne_lines)
-    )
-    return (
-        spec,
-        spec_coherent,
-        line_coverage,
-        truncation_record,
-        coherent_yield_record,
-        temporal,
-        temporal_coherent,
-        selection,
-        pruned_case,
-    )
-
-
 def _characteristic_phase(emission, batch, Ne_brem):
     """Score the characteristic component; tag an allocator OOM by phase."""
     from dataclasses import replace as batch_replace
@@ -1022,7 +961,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     """
     from dataclasses import replace as batch_replace
 
-    from .emission_adapters import EmissionBatch, select_emission
+    from .emission_adapters import EmissionBatch, cxr_stokes_requested, select_emission
     from .line_roulette import line_screen_for
 
     timed = _pkg._TIMING or record_timing
@@ -1087,6 +1026,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         truncation_audit=truncation_audit,
         temporal=temporal,
         line_screen=line_screen,
+        stokes=cxr_stokes_requested(case),
     )
     line_args = (case, emission, batch, E_grid, Ne_lines, want_coherent)
     line_audits = ((temporal, temporal_coherent), truncation_audit, coherent_audit, Ne_brem)
@@ -1110,6 +1050,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
             temporal_coherent,
             reflection_selection,
             pruned_case,
+            stokes,
         ),
         line_pruning,
     ) = _finished_or_run(phase_cache, "lines", line_attempt)
@@ -1218,6 +1159,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
                 }
     if spec_coherent is not None:
         out["spec_coherent"] = spec_coherent
+    out.update(stokes)
     if line_screen is not None:
         out["line_roulette"] = line_screen.record()
     if reflection_selection is not None:

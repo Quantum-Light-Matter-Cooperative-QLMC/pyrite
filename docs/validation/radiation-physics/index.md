@@ -33,6 +33,7 @@ bremslib-radiative-event-spectrum
 bremslib-radiative-partition
 radiative-moment-interpolation
 cbs-amplitude
+cxr-stokes-output
 brem-lattice-coherent-fraction
 brem-lattice-share-isotropic
 characteristic-radiation

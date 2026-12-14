@@ -246,6 +246,7 @@ QuantifiedSpectrum = { target = "pyrite.results.quantified:QuantifiedSpectrum", 
 SpectralYield = { target = "pyrite.results.spectral_support:SpectralYield", status = "experimental" }
 BinnedSpectrum = { target = "pyrite.results.spectral_support:BinnedSpectrum", status = "experimental" }
 TotalSpectrum = { target = "pyrite.results.model:TotalSpectrum", status = "experimental" }
+# Optional Stokes densities share the canonical CXR energy grid.
 CxrSpectra = { target = "pyrite.results.model:CxrSpectra", status = "advanced-stable" }
 SpatialResult = { target = "pyrite.results.model:SpatialResult", status = "advanced-stable" }
 SpectralFactors = { target = "pyrite.results.model:SpectralFactors", status = "advanced-stable" }
