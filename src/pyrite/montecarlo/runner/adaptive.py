@@ -1203,7 +1203,7 @@ def attach_sampling(case, transport, output) -> None:
         from .lattice_share import selected_case
 
         scored = selected_case(case, output.get("reflection_selection"))
-        sampling["batch_means"] = batch_means(scored, transport, precision)
+        sampling["batch_means"] = batch_means(scored, transport, precision, diffracted_case=case)
     from .adaptive_roulette import reconcile_roulette_precision
 
     output["adaptive_sampling"] = reconcile_roulette_precision(sampling, output, case=case)

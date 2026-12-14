@@ -171,7 +171,8 @@ def test_fixed_run_reports_whole_scramble_batch_means():
         np.testing.assert_allclose(means[key]["mean"], output[key], rtol=0, atol=1e-12 * scale)
         assert np.all(np.isfinite(means[key]["standard_error"]))
         assert means[key]["unscored_max_relative"] < 1e-12
-    assert (means["degrees_of_freedom"], means["degrees_of_freedom_brem"]) == (3, 1)
+    # A (tiny) nonzero diffracted brem on fewer brem batches: min(K, K_brem) - 1.
+    assert (means["degrees_of_freedom"], means["degrees_of_freedom_brem"]) == (1, 1)
     plain = runner._spectrum_case(dict(_base_case()), runner._transport_case(dict(_base_case())))
     assert "entry_sampling" not in plain
     assert not np.array_equal(plain["brem_wide"], output["brem_wide"])
@@ -181,6 +182,8 @@ def _additive_term(scale):
     """Stand-in diffracted term: additive over electrons, on the ``Ne`` prefix only."""
 
     def term(case, segments, E_grid, n_hat, Ne):
+        # Production scores diffracted terms on the unselected case (§8.5).
+        assert "_selected" not in case
         key = "electron_id" if "electron_id" in segments else "elec_id"
         ids, length = np.asarray(segments[key]), np.asarray(segments["L_ang"])
         grid = np.asarray(E_grid, dtype=float)
@@ -195,14 +198,20 @@ def _additive_term(scale):
 def test_batch_means_include_diffracted_brem_and_kossel(monkeypatch, n_brem):
     """Line and brem spans differ at 32 (linear error bound) and coincide at 64 (exact sum)."""
     from pyrite.montecarlo import runner
-    from pyrite.montecarlo.runner import diffracted_brem
+    from pyrite.montecarlo.runner import diffracted_brem, lattice_share
 
+    selected = lattice_share.selected_case
+    monkeypatch.setattr(
+        lattice_share, "selected_case", lambda *a: {**selected(*a), "_selected": True}
+    )
     monkeypatch.setattr(diffracted_brem, "case_diffracted_brem", _additive_term(1e-9))
     monkeypatch.setattr(diffracted_brem, "case_diffracted_characteristic", _additive_term(-3e-10))
     case = replace(_base_case(entry_sampling={"scramble_size": 16}), Ne_brem=n_brem)
     transport = runner._transport_case(dict(case), transport_core="auto")
     output = runner._spectrum_case(dict(case), transport)
     means = output["entry_sampling"]["batch_means"]
+    # Unequal populations add standard errors: studentize on min(K, K_brem) - 1.
+    assert means["degrees_of_freedom"] == (1 if n_brem == 32 else 3)
     for key in ("spec", "spec_characteristic"):
         scale = float(np.max(np.abs(output[key])))
         np.testing.assert_allclose(means[key]["mean"], output[key], rtol=0, atol=1e-12 * scale)

@@ -52,19 +52,23 @@ def attach_entry_sampling(case, transport, output) -> None:
     cxr_spans, brem_spans = scramble_spans(n, size), scramble_spans(n_brem, size)
     scored = selected_case(case, output.get("reflection_selection"))
     extra = ("spec_characteristic", "diffracted_brem", "diffracted_characteristic")
-    parts = scored_batches(scored, transport, cxr_spans, brem_spans, extra=extra)
+    # Diffracted terms score the unselected case, as the production spectrum does.
+    parts = scored_batches(
+        scored, transport, cxr_spans, brem_spans, extra=extra, diffracted_case=case
+    )
     E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
     brem_sizes = [b - a for a, b in brem_spans]
     # The Kossel term shares the characteristic lines' spans: one batch mean of the sum.
     kossel = zip(parts["spec_characteristic"], parts["diffracted_characteristic"], strict=True)
     lines = [a + b for a, b in kossel]
+    spec, spec_dof = _line_summary(E_grid, parts, cxr_spans, brem_spans)
     summary: dict[str, Any] = {
         "n_batches": len(cxr_spans),
         "n_batches_brem": len(brem_spans),
-        # Studentize with t quantiles on K - 1 degrees of freedom, not 1.96.
-        "degrees_of_freedom": len(cxr_spans) - 1,
+        # Studentize with t quantiles on these degrees of freedom, not 1.96.
+        "degrees_of_freedom": spec_dof,
         "degrees_of_freedom_brem": len(brem_spans) - 1,
-        "spec": _line_summary(E_grid, parts, cxr_spans, brem_spans),
+        "spec": spec,
         "brem_wide": _batch_summary(E_brem, parts["brem_wide"], brem_sizes),
         "spec_characteristic": _batch_summary(E_grid, lines, brem_sizes),
     }
@@ -84,23 +88,26 @@ def attach_entry_sampling(case, transport, output) -> None:
 
 
 def _line_summary(E_grid, parts, cxr_spans, brem_spans):
-    """Batch means of ``spec`` including its diffracted bremsstrahlung.
+    """Batch means of ``spec`` including its diffracted brem, and their degrees of freedom.
 
     Diffracted brem is scored on the ``Ne_brem`` population. When the line and
     brem spans coincide, each batch's sum is one whole-scramble replicate and
-    the estimator is exact. Otherwise the two batch means add and their
-    standard errors add linearly, an upper bound (the terms share primaries),
-    as in the IID batch means.
+    the estimator is exact on ``K - 1`` degrees of freedom. Otherwise the two
+    batch means add and their standard errors add linearly, as in the IID
+    batch means: conservative for the variance in expectation (the terms
+    share primaries), studentized on ``min(K, K_brem) - 1`` (§8.5).
 
     Validation: beam-phase-space-injection
     """
     cxr, dbr = parts["spec"], parts["diffracted_brem"]
+    dof = len(cxr_spans) - 1
     if cxr_spans == brem_spans:
         sums = [a + b for a, b in zip(cxr, dbr, strict=True)]
-        return _batch_summary(E_grid, sums, [b - a for a, b in cxr_spans])
+        return _batch_summary(E_grid, sums, [b - a for a, b in cxr_spans]), dof
     spec = _batch_summary(E_grid, cxr, [b - a for a, b in cxr_spans])
     if not any(np.any(values) for values in dbr):
-        return spec
+        return spec, dof
     extra = _batch_summary(E_grid, dbr, [b - a for a, b in brem_spans])
     error = spec["standard_error"] + extra["standard_error"]
-    return _summary(E_grid, spec["mean"] + extra["mean"], error)
+    dof = min(len(cxr_spans), len(brem_spans)) - 1
+    return _summary(E_grid, spec["mean"] + extra["mean"], error), dof

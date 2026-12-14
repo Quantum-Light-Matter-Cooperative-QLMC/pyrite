@@ -75,7 +75,7 @@ def _summary(energies, mean, se):
 
 
 def scored_batches(
-    case, transport, cxr_spans, brem_spans, *, extra=(), table_cache=None
+    case, transport, cxr_spans, brem_spans, *, extra=(), diffracted_case=None, table_cache=None
 ) -> dict[str, list]:
     """Each span's own per-electron spectra on the final grids, by component.
 
@@ -86,7 +86,10 @@ def scored_batches(
     the brem population over ``brem_spans``: ``spec_characteristic``,
     ``diffracted_brem`` (added to the reported ``spec``) and
     ``diffracted_characteristic`` (the Kossel term of ``spec_characteristic``).
-    A shared ``table_cache`` builds the line tables once for every span.
+    The diffracted terms score ``diffracted_case`` (default ``case``): the
+    production spectrum scores them on the unselected case, so callers that
+    pass a reflection-selected ``case`` pass the original here. A shared
+    ``table_cache`` builds the line tables once for every span.
 
     Validation: adaptive-sample-size-stopping
     """
@@ -99,6 +102,7 @@ def scored_batches(
     n, n_brem = int(segs["Ne"]), int(transport["Ne_brem"])
     E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
     n_hat, abs_layers = transport["n_hat"], case.get("abs_layers")
+    dcase = case if diffracted_case is None else diffracted_case
 
     def batch(start, stop, energies, limit):
         return EmissionBatch(
@@ -123,10 +127,10 @@ def scored_batches(
             ).values
         ),
         "diffracted_brem": lambda a, b: case_diffracted_brem(
-            case, _electron_rows(segs, a, b), E_grid, n_hat, n_brem
+            dcase, _electron_rows(segs, a, b), E_grid, n_hat, n_brem
         ),
         "diffracted_characteristic": lambda a, b: case_diffracted_characteristic(
-            case, _electron_rows(segs, a, b), E_grid, n_hat, n_brem
+            dcase, _electron_rows(segs, a, b), E_grid, n_hat, n_brem
         ),
     }
     out = {}
@@ -137,7 +141,7 @@ def scored_batches(
     return out
 
 
-def batch_means(case, transport, settings: Precision) -> dict[str, Any]:
+def batch_means(case, transport, settings: Precision, *, diffracted_case=None) -> dict[str, Any]:
     """Per-bin batch-means standard errors of ``spec`` and ``brem_wide`` in a band.
 
     The realized ``Ne`` (and, separately, ``Ne_brem``) electrons are split into
@@ -150,7 +154,8 @@ def batch_means(case, transport, settings: Precision) -> dict[str, Any]:
     because the two terms share primaries. Reported
     after the final reduction; never used to stop, since the line grid is
     unknown while transport runs. After a measured reflection selection the
-    caller passes the selected case, so batches score the production set.
+    caller passes the selected case, so batches score the production set, and
+    the unselected ``diffracted_case`` its diffracted brem is scored on.
 
     Validation: adaptive-sample-size-stopping
     """
@@ -162,7 +167,14 @@ def batch_means(case, transport, settings: Precision) -> dict[str, Any]:
     cxr_bins = (E_grid >= start_eV) & (E_grid <= stop_eV)
     brem_bins = (E_brem >= start_eV) & (E_brem <= stop_eV)
     cxr_spans, brem_spans = batch_spans(n), batch_spans(n_brem)
-    scored = scored_batches(case, transport, cxr_spans, brem_spans, extra=("diffracted_brem",))
+    scored = scored_batches(
+        case,
+        transport,
+        cxr_spans,
+        brem_spans,
+        extra=("diffracted_brem",),
+        diffracted_case=diffracted_case,
+    )
     cxr_batches = [values[cxr_bins] for values in scored["spec"]]
     brem_batches = [values[brem_bins] for values in scored["brem_wide"]]
     dbr_batches = [values[cxr_bins] for values in scored["diffracted_brem"]]
