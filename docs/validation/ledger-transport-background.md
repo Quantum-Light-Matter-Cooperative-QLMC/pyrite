@@ -1356,10 +1356,10 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Equation:** For unit direction $d$ and local point $p=R^T(o-c)$, the ray is $p+tR^T d$, $t\ge0$ in mm. A sphere has half-chord $\sqrt{r^2-h^2}$ at perpendicular distance $h<r$. For each primitive $i$, let $I_i(t)$ indicate $a_i\le t<b_i$ on its forward chord. Union, intersection and difference evaluate as $A\lor B$, $A\land B$ and $A\land\neg B$ on these indicators. The result can change only at a primitive endpoint. Evaluate once after all simultaneous changes to remove internal seams.
 - **Assumptions:** Up to 64 expanded box, cylinder or sphere leaves per solid. Rigid placements, finite binary64 inputs, representable endpoints and well-scaled intermediate computations after local rebasing and power-of-two radial scaling. Exact ties only. Parallel planar bands are lower-inclusive and upper-exclusive. Tangent chords have zero length. Section points on a curved surface are excluded. A point exactly on a face can have a different forward owner depending on probe direction.
 - **Limiting cases:** Subtracting a solid from itself gives no visits. A union of two boxes meeting at a shared face has a single through-chord. A central ray across a hollow tube of outer and inner radii $R,r$ has two material spans of length $R-r$.
-- **Status:** unverified
+- **Status:** anchored
 - **Checks:** Hollow tube, clipped sphere with cavity, translated and rotated bore, grazing rays, reverse traversal, touching owners, narrow gap, exact internal ties, operand limits and manifest round trips.
 - **Anchor:** `tests/campaign/test_assembly_csg.py`.
-- **Notes:** CPU inspection only. No simulation admission, collision sampling or global disjointness guarantee. Near-coincident, ill-conditioned and unresolved boundaries remain outside the claim. Independent report pending at `beam-transport/general-csg-navigation.md`.
+- **Notes:** CPU inspection only. No simulation admission, collision sampling or global disjointness guarantee. Near-coincident, ill-conditioned and unresolved boundaries remain outside the claim. [Independent derivation and scale regressions](beam-transport/general-csg-navigation.md).
 
 ## `cylinder-scene-boundary`
 

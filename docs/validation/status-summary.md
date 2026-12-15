@@ -22,10 +22,10 @@ Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC times
 | Status | Claims |
 |---|---:|
 | `signed-off` | 0 |
-| `anchored` | 152 |
+| `anchored` | 153 |
 | `rederived` | 149 |
 | `filtered` | 14 |
-| `unverified` | 74 |
+| `unverified` | 73 |
 | `discrepancy` | 5 |
 | **Total** | **394** |
 

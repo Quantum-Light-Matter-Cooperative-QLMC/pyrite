@@ -149,3 +149,23 @@ def test_boolean_intersection_agrees_with_specialized_layer_and_cylinder():
     )
     actual = [_visits(mount, p, d)[0] for p, d in zip(origins, directions, strict=True)]
     np.testing.assert_allclose(actual, expected, rtol=8 * np.finfo(float).eps, atol=0.0)
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_offset_plates_after_manifest_reload(rotated):
+    plate = CSG("difference", Box((20, 12, 1)), Cylinder(0.5, 2))
+    plates = Assembly(
+        (
+            Placement("front", plate, PlanarPose((0, 0, 3)), substance=_AL, role="transport"),
+            Placement("rear", plate, PlanarPose((1, 0, 6)), substance=_AL, role="transport"),
+        )
+    )
+    if rotated:
+        pose = PlanarPose((0, 0, 0), normal=(1, 0, 0), x_axis=(0, 1, 0))
+        plates = Assembly((Placement("pair", plates, pose),))
+    restored = Assembly.from_manifest(json.loads(json.dumps(plates.to_manifest())))
+    for x, path, entry in [(0, "/rear", 3.5), (1, "/front", 0.5)]:
+        ray = ((2, x, 0), (1, 0, 0)) if rotated else ((x, 0, 2), (0, 0, 1))
+        hits = [s for s in restored.trace(*ray) if s.paths]
+        expected = "/pair" + path if rotated else path
+        assert [(s.paths, s.entry_mm, s.exit_mm) for s in hits] == [((expected,), entry, entry + 1)]
