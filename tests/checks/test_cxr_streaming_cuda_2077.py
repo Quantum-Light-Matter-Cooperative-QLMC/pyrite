@@ -112,6 +112,7 @@ def test_cuda_terminal_rows_with_hard_photons_reach_lanes_once():
         radiative_cutoff_eV=1_000.0,
         bremslib_tables={"B": table(5), "N": table(7)},
         _complete_hard_photons=False,
+        E_cut_keV=10.0,  # The synthetic tables start at 10 keV.
     )
     Ne, seed = 16, 2078
     retained = route.transport(Ne, seed, **kw)

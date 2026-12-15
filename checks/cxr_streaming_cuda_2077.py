@@ -113,10 +113,14 @@ def transport(Ne, seed, continuation=None, **kw):
 class StreamSink:
     """Continuation row sink that keeps bounded per-primary selection state."""
 
-    def __init__(self, Ne, seed, directions, omega, count, repeat, *, pilot=device_pilot, xp=None):
+    def __init__(
+        self, Ne, seed, directions, omega, count, repeat, *, pilot=device_pilot, xp=None,
+        block_size=16,
+    ):  # fmt: skip
         if xp is None:
             import cupy as xp
         self.xp = xp
+        self.block_size = block_size
         self.lanes = [None] * Ne
         self.seed = seed
         self.args = directions, omega, count, repeat
@@ -137,8 +141,9 @@ class StreamSink:
             directions, omega, count, repeat = self.args
             key = lane_key(self.seed, primary)
             self.lanes[primary] = stream.Lane(
-                self.metadata, self.schema, directions, omega, key, count, repeat, xp=self.xp
-            )
+                self.metadata, self.schema, directions, omega, key, count, repeat,
+                self.block_size, xp=self.xp,
+            )  # fmt: skip
         return self.lanes[primary]
 
     def __call__(self, result):
@@ -185,10 +190,14 @@ class StreamSink:
         return slots, pairs
 
 
-def streamed(Ne, seed, count, repeat, *, pilot=device_pilot, continuation=None, **kw):
+def streamed(
+    Ne, seed, count, repeat, *, pilot=device_pilot, continuation=None, block_size=16, **kw
+):
     """Run transport with the sink; the selected slots, pairs, sink and result."""
     directions, omega = flight.sphere(8)
-    sink = StreamSink(Ne, seed, directions, omega, count, repeat, pilot=pilot)
+    sink = StreamSink(
+        Ne, seed, directions, omega, count, repeat, pilot=pilot, block_size=block_size
+    )
     base = TransportContinuationConfig() if continuation is None else continuation
     result = transport(
         Ne,
@@ -370,10 +379,10 @@ def benchmark(Ne, seed, *, repeats=5, counts=(48, 192), device=True):
         _, w = batch.score(packed, directions, omega, pairs)
         return w, (t1 - t0, perf_counter() - t1, pool.total_bytes())
 
-    def stream_arm(count, repeat, pilot):
+    def stream_arm(count, repeat, pilot, block):
         pool = _pool()
         t0 = perf_counter()
-        picked, pairs, sink, _ = streamed(Ne, seed, count, repeat, pilot=pilot)
+        picked, pairs, sink, _ = streamed(Ne, seed, count, repeat, pilot=pilot, block_size=block)
         t1 = perf_counter()
         _, w = batch.score(picked, directions, omega, pairs)
         info = {
@@ -396,31 +405,32 @@ def benchmark(Ne, seed, *, repeats=5, counts=(48, 192), device=True):
         ),
         flush=True,
     )
-    arms = [("retained", None), ("stream-copy", copy_pilot), ("stream-device", device_pilot)]
-    if not device:
-        arms.pop()
+    arms = [("retained", None, 0), ("stream-copy-16", copy_pilot, 16)]
+    if device:
+        arms += [("stream-device-16", device_pilot, 16), ("stream-device-128", device_pilot, 128)]
     for count in counts:
-        times = {name: [] for name, _ in arms}
-        estimates = {name: [] for name, _ in arms}
+        times = {name: [] for name, *_ in arms}
+        estimates = {name: [] for name, *_ in arms}
         infos = {}
         for repeat in range(repeats + 1):
             for idx in np.roll(np.arange(len(arms)), repeat):
-                name, pilot = arms[idx]
+                name, pilot, block = arms[idx]
                 if name == "retained":
                     w, timing = retained_arm(count, repeat)
                 else:
-                    w, timing, infos[name] = stream_arm(count, repeat, pilot)
+                    w, timing, infos[name] = stream_arm(count, repeat, pilot, block)
                 if repeat:  # The first pass warms every arm.
                     times[name].append(timing)
                     estimates[name].append(w.reshape(Ne, count))
         se = np.sqrt((conditional / count).sum() / (repeats * Ne**2))
-        for name, _ in arms:
+        for name, *_ in arms:
             t = np.array(times[name])
             whole = t[:, 0] + t[:, 1]
             record = {
                 "arm": name,
                 "count": count,
-                "transport_s_median": float(np.median(t[:, 0])),
+                # Retained: transport only. Stream: transport with in-sink selection.
+                "transport_or_stream_s_median": float(np.median(t[:, 0])),
                 "select_score_s_median": float(np.median(t[:, 1])),
                 "whole_s_min_median_max": [float(f(whole)) for f in (np.min, np.median, np.max)],
                 "pool_bytes_max": int(t[:, 2].max()),
@@ -443,8 +453,9 @@ def profile(arm, Ne, seed=2077, count=48):
             q = batch.plans(packed, offsets, directions, omega)
             batch.score(packed, directions, omega, batch.draw_pairs(q, offsets, keys, count, 0))
         else:
-            pilot = copy_pilot if arm == "stream-copy" else device_pilot
-            picked, pairs, _, _ = streamed(Ne, seed, count, 0, pilot=pilot)
+            name, _, block = arm.rpartition("-")
+            pilot = copy_pilot if name == "stream-copy" else device_pilot
+            picked, pairs, _, _ = streamed(Ne, seed, count, 0, pilot=pilot, block_size=int(block))
             batch.score(picked, directions, omega, pairs)
         print(json.dumps({"profile": arm, "Ne": Ne, "wall_s": perf_counter() - t0}), flush=True)
 
