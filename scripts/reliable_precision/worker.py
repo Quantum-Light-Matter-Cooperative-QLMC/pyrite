@@ -28,15 +28,18 @@ def open_factory(factory):
 
 
 def continuum_policy(base, scoring, policy):
-    """Restrict the matched #1939 trial to its qualified fixed-axis continuum."""
+    """Keep each #1939 trial on a fixed axis and a single sealed policy."""
     from pyrite._absorption_pruning import AbsorptionPruning
 
-    if scoring != {
+    output = scoring.get("output", {})
+    coarsen = output.get("coarsen")
+    threshold = output.get("threshold")
+    if (threshold, coarsen) not in ((1e-8, [4, 4]), (1e-8, [8, 8]), (1e-9, [8, 8])) or scoring != {
         "full": {"continuum": "analog"},
         "output": {
             "continuum": "bremslib-final-continuum-pruning-v1",
-            "threshold": 1e-8,
-            "coarsen": [8, 8],
+            "threshold": threshold,
+            "coarsen": coarsen,
         },
     }:
         raise ValueError("invalid matched continuum policy")
@@ -56,11 +59,15 @@ def continuum_policy(base, scoring, policy):
     ):
         if policy[name] != {"fixed": canonical_json_digest(values)}:
             raise ValueError(f"{name} differs from numerical policy")
-    pruning = AbsorptionPruning(threshold=scoring["output"]["threshold"])
+    pruning = AbsorptionPruning(threshold=threshold)
     pruning.validate_case(base)
     return {
         "full": {"E_grid": base["E_grid_line"]},
-        "output": {"E_grid": base["E_grid_line"], "absorption_pruning": pruning.to_dict()},
+        "output": {
+            "E_grid": base["E_grid_line"],
+            "absorption_pruning": pruning.to_dict(),
+            "_certificate_cells": tuple(map(int, coarsen)),
+        },
     }
 
 
@@ -140,7 +147,7 @@ def legacy_entry_source(case, settings, offset):
     return stream, seed, {"_entry_design": design}, weight
 
 
-def certified_output(case, transport):
+def certified_output(case, transport, coarsen):
     """Capture omission on the same final scoring pass and retain it for audit."""
     from pyrite.montecarlo.spectrum._brem_absorption_certificate import (
         CertificateRefused,
@@ -149,7 +156,7 @@ def certified_output(case, transport):
     from pyrite.montecarlo.spectrum._brem_block_setup import brem_setup_override
 
     try:
-        with brem_setup_override(reuse=True), brem_certificate_scope(coarsen=(8, 8)) as capture:
+        with brem_setup_override(reuse=True), brem_certificate_scope(coarsen=coarsen) as capture:
             spectrum = runner._spectrum_case(case, transport)
             bound = capture.spectrum(spectrum["E_grid_brem"])
     except CertificateRefused as exc:
@@ -179,7 +186,8 @@ def score(case, policies, arm, offset, directory):
         transport = {**trajectories, "E_grid": policy["E_grid"], "E_brem": case["E_grid_brem"]}
         bound = None
         if certified and label == "output":
-            spectrum, bound = certified_output(scoring, transport)
+            cells = scoring.pop("_certificate_cells")
+            spectrum, bound = certified_output(scoring, transport, cells)
         else:
             spectrum = runner._spectrum_case(scoring, transport)
         values = {key: np.asarray(spectrum[key]) for key in FIELDS}
