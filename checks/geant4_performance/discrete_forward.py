@@ -1,10 +1,16 @@
 """Primary-keyed, unit-weight spectra for the matched workload D."""
 
 import math
+import time
+from contextlib import contextmanager
 
 import numpy as np
 
-from pyrite.montecarlo.transport.hard_radiative import complete_hard_radiative_events
+from pyrite.montecarlo.transport.hard_radiative import (
+    HARD_RADIATIVE_COMPLETION_MODEL,
+    complete_hard_radiative_events,
+    default_completion_angles,
+)
 from pyrite.montecarlo.transport.kinematics import stream_keys
 from pyrite.montecarlo.transport.lineage import daughter_keys, keyed_uniforms
 from pyrite.montecarlo.transport.photon_cuda import scene_first_interactions_cuda
@@ -64,8 +70,21 @@ class Moments:
 
 
 class DiscreteForward:
-    def __init__(self, request, additional_angles, composition, tables, split_draws=0):
+    _PHASES = ("gather", "keys", "directions", "first_interaction", "reduction")
+
+    def __init__(
+        self,
+        request,
+        additional_angles,
+        composition,
+        tables,
+        split_draws=0,
+        sync=lambda: None,
+        angles=None,
+    ):
         self.tables = tables
+        self.sync = sync
+        self.angles = default_completion_angles() if angles is None else angles
         self.edges = np.asarray(request["fine_edges_keV"])
         self.floor_eV = 1e3 * request["score_floor_keV"]
         requested = request["acceptance"]
@@ -86,6 +105,9 @@ class DiscreteForward:
     def start(self, seed):
         self.seed = seed
         self.n = 0
+        # Synchronized wall seconds and event counts per scoring phase (#2082).
+        self.phases = dict.fromkeys(self._PHASES, 0.0)
+        self.counts = {"candidates": 0, "in_cone": 0}
         self.moments = {
             angle: {
                 stage: {"fine": Moments(self.edges.size - 1), "integrated": Moments(1)}
@@ -94,11 +116,68 @@ class DiscreteForward:
             for angle in self.cosines
         }
 
+    @contextmanager
+    def _phase(self, name):
+        self.sync()
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.sync()
+            self.phases[name] += time.perf_counter() - start
+
     def block(self, rows, first, n):
         self.n += n
+        with self._phase("gather"):
+            selected = self._gather(rows)
+        if selected is None:
+            return
+        self.counts["candidates"] += selected["electron_id"].size
+        with self._phase("keys"):
+            owner = selected["electron_id"].astype(np.int64, copy=False)
+            keys = event_keys(
+                self.seed, first, n, owner, selected["flight_id"], selected["substep_id"]
+            )
+        if self.split is not None:
+            self._split_block(selected, owner, keys)
+            return
+        with self._phase("directions"):
+            complete_hard_radiative_events(
+                selected,
+                self.tables,
+                self.seed,
+                photon_keys=daughter_keys(keys, _DIRECTION, 0),
+                angles=self.angles,
+            )
+            direction = selected["hard_radiative_direction"]
+            inside = direction[:, 2] >= self.min_cosine
+        if not np.any(inside):
+            return
+        self.counts["in_cone"] += int(np.count_nonzero(inside))
+        with self._phase("first_interaction"):
+            origins = selected["r_mid"][inside] + (
+                0.5 * selected["L_ang"][inside, None] * selected["v_hat"][inside]
+            )
+            energies = selected["hard_radiative_k_eV"][inside]
+            rays = direction[inside]
+            removal_draws = keyed_uniforms(daughter_keys(keys[inside], _REMOVAL, 0), 2)
+            flights = scene_first_interactions_cuda(
+                origins,
+                rays,
+                energies,
+                removal_draws,
+                self.layers,
+                width_ang=self.width,
+                height_ang=self.width,
+            )
+            escaped = _host(flights["layer"]) == -1
+        with self._phase("reduction"):
+            self._score(owner[inside], energies * 1e-3, rays[:, 2], escaped)
+
+    def _gather(self, rows):
         candidates = _host((rows["hard_radiative_k_eV"] >= self.floor_eV).nonzero()[0])
         if not candidates.size:
-            return
+            return None
         names = (
             "hard_radiative_k_eV",
             "hard_radiative_Z",
@@ -110,10 +189,10 @@ class DiscreteForward:
             "flight_id",
             "substep_id",
         )
-        selected = {name: _host(rows[name][candidates]) for name in names}
-        owner = selected["electron_id"].astype(np.int64, copy=False)
-        keys = event_keys(self.seed, first, n, owner, selected["flight_id"], selected["substep_id"])
-        if self.split is not None:
+        return {name: _host(rows[name][candidates]) for name in names}
+
+    def _split_block(self, selected, owner, keys):
+        with self._phase("reduction"):
             energy = selected["hard_radiative_k_eV"] * 1e-3
             bins = self._bins(energy)
             for angle, weights in self.split.weights(selected, keys).items():
@@ -127,30 +206,6 @@ class DiscreteForward:
                         energy[positive],
                         weight[positive],
                     )
-            return
-        complete_hard_radiative_events(
-            selected, self.tables, self.seed, photon_keys=daughter_keys(keys, _DIRECTION, 0)
-        )
-        direction = selected["hard_radiative_direction"]
-        inside = direction[:, 2] >= self.min_cosine
-        if not np.any(inside):
-            return
-        origins = selected["r_mid"][inside] + (
-            0.5 * selected["L_ang"][inside, None] * selected["v_hat"][inside]
-        )
-        energies = selected["hard_radiative_k_eV"][inside]
-        rays = direction[inside]
-        removal_draws = keyed_uniforms(daughter_keys(keys[inside], _REMOVAL, 0), 2)
-        flights = scene_first_interactions_cuda(
-            origins,
-            rays,
-            energies,
-            removal_draws,
-            self.layers,
-            width_ang=self.width,
-            height_ang=self.width,
-        )
-        self._score(owner[inside], energies * 1e-3, rays[:, 2], _host(flights["layer"]) == -1)
 
     def _bins(self, energy):
         if np.any((energy < self.edges[0]) | (energy > self.edges[-1])):
@@ -171,6 +226,10 @@ class DiscreteForward:
             for stage, mask in (("source", accepted), ("escape", accepted & escaped)):
                 self._add(angle, stage, owners[mask], bins[mask], energy[mask])
 
+    def profile(self):
+        """Synchronized phase seconds and event counts of the last request."""
+        return {"phase_seconds": dict(self.phases), "event_counts": dict(self.counts)}
+
     def record(self):
         return {
             "score": (
@@ -180,6 +239,10 @@ class DiscreteForward:
             ),
             "direction_draws_per_event_per_cone": 0 if self.split is None else self.split.draws,
             "rng": "primary-flight-substep-v1",
+            "direction_completion": {
+                "model": HARD_RADIATIVE_COMPLETION_MODEL,
+                "angles": self.angles,
+            },
             "fine_edges_keV": self.edges.tolist(),
             "cones": {
                 format(angle, ".17g"): {

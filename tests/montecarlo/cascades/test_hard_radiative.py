@@ -143,7 +143,7 @@ def test_completion_stages_only_used_tables_once_and_preserves_draw_order(
     # A second completion call must own fresh stages, not retain a global cache.
     for _ in range(2):
         staged.clear()
-        radiative.complete_hard_radiative_events(segments, tables, 73)
+        radiative.complete_hard_radiative_events(segments, tables, 73, angles="host")
         assert staged == list(dict.fromkeys(elements))
         np.testing.assert_array_equal(segments["hard_radiative_direction"], expected_directions)
         np.testing.assert_array_equal(

@@ -7,27 +7,42 @@ track lineage and the photon's ordinal within that track. The positive-photon ro
 ordered uniforms are kept together when photons are subsequently grouped by
 atomic number.
 
-## Completion precision (#1647)
+## Completion precision (#1647, #2082)
 
-Completion stages BremsLib tables and evaluates the angular DDCS in NumPy
-binary64 on every process backend. Device-resident rows gather only the photon
-indices and their input fields before transferring those values to the host.
-With the same NumPy runtime, input values, tables and RNG keys, the direction
-and target recoil fields are bitwise equal across array backends and remain
-host arrays.
+`angles="host"` stages BremsLib tables and evaluates the angular DDCS in NumPy
+binary64. Device-resident rows gather only the photon indices and their input
+fields before transferring those values to the host. With the same NumPy
+runtime, input values, tables and RNG keys, the direction and target recoil
+fields are bitwise equal across array backends and remain host arrays.
+
+Since #2082 the default angle backend follows the process: CPU and SYCL
+processes use the host; CuPy (CUDA or HIP) processes sample BremsLib polar
+angles on the device (`angles="device"`). The host still forms the incident,
+reduced-energy and node brackets and every photon-independent cosine, sine
+and cell factor. One device thread per photon repeats the binary64 node
+interpolation, cell masses, sequential cumulative sum, side-`right` cell
+search and 52 bisections with floating-point contraction off. Only `cos` and
+`sin` of the bisection midpoints use device libm, so device directions agree
+with the host to rounding rather than bitwise. Each photon's device result
+depends only on its own inputs and key. Schiff transfer angles, azimuths and
+recoil stay on the host.
 Different transport cores can supply different input rows. Coupled radiative
 dataset and case identities record `hard_radiative_completion_model`
-(`host-fp64-v1`).
+(`fp64-device-polar-v2`; `host-fp64-v1` before #2082).
 
 Each element/chunk uses one row DDCS interpolation over `(photon, theta)`.
-A bounded 128-photon, 32,768-angle-row workset limits temporary allocations.
+A bounded 128-photon, 131,072-angle-cell workset limits temporary allocations.
 The element stages are local to each completion call. The soft/hard energy
 partition and sampling law are unchanged.
 
-The interpolator uses `evaluate_bremslib_rows` with photon-major
-repeated incident/photon energies and tiled angles; using the regular
-`evaluate_bremslib` with a photon-energy vector would instead allocate a
-quadratic `(photons * angles, photons)` grid. The host CDF retains the
+The interpolator performs the operations of `evaluate_bremslib_rows` on
+photon-major `(incident, cos theta)` rows, elementwise in the same order and
+precision. Since #2082 it forms each photon's incident bracket and each
+node's angle bracket once and reads only the two reduced-energy nodes the
+interpolation uses, from contiguous theta rows of the table, instead of
+gathering all 18 per row. Outputs stay bitwise; on a laptop CPU this cut W
+completion from about 200–300 to 35–50 µs per photon.
+The host CDF retains the
 original linear-in-theta cell mass, side-`right` boundary convention and
 52 successive bisections. Direction and momentum algebra is batched except
 for the tiny three-component transverse norms: the pre-batch

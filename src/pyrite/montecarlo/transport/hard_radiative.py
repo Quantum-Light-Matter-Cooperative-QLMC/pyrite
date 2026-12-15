@@ -7,6 +7,7 @@ import mmap
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
@@ -15,12 +16,14 @@ from ..._physics_fallback import PhysicsFallbackWarning
 from ..._seltzer_berger_table import SeltzerBergerTable
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ..spectrum.brem_bremslib import (
+    _PHOTON_DIVISOR_MIN_EV,
+    STAGED_RATIO_COUNT,
     BremsLibBremsstrahlungTable,
     _cell_unit_cm2,
     _StagedBremsLib,
+    _table_namespace,
     bremslib_segment_state,
     evaluate_bremslib,
-    evaluate_bremslib_rows,
     stage_bremslib_table,
 )
 from ._host_array_claims import (
@@ -33,7 +36,9 @@ from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
 from .high_energy_angles import angular_transfer
 from .lpm import refine_lpm_spectrum
 
-HARD_RADIATIVE_COMPLETION_MODEL = "host-fp64-v1"
+# CPU processes sample angles on the host (bitwise backend-independent, #1647);
+# CuPy processes sample polar angles on the device in binary64 (#2082).
+HARD_RADIATIVE_COMPLETION_MODEL = "fp64-device-polar-v2"
 
 _MB_CM2 = 1.0e-27
 _ELECTRON_REST_EV = 510998.95
@@ -410,21 +415,25 @@ def _sample_polar(theta, ddcs, angle_uniform):
     return 0.5 * (low + high)
 
 
-# Limit simultaneous angle rows, including backends that expand a row into
-# multiple (18-node) BremsLib gather temporaries. This is a working-set cap,
-# not a device-wide cache or a configurable change to the sampling law.
+# Limit simultaneous photon-by-angle cells. Each cell holds a few binary64
+# node values and temporaries (the 18-ratio row gathers are gone, #2082), so
+# 128 photons fit on an 841-node W grid. This is a working-set cap, not a
+# device-wide cache or a configurable change to the sampling law; chunking
+# leaves every result bit unchanged.
 _COMPLETION_MAX_PHOTONS = 128
-_COMPLETION_MAX_ANGLE_ROWS = 32_768
+_COMPLETION_MAX_ANGLE_ROWS = 131_072
 
 
 def _complete_hard_radiative_chunk(
-    staged, incident, energy, incoming, uniforms, *, schiff_angles=False
+    staged, incident, energy, incoming, uniforms, *, schiff_angles=False, polar=None
 ):
     """Complete one element's photons using the scalar DDCS/CDF arithmetic.
 
     All arithmetic uses host binary64. For each photon the theta nodes,
     cell integration, side='right' search and 52 midpoint steps
-    are those of :func:`hard_radiative_photon_at_energy`.
+    are those of :func:`hard_radiative_photon_at_energy`. Precomputed
+    device ``polar`` angles (#2082) replace that sampling; their transverse
+    norms are then vectorized, since their bits already differ from the host.
     """
     theta = np.asarray(staged.table.theta_rad, dtype=float)
     n = energy.size
@@ -443,7 +452,10 @@ def _complete_hard_radiative_chunk(
     if np.any((uniforms < 0.0) | (uniforms >= 1.0)):
         raise ValueError("angle uniforms must be in [0, 1)")
 
-    if schiff_angles:
+    device_polar = polar is not None
+    if device_polar:
+        polar = np.asarray(polar, dtype=float)
+    elif schiff_angles:
         polar = np.empty(n)
         for i in range(n):
             law = angular_transfer(staged.table, incident[i] / 1e6, energy[i] / incident[i])
@@ -461,7 +473,10 @@ def _complete_hard_radiative_chunk(
     # scalar three-vector np.linalg.norm on some NumPy/BLAS builds (1 ULP).
     # Keep only these tiny norms scalar; all cross products, angles and momenta
     # are still vectorized, preserving the pre-batch vector bit pattern.
-    transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
+    if device_polar:
+        transverse /= np.linalg.norm(transverse, axis=1)[:, None]
+    else:
+        transverse /= np.array([np.linalg.norm(vector) for vector in transverse])[:, None]
     other = np.cross(incoming, transverse)
     phi = 2.0 * np.pi * uniforms[:, 1]
     photon_direction = np.cos(polar)[:, None] * incoming + np.sin(polar)[:, None] * (
@@ -476,21 +491,104 @@ def _complete_hard_radiative_chunk(
     return photon_direction, target_momentum
 
 
+@dataclass(frozen=True, slots=True)
+class _NodeBrackets:
+    """Per-photon incident/reduced-energy and per-node angle brackets."""
+
+    row: Any
+    fraction: Any
+    index: Any
+    lower_fraction: Any
+    upper_fraction: Any
+    physical: Any
+    divisor: Any
+    cell: Any
+    weight: Any
+    factor: Any
+    Z: Any
+
+
+def _bremslib_node_brackets(staged, incident_keV, photon_eV, theta) -> _NodeBrackets:
+    """The bracket arithmetic of ``evaluate_bremslib_rows`` on photon-major
+    ``(incident, cos theta)`` rows, formed once per photon and once per node."""
+    xp, REAL = _table_namespace(staged)
+    zero, one = REAL(0.0), REAL(1.0)
+    T = xp.asarray(incident_keV, dtype=REAL)
+    log_grid = staged.log_incident_energy
+    log_T = xp.clip(xp.log(xp.maximum(T, REAL(1.0e-30))), log_grid[0], log_grid[-1])
+    row = xp.clip(xp.searchsorted(log_grid, log_T, side="right") - 1, 0, log_grid.size - 2)
+    fraction = xp.clip((log_T - log_grid[row]) / (log_grid[row + 1] - log_grid[row]), zero, one)
+    grid = staged.theta_rad
+    cosine = xp.asarray(np.cos(theta), dtype=xp.float64)
+    node = xp.asarray(xp.arccos(xp.clip(cosine, -1.0, 1.0)), dtype=REAL)
+    cell = xp.clip(xp.searchsorted(grid, node, side="right") - 1, 0, grid.size - 2)
+    weight = xp.clip((node - grid[cell]) / (grid[cell + 1] - grid[cell]), zero, one)
+
+    photon = xp.asarray(photon_eV, dtype=REAL)
+    reduced = photon / xp.maximum(T * REAL(1.0e3), REAL(1.0e-30))
+    index = xp.searchsorted(staged.inner_reduced_energy, reduced, side="right")
+    x0 = staged.nominal_reduced_energy[index]
+    x1 = staged.nominal_reduced_energy[index + 1]
+    top = staged.top_reduced_energy
+    last = index == STAGED_RATIO_COUNT - 2
+
+    def reduced_fraction(rows):
+        high = xp.where(last, top[rows], x1)
+        return xp.clip((reduced - x0) / (high - x0), zero, one)
+
+    return _NodeBrackets(
+        row=row,
+        fraction=fraction,
+        index=index,
+        lower_fraction=reduced_fraction(row),
+        upper_fraction=reduced_fraction(row + 1),
+        physical=(photon > zero) & (reduced <= one),
+        divisor=xp.maximum(photon, REAL(_PHOTON_DIVISOR_MIN_EV)),
+        cell=cell,
+        weight=weight,
+        factor=REAL(_MB_CM2 / _cell_unit_cm2(staged)),
+        Z=REAL(staged.table.atomic_number),
+    )
+
+
+def _bremslib_node_ddcs(staged, incident_keV, photon_eV, theta):
+    """Row DDCS at every theta node, ``(photons, nodes)``, in the staged namespace.
+
+    The operations of ``evaluate_bremslib_rows`` over the photon-major
+    ``(incident, cos theta)`` rows, elementwise and in the same order and
+    precision, so the result is bitwise. Incident brackets depend only on the
+    photon and angle brackets only on the node, so each is formed once; only
+    the two reduced-energy nodes the interpolation reads are gathered (#2082),
+    instead of all 18 per row and incident bracket.
+
+    Validation: bremslib-angular-model
+    """
+    xp, REAL = _table_namespace(staged)
+    b = _bremslib_node_brackets(staged, incident_keV, photon_eV, theta)
+    # The table's own ``(T1, k/T1, theta)`` layout: each photon reads two
+    # contiguous theta rows per incident node; the values are the staged ones.
+    table = xp.asarray(staged.table.scaled_ddcs_mb_sr, dtype=REAL)
+
+    def along_reduced_energy(rows, f):
+        # Theta interpolation at the two read ratio nodes, then k/T.
+        v = []
+        for k in (b.index, b.index + 1):
+            nodes = table[rows, k]
+            left = nodes[:, b.cell]
+            v.append(left + b.weight * (nodes[:, b.cell + 1] - left))
+        return v[0] + f[:, None] * (v[1] - v[0])
+
+    lower = along_reduced_energy(b.row, b.lower_fraction)
+    upper = along_reduced_energy(b.row + 1, b.upper_fraction)
+    scaled = lower + b.fraction[:, None] * (upper - lower)
+    return xp.where(
+        b.physical[:, None], scaled * b.factor * b.Z * b.Z / b.divisor[:, None], REAL(0.0)
+    )
+
+
 def _bremslib_angular_grid(staged, incident, energy, theta):
     """Tabulated DDCS and exact solid-angle masses for its linear polar cells."""
-    n = energy.size
-    # A row of the BremsLib evaluator represents one emission angle.
-    # Flatten photon-major, preserving each scalar call's theta order. Unlike
-    # evaluate_bremslib(..., energy), the rows evaluator does not accidentally
-    # form an (Nphotons * Ntheta)**2 broadcast matrix.
-    state = bremslib_segment_state(
-        staged,
-        np.repeat(incident / 1e3, theta.size),
-        np.tile(np.cos(theta), n),
-    )
-    ddcs = evaluate_bremslib_rows(
-        staged, state, np.repeat(energy, theta.size), unit_cm2=_cell_unit_cm2(staged)
-    ).reshape(n, theta.size)
+    ddcs = _bremslib_node_ddcs(staged, incident / 1e3, energy, theta)
     widths = np.diff(theta)
     a, b = theta[:-1], theta[1:]
     cell_mass = (
@@ -568,8 +666,20 @@ def _device_module(array):
     return cupy
 
 
+def default_completion_angles() -> str:
+    """``"device"`` when the process backend is CuPy (CUDA or HIP), else ``"host"``."""
+    return "device" if BACKEND.name in ("cuda", "rocm") else "host"
+
+
 def complete_hard_radiative_events(
-    segments, tables, seed: int, *, track_keys=None, photon_keys=None, schiff_angles=False
+    segments,
+    tables,
+    seed: int,
+    *,
+    track_keys=None,
+    photon_keys=None,
+    schiff_angles=False,
+    angles: str | None = None,
 ) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
@@ -584,11 +694,17 @@ def complete_hard_radiative_events(
     cannot be combined with track keys. Each call stages its own element tables, and non-photon
     rows retain the two zero-vector result fields.
 
-    BremsLib DDCS interpolation, sampling and recoil use NumPy binary64,
-    independent of the process backend. Device-resident inputs (#905) gather
-    and download only positive-photon indices and their input fields. For
-    identical inputs, tables and RNG keys, both completed fields match the
-    host-row result bit for bit and remain host arrays.
+    ``angles`` selects where BremsLib polar angles are sampled; the default
+    :func:`default_completion_angles` uses the device on CUDA/ROCm processes
+    (#2082). ``"host"`` interpolates and samples in NumPy binary64, bitwise
+    independent of the process backend. ``"device"`` repeats the same binary64
+    interpolation, CDF and cell search on the device with contraction off; only
+    the bisection's ``cos``/``sin`` use device libm, so angles agree with the
+    host to rounding. Schiff transfer angles, azimuths and recoil stay on the
+    host. Device-resident inputs (#905) gather and download only positive-photon
+    indices and their input fields. For identical inputs, tables, RNG keys and
+    angle backend, both completed fields match the host-row result bit for bit
+    and remain host arrays.
 
     With schiff_angles enabled, only pre-emission energies above 100 MeV
     use the high-energy transfer. Uniforms retain their original row order.
@@ -604,6 +720,9 @@ def complete_hard_radiative_events(
     )
 
     require_device_access("complete hard radiative photons")
+    angles = default_completion_angles() if angles is None else angles
+    if angles not in ("host", "device"):
+        raise ValueError("angles must be 'host' or 'device'")
     require_supported_host_allocation(True, "hard photon completion backend and scratch")
     admit_hard_photon_host_rows(segments["hard_radiative_k_eV"], track_keys)
     cupy = _device_module(segments["hard_radiative_k_eV"])
@@ -654,6 +773,29 @@ def complete_hard_radiative_events(
             above = incident[selected] > 1e8
             groups = [(selected[~above], False), (selected[above], True)]
         for group, transferred in groups:
+            if angles == "device" and not transferred and group.size:
+                from ._hard_radiative_device import device_bremslib_polar
+
+                # Host brackets and direction algebra are a few vectors per photon.
+                admit_hard_photon_chunk(group.size, 2)
+                polar = device_bremslib_polar(
+                    staged,
+                    incident[group],
+                    photon_energy[group],
+                    uniforms[group, 0],
+                    np.asarray(staged.table.theta_rad, dtype=float),
+                )
+                completed, target = _complete_hard_radiative_chunk(
+                    staged,
+                    incident[group],
+                    photon_energy[group],
+                    incoming[group],
+                    uniforms[group],
+                    polar=polar,
+                )
+                directions[photon_rows[group]] = completed
+                momenta[photon_rows[group]] = target
+                continue
             for start in range(0, group.size, max_photons):
                 offsets = group[start : start + max_photons]
                 admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)

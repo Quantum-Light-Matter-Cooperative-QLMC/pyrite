@@ -82,7 +82,7 @@ def test_batch_completion_is_bitwise_scalar_reference(elements, monkeypatch):
     monkeypatch.setattr(rad, "stage_bremslib_table", track)
     for _ in range(2):
         staged.clear()
-        rad.complete_hard_radiative_events(segments, tables, 795)
+        rad.complete_hard_radiative_events(segments, tables, 795, angles="host")
         assert staged == list(dict.fromkeys(elements))
         np.testing.assert_array_equal(segments["hard_radiative_direction"], expected[0])
         np.testing.assert_array_equal(segments["hard_radiative_target_momentum_eV_c"], expected[1])
@@ -102,7 +102,7 @@ def test_lazily_mapped_photon_vectors_match_dense_zeros(layout, monkeypatch):
     segments["v_hat"] = segments["v_hat"].astype(np.float32)
     expected = _scalar_reference(segments | {"v_hat": segments["v_hat"].astype(float)}, tables, 795)
     monkeypatch.setattr(rad, "_LAZY_ZERO_BYTES", 0)
-    rad.complete_hard_radiative_events(segments, tables, 795)
+    rad.complete_hard_radiative_events(segments, tables, 795, angles="host")
     assert rad._lazy_zeros(0).shape == (0, 3)
     for key, want in zip(
         ("hard_radiative_direction", "hard_radiative_target_momentum_eV_c"), expected, strict=True
@@ -143,12 +143,12 @@ def test_completion_is_bitwise_on_fixed_rows_across_backends(monkeypatch, use_de
 
     monkeypatch.setattr(brem_bremslib, "xp", np)
     monkeypatch.setattr(brem_bremslib, "REAL", np.float64)
-    rad.complete_hard_radiative_events(host, tables, 795, track_keys=keys)
+    rad.complete_hard_radiative_events(host, tables, 795, track_keys=keys, angles="host")
 
     # Emulate the CuPy process's default BremsLib precision even on CPU CI.
     monkeypatch.setattr(brem_bremslib, "xp", xp)
     monkeypatch.setattr(brem_bremslib, "REAL", xp.float32)
-    rad.complete_hard_radiative_events(rows, tables, 795, track_keys=keys)
+    rad.complete_hard_radiative_events(rows, tables, 795, track_keys=keys, angles="host")
 
     for name in ("hard_radiative_direction", "hard_radiative_target_momentum_eV_c"):
         assert isinstance(rows[name], np.ndarray)
@@ -168,7 +168,7 @@ def test_batch_completion_caps_interpolation_rows(monkeypatch):
         return real(staged, incident, energy, incoming, uniforms, **options)
 
     monkeypatch.setattr(rad, "_complete_hard_radiative_chunk", probe)
-    rad.complete_hard_radiative_events(segments, tables, 795)
+    rad.complete_hard_radiative_events(segments, tables, 795, angles="host")
     assert len(lengths) > 2
     assert all(n <= rad._COMPLETION_MAX_PHOTONS for n, _ in lengths)
     assert all(rows <= rad._COMPLETION_MAX_ANGLE_ROWS for _, rows in lengths)
@@ -184,7 +184,7 @@ def test_batch_completion_keeps_scalar_validation_messages(bad, error):
     else:
         segments["v_hat"][1] = [0.0, 0.0, 0.5]
     with pytest.raises(ValueError, match=error):
-        rad.complete_hard_radiative_events(segments, _tables(), 795)
+        rad.complete_hard_radiative_events(segments, _tables(), 795, angles="host")
 
 
 @pytest.mark.parametrize("element", ["Si", "W"])
@@ -208,7 +208,7 @@ def test_released_si_w_tables_match_scalar_completion(element):
         "v_hat": np.tile([0.6, 0.0, 0.8], (n + 1, 1)),
     }
     reference = _scalar_reference(segments, {element: table}, 79599)
-    rad.complete_hard_radiative_events(segments, {element: table}, 79599)
+    rad.complete_hard_radiative_events(segments, {element: table}, 79599, angles="host")
     np.testing.assert_array_equal(segments["hard_radiative_direction"], reference[0])
     np.testing.assert_array_equal(segments["hard_radiative_target_momentum_eV_c"], reference[1])
 
@@ -233,7 +233,9 @@ def test_mixed_source_completion_uses_pre_emission_energy_and_original_uniforms(
     )
     uniforms = np.random.default_rng(440 ^ 0xD6023FEA38B57C29).random((4, 2))
     segments = {name: xp.asarray(value) for name, value in segments.items()}
-    rad.complete_hard_radiative_events(segments, {"Si": table}, 440, schiff_angles=True)
+    rad.complete_hard_radiative_events(
+        segments, {"Si": table}, 440, schiff_angles=True, angles="host"
+    )
     staged = rad.stage_bremslib_table(table, array_module=np)
     for i, kinetic in enumerate(incident):
         atom = rad._SeltzerBergerAtom(table) if kinetic > 1e8 else table
@@ -259,8 +261,102 @@ def test_explicit_photon_keys_preserve_directions_after_row_selection():
     keys = np.array([133, 391, 905, 397], dtype=np.uint64)
     selected = np.array([2, 0])
     subset = {name: column[rows[selected]] for name, column in segments.items()}
-    rad.complete_hard_radiative_events(segments, tables, 0, photon_keys=keys)
-    rad.complete_hard_radiative_events(subset, tables, 1, photon_keys=keys[selected])
+    rad.complete_hard_radiative_events(segments, tables, 0, photon_keys=keys, angles="host")
+    rad.complete_hard_radiative_events(subset, tables, 1, photon_keys=keys[selected], angles="host")
     np.testing.assert_array_equal(
         segments["hard_radiative_direction"][rows[selected]], subset["hard_radiative_direction"]
     )
+
+
+def test_default_completion_angles_follow_the_process_backend(monkeypatch):
+    """#2082: CuPy processes sample BremsLib polar angles on the device."""
+    from types import SimpleNamespace
+
+    for name, expected in (
+        ("cpu", "host"),
+        ("sycl", "host"),
+        ("cuda", "device"),
+        ("rocm", "device"),
+    ):
+        monkeypatch.setattr(rad, "BACKEND", SimpleNamespace(name=name))
+        assert rad.default_completion_angles() == expected
+    with pytest.raises(ValueError, match="angles"):
+        rad.complete_hard_radiative_events(_case([14]), _tables(), 795, angles="gpu")
+
+
+def _device_or_skip():
+    cp = pytest.importorskip("cupy")
+    if not cp.cuda.is_available():
+        pytest.skip("CuPy device unavailable")
+    return cp
+
+
+def _released_or_synthetic(element):
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    try:
+        return load_bremsstrahlung_tables([element])
+    except TableNotFoundError:
+        return {element: _tables()[element]}
+
+
+@pytest.mark.hardware
+@pytest.mark.parametrize("element", ["Si", "W"])
+def test_device_polar_angles_match_host_to_rounding(element):
+    """#2082: device CDF and bisection agree with the host binary64 sampler."""
+    _device_or_skip()
+    tables = _released_or_synthetic(element)
+    table = tables[element]
+    rng = np.random.default_rng(2082)
+    n = 4000
+    low, high = table.minimum_incident_energy_keV, table.maximum_incident_energy_keV
+    incident = np.exp(rng.uniform(np.log(low), np.log(min(high, 3e4)), n))
+    incident = incident.astype(np.float32).astype(float)
+    fraction = rng.random(n)
+    fraction[:40] = 1.0
+    fraction[40:80] = 1e-6
+    energy = np.minimum(np.maximum(1e3 * incident * fraction, 1.0), 1e3 * incident)
+    v = rng.normal(size=(n, 3))
+    segments = {
+        "hard_radiative_k_eV": energy,
+        "hard_radiative_Z": np.full(n, table.atomic_number),
+        "E_end_keV": incident.astype(np.float32),
+        "v_hat": v / np.linalg.norm(v, axis=1)[:, None],
+    }
+    keys = rng.integers(0, 2**63, n, dtype=np.uint64)
+    results = {}
+    for angles in ("host", "device"):
+        rows = dict(segments)
+        rad.complete_hard_radiative_events(rows, tables, 0, photon_keys=keys, angles=angles)
+        results[angles] = rows
+    host, device = (results[a]["hard_radiative_direction"] for a in ("host", "device"))
+    np.testing.assert_allclose(np.linalg.norm(device, axis=1), 1.0, rtol=0, atol=1e-14)
+    angle = np.arccos(np.clip(np.sum(host * device, axis=1), -1.0, 1.0))
+    # Separation of two unit vectors resolves only to ~1e-8 rad via arccos;
+    # bound the chord instead.
+    assert np.max(np.linalg.norm(host - device, axis=1)) < 1e-12, angle.max()
+    np.testing.assert_allclose(
+        results["device"]["hard_radiative_target_momentum_eV_c"],
+        results["host"]["hard_radiative_target_momentum_eV_c"],
+        rtol=1e-11,
+        atol=1e-9 * float(np.max(energy)),
+    )
+
+
+@pytest.mark.hardware
+def test_device_polar_angles_are_independent_of_selection():
+    """Each photon's device angle depends only on its own inputs and key."""
+    _device_or_skip()
+    tables = _tables()
+    segments = _case([14, 74] * 40)
+    rows = np.flatnonzero(segments["hard_radiative_k_eV"] > 0.0)
+    keys = np.arange(rows.size, dtype=np.uint64) * 7919 + 11
+    selected = np.arange(rows.size)[::3]
+    subset = {name: column[rows[selected]] for name, column in segments.items()}
+    rad.complete_hard_radiative_events(segments, tables, 0, photon_keys=keys, angles="device")
+    rad.complete_hard_radiative_events(
+        subset, tables, 1, photon_keys=keys[selected], angles="device"
+    )
+    for name in ("hard_radiative_direction", "hard_radiative_target_momentum_eV_c"):
+        np.testing.assert_array_equal(segments[name][rows[selected]], subset[name])
