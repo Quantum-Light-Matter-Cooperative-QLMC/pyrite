@@ -265,3 +265,51 @@ def test_cuda_continuous_scoring_defaults_to_flushed_device_rows(overrides, expe
 def test_unsupported_device_row_controls_are_refused(overrides):
     with pytest.raises(ValueError, match=r"requires --transport-core cuda|--flush-mib needs"):
         BENCH["resolve_device_rows"](device_args(**overrides))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "available_gib", "expected"),
+    [
+        ({}, 12, 851_968),
+        ({"block": 5000}, 12, 5000),
+        ({"block_rows": 32_000_000}, 12, 2105),
+        ({"discrete_direct_rows": None}, 12, 4210),
+        ({"discrete_direct_rows": 64}, 12, 4210),
+        ({"scratch_mib": 512}, 12, 4210),
+        ({"pool_fraction": 0.25}, 12, 4210),
+        ({}, 3, 4210),
+    ],
+)
+def test_direct_block_avoids_repeated_drains(monkeypatch, overrides, available_gib, expected):
+    spec = json.loads(HARNESS.with_name("scenes.json").read_text())
+    request = dict(
+        arm="ss",
+        score_floor_keV=10,
+        scene=dict(
+            energy_keV=10_000,
+            t_over_r=0.1,
+            angle_deg=0,
+            composition=[dict(element="W", number_density_ang3=0.063)],
+        ),
+    )
+    scene, _ = BENCH["forward_scene_inputs"](request, spec["scenes"])
+    base = dict(
+        block=0,
+        block_rows=0,
+        tables_only=False,
+        flush_mib=0,
+        transport_precision="fp64",
+        discrete_direct_rows=4,
+        scratch_mib=4096,
+        device_staging=True,
+        pool_fraction=0.85,
+    )
+    args = SimpleNamespace(**(base | overrides))
+    runtime = SimpleNamespace(memGetInfo=lambda: (available_gib * 1024**3, 16 * 1024**3))
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)))
+    resolve = BENCH["resolve_block"]
+    assert resolve(args, scene, spec, request) == expected
+    if expected == 851_968:
+        assert list(BENCH["balanced_blocks"](851_968, expected)) == [(0, 851_968)]
+        assert resolve(args, scene | {"energy_keV": 300}, spec, request) == 3_845_091
+        assert resolve(args, scene, spec, request | {"score_floor_keV": 1}) == 4210

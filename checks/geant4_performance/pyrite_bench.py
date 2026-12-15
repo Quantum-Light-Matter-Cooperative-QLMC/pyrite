@@ -625,10 +625,43 @@ DEFAULT_FLUSH_MIB = 2048
 CONE_BAND_SCORING_MODEL = "cuda-fp32-packed-source-bands-v2"
 
 
-def resolve_block(args, scene, spec):
-    """Use larger continuation passes when the row sink bounds retained storage."""
+def _direct_block(args, scene, request):
+    """Measured four-slot populations for thin W targets (#2073, #2123).
+
+    The full-row estimate would drain a separate tail every 4210 histories.
+    Keep the ordinary budget outside the measured range. Peak device use
+    was below 5 GiB; require 8 GiB available including pool headroom.
+    """
+    if not (
+        request is not None
+        and args.discrete_direct_rows == 4
+        and args.device_staging
+        and args.transport_precision == "fp64"
+        and args.scratch_mib >= 4096
+        and request["arm"] == "ss"
+        and request["score_floor_keV"] >= 10
+        and scene["material"] == "W"
+        and scene["angle_deg"] == 0
+        and scene["t_over_r"] <= 0.1
+        and scene["energy_keV"] <= 10_000
+    ):
+        return None
+    import cupy as cp
+
+    free, total = cp.cuda.runtime.memGetInfo()
+    if min(free, total * args.pool_fraction) < 8 * 1024**3:
+        return None
+    return 3_845_091 if scene["energy_keV"] <= 300 else 851_968
+
+
+def resolve_block(args, scene, spec, request=None):
+    """Use larger passes when direct emission or a row sink limits retention."""
     if args.block:
         return args.block
+    if not args.block_rows:
+        direct = _direct_block(args, scene, request)
+        if direct is not None:
+            return direct
     ordinary = scene_block(
         scene, args.block_rows or spec["block_rows"], spec["max_block_histories"]
     )
@@ -1148,7 +1181,7 @@ def main():
         "--block",
         type=int,
         default=0,
-        help="histories per block; 0: memory-checked block for a streaming point cone or "
+        help="histories per block; 0: memory-checked block for direct emission or a streaming point cone, else "
         "block_rows / the scene's rows_per_history, capped at max_block_histories (scenes.json)",
     )
     parser.add_argument(
@@ -1567,7 +1600,7 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
-    args.block = resolve_block(args, scene, spec)
+    args.block = resolve_block(args, scene, spec, forward_request)
     args.block_rows = args.block_rows or spec["block_rows"]
     args.max_steps = args.max_steps or scene["max_steps"]
     if forward is not None:
