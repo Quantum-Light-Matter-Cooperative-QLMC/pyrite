@@ -44,6 +44,7 @@ from pyrite.montecarlo.transport.continuation import (
     _drive_continuation_rounds,
 )
 from pyrite.montecarlo.transport.events import (
+    EVENT_CUTOFF,
     EVENT_HARD_INELASTIC,
     EVENT_HARD_RADIATIVE,
     TransportStepLimitError,
@@ -876,3 +877,35 @@ def test_compact_path_statistics_match_full_rows(quantum, lanes, shell):
     if quantum == 1:
         assert any(r["refilled"] > 0 for r in records)
         assert rows.max() > quantum
+
+
+@pytest.mark.parametrize("config", [REFERENCE, _continued(7, 37)])
+def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
+    """The CUDA lazy midpoint cutoff (#2123) skips only solves that cannot truncate."""
+    from pyrite.montecarlo.transport import _jit_launch
+
+    def run():
+        return _radiative(
+            config,
+            composition=[("Si", 0.05)],
+            stopping_tables=[resolve_catalog_table("silicon").arrays()],
+            bremslib_tables={"Si": _table(1e5, atomic_number=14)},
+        )
+
+    flags = []
+    bound_args = _jit_launch._cutoff_bound_args
+
+    def recorded(*args):
+        result = bound_args(*args)
+        flags.append(int(result[0]))
+        return result
+
+    monkeypatch.setattr(_jit_launch, "_cutoff_bound_args", recorded)
+    lazy = run()
+    assert flags and set(flags) == {1}
+    monkeypatch.setattr(
+        _jit_launch, "_cutoff_bound_args", lambda *args: (np.int32(0), cupy.zeros(1))
+    )
+    eager = run()
+    assert np.count_nonzero(_host(eager["event_kind"]) == EVENT_CUTOFF) > 0
+    _assert_identical(eager, lazy)

@@ -386,6 +386,17 @@ def _advance_groove_surface(
 
 
 @jit.rawkernel(device=True)
+def _cutoff_solve_idle(lazy, bound, E_keV, E_cut_keV, step_ang):
+    """True when the midpoint cutoff solve provably cannot truncate this row.
+
+    Device twin of ``_jit_cutoff_bound.cutoff_solve_idle`` (#841, #2123); the
+    proof and the per-layer ``bound`` are that module's.
+    """
+    delta = E_keV - E_cut_keV
+    return lazy == I32_ONE and delta > F64_ZERO and delta / bound > step_ang
+
+
+@jit.rawkernel(device=True)
 def _beta_from_keV(E_i):
     lorentz_factor = F64_ONE + E_i * F64_ONE_OVER_511
     inverse_gamma_squared = F64_ONE / (lorentz_factor * lorentz_factor)

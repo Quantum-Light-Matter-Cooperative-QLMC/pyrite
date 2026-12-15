@@ -74,7 +74,7 @@ MIXED_HELPERS = {
         "_mixed_hard_element",
         "_mixed_has_soft_part",
     ),
-    _jit_moment_lookup_device: ("_rad_transport_moment",),
+    _jit_moment_lookup_device: ("_rad_transport_moment", "_rad_transport_moments"),
     _jit_radiative_device: (
         "_rad_row",
         "_rad_fraction",

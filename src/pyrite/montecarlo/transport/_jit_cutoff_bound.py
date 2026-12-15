@@ -1,4 +1,4 @@
-"""Per-layer bounds that let the CPU midpoint core skip a provably idle cutoff solve.
+"""Per-layer bounds that let the CPU and CUDA midpoint cores skip a provably idle cutoff solve.
 
 The unstraggled midpoint row computes ``cutoff_rate`` at ``(E + E_cut)/2`` and
 truncates when ``(E_cut - E)/cutoff_rate < step`` or ties it without a

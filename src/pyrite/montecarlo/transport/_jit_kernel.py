@@ -52,6 +52,7 @@ from ._jit_device import (
     _advance_groove_surface,
     _alpha_sr_joy,
     _beta_from_keV,
+    _cutoff_solve_idle,
     _dEds_packed,
     _dEds_sbethe,
     _elsepa_quantile_mu,
@@ -97,7 +98,7 @@ from ._jit_mixed_device import (
     _mixed_step_end,
     _mixed_step_length,
 )
-from ._jit_moment_lookup_device import _rad_transport_moment
+from ._jit_moment_lookup_device import _rad_transport_moment, _rad_transport_moments
 from ._jit_radiative_device import (
     F64_KEV_PER_EV,
     RAD_HARD_RATE,
@@ -166,6 +167,7 @@ def _transport_kernel(
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
     photon_floor, photon_cap, photon_count,
     path_x, path_y, path_z, path_width, path_sum, path_rows,
+    cut_lazy, cut_bound,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
@@ -333,15 +335,11 @@ def _transport_kernel(
         upper_flight = rad_on == I32_TWO and energy_keV > F64_RADIATIVE_SWITCH_KEV
         rad_layer = layer_index + (n_layers if upper_flight else I32_ZERO)
         if rad_on != I32_ZERO:
-            rad_soft = _rad_transport_moment(
-                RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
+            # One table search for both moments; ``log_E_eV`` is this energy's log.
+            rad_soft, mu_rad = _rad_transport_moments(
+                rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
                 rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
-                table_real(rad_cutoff_eV), rad_plasma,
-            )  # fmt: skip
-            mu_rad = _rad_transport_moment(
-                RAD_HARD_RATE, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
-                rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
-                table_real(rad_cutoff_eV), rad_plasma,
+                log_E_eV, table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
             if radiative_optical_depth < F64_ZERO:
                 radiative_optical_depth = -xp.log(_stream_uniform(rad_key, radiative_draw_counter))
@@ -524,18 +522,14 @@ def _transport_kernel(
                 )  # fmt: skip
 
         # 3. Integrate the loss and select the event at the end of this row.
-        reference_dEds = _dEds_packed(
-            L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV
-        )
-        dEds = reference_dEds
+        # The spliced rate only where read: without SBETHE, or as Urban's reference (#2123).
         stopping_scale = F64_ONE
         if sbethe_on == I32_ONE:
-            sbethe_row = layer_index * sbethe_width
-            dEds = _dEds_sbethe(
-                L_sbethe_logE, L_sbethe_logS, sbethe_row, L_sbethe_n[layer_index],
-                table_real(energy_keV),
-            )  # fmt: skip
-            stopping_scale = dEds / reference_dEds
+            dEds = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(energy_keV))  # fmt: skip
+            if straggle_on == I32_ONE and inelastic_on == I32_ZERO:
+                stopping_scale = dEds / _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV)  # fmt: skip
+        else:
+            dEds = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV)  # fmt: skip
         # Soft radiative stopping joins after the collision-only scale, as a mean.
         rad_dEds = F64_ZERO
         if rad_on != I32_ZERO:
@@ -647,18 +641,20 @@ def _transport_kernel(
         else:
             switch_first = upper_flight and cutoff_energy_keV < F64_RADIATIVE_SWITCH_KEV
             stop_energy = F64_RADIATIVE_SWITCH_KEV if switch_first else cutoff_energy_keV
-            if energy_model_code == I32_ONE:
+            if energy_model_code == I32_ONE and _cutoff_solve_idle(
+                cut_lazy, cut_bound[layer_index], energy_keV, stop_energy, step_length_ang
+            ):
+                # The CPU core's lazy cutoff (#841, #2123): the distance provably
+                # exceeds the step, so the solve cannot truncate this row.
+                cutoff_distance = F64_INF
+            elif energy_model_code == I32_ONE:
                 # The midpoint rule has E_end = E_cut at the cutoff, so the truncation
                 # distance solves the scheme at E_mid = (E_start + E_cut)/2.
                 cutoff_energy = F64_HALF * (energy_keV + stop_energy)
-                cutoff_rate = _dEds_packed(
-                    L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy
-                )
                 if sbethe_on == I32_ONE:
-                    cutoff_rate = _dEds_sbethe(
-                        L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                        L_sbethe_n[layer_index], table_real(cutoff_energy),
-                    )  # fmt: skip
+                    cutoff_rate = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(cutoff_energy))  # fmt: skip
+                else:
+                    cutoff_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy)  # fmt: skip
                 if rad_on != I32_ZERO:
                     cutoff_rate -= _rad_transport_moment(
                         RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
@@ -701,15 +697,10 @@ def _transport_kernel(
                     # then evaluate at (E_start + predicted_energy_keV)/2.
                     predicted_energy_keV = energy_keV + dEds * step_length_ang
                     midpoint_energy = F64_HALF * (energy_keV + predicted_energy_keV)
-                    midpoint_rate = _dEds_packed(
-                        L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements,
-                        midpoint_energy,
-                    )  # fmt: skip
                     if sbethe_on == I32_ONE:
-                        midpoint_rate = _dEds_sbethe(
-                            L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                            L_sbethe_n[layer_index], table_real(midpoint_energy),
-                        )  # fmt: skip
+                        midpoint_rate = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(midpoint_energy))  # fmt: skip
+                    else:
+                        midpoint_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, midpoint_energy)  # fmt: skip
                     if rad_on != I32_ZERO:
                         rad_mid_energy = (
                             max(midpoint_energy, F64_RADIATIVE_SWITCH_KEV)
