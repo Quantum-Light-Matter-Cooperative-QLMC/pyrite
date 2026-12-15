@@ -1225,6 +1225,13 @@ def main():
         help="keep the full electron rows for a sparse-retention timing or parity control",
     )
     retention.add_argument(
+        "--completion-angles",
+        choices=["auto", "host", "device"],
+        default="auto",
+        help="where forward discrete scoring samples BremsLib polar angles; auto uses the "
+        "device on CuPy backends (#2082)",
+    )
+    parser.add_argument(
         "--discrete-direct-rows",
         type=int,
         metavar="SLOTS",
@@ -1595,6 +1602,7 @@ def main():
             comp,
             brem,
             args.discrete_split_draws,
+            angles=None if args.completion_angles == "auto" else args.completion_angles,
         )
 
     entries = select_elastic_tables(entries, args.elsepa_level, args.elsepa_table)

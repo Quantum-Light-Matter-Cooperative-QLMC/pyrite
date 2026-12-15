@@ -6,7 +6,11 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from pyrite.montecarlo.transport.hard_radiative import complete_hard_radiative_events
+from pyrite.montecarlo.transport.hard_radiative import (
+    HARD_RADIATIVE_COMPLETION_MODEL,
+    complete_hard_radiative_events,
+    default_completion_angles,
+)
 from pyrite.montecarlo.transport.kinematics import stream_keys
 from pyrite.montecarlo.transport.lineage import daughter_keys, keyed_uniforms
 from pyrite.montecarlo.transport.photon_cuda import scene_first_interactions_cuda
@@ -69,10 +73,18 @@ class DiscreteForward:
     _PHASES = ("gather", "keys", "directions", "first_interaction", "reduction")
 
     def __init__(
-        self, request, additional_angles, composition, tables, split_draws=0, sync=lambda: None
+        self,
+        request,
+        additional_angles,
+        composition,
+        tables,
+        split_draws=0,
+        sync=lambda: None,
+        angles=None,
     ):
         self.tables = tables
         self.sync = sync
+        self.angles = default_completion_angles() if angles is None else angles
         self.edges = np.asarray(request["fine_edges_keV"])
         self.floor_eV = 1e3 * request["score_floor_keV"]
         requested = request["acceptance"]
@@ -131,7 +143,11 @@ class DiscreteForward:
             return
         with self._phase("directions"):
             complete_hard_radiative_events(
-                selected, self.tables, self.seed, photon_keys=daughter_keys(keys, _DIRECTION, 0)
+                selected,
+                self.tables,
+                self.seed,
+                photon_keys=daughter_keys(keys, _DIRECTION, 0),
+                angles=self.angles,
             )
             direction = selected["hard_radiative_direction"]
             inside = direction[:, 2] >= self.min_cosine
@@ -223,6 +239,10 @@ class DiscreteForward:
             ),
             "direction_draws_per_event_per_cone": 0 if self.split is None else self.split.draws,
             "rng": "primary-flight-substep-v1",
+            "direction_completion": {
+                "model": HARD_RADIATIVE_COMPLETION_MODEL,
+                "angles": self.angles,
+            },
             "fine_edges_keV": self.edges.tolist(),
             "cones": {
                 format(angle, ".17g"): {
