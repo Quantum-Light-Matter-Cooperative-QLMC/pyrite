@@ -58,12 +58,14 @@ from ._jit_device import (
     _first_surface_event,
     _groove_mul,
     _interp_mott_log_alpha,
+    _load_continuation,
     _rate_mott,
     _rate_sr,
     _save_continuation,
     _searchsorted_right,
     _smooth_path_increment,
     _sr_energy_factor,
+    _store_path_statistics,
     _store_segment_row,
     _stream_uniform,
     _urban_flight_key,
@@ -169,11 +171,7 @@ def _transport_kernel(
 
     Phase-space and layer-element arrays are flattened C-order. The launch
     contract and mode-specific arguments live in ``run_transport_kernel``.
-    ``_jit_kernel_variants`` binds feature switches as module globals. The
-    trailing ``path_*`` arguments are used only when ``path_statistics_on``:
-    ``path_sum`` and ``path_rows`` are indexed by the block-wide
-    ``electron_index`` so they carry across continuation rounds, unlike the
-    launch-local ``seg_count[local_electron_index]``.
+    ``_jit_kernel_variants`` binds feature switches as module globals.
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge
@@ -224,8 +222,7 @@ def _transport_kernel(
     flight_id = I32_ZERO
     substep_id = I32_ZERO
     energy_controlled = max_dE_frac > F64_ZERO
-    # Shell mode: hard optical depth (one draw per physical flight, like the
-    # elastic one) and this electron's hard-stream counter.
+    # Shell mode: hard optical depth (one draw per flight) and its hard-stream counter.
     hard_optical_depth = -F64_ONE
     hard_key = U64_ZERO
     hard_draw_counter = U64_ZERO
@@ -247,15 +244,7 @@ def _transport_kernel(
 
     step = I32_ZERO
     if resuming:
-        step = cont_i32[electron_offset]
-        flight_id = cont_i32[electron_offset + I32_ONE]
-        substep_id = cont_i32[electron_offset + I32_TWO]
-        elastic_draw_counter = cont_u64[electron_offset]
-        hard_draw_counter = cont_u64[electron_offset + I32_ONE]
-        radiative_draw_counter = cont_u64[electron_offset + I32_TWO]
-        elastic_optical_depth = cont_f64[electron_offset]
-        hard_optical_depth = cont_f64[electron_offset + I32_ONE]
-        radiative_optical_depth = cont_f64[electron_offset + I32_TWO]
+        step, flight_id, substep_id, elastic_draw_counter, hard_draw_counter, radiative_draw_counter, elastic_optical_depth, hard_optical_depth, radiative_optical_depth = _load_continuation(electron_offset, cont_i32, cont_u64, cont_f64)  # fmt: skip
     if path_statistics_on == I32_ONE:
         path_total = path_sum[electron_index]
     running = True
@@ -1254,8 +1243,7 @@ def _transport_kernel(
 
     seg_count[local_electron_index] = local_segment_count
     if path_statistics_on == I32_ONE:
-        path_sum[electron_index] = path_total
-        path_rows[electron_index] += np.int64(local_segment_count)
+        _store_path_statistics(path_sum, path_rows, electron_index, path_total, local_segment_count)  # fmt: skip
     if photon_rows_on == I32_ONE:
         photon_count[local_electron_index] = local_photon_count
     if grooved_on == I32_ONE:

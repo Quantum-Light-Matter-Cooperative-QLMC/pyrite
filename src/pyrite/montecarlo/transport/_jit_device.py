@@ -131,6 +131,23 @@ def _save_continuation(
     depths[offset + I32_TWO] = radiative_depth
 
 
+@jit.rawkernel(device=True)
+def _load_continuation(offset, integers, counters, depths):
+    """Restore what ``_save_continuation`` checkpointed, in the same order."""
+    return (
+        integers[offset], integers[offset + I32_ONE], integers[offset + I32_TWO],
+        counters[offset], counters[offset + I32_ONE], counters[offset + I32_TWO],
+        depths[offset], depths[offset + I32_ONE], depths[offset + I32_TWO],
+    )  # fmt: skip
+
+
+@jit.rawkernel(device=True)
+def _store_path_statistics(path_sum, path_rows, index, total, segment_count):
+    """Persist the path proxy by block-wide index so it spans continuation rounds."""
+    path_sum[index] = total
+    path_rows[index] += np.int64(segment_count)
+
+
 F64_ONE_OVER_511 = 1 / np.float64(510.99895)
 # Berger-Seltzer / ICRU-37 constants, mirroring montecarlo.transport.
 F64_MC2_KEV = np.float64(510.99895)

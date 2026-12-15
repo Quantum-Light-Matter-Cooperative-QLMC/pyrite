@@ -328,6 +328,10 @@ def run_transport_kernel(
     selects mixed elastic transport. Its per-history state is written by the
     kernel and persists across launches, so continuation adds nothing for it.
 
+    The trailing ``path_*`` kernel arguments matter only with ``path_statistics``;
+    ``path_sum`` and ``path_rows`` are indexed by block-wide history, so they
+    carry across continuation rounds, unlike the launch-local ``seg_count``.
+
     ``precision`` (#838) is ``"fp64"`` or ``"mixed"``; see
     :mod:`._jit_precision`. ``"mixed"`` needs the specialized kernel and passes
     the :data:`~._jit_precision.MIXED_TABLES` as float32 copies.
