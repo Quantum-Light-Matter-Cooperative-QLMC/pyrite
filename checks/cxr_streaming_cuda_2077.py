@@ -39,8 +39,12 @@ def _host(value):
     return value.get() if hasattr(value, "__cuda_array_interface__") else value
 
 
-def host_pilot(rows, directions, omega):
-    """Copy one round's pending blocks to the host for the reference pilot."""
+def copy_pilot(rows, directions, omega):
+    """Pilot from host copies of one round's pending blocks.
+
+    The spectrum still runs on the process backend (``PYRITE_MC_BACKEND``),
+    which uploads the copies; ``cpu_parity`` gives the NumPy comparison.
+    """
     return flight.pilot_weights({k: _host(v) for k, v in rows.items()}, directions, omega)
 
 
@@ -224,7 +228,7 @@ def assert_same_draws(expected, actual):
         np.testing.assert_array_equal(before, after)
 
 
-def parity(Ne=32, seed=2077, count=48, repeat=3):
+def parity(Ne=32, seed=2077, count=48, repeat=3, dump=None):
     """Host-pilot sink draws equal the CPU replay of the same retained CUDA rows.
 
     Exact resume: the draws are bitwise identical across round quanta,
@@ -250,7 +254,7 @@ def parity(Ne=32, seed=2077, count=48, repeat=3):
     }
     for name, cont in schedules.items():
         slots, pairs, sink, _ = streamed(
-            Ne, seed, count, repeat, pilot=host_pilot, continuation=cont
+            Ne, seed, count, repeat, pilot=copy_pilot, continuation=cont
         )
         assert_same_draws(cpu, (slots, pairs))
         assert [lane.seen for lane in sink.lanes] == [len(h["flight_id"]) for h in retained]
@@ -264,13 +268,64 @@ def parity(Ne=32, seed=2077, count=48, repeat=3):
         device = device_pilot(rows, directions, omega)
         _, dpairs, dsink, _ = streamed(Ne, seed, count, repeat)
     except Exception as error:  # Record why the device pilot is unsupported.
+        import traceback
+
         report["device_pilot_error"] = f"{type(error).__name__}: {error}"
+        report["device_pilot_traceback"] = traceback.format_exc()[-3000:]
         return report
     scale = np.maximum(np.abs(host), np.abs(host).max() * 1e-12)
     report["device_pilot_max_rel"] = float(np.max(np.abs(device - host) / scale))
     report["device_pilot_same_pairs"] = float(np.mean(dpairs[1] == cpu[1][1]))
     report["device_pilot_seen"] = sum(lane.seen for lane in dsink.lanes)
+    if dump is not None:
+        np.savez(
+            dump,
+            edges=np.cumsum([0, *(len(h["flight_id"]) for h in retained)]),
+            raw=host,
+            count=count,
+            repeat=repeat,
+            seed=seed,
+            draw_j=cpu[1][1],
+            draw_q=cpu[1][2],
+            draw_flight=cpu[0]["flight_id"],
+            **{f"meta_{k}": retained[0][k] for k in GEOMETRY if k in retained[0]},
+            **{f"row_{k}": v for k, v in slots.items() if k in _SEG_ARRAYS},
+        )
     return report
+
+
+def cpu_parity(path):
+    """Replay dumped GPU rows on the NumPy backend; pilot and draw agreement.
+
+    Run in a separate process with ``PYRITE_MC_BACKEND=cpu``.
+    """
+    from pyrite import _backend
+
+    if _backend.xp is not np:
+        raise RuntimeError("cpu_parity needs PYRITE_MC_BACKEND=cpu")
+    data = np.load(path)
+    edges = data["edges"]
+    meta = {k[5:]: data[k][()] for k in data.files if k.startswith("meta_")} | {"Ne": 1}
+    rows = {k[4:]: data[k] for k in data.files if k.startswith("row_")}
+    retained = [
+        meta | {k: v[a:b] for k, v in rows.items()} | {"flight_id": np.arange(b - a)}
+        for a, b in zip(edges[:-1], edges[1:], strict=True)
+    ]
+    directions, omega = flight.sphere(8)
+    _, slots, _ = batch.pack(retained)
+    raw = flight.pilot_weights(slots, directions, omega)
+    scale = np.maximum(np.abs(raw), np.abs(raw).max() * 1e-12)
+    seed, count, repeat = (int(data[k]) for k in ("seed", "count", "repeat"))
+    keys = [lane_key(seed, i) for i in range(len(retained))]
+    picked, pairs, _ = stream.replay(retained, keys, directions, omega, count, repeat)
+    same = (pairs[1] == data["draw_j"]) & (picked["flight_id"] == data["draw_flight"])
+    q_rel = np.abs(pairs[2] - data["draw_q"]) / data["draw_q"]
+    return {
+        "rows": int(edges[-1]),
+        "gpu_vs_cpu_pilot_max_rel": float(np.max(np.abs(raw - data["raw"]) / scale)),
+        "same_draw_fraction": float(same.mean()),
+        "q_max_rel_on_same_draws": float(q_rel[same].max()) if same.any() else None,
+    }
 
 
 def _pool():
@@ -336,7 +391,7 @@ def benchmark(Ne, seed, *, repeats=5, counts=(48, 192), device=True):
         ),
         flush=True,
     )
-    arms = [("retained", None), ("stream-host", host_pilot), ("stream-device", device_pilot)]
+    arms = [("retained", None), ("stream-copy", copy_pilot), ("stream-device", device_pilot)]
     if not device:
         arms.pop()
     for count in counts:
@@ -383,7 +438,7 @@ def profile(arm, Ne, seed=2077, count=48):
             q = batch.plans(packed, offsets, directions, omega)
             batch.score(packed, directions, omega, batch.draw_pairs(q, offsets, keys, count, 0))
         else:
-            pilot = host_pilot if arm == "stream-host" else device_pilot
+            pilot = copy_pilot if arm == "stream-copy" else device_pilot
             picked, pairs, _, _ = streamed(Ne, seed, count, 0, pilot=pilot)
             batch.score(picked, directions, omega, pairs)
         print(json.dumps({"profile": arm, "Ne": Ne, "wall_s": perf_counter() - t0}), flush=True)
@@ -391,12 +446,15 @@ def profile(arm, Ne, seed=2077, count=48):
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if mode == "cpu-parity":
+        print(json.dumps({"cpu_parity": cpu_parity(sys.argv[2])}), flush=True)
+        sys.exit()
     if mode == "profile":
         profile(sys.argv[2], int(sys.argv[3]))
         sys.exit()
     device = True
     if mode in ("parity", "all"):
-        report = parity()
+        report = parity(dump=sys.argv[2] if len(sys.argv) > 2 else None)
         device = "device_pilot_error" not in report
         print(json.dumps({"parity": report}), flush=True)
     if mode in ("benchmark", "all"):

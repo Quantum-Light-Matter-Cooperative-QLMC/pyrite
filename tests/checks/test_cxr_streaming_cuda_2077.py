@@ -1,5 +1,7 @@
 """Flush contracts of the CUDA continuation streaming route (#2077)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -87,7 +89,7 @@ def test_rejects_interleaved_flushes_substeps_and_missing_primaries():
 def test_cuda_sink_matches_cpu_replay_and_resumes_exactly():
     report = route.parity(Ne=8, count=48)
     assert report["rows"] > 8
-    assert "device_pilot_error" not in report, report
+    assert "device_pilot_error" not in report, report.get("device_pilot_traceback")
     assert report["device_pilot_max_rel"] < 1e-9
 
 
@@ -100,9 +102,8 @@ def test_cuda_terminal_rows_with_hard_photons_reach_lanes_once():
 
     def table(z):
         t = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=z)
-        return t.__class__(
-            **{**t.__dict__, "scaled_sdcs_mb": t.scaled_sdcs_mb * 1e5}
-            | {"scaled_ddcs_mb_sr": t.scaled_ddcs_mb_sr * 1e5}
+        return replace(
+            t, scaled_sdcs_mb=t.scaled_sdcs_mb * 1e5, scaled_ddcs_mb_sr=t.scaled_ddcs_mb_sr * 1e5
         )
 
     kw = dict(

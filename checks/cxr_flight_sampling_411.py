@@ -10,6 +10,7 @@ from time import perf_counter
 
 import numpy as np
 
+from pyrite._backend import _to_cpu
 from pyrite.campaign.sweep import crystal_params
 from pyrite.montecarlo.geometry import tilted_geometry
 from pyrite.montecarlo.spectrum import mc_cxr_spectrum, mc_cxr_spectrum_solid_angle
@@ -175,7 +176,7 @@ def flight_masses(rows, direction):
         mc_cxr_spectrum(slots, np.array(BAND), **PARAMS, n_hat=direction, truncation_audit=audit)
     if "electron_spectral_mass" not in audit:
         return np.zeros(ids.size)
-    mass = audit["electron_spectral_mass"][0]
+    mass = _to_cpu(audit["electron_spectral_mass"][0])  # GPU backends return device masses.
     if not np.all(np.isfinite(mass)) or np.any(mass < 0):
         raise ValueError("invalid spectral masses")
     return mass
