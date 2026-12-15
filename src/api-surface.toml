@@ -118,6 +118,7 @@ Assembly = { target = "pyrite.campaign.assembly:Assembly", status = "experimenta
 Box = { target = "pyrite.campaign.assembly:Box", status = "experimental" }
 Cylinder = { target = "pyrite.campaign.assembly:Cylinder", status = "experimental" }
 Placement = { target = "pyrite.campaign.assembly:Placement", status = "experimental" }
+RaySpan = { target = "pyrite.campaign.assembly:RaySpan", status = "experimental" }
 Sphere = { target = "pyrite.campaign.assembly:Sphere", status = "experimental" }
 # Quantity spacing/with_spacing retain numeric spacing_ang records.
 BlazedGrooves = { target = "pyrite.campaign.geometry:BlazedGrooves", status = "advanced-stable" }

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pyrite.campaign.assembly import Box as Box
     from pyrite.campaign.assembly import Cylinder as Cylinder
     from pyrite.campaign.assembly import Placement as Placement
+    from pyrite.campaign.assembly import RaySpan as RaySpan
     from pyrite.campaign.assembly import Sphere as Sphere
     from pyrite.campaign.filter_presets import load_filter as load_filter
     from pyrite.campaign.filter_presets import load_filters as load_filters
@@ -51,6 +52,7 @@ _EXPORTS = {
     "Box": ("pyrite.campaign.assembly", "Box"),
     "Cylinder": ("pyrite.campaign.assembly", "Cylinder"),
     "Placement": ("pyrite.campaign.assembly", "Placement"),
+    "RaySpan": ("pyrite.campaign.assembly", "RaySpan"),
     "Sphere": ("pyrite.campaign.assembly", "Sphere"),
     "BlazedGrooves": ("pyrite.campaign.geometry", "BlazedGrooves"),
     "CrystalCut": ("pyrite.campaign.geometry", "CrystalCut"),
@@ -73,6 +75,7 @@ __all__ = [
     "Box",
     "Cylinder",
     "Placement",
+    "RaySpan",
     "Sphere",
     "BlazedGrooves",
     "CrystalCut",

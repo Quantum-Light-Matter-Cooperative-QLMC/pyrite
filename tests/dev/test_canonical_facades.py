@@ -29,6 +29,7 @@ _GEOMETRY_OWNERS = {
     "Box": "pyrite.campaign.assembly",
     "Cylinder": "pyrite.campaign.assembly",
     "Placement": "pyrite.campaign.assembly",
+    "RaySpan": "pyrite.campaign.assembly",
     "Sphere": "pyrite.campaign.assembly",
     "BlazedGrooves": "pyrite.campaign.geometry",
     "CrystalCut": "pyrite.campaign.geometry",

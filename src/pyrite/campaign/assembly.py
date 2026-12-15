@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from numbers import Real
 from typing import Any, Literal
@@ -117,6 +117,33 @@ def _compose(parent: PlanarPose, child: PlanarPose) -> PlanarPose:
 
 
 @dataclass(frozen=True, slots=True)
+class RaySpan:
+    """One constant-ownership interval of a geometry preview ray.
+
+    Entry and exit are forward distances from the ray origin in mm. Start
+    and end are lab coordinates in mm. An empty paths tuple means vacuum,
+    multiple paths identify a sampled overlap in declaration order.
+    """
+
+    entry_mm: float
+    exit_mm: float
+    start_mm: tuple[float, float, float]
+    end_mm: tuple[float, float, float]
+    paths: tuple[str, ...]
+
+    @property
+    def length_mm(self) -> float:
+        """Return geometric length in mm, including any vacuum."""
+        return self.exit_mm - self.entry_mm
+
+
+def _filter_issue(part: Placement) -> str | None:
+    if part.role != "filter" or not isinstance(part.item, Box):
+        return f"only Box placements with filter role can lower to filters, got {type(part.item).__name__} with {part.role} role"
+    return None
+
+
+@dataclass(frozen=True, slots=True)
 class Assembly:
     """Ordered, reusable group of immutable placements (experimental).
 
@@ -151,6 +178,42 @@ class Assembly:
         visit(self, "", None)
         return result
 
+    def trace(self, origin_mm: Sequence[float], direction: Sequence[float]) -> tuple[RaySpan, ...]:
+        """Probe a straight lab ray from a point in mm along a unit direction.
+
+        Return CPU preview spans through the last exit, including internal
+        gaps and overlaps. A miss returns an empty tuple. No material data
+        or physics tables are required. A probe cannot certify disjointness.
+        """
+        from ._assembly_preview import trace
+
+        return trace(self, origin_mm, direction)
+
+    def section(
+        self, plane: PlanarPose, *, x_mm: Sequence[float], y_mm: Sequence[float]
+    ) -> np.ndarray:
+        """Return a CPU section at plane-local x and y sample positions in mm.
+
+        Rows follow y, columns x. Values index occurrences in declaration
+        order, with -1 for vacuum and -2 for overlapping solids. Sampling may
+        miss features narrower than the grid spacing.
+        """
+        from ._assembly_preview import section
+
+        return section(self, plane, x_mm, y_mm)
+
+    def filter_issues(self) -> dict[str, str]:
+        """Map each unsupported path to its filter adapter refusal reason.
+
+        This checks role and shape only. Backend selection, catalog lookup
+        and full scene validation remain separate.
+        """
+        return {
+            path: issue
+            for path, part in self.occurrences().items()
+            if (issue := _filter_issue(part))
+        }
+
     def to_filters(self) -> tuple[Filter, ...]:
         """Lower a lab-frame assembly of filter boxes to ordered Scene filters.
 
@@ -159,10 +222,9 @@ class Assembly:
         """
         filters = []
         for path, part in self.occurrences().items():
-            if part.role != "filter" or not isinstance(part.item, Box):
-                raise ValueError(
-                    f"{path}: only Box placements with filter role can lower to filters"
-                )
+            if issue := _filter_issue(part):
+                raise ValueError(f"{path}: {issue}")
+            assert isinstance(part.item, Box)
             assert part.substance is not None
             x, y, z = part.item.size_mm
             body = RectangularBody(part.substance, (x, y), z)

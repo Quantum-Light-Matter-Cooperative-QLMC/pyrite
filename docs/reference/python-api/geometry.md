@@ -13,6 +13,7 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.geometry.Box
    pyrite.geometry.Cylinder
    pyrite.geometry.Placement
+   pyrite.geometry.RaySpan
    pyrite.geometry.Sphere
    pyrite.geometry.Slab
    pyrite.geometry.Stack
@@ -76,12 +77,18 @@ from pyrite.units import Q_
 
 foil = Box(Q_([5000, 5000, 10], "um"))
 front = Placement(
-    "front", foil, PlanarPose((0, 0, 10)),
-    substance=SubstanceRef("crystal", "silicon"), role="filter",
+    "front",
+    foil,
+    PlanarPose((0, 0, 10)),
+    substance=SubstanceRef("crystal", "silicon"),
+    role="filter",
 )
 rear = Placement(
-    "rear", foil, PlanarPose((0, 0, 20), x_axis=(0, 1, 0)),
-    substance=SubstanceRef("medium", "aluminum"), role="filter",
+    "rear",
+    foil,
+    PlanarPose((0, 0, 20), x_axis=(0, 1, 0)),
+    substance=SubstanceRef("medium", "aluminum"),
+    role="filter",
 )
 mount = Assembly((front, rear))
 saved = json.dumps(mount.to_manifest())
@@ -117,6 +124,77 @@ The digest covers ordered paths, shapes, poses, substance references and roles.
 It excludes display labels, definition sharing and catalog contents. Use the
 existing simulation identity for scientific replay. Promotion requires stable
 file migration, validated additional roles and geometry-specific backend tests.
+
+### Probe an assembly before transport
+
+A CPU preview can use unresolved substance references. With the two foils above,
+inspect the lab z axis and sample a section at the front foil's center.
+
+```python
+parts = loaded.occurrences()
+for span in loaded.trace((0, 0, 0), (0, 0, 1)):
+    media = [parts[path].substance.key for path in span.paths]
+    print(span.start_mm, span.end_mm, media, span.length_mm)
+
+plane = PlanarPose((0, 0, 10))
+labels = loaded.section(plane, x_mm=[-3, 0, 3], y_mm=[-3, 0, 3])
+assert labels[1, 1] == 0
+assert not loaded.filter_issues()
+```
+
+The two material spans are each 0.01 mm thick with a 9.99 mm gap. A
+`RaySpan` with multiple paths identifies an overlap along that interval.
+For a section image, plot the label array with the first row at the bottom
+for increasing y. Nonnegative values index `list(parts)`. Vacuum is −1
+and sampled overlap is −2. The same absolute paths identify filter names
+in trajectory metadata. Neither a clean image nor a single trace proves
+global disjointness. Finite precision can affect nearly coincident faces.
+
+`filter_issues()` lists every shape or role that blocks the filter adapter.
+Neither CPU nor GPU transport of general assemblies is enabled by preview.
+The existing solver chooses a backend only after lowering supported inputs.
+
+### Render a section and a material path
+
+The experimental Matplotlib helper draws the same section and the continuous
+path of a horizontal probe. This example deliberately overlaps a copper pin
+and a gold insert. Red shows the overlap, gray shows vacuum, and the legend
+maps each colored region to its occurrence and substance.
+
+```python
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import Assembly, Box, Cylinder, Placement, Sphere, SubstanceRef
+from pyrite.plots import plot_assembly_section
+
+
+def body(key, shape, x, y, material):
+    return Placement(
+        key,
+        shape,
+        PlanarPose((x, y, 0)),
+        substance=SubstanceRef("medium", material),
+        role="transport",
+    )
+
+
+fixture = Assembly(
+    (
+        body("foil", Box((1, 6, 1)), -5, 0, "aluminum"),
+        body("pin", Cylinder(2, 5), -1.5, 0.6, "copper"),
+        body("insert", Sphere(1.5), 1.1, -0.4, "gold"),
+        body("window", Box((1, 5, 1)), 5, 0, "kapton"),
+    )
+)
+fig = plot_assembly_section(fixture, PlanarPose((0, 0, 0)), size_mm=(14, 8))
+for span in fixture.trace((-7, 0, 0), (1, 0, 0)):
+    if len(span.paths) > 1:
+        print(span.paths, span.start_mm, span.end_mm)
+```
+
+`size_mm` is the full section width and height. Use `probe_y_mm` to move the
+probe and `pixels=(columns, rows)` to refine sampling without changing the ray.
+The plot uses the plane's own x and y axes. The returned figure can be saved
+or displayed in a notebook.
 
 ## Crystal cuts
 
