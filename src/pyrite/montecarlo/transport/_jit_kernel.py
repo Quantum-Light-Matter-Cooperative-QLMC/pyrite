@@ -27,11 +27,8 @@ from ._jit_device import (
     F64_TEN,
     F64_TWO,
     F64_ZERO,
-    FACE_NONE,
-    FACE_X_MAX,
     FACE_X_MIN,
     FACE_Y_MAX,
-    FACE_Y_MIN,
     FACE_Z_MAX,
     FACE_Z_MIN,
     I8_BACKSCATTERED,
@@ -56,6 +53,7 @@ from ._jit_device import (
     _dEds_packed,
     _dEds_sbethe,
     _elsepa_quantile_mu,
+    _first_prism_exit,
     _first_surface_event,
     _groove_mul,
     _interp_mott_log_alpha,
@@ -220,6 +218,10 @@ def _transport_kernel(
     # Launch-local search hints only. Resuming with cold hints is exact.
     elastic_lower_index = I32_ZERO
     sbethe_upper = I32_ONE
+    # Only ELSEPA scattering leaves a reusable endpoint log. A resume,
+    # hard energy debit or any other event starts without a cached value.
+    have_elastic_log = False
+    log_E_eV = table_real(0.0)
     local_segment_count = I32_ZERO
     cutoff_energy_keV = E_cut_by_electrons[electron_index]
     # Per-thread optical-depth budget and flight identity; -1.0 marks "no flight
@@ -270,7 +272,9 @@ def _transport_kernel(
         energy_keV = E_keV[electron_index]
         total_rate = F64_ZERO
         element_index = I32_ZERO
-        log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
+        if not have_elastic_log:
+            log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
+        have_elastic_log = False
         sr_factor = F64_ZERO
         if elastic_model_code == I32_ZERO:
             sr_factor = _sr_energy_factor(energy_keV)
@@ -458,41 +462,11 @@ def _transport_kernel(
         exits_side = False
 
         if finite_footprint == I32_ONE:
-            # Nearest ray/prism intersection, inlined `_first_prism_exit_scalar`.
-            boundary_distance = F64_INF
-            best_face = FACE_NONE
-            half_width_ang = F64_HALF * width_ang
-            half_height_ang = F64_HALF * height_ang
-            if direction_x < F64_ZERO:
-                face_distance = (-half_width_ang - position_x) / direction_x
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_X_MIN
-            if direction_x > F64_ZERO:
-                face_distance = (half_width_ang - position_x) / direction_x
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_X_MAX
-            if direction_y < F64_ZERO:
-                face_distance = (-half_height_ang - position_y) / direction_y
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Y_MIN
-            if direction_y > F64_ZERO:
-                face_distance = (half_height_ang - position_y) / direction_y
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Y_MAX
-            if direction_z < F64_ZERO:
-                face_distance = (layer_top_ang - position_z) / direction_z
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Z_MIN
-            if direction_z > F64_ZERO:
-                face_distance = (layer_bottom_ang - position_z) / direction_z
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Z_MAX
+            boundary_distance, best_face = _first_prism_exit(
+                position_x, position_y, position_z,
+                direction_x, direction_y, direction_z,
+                layer_top_ang, layer_bottom_ang, width_ang, height_ang,
+            )  # fmt: skip
             if step_length_ang > boundary_distance:
                 step_length_ang = boundary_distance
                 crosses_top = best_face == FACE_Z_MIN
@@ -1149,13 +1123,14 @@ def _transport_kernel(
                             # `_sample_cos_theta_elsepa`.
                             el_row = el_start[element_row_offset + sel]
                             elastic_energy_count = el_len[element_row_offset + sel]
-                            log_E_sel = xp.log(table_real(E_keV[electron_index] * np.float64(1e3)))
+                            have_elastic_log = True
+                            log_E_eV = xp.log(table_real(E_keV[electron_index] * np.float64(1e3)))
                             elastic_lower_index = _elastic_grid_lower(
-                                el_logE, el_row, elastic_energy_count, log_E_sel,
+                                el_logE, el_row, elastic_energy_count, log_E_eV,
                                 elastic_lower_index,
                             )  # fmt: skip
                             elastic_fraction = _log_grid_fraction(
-                                el_logE, el_row, elastic_energy_count, log_E_sel,
+                                el_logE, el_row, elastic_energy_count, log_E_eV,
                                 elastic_lower_index,
                             )  # fmt: skip
                             if mixed_on == I32_ONE:

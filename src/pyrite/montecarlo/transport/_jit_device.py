@@ -292,12 +292,11 @@ def _first_surface_event(px, pz, dx, dz, spacing, depth, st, ct, transition_code
 
 @jit.rawkernel(device=True)
 def _positive_prism_distance(position, direction, lower, upper):
-    if direction < F64_ZERO:
-        distance = (lower - position) / direction
-    elif direction > F64_ZERO:
-        distance = (upper - position) / direction
-    else:
+    # Select the face first so opposite directions share one FP64 division.
+    if direction == F64_ZERO:
         return F64_INF
+    face = lower if direction < F64_ZERO else upper
+    distance = (face - position) / direction
     return distance if distance > F64_ZERO else F64_INF
 
 
