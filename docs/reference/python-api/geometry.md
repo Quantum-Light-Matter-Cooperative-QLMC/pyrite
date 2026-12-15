@@ -354,6 +354,88 @@ assembly. Incompatible recorded units, frames or assembly digests raise an
 error. Very small offsets can disappear at overview scale. For a separate
 lab Å view, use the [trajectory scene export](../trajectory-workflows.md).
 
+### Review STEP occurrences and freeze an inspection
+
+The experimental `pyrite.campaign.cad` interface accepts trusted,
+self-contained STEP files with one reported length unit and one solid
+per leaf. A separate converter uses Open CASCADE XDE. Build it on the
+conversion host only. For example, on Linux with Open CASCADE 7.9 and
+nlohmann/json development headers in the system include directories:
+
+```bash
+c++ -std=c++17 -I/usr/include/opencascade scripts/step_xde.cpp -o step_xde \
+  -lTKDESTEP -lTKXSBase -lTKXCAF -lTKCAF -lTKLCAF -lTKCDF -lTKMesh \
+  -lTKTopAlgo -lTKBRep -lTKG3d -lTKG2d -lTKMath -lTKernel
+```
+
+The fixture contains two instances of one 2 × 3 × 4 mm box. Both carry
+the label `duplicate`. Use occurrence paths from the report to distinguish
+them. The second box turns 90° about lab z and spans x = 7 to 10 mm.
+Linear and angular deflections are meshing inputs. Check the resulting
+surface against the drawing before accepting any small features.
+
+```python
+import json
+from pathlib import Path
+
+from pyrite.campaign.cad import (
+    binding_template,
+    freeze_inspection,
+    inspect_step,
+    inspection_report,
+)
+from pyrite.materials.catalog import load_material_catalog
+
+data = inspect_step(
+    "tests/data/two_instances.step",
+    converter="./step_xde",
+    chord_mm=0.01,
+    angle_rad=0.1,
+)
+print(inspection_report(data))
+review = binding_template(data)
+review["assignments"]["/1/1"] = {
+    "path": "/holder/front",
+    "role": "transport",
+    "substance": {"kind": "medium", "key": "aluminum"},
+}
+review["assignments"]["/1/2"] = {"exclude": "Alignment gauge removed before use"}
+snapshot = freeze_inspection(data, review, catalog=load_material_catalog())
+Path("inspection.json").write_text(json.dumps(snapshot), encoding="utf8")
+```
+
+For a single STL, use `inspect_stl_part("collar.stl", mm_per_unit=1.0)`
+from the same module and review its sole occurrence `/1`. The template
+requires a unique user path, a catalog substance and a role (`transport`
+or `filter`) for each included part. Neither role grants solver access.
+For a revised import, `changed_occurrences(old, new)` compares leaf paths,
+labels, transforms and tessellations. Review a new template whenever the
+source digest or conversion changes, even if the leaf comparison is empty.
+
+Reopen the snapshot using the intended catalog without the source STEP
+file or converter. Gray indicates an excluded occurrence. Pass
+`comparison=tracks` for the same independent saved steps as above.
+
+```python
+import json
+from pathlib import Path
+
+from pyrite.detectors import PlanarPose
+from pyrite.materials.catalog import load_material_catalog
+from pyrite.plots.plotly.assembly import cad_figure
+
+saved = json.loads(Path("inspection.json").read_text(encoding="utf8"))
+view = cad_figure(saved, catalog=load_material_catalog(), section=PlanarPose((0, 0, 3)))
+view.write_html("inspection.html", include_plotlyjs=True)
+```
+
+The snapshot embeds lab-mm transforms and local-mm display triangles.
+The source hash, converter version for STEP, units and tolerances travel
+with the geometry. Catalog keys are resolved again on display. Shell checks
+use exact vertex matching. External references, automatic repair, crystal
+cut inference, self-intersection certification and coupled mesh transport
+are outside this inspection workflow.
+
 ## Crystal cuts
 
 `CrystalCut` sets the lattice orientation relative to a flat slab's entrance

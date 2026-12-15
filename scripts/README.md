@@ -52,3 +52,6 @@ workflow owners.
   PSS, checks payload and spectrum digests by seed, and runs bounded-submission,
   cancellation and worker-failure trials (#1595, see
   `docs/repo-design/compute/concurrent-case-audit.md`); measurement only.
+- `step_xde.cpp` is the optional STEP inspection converter. Build only on
+  the conversion host with Open CASCADE 7.9 and nlohmann/json development
+  headers. See [geometry inspection](../docs/reference/python-api/geometry.md).

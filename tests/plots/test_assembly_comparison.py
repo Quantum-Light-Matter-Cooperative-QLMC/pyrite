@@ -76,3 +76,29 @@ def test_section_rotated_scaled_tetrahedron(tmp_path):
     assert fig.data[2].x[0] == 10
     with pytest.raises(ValueError, match="vertex"):
         stl_figure(mesh, pose=pose, section=pose)
+
+
+def test_imported_sections_with_tracks_after_reload(tmp_path):
+    import json
+
+    from pyrite.campaign.cad import binding_template, freeze_inspection, inspect_stl_part
+    from pyrite.materials.catalog import load_material_catalog
+    from pyrite.plots.plotly.assembly import cad_figure
+
+    path = tmp_path / "tetra.stl"
+    path.write_bytes(_binary(_TETRA))
+    data = inspect_stl_part(path, mm_per_unit=2)
+    bindings = binding_template(data)
+    bindings["assignments"]["/1"] = dict(exclude="mounting aid")
+    catalog = load_material_catalog()
+    snapshot = json.loads(json.dumps(freeze_inspection(data, bindings, catalog=catalog)))
+    tracks = _tracks(tmp_path)
+    fig = cad_figure(snapshot, catalog=catalog, section=PlanarPose((0, 0, 3)), comparison=tracks)
+    assert fig.data[0].name == "/1 (excluded)"
+    assert fig.data[2].x[0] == 10
+    assert np.nanmax(fig.data[1].y) == 2
+    assert "unassociated" in fig.layout.title.text
+    assert "mounting aid" in fig.to_html()
+    snapshot["geometry"]["nodes"]["/1"]["lab_mm"][0][3] = 1
+    with pytest.raises(ValueError, match="stale"):
+        cad_figure(snapshot, catalog=catalog)

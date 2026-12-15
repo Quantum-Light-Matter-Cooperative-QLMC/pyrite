@@ -31,16 +31,18 @@ def _lines(points, **kwargs):
     return go.Scatter3d(x=x, y=y, z=z, mode="lines", connectgaps=False, **kwargs)
 
 
-def add_section(fig, vertices, faces, plane: PlanarPose):
+def add_section(fig, vertices, faces, plane: PlanarPose, *, name="STL section", allow_miss=False):
     """Intersect a transverse plane with each triangle, without stitching."""
     delta = vertices - plane.center_mm
     distances = delta @ plane.normal
     scale = np.max(np.abs(vertices), axis=1) + np.max(np.abs(plane.center_mm))
     if np.any(np.abs(distances) <= 16 * np.finfo(float).eps * scale):
-        raise ValueError("Section unresolved at an STL vertex; offset the plane")
+        raise ValueError("Section unresolved at a mesh vertex; offset the plane")
     other = np.roll(faces, -1, axis=1)
     crosses = (distances[faces] < 0) != (distances[other] < 0)
     if not crosses.any():
+        if allow_miss:
+            return False
         raise ValueError("Section misses the STL shell")
     a, b = faces[crosses], other[crosses]
     fraction = distances[a] / (distances[a] - distances[b])
@@ -48,11 +50,12 @@ def add_section(fig, vertices, faces, plane: PlanarPose):
     fig.add_trace(
         _lines(
             points,
-            name="STL section",
+            name=name,
             line=dict(color="#103854", width=7),
             meta=dict(center_mm=plane.center_mm, normal=plane.normal),
         )
     )
+    return True
 
 
 def _hover(group, vacuum, start, stop):

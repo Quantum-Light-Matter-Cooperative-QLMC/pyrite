@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ...campaign.stl import STLMesh
     from ...detectors import PlanarPose
     from ...geometry import Assembly
+    from ...materials.catalog import MaterialCatalog
     from ...montecarlo.trajectory_selection import TrajectorySelection
 
 
@@ -114,6 +115,74 @@ def stl_figure(
     if comparison is not None:
         add_comparison(fig, comparison, max_segments)
     return _finish(fig, "STL inspection · unbound", resolution)
+
+
+def cad_figure(
+    snapshot: dict,
+    *,
+    catalog: MaterialCatalog,
+    section: PlanarPose | None = None,
+    comparison: TrajectorySelection | None = None,
+    max_segments: int = 10000,
+) -> go.Figure:
+    """Recheck a frozen inspection and show all occurrences in lab mm.
+
+    Exclusions stay visible in gray for review. Optional transverse sections
+    and unassociated track comparisons follow stl_figure. No CAD reader runs.
+    """
+    from ...campaign.cad import freeze_inspection
+
+    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
+        raise ValueError("expected a CAD inspection snapshot")
+    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
+    data = checked["geometry"]
+    bindings = checked["bindings"]
+    fig = go.Figure()
+    fig.update_layout(
+        meta=dict(source_sha256=data["source_sha256"], geometry_sha256=bindings["geometry_sha256"])
+    )
+    cut = False
+    for index, (key, row) in enumerate(bindings["assignments"].items()):
+        node = data["nodes"][key]
+        tri = np.asarray(data["definitions"][node["definition"]])
+        pose = np.asarray(node["lab_mm"])
+        vertices = tri.reshape(-1, 3) @ pose[:, :3].T + pose[:, 3]
+        faces = np.arange(len(vertices)).reshape(-1, 3)
+        if "exclude" in row:
+            label = f"{key} (excluded)"
+            description = row["exclude"]
+            color = "#999999"
+        else:
+            label = row["path"]
+            ref = row["substance"]
+            description = f"{row['role']} · {ref['kind']} · {ref['key']}"
+            color = assembly_color(index)
+        fig.add_trace(
+            go.Mesh3d(
+                x=vertices[:, 0],
+                y=vertices[:, 1],
+                z=vertices[:, 2],
+                i=faces[:, 0],
+                j=faces[:, 1],
+                k=faces[:, 2],
+                name=label,
+                showlegend=True,
+                flatshading=True,
+                color=color,
+                meta=dict(occurrence=key, definition=node["definition"], binding=row),
+                hovertemplate=f"<b>{escape(label)}</b> · {key}<br>{escape(description)}"
+                "<br>(%{x:.5g}, %{y:.5g}, %{z:.5g}) mm<extra></extra>",
+            )
+        )
+        if section is not None:
+            cut |= add_section(
+                fig, vertices, faces, section, name=f"{label} section", allow_miss=True
+            )
+    if section is not None and not cut:
+        raise ValueError("Section misses all imported shells")
+    if comparison is not None:
+        add_comparison(fig, comparison, max_segments)
+    return _finish(fig, "CAD inspection", 0)
 
 
 def _add_assembly(fig: go.Figure, assembly: Assembly, resolution: int) -> dict[str, str]:
