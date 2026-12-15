@@ -166,9 +166,9 @@ def _ferrite_cxr_rayon():
 
 
 def _gather_line_tables(native, bracket, table_rows, *tables):
-    if bracket[2] is None:
-        return (*_gather_couplings(bracket, table_rows, tables[:-1]), None)
     if native is None:
+        if bracket[2] is None:
+            return (*_gather_couplings(bracket, table_rows, tables[:-1]), None)
         return _interp_gather_cxr_tables(*bracket, *tables, table_rows)
     # Packed CPU scoring uses one row per survivor. Ferrite's flat bracket
     # takes one table row per query, so pass views of the same packed columns.
