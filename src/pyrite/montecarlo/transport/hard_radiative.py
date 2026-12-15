@@ -15,12 +15,14 @@ from ..._physics_fallback import PhysicsFallbackWarning
 from ..._seltzer_berger_table import SeltzerBergerTable
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ..spectrum.brem_bremslib import (
+    _PHOTON_DIVISOR_MIN_EV,
+    STAGED_RATIO_COUNT,
     BremsLibBremsstrahlungTable,
     _cell_unit_cm2,
     _StagedBremsLib,
+    _table_namespace,
     bremslib_segment_state,
     evaluate_bremslib,
-    evaluate_bremslib_rows,
     stage_bremslib_table,
 )
 from ._host_array_claims import (
@@ -410,11 +412,13 @@ def _sample_polar(theta, ddcs, angle_uniform):
     return 0.5 * (low + high)
 
 
-# Limit simultaneous angle rows, including backends that expand a row into
-# multiple (18-node) BremsLib gather temporaries. This is a working-set cap,
-# not a device-wide cache or a configurable change to the sampling law.
+# Limit simultaneous photon-by-angle cells. Each cell holds a few binary64
+# node values and temporaries (the 18-ratio row gathers are gone, #2082), so
+# 128 photons fit on an 841-node W grid. This is a working-set cap, not a
+# device-wide cache or a configurable change to the sampling law; chunking
+# leaves every result bit unchanged.
 _COMPLETION_MAX_PHOTONS = 128
-_COMPLETION_MAX_ANGLE_ROWS = 32_768
+_COMPLETION_MAX_ANGLE_ROWS = 131_072
 
 
 def _complete_hard_radiative_chunk(
@@ -476,21 +480,66 @@ def _complete_hard_radiative_chunk(
     return photon_direction, target_momentum
 
 
+def _bremslib_node_ddcs(staged, incident_keV, photon_eV, theta):
+    """Row DDCS at every theta node, ``(photons, nodes)``, in the staged namespace.
+
+    The operations of ``evaluate_bremslib_rows`` over the photon-major
+    ``(incident, cos theta)`` rows, elementwise and in the same order and
+    precision, so the result is bitwise. Incident brackets depend only on the
+    photon and angle brackets only on the node, so each is formed once; only
+    the two reduced-energy nodes the interpolation reads are gathered (#2082),
+    instead of all 18 per row and incident bracket.
+
+    Validation: bremslib-angular-model
+    """
+    xp, REAL = _table_namespace(staged)
+    zero, one = REAL(0.0), REAL(1.0)
+    T = xp.asarray(incident_keV, dtype=REAL)
+    log_grid = staged.log_incident_energy
+    log_T = xp.clip(xp.log(xp.maximum(T, REAL(1.0e-30))), log_grid[0], log_grid[-1])
+    row = xp.clip(xp.searchsorted(log_grid, log_T, side="right") - 1, 0, log_grid.size - 2)
+    fraction = xp.clip((log_T - log_grid[row]) / (log_grid[row + 1] - log_grid[row]), zero, one)
+    grid = staged.theta_rad
+    cosine = xp.asarray(np.cos(theta), dtype=xp.float64)
+    node = xp.asarray(xp.arccos(xp.clip(cosine, -1.0, 1.0)), dtype=REAL)
+    cell = xp.clip(xp.searchsorted(grid, node, side="right") - 1, 0, grid.size - 2)
+    weight = xp.clip((node - grid[cell]) / (grid[cell + 1] - grid[cell]), zero, one)
+
+    photon = xp.asarray(photon_eV, dtype=REAL)
+    reduced = photon / xp.maximum(T * REAL(1.0e3), REAL(1.0e-30))
+    index = xp.searchsorted(staged.inner_reduced_energy, reduced, side="right")
+    x0 = staged.nominal_reduced_energy[index]
+    x1 = staged.nominal_reduced_energy[index + 1]
+    # The table's own ``(T1, k/T1, theta)`` layout: each photon reads two
+    # contiguous theta rows per incident node; the values are the staged ones.
+    table = xp.asarray(staged.table.scaled_ddcs_mb_sr, dtype=REAL)
+    top = staged.top_reduced_energy
+    last = index == STAGED_RATIO_COUNT - 2
+
+    def along_reduced_energy(rows):
+        # Theta interpolation at the two read ratio nodes, then k/T.
+        high = xp.where(last, top[rows], x1)
+        f = xp.clip((reduced - x0) / (high - x0), zero, one)[:, None]
+        v = []
+        for k in (index, index + 1):
+            nodes = table[rows, k]
+            left = nodes[:, cell]
+            v.append(left + weight * (nodes[:, cell + 1] - left))
+        return v[0] + f * (v[1] - v[0])
+
+    lower = along_reduced_energy(row)
+    upper = along_reduced_energy(row + 1)
+    scaled = lower + fraction[:, None] * (upper - lower)
+    Z = REAL(staged.table.atomic_number)
+    physical = (photon > zero) & (reduced <= one)
+    divisor = xp.maximum(photon, REAL(_PHOTON_DIVISOR_MIN_EV))
+    factor = REAL(_MB_CM2 / _cell_unit_cm2(staged))
+    return xp.where(physical[:, None], scaled * factor * Z * Z / divisor[:, None], zero)
+
+
 def _bremslib_angular_grid(staged, incident, energy, theta):
     """Tabulated DDCS and exact solid-angle masses for its linear polar cells."""
-    n = energy.size
-    # A row of the BremsLib evaluator represents one emission angle.
-    # Flatten photon-major, preserving each scalar call's theta order. Unlike
-    # evaluate_bremslib(..., energy), the rows evaluator does not accidentally
-    # form an (Nphotons * Ntheta)**2 broadcast matrix.
-    state = bremslib_segment_state(
-        staged,
-        np.repeat(incident / 1e3, theta.size),
-        np.tile(np.cos(theta), n),
-    )
-    ddcs = evaluate_bremslib_rows(
-        staged, state, np.repeat(energy, theta.size), unit_cm2=_cell_unit_cm2(staged)
-    ).reshape(n, theta.size)
+    ddcs = _bremslib_node_ddcs(staged, incident / 1e3, energy, theta)
     widths = np.diff(theta)
     a, b = theta[:-1], theta[1:]
     cell_mass = (

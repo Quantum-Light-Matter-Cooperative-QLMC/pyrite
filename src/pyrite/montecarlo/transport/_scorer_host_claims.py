@@ -157,9 +157,8 @@ def admit_hard_photon_chunk(photons: int, angles: int) -> None:
     scratch, directions and recoil arithmetic. Charge before the gathers.
     The phase retains all commitments, even across chunks and on errors.
     Native library/allocator workspace remains outside this logical model.
-    So does DDCS evaluator scratch when it runs on NumPy (thread-fed
-    completion): the 18-ratio row gathers and their temporaries are not
-    charged, so claimed peaks understate host use there.
+    The node-value gathers of the NumPy DDCS evaluation are a few
+    photon-by-angle arrays inside the dense-grid allowance (#2082).
     """
     if _ACTIVE.get() is None:
         return

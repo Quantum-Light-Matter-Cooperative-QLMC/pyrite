@@ -20,14 +20,18 @@ dataset and case identities record `hard_radiative_completion_model`
 (`host-fp64-v1`).
 
 Each element/chunk uses one row DDCS interpolation over `(photon, theta)`.
-A bounded 128-photon, 32,768-angle-row workset limits temporary allocations.
+A bounded 128-photon, 131,072-angle-cell workset limits temporary allocations.
 The element stages are local to each completion call. The soft/hard energy
 partition and sampling law are unchanged.
 
-The interpolator uses `evaluate_bremslib_rows` with photon-major
-repeated incident/photon energies and tiled angles; using the regular
-`evaluate_bremslib` with a photon-energy vector would instead allocate a
-quadratic `(photons * angles, photons)` grid. The host CDF retains the
+The interpolator performs the operations of `evaluate_bremslib_rows` on
+photon-major `(incident, cos theta)` rows, elementwise in the same order and
+precision. Since #2082 it forms each photon's incident bracket and each
+node's angle bracket once and reads only the two reduced-energy nodes the
+interpolation uses, from contiguous theta rows of the table, instead of
+gathering all 18 per row. Outputs stay bitwise; on a laptop CPU this cut W
+completion from about 200–300 to 35–50 µs per photon.
+The host CDF retains the
 original linear-in-theta cell mass, side-`right` boundary convention and
 52 successive bisections. Direction and momentum algebra is batched except
 for the tiny three-component transverse norms: the pre-batch
