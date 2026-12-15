@@ -89,3 +89,32 @@ def test_refuses_substeps_gaps_repeated_rows_and_repeated_finish(monkeypatch):
     lane.finish()
     with pytest.raises(ValueError, match="open lane"):
         lane.finish()
+
+
+def test_batched_pilot_matches_per_lane_flushes(monkeypatch):
+    calls = []
+
+    def pilot(rows, directions, omega):
+        calls.append(len(rows["flight_id"]))
+        return _pilot(rows, directions, omega)
+
+    monkeypatch.setattr(stream.flight, "pilot_weights", pilot)
+    histories = [_rows(41), _rows(63), _rows(5)]
+    histories[0]["L_ang"][::3] = 2
+    histories[2]["L_ang"][:] = 0
+    d, omega = stream.flight.sphere(2)
+    seeds = [421, 422, 423]
+    expected = stream.replay(histories, seeds, d, omega, 48, 9, batched=False)
+    per_lane = len(calls)
+    calls.clear()
+    for quantum, reverse in ((16, False), (1, True), (7, False)):
+        actual = stream.replay(histories, seeds, d, omega, 48, 9, quantum=quantum, reverse=reverse)
+        for key in ("flight_id", "L_ang"):
+            np.testing.assert_array_equal(expected[0][key], actual[0][key])
+        for before, after in zip(expected[1], actual[1], strict=True):
+            np.testing.assert_array_equal(before, after)
+        assert [lane.seen for lane in actual[2]] == [41, 63, 5]
+        assert all(lane.closed for lane in actual[2])
+    assert per_lane == 3 + 4 + 1  # ceil(n / 16) blocks per lane
+    assert sum(calls) == 3 * (41 + 63 + 5)
+    assert len(calls) < 3 * per_lane

@@ -49,6 +49,7 @@ class Lane:
         self.closed = False
         self.writes = 0
         self.pilot_seconds = 0.0
+        self.pilot_calls = 0
         self.prepared_blocks = 0
 
     @property
@@ -58,8 +59,16 @@ class Lane:
             for v in (*self.pending.values(), *self.slots.values(), self.pilot, self.j, self.raw)
         )
 
-    def push(self, rows):
-        """Accept consecutive complete rows. A yield leaves the pending block intact."""
+    def _accept(self, rows, offset):
+        """Copy rows into the pending block up to its capacity and return the new offset."""
+        n = min(self.block_size - self.fill, len(rows["flight_id"]) - offset)
+        for k, v in self.pending.items():
+            v[self.fill : self.fill + n] = rows[k][offset : offset + n]
+        self.fill += n
+        self.writes += n
+        return offset + n
+
+    def _check(self, rows):
         ids = rows["flight_id"]
         start = self.seen + self.fill
         if (
@@ -69,26 +78,42 @@ class Lane:
             or not np.array_equal(ids, np.arange(start, start + len(ids)))
         ):
             raise ValueError("need consecutive complete unsplit flights in an open lane")
-        offset = 0
-        while offset < len(ids):
-            n = min(self.block_size - self.fill, len(ids) - offset)
-            for k, v in self.pending.items():
-                v[self.fill : self.fill + n] = rows[k][offset : offset + n]
-            self.fill += n
-            offset += n
-            self.writes += n
-            if self.fill == self.block_size:
-                self._flush()
 
-    def _flush(self):
+    @property
+    def full(self):
+        return self.fill == self.block_size
+
+    def block(self):
+        """Pending rows with local flight IDs, ready for the pilot."""
         rows = {k: v[: self.fill] for k, v in self.pending.items()}
         local = dict(self.metadata, **rows)
         local["flight_id"] = np.arange(self.fill)
+        return local
+
+    def push(self, rows):
+        """Accept consecutive complete rows. A yield leaves the pending block intact."""
+        self._check(rows)
+        offset = 0
+        while offset < len(rows["flight_id"]):
+            offset = self._accept(rows, offset)
+            if self.full:
+                self._flush()
+
+    def _flush(self):
         start = perf_counter()
-        raw = flight.pilot_weights(local, self.directions, self.omega)
+        raw = flight.pilot_weights(self.block(), self.directions, self.omega)
         self.pilot_seconds += perf_counter() - start
+        self.pilot_calls += 1
+        self.consume(raw)
+
+    def consume(self, raw):
+        """Update every draw slot from the pilot weights of the pending block."""
         self.prepared_blocks += 1
-        if not np.all(np.isfinite(raw)) or np.any(raw < 0):
+        if (
+            raw.shape != (self.fill, len(self.omega))
+            or not np.all(np.isfinite(raw))
+            or np.any(raw < 0)
+        ):
             raise ValueError("invalid pilot weights")
         mass = raw.sum()
         total = self.total + mass
@@ -124,6 +149,12 @@ class Lane:
             raise ValueError("need a nonempty open lane")
         if self.fill:
             self._flush()
+        return self.draws()
+
+    def draws(self):
+        """Close the lane and return its selected rows and pair columns."""
+        if self.closed or self.fill or not self.seen:
+            raise ValueError("need a nonempty open lane")
         self.closed = True
         uniform = self.angular[self.j] / self.seen
         q = 0.9 * self.raw / self.total + 0.1 * uniform if self.total else uniform
@@ -131,8 +162,36 @@ class Lane:
         return self.slots, (self.j, q, self.rng.random(count), self.rng.random(count))
 
 
-def replay(histories, seeds, directions, omega, count, repeat, *, quantum=16, reverse=False):
-    """Replay transport captures using bounded lane state and forced row yields."""
+def _flush_together(lanes, directions, omega):
+    """Evaluate the pending pilot blocks of several lanes in one call.
+
+    Pilot weights are per flight, so concatenating blocks changes only the
+    call count. Each lane still consumes its own block with its own stream.
+    """
+    blocks = [lane.block() for lane in lanes]
+    sizes = [len(b["flight_id"]) for b in blocks]
+    rows = dict(lanes[0].metadata)
+    for k in lanes[0].pending:
+        rows[k] = np.concatenate([b[k] for b in blocks])
+    rows["flight_id"] = np.arange(sum(sizes))
+    start = perf_counter()
+    raw = flight.pilot_weights(rows, directions, omega)
+    elapsed = perf_counter() - start
+    for lane, part, size in zip(lanes, np.split(raw, np.cumsum(sizes)[:-1]), sizes, strict=True):
+        lane.pilot_seconds += elapsed * size / len(rows["flight_id"])
+        lane.pilot_calls += 1 / len(lanes)
+        lane.consume(part)
+
+
+def replay(
+    histories, seeds, directions, omega, count, repeat, *, quantum=16, reverse=False, batched=True
+):
+    """Replay transport captures using bounded lane state and forced row yields.
+
+    With batched, every round evaluates all full pending blocks in one pilot
+    call, as a device kernel would evaluate them across lanes. Lane state and
+    draws are unchanged; only transient pilot scratch spans the lanes.
+    """
     first = histories[0]
     schema = {k: first[k] for k in _SEG_ARRAYS if k in first}
     geometry = ("Ne", "thickness_ang", "crystal_width_ang", "crystal_height_ang", "n_layers")
@@ -144,11 +203,31 @@ def replay(histories, seeds, directions, omega, count, repeat, *, quantum=16, re
         order = reversed(order)
     order = tuple(order)
     for offset in range(0, max(lengths), quantum):
+        chunks = {}
         for i in order:
             if offset < lengths[i]:
                 sl = slice(offset, min(offset + quantum, lengths[i]))
-                lanes[i].push({k: histories[i][k][sl] for k in schema})
-    selected, draw_columns = zip(*(lane.finish() for lane in lanes), strict=True)
+                chunk = {k: histories[i][k][sl] for k in schema}
+                if batched:
+                    lanes[i]._check(chunk)
+                    chunks[i] = [chunk, 0]
+                else:
+                    lanes[i].push(chunk)
+        while chunks:
+            for i, item in chunks.items():
+                item[1] = lanes[i]._accept(*item)
+            ready = [lanes[i] for i in chunks if lanes[i].full]
+            if ready:
+                _flush_together(ready, directions, omega)
+            chunks = {i: c for i, c in chunks.items() if c[1] < len(c[0]["flight_id"])}
+    if batched:
+        tail = [lane for lane in lanes if lane.fill]
+        if tail:
+            _flush_together(tail, directions, omega)
+        results = [lane.draws() for lane in lanes]
+    else:
+        results = [lane.finish() for lane in lanes]
+    selected, draw_columns = zip(*results, strict=True)
     slots = dict(metadata, **{k: np.concatenate([s[k] for s in selected]) for k in schema})
     pairs = (np.arange(len(lanes) * count), *map(np.concatenate, zip(*draw_columns, strict=True)))
     return slots, pairs, lanes
@@ -206,10 +285,11 @@ def benchmark(seeds):
             for a, b, y, q in zip(edges[:-1], edges[1:], truth, qs, strict=True)
         ]
     )
-    arms = [("direct", 0), ("retained", 48), ("stream", 48), ("retained", 192), ("stream", 192)]
+    arms = [("direct", 0)]
+    arms += [(arm, n) for n in (48, 192) for arm in ("retained", "lane", "stream")]
     times = {key: [] for key in arms}
     estimates = {key: [] for key in arms if key[1]}
-    pilot_times = {48: [], 192: []}
+    pilot_times = {key: [] for key in arms if key[0] in ("lane", "stream")}
     print(
         "seeds",
         seeds[0],
@@ -244,8 +324,17 @@ def benchmark(seeds):
     for repeat in range(7):
         for idx in np.roll(np.arange(len(arms)), repeat):
             arm, count = key = arms[idx]
-            if arm == "stream":
-                setup = partial(replay, histories, seeds, directions, omega, count, repeat)
+            if arm in ("lane", "stream"):
+                setup = partial(
+                    replay,
+                    histories,
+                    seeds,
+                    directions,
+                    omega,
+                    count,
+                    repeat,
+                    batched=arm == "stream",
+                )
             elif arm == "retained":
                 setup = partial(prepare_retained, count, repeat)
             else:
@@ -261,7 +350,7 @@ def benchmark(seeds):
                     expected_q = flat_q[ids, j]
                     np.testing.assert_allclose(q, expected_q, rtol=1e-13, atol=0)
                     if 0 < repeat < 6:
-                        pilot_times[count].append(sum(lane.pilot_seconds for lane in rest[0]))
+                        pilot_times[key].append(sum(lane.pilot_seconds for lane in rest[0]))
                 np.testing.assert_allclose(w * q, exact[ids, j], rtol=1e-10, atol=0)
                 np.testing.assert_array_equal(bins >= 0, w > 0)
                 if 0 < repeat < 6:
@@ -291,8 +380,10 @@ def benchmark(seeds):
                         sum(lane.writes for lane in lanes),
                         "pilot_blocks",
                         sum(lane.prepared_blocks for lane in lanes),
+                        "pilot_calls",
+                        round(sum(lane.pilot_calls for lane in lanes)),
                         "pilot_s_median",
-                        np.median(pilot_times[count]),
+                        np.median(pilot_times[key]),
                     ]
                 print(*msg, flush=True)
     refvar = truth.var(ddof=1)
