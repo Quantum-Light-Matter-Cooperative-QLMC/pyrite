@@ -82,3 +82,51 @@ def test_resolution_and_probe_refusals():
         assembly_figure(_fixture(), resolution=7)
     with pytest.raises(ValueError, match="unit"):
         assembly_figure(_fixture(), probe=((0, 0, 0), (0, 0, 0)))
+
+
+def _plate():
+    from pyrite.geometry import CSG
+
+    bore = Cylinder(1, 8)
+    shape = CSG("difference", Box((8, 8, 2)), bore, right_pose=PlanarPose((1, 0, 0)))
+    return Assembly(
+        (
+            Placement(
+                "plate",
+                shape,
+                PlanarPose((10, 0, 0)),
+                substance=SubstanceRef("medium", "aluminum"),
+                role="transport",
+            ),
+        )
+    )
+
+
+def test_optional_surface_dependency_does_not_block_analytic_queries(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "skimage.measure", None)
+    assert _plate().trace((11, 0, -3), (0, 0, 1)) == ()
+    with pytest.raises(ImportError, match="scikit-image"):
+        assembly_figure(_plate())
+
+
+def test_sampled_bore_and_outer_faces_at_two_resolutions():
+    pytest.importorskip("skimage.measure")
+    fixture = _plate()
+    assert [s.length_mm for s in fixture.trace((6, 0, 0), (1, 0, 0))] == [4, 2, 2]
+    for n in (24, 48):
+        ((_, _, vertices, faces),) = assembly_meshes(fixture, resolution=n)
+        np.testing.assert_allclose(vertices.min(axis=0), [6, -4, -1], atol=1e-12)
+        np.testing.assert_allclose(vertices.max(axis=0), [14, 4, 1], atol=1e-12)
+        # Every vertex on the open tunnel is within one grid diagonal of its analytic wall.
+        wall = vertices[np.abs(vertices[:, 2]) < 0.5]
+        radii = np.hypot(wall[:, 0] - 11, wall[:, 1])
+        inner = radii[radii < 2]
+        assert inner.size and np.max(abs(inner - 1)) <= np.sqrt(2) * 8 / n
+        a, b, c = vertices[faces].transpose(1, 0, 2)
+        assert np.sum(np.cross(b - a, c - a) * (a - [10, 0, 0])) > 0
+        edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+        _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        assert np.all(counts == 2)
+    assert "sampled" in assembly_figure(fixture).layout.title.text.lower()

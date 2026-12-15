@@ -29,7 +29,8 @@ Offer three entry points that resolve to the same physical description.
 
 ### Build a plate and reuse it
 
-The proposed Python spelling uses full lengths in mm. A cylinder's axis is
+Run the [offset plate preview](../../reference/python-api/geometry.md#inspect-assemblies-in-3d) today.
+The proposed full-scene Python spelling uses full lengths in mm. A cylinder's axis is
 local z. Solids are centered at their local origin. The longer cutter avoids
 coincident end caps. The example assumes an existing target thinner than 2 mm
 at the origin and an explicit catalog reference supplied as `aluminum`.
@@ -239,6 +240,120 @@ with their existing physics owners. Distinguish a visit from a physical
 crystal. Qualify re-entry coherence separately before admitting that mode.
 Attach crossing records to observations by occurrence and face, with a stated
 direction and first-crossing or all-crossings policy.
+
+## Inspect a scene in three dimensions
+
+**Decision for inspection.** Use [Plotly](https://plotly.com/python/is-plotly-free/)
+for an interactive browser view and [ParaView](https://www.paraview.org/license/)
+for desktop inspection of VTK blocks and recorded histories. Both are free.
+Plotly's MIT-licensed library can produce a [standalone HTML file](https://plotly.com/python/interactive-html-export/)
+without a service account. ParaView uses a BSD three-clause license. A
+recipient can open the HTML without installing PyRITE. A headless solver
+needs neither a display server nor a visualization session.
+
+The [working 3D example](../../reference/python-api/geometry.md#inspect-assemblies-in-3d)
+covers authored solids. This section also defines the future CAD and
+trajectory behavior. Keep the distinction visible in every viewer.
+
+### Why these tools
+
+| Tool | Best use | Cost and decision |
+| --- | --- | --- |
+| Plotly WebGL | Rotate an assembly, isolate a part, compare a ray with a section and send a portable view | Reuses the optional plots stack and camera controls. Browser memory, transparency sorting and trace count limit large assemblies. Default quick view. |
+| ParaView | Inspect large recorded datasets by block, clip, slice and threshold in physical coordinates | Separate desktop installation. Reuses the existing VTK trajectory workflow. Preferred detailed view. |
+| PyVista | Programmatic inspection, VTK reader tests and future scripted snapshots | Useful in the existing optional viz environment. A second mandatory Python renderer would duplicate VTK installation and graphics setup. |
+| Dedicated CAD viewer | Review the original assembly tree, annotations and exact CAD faces before conversion | Retain for engineering review. It does not know the resolved PyRITE roles, cuts, scoring surfaces or histories. |
+
+### One source of geometry
+
+1. Resolve an immutable snapshot. Keep one stable path per occurrence, the
+   definition digest, substance namespace and key, role, frame, pose, bounds
+   and approximation policy. Snapshot the catalog digest and scientific case
+   separately at simulation time. Use paths for selection, never mesh order,
+   triangle IDs or colors. The display palette can repeat.
+2. Generate each local primitive in binary64. Boxes have twelve triangles.
+   Cylinders use two rings and cap centers. Spheres share pole vertices.
+   For a circle of radius r with n divisions, the maximum radial chord error
+   is $r(1-\cos(\pi/n))$. Choose n to resolve the feature being inspected.
+   This circle bound does not certify sphere facets or sampled Boolean surfaces.
+3. For a Boolean tree, compute conservative bounds in the solid frame.
+   Union combines extents, intersection clips them and subtraction keeps the
+   left bounds. Sample the same membership function as the section probe on
+   a cell-centered grid, pad with outside samples and extract the half-level
+   with marching cubes. Label the grid resolution. Refuse empty sampled
+   surfaces. A lost hole can still leave a plausible solid. Compare two
+   resolutions and run analytic rays through every critical aperture.
+4. Apply each composed placement once. Emit lab mm to both renderers.
+   Save the display resolution in figure or file metadata independently
+   of simulation identity. Preserve outward winding and reject unsupported
+   types. Never use display triangles for collision, containment or optical
+   depth.
+5. For future CAD inputs, reuse verified converted surfaces where possible.
+   Cache by source digest, converter version and tessellation policy. A
+   decimated copy must retain a reverse map to source faces and volume IDs.
+   Display both a coarse overview and selected full-resolution blocks.
+   Preserve shared faces during simplification and flag unavailable metadata.
+
+### Interaction and interpretation
+
+Start with an orthographic overview at equal physical scale. Offer axial
+presets and free orbit. Select a path in the legend to hide or isolate it.
+Hover identifies its role and catalog reference. Transparency is a visual aid.
+Use the analytic ray endpoints and section labels to decide what a ray crosses.
+
+In the browser the path strip measures distance from the probe origin through
+the last exit. It retains vacuum, repeated visits and overlaps even if a
+surface hides the probe. Hiding a part changes the picture only. To compare
+a modified assembly, rebuild it and repeat the query. For a suspect region,
+take two perpendicular sections through the reported point, then trace in
+both directions. A narrow feature can fall between pixels in both sections.
+
+A future linked inspector should select by path from the tree, mesh, ray
+interval or saved event. Highlight all four views, show local and lab
+coordinates, and distinguish the geometric normal from the lattice frame.
+Provide explicit visibility switches for crystals, external volumes,
+detector faces, beam axes, selected tracks and diagnostic overlays. Distinguish
+original CAD, converted surface and analytic replacement. Separate color
+scales for categorical material and continuous deposited energy avoid
+suggesting that a material color measures intensity.
+
+### Recorded tracks and scale
+
+Use the [trajectory capture contract](../../reference/trajectory-workflows.md)
+for saved histories. Keep a laboratory overview in mm and a linked close-up
+in Å, with a labeled focus origin. One mm is $10^7$ Å. Apply the stored
+sample-to-lab rotation before adding the laboratory origin. A close-up
+already in lab Å needs unit conversion alone. Do not rotate it twice.
+Rebase coordinates in binary64 before sending small offsets to WebGL.
+Use independent camera ranges for the two scales. Never inflate a thin
+foil to make it visible without labeling the exaggeration.
+
+Require compatible case, assembly, unit and frame metadata before presenting
+a track as belonging to a scene. Reject mismatches and offer a separately
+labeled comparison for historical files without an assembly digest. Display
+only selected histories, preserving primary, parent, track, generation, time
+and material IDs. Draw each step from its own endpoints. Keep vacuum legs
+distinct and never connect unrelated tracks. Show the selection rule and
+fraction retained. Use full histories for derived tallies even when the
+display samples fewer tracks. The initial assembly export carries geometry
+only. Automatic track association remains future work.
+
+### Qualification before expanding the viewer
+
+- Compare transformed extents, closed edges and winding for rotated nested
+  parts. Check a moved VTK bundle with an independent reader. Verify that
+  offline HTML embeds its runtime and renders with network access disabled.
+- Compare a bore at two grid resolutions with an analytic cross-section and
+  a transverse ray. Confirm both traversals of the same path remain visible.
+  A completely unresolved body must produce a diagnostic.
+- For CAD, compare original and converted bounds, sections, minimum wall
+  thickness, instance counts and IDs across revisions. Make visible any
+  excluded or repaired part.
+- For tracks, use a tilted scene with a nonzero origin and known entrance
+  and exit points. Check both scales, path picking, time selection and gaps.
+  Measure preparation time, peak memory, file size and first interaction
+  latency versus triangle and segment counts. Set browser budgets from
+  measurements and offer an explicit VTK route when exceeded.
 
 ## What a user should be able to verify
 

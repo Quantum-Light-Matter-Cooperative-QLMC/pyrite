@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import plotly.graph_objects as go
 
+from ...campaign.assembly import CSG
 from .._assembly_mesh import assembly_meshes
 from .._style import assembly_color
 from .camera import CAMERA_PRESETS, scene_camera
@@ -38,15 +39,18 @@ def assembly_figure(
     The optional probe is (origin_mm, unit_direction). Its segments use the
     analytic CPU preview through the last exit. Red indicates sampled overlap.
     Curved surfaces use a multiple of four from 8 to 256 angular divisions.
-    This is a display approximation. Save the returned Plotly figure with
+    Boolean solids use scikit-image and the same count per local grid axis.
+    Small features can be lost in this display approximation. Save the returned Plotly figure with
     write_html(include_plotlyjs=True) for an offline viewer.
     """
     fig = go.Figure()
     colors = {}
+    sampled = False
     for index, (path, part, points, triangles) in enumerate(
         assembly_meshes(assembly, resolution=resolution)
     ):
         assert part.substance is not None
+        sampled |= isinstance(part.item, CSG)
         ref = part.substance
         color = colors[path] = assembly_color(index)
         x, y, z = points.T
@@ -80,6 +84,83 @@ def assembly_figure(
                 ),
             )
         )
+    has_hits = _add_probe(fig, assembly, probe, colors)
+
+    def axis(name):
+        return dict(
+            title=f"{name} (mm)", showbackground=False, gridcolor="#d7e0e7", zerolinecolor="#aabcc9"
+        )
+
+    buttons = _camera_buttons()
+    buttons.insert(
+        0,
+        dict(
+            label="Overview",
+            method="relayout",
+            args=[{"scene.camera": scene_camera(-64, 25, 1.7, orthographic=True)}],
+        ),
+    )
+    mesh_indices = list(range(len(colors)))
+    common = dict(
+        type="buttons",
+        direction="right",
+        xanchor="left",
+        yanchor="bottom",
+        y=1.01,
+        bordercolor="#d7e0e7",
+        bgcolor="white",
+        showactive=False,
+    )
+    fig.update_layout(
+        title=dict(
+            text=(
+                f"Assembly inspection · sampled CSG ({resolution}³)"
+                if sampled
+                else "Assembly inspection"
+            ),
+            x=0.035,
+            y=0.97,
+        ),
+        margin=dict(t=108, r=28, b=50, l=20),
+        height=700,
+        template="plotly_white",
+        font=dict(family="Arial, sans-serif", color="#183044"),
+        legend=dict(title="Occurrences", x=1.01, y=0.96, groupclick="togglegroup"),
+        meta=dict(
+            assembly_digest=assembly.digest(), units="mm", frame="lab", resolution=resolution
+        ),
+        scene=dict(
+            domain=dict(y=[0.10 if has_hits else 0.0, 1.0]),
+            xaxis=axis("X"),
+            yaxis=axis("Y"),
+            zaxis=axis("Z"),
+            aspectmode="data",
+            camera=buttons[0]["args"][0]["scene.camera"],
+            dragmode="orbit",
+        ),
+        updatemenus=[
+            dict(common, x=0.01, buttons=buttons),
+            dict(
+                common,
+                x=1.0,
+                xanchor="right",
+                buttons=[
+                    dict(label=label, method="restyle", args=[{"opacity": opacity}, mesh_indices])
+                    for label, opacity in (("Solid", 1.0), ("Translucent", 0.32))
+                ],
+            ),
+        ],
+    )
+    return fig
+
+
+def _add_probe(
+    fig: go.Figure,
+    assembly: Assembly,
+    probe: tuple[Sequence[float], Sequence[float]] | None,
+    colors: dict[str, str],
+) -> bool:
+    """Draw the analytic path and reserve space for its strip on a hit."""
     spans = assembly.trace(*probe) if probe is not None else ()
     if spans:
         strip = []
@@ -153,61 +234,4 @@ def assembly_figure(
             showarrow=False,
         )
 
-    def axis(name):
-        return dict(
-            title=f"{name} (mm)", showbackground=False, gridcolor="#d7e0e7", zerolinecolor="#aabcc9"
-        )
-
-    buttons = _camera_buttons()
-    buttons.insert(
-        0,
-        dict(
-            label="Overview",
-            method="relayout",
-            args=[{"scene.camera": scene_camera(-64, 25, 1.7, orthographic=True)}],
-        ),
-    )
-    mesh_indices = list(range(len(colors)))
-    common = dict(
-        type="buttons",
-        direction="right",
-        xanchor="left",
-        yanchor="bottom",
-        y=1.01,
-        bordercolor="#d7e0e7",
-        bgcolor="white",
-        showactive=False,
-    )
-    fig.update_layout(
-        title=dict(text="Assembly inspection", x=0.035, y=0.97),
-        margin=dict(t=108, r=28, b=50, l=20),
-        height=700,
-        template="plotly_white",
-        font=dict(family="Arial, sans-serif", color="#183044"),
-        legend=dict(title="Occurrences", x=1.01, y=0.96, groupclick="togglegroup"),
-        meta=dict(
-            assembly_digest=assembly.digest(), units="mm", frame="lab", resolution=resolution
-        ),
-        scene=dict(
-            domain=dict(y=[0.10 if spans else 0.0, 1.0]),
-            xaxis=axis("X"),
-            yaxis=axis("Y"),
-            zaxis=axis("Z"),
-            aspectmode="data",
-            camera=buttons[0]["args"][0]["scene.camera"],
-            dragmode="orbit",
-        ),
-        updatemenus=[
-            dict(common, x=0.01, buttons=buttons),
-            dict(
-                common,
-                x=1.0,
-                xanchor="right",
-                buttons=[
-                    dict(label=label, method="restyle", args=[{"opacity": opacity}, mesh_indices])
-                    for label, opacity in (("Solid", 1.0), ("Translucent", 0.32))
-                ],
-            ),
-        ],
-    )
-    return fig
+    return bool(spans)

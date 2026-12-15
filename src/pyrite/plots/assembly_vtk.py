@@ -28,7 +28,8 @@ def export_assembly_vtm(
     capability.
 
     ``resolution`` is the number of segments per circle, a multiple of four
-    from 8 to 256. Existing outputs raise ``FileExistsError``. Publication
+    from 8 to 256. Boolean previews use scikit-image and that many grid
+    cells per local axis. Thin features may disappear. Existing outputs raise ``FileExistsError``. Publication
     requires a local filesystem supporting hard links.
     """
     target = Path(output)
@@ -59,6 +60,7 @@ def export_assembly_vtm(
                 metadata=dict(
                     metadata,
                     block=path,
+                    solid=type(part.item).__name__,
                     label=part.label or "",
                     role=part.role,
                     substance_kind=part.substance.kind,

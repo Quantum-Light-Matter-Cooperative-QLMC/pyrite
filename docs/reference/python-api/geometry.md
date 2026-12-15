@@ -235,6 +235,63 @@ probe and `pixels=(columns, rows)` to refine sampling without changing the ray.
 The plot uses the plane's own x and y axes. The returned figure can be saved
 or displayed in a notebook.
 
+### Inspect assemblies in 3D
+
+Reuse `fixture` above in a WebGL browser or in ParaView. For the full
+example, run the script with `pixi run --locked -e viz python example.py`.
+The browser view uses Plotly. Boolean surface extraction also needs
+scikit-image. Both are available in the optional viz environment.
+
+```python
+from pyrite.plots.plotly.assembly import assembly_figure
+from pyrite.plots.assembly_vtk import export_assembly_vtm
+
+view = assembly_figure(fixture, probe=((-7, 0, 0), (1, 0, 0)), resolution=48)
+view.write_html("fixture.html", include_plotlyjs=True, config={"displaylogo": False})
+export_assembly_vtm(fixture, "fixture.vtm", resolution=48)
+```
+
+Open `fixture.html` offline. Drag to orbit, choose an axial view, or switch to
+translucent surfaces. Hover for the occurrence path, role and substance.
+Click a legend entry to hide that part. The bar below still reports the
+original analytic probe from its origin through the last exit, in mm.
+Gray marks vacuum and red marks overlapping occurrences.
+
+For a cutaway, open `fixture.vtm` in ParaView, click **Apply**, select
+**Slice** and set the origin to (0, 0, 0) and normal to (0, 0, 1).
+Compare with the section above. Keep the adjacent directory of VTP files
+with the VTM when moving it. Export to a new filename on a filesystem
+that supports hard links. The bundle contains geometry in lab mm only.
+
+For a Boolean example, reuse a plate with a 1 mm diameter hole.
+
+```python
+from pyrite.geometry import CSG
+
+plate = CSG("difference", Box((20, 12, 1)), Cylinder(0.5, 2))
+al = SubstanceRef("medium", "aluminum")
+plates = Assembly(
+    (
+        Placement("front", plate, PlanarPose((0, 0, 3)), substance=al, role="transport"),
+        Placement("rear", plate, PlanarPose((1, 0, 6)), substance=al, role="transport"),
+    )
+)
+probe = ((0, 0, 2), (0, 0, 1))
+assembly_figure(plates, probe=probe, resolution=64).write_html("plates.html")
+for span in plates.trace(*probe):
+    if span.paths:
+        print(span.paths, span.entry_mm, span.exit_mm)
+```
+
+The ray clears the front bore and crosses only `/rear` from 3.5 to 4.5 mm.
+Move the origin to (1, 0, 2) to cross only `/front` from 0.5 to 1.5 mm.
+Resolution is a multiple of four from 8 to 256. It counts angular divisions
+for curved primitives and cells per local axis for Boolean solids.
+Small holes can disappear in a sampled surface. Check critical features
+with analytic probes. Display meshes do not establish transport eligibility.
+See the [3D inspection plan](../../research/instrumentation/general-geometry.md#inspect-a-scene-in-three-dimensions)
+for CAD and saved history overlays.
+
 ## Crystal cuts
 
 `CrystalCut` sets the lattice orientation relative to a flat slab's entrance
