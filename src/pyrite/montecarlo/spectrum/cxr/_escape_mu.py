@@ -24,11 +24,13 @@ Validation: line-hkl-batch
 """
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
 
 from ...._backend import REAL, xp
+from ...._device_constants import case_constant
 from ....materials.atomic import Z_TABLE
 from ....materials.photon_cross_sections import (
     EPDL_E_MAX_EV,
@@ -37,8 +39,11 @@ from ....materials.photon_cross_sections import (
     _table,
 )
 
+# The paired benchmark can restore independent table builds and lookups.
+_USE_EXACT_MU_CACHE = True
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class ExactMuTable:
     """Device piecewise-linear ``mu(E)`` [1/Angstrom] of one composition."""
 
@@ -95,17 +100,41 @@ def escape_mu_tables(request, abs_comp):
 
     A groove has one absorber (the crystal); a stack has one table per layer,
     in the layer order of ``segment_escape_pieces``.
+    Equal ordered compositions share immutable tables on NumPy and CuPy.
+    A scoring case reuses those tables across its blocks on the same device.
     """
     if request.layers is not None:
-        return tuple(exact_mu_table(comp) for _, _, comp in request.layers)
-    if request.groove is not None:
-        return (exact_mu_table(abs_comp),)
-    return None
+        compositions = tuple(comp for _, _, comp in request.layers)
+    elif request.groove is not None:
+        compositions = (abs_comp,)
+    else:
+        return None
+    if _USE_EXACT_MU_CACHE and (xp is np or xp.__name__ == "cupy"):
+        return _cached_exact_tables(compositions)
+    return tuple(exact_mu_table(comp) for comp in compositions)
+
+
+def _cached_exact_tables(compositions):
+    """Share immutable tables within a request and across its scoring blocks."""
+    device = None if xp is np else xp.cuda.Device().id
+    unique = {}
+    ordered = [tuple((el, float(density)) for el, density in comp) for comp in compositions]
+    for comp in dict.fromkeys(ordered):
+        unique[comp] = case_constant(
+            "cxr-exact-mu", (xp,), (device, comp), partial(exact_mu_table, comp)
+        )
+    return tuple(unique[comp] for comp in ordered)
 
 
 def escape_mu(tables, energy_eV):
     """``(..., K)`` per-layer ``mu`` at ``energy_eV`` for ``piece_mean_transmission``."""
-    return xp.stack([table(energy_eV) for table in tables], axis=-1)
+    if not _USE_EXACT_MU_CACHE:
+        return xp.stack([table(energy_eV) for table in tables], axis=-1)
+    values = {}
+    for table in tables:
+        if id(table) not in values:
+            values[id(table)] = table(energy_eV)
+    return xp.stack([values[id(table)] for table in tables], axis=-1)
 
 
 def _pack_exact_mu_tables(tables):
