@@ -31,15 +31,18 @@ from pyrite.montecarlo.transport.events import EVENT_SUBSTEP
 class Lane:
     """Single-primary replay state, with at most block_size + draws row slots."""
 
-    def __init__(self, metadata, schema, directions, omega, seed, count, repeat, block_size=16):
+    def __init__(
+        self, metadata, schema, directions, omega, seed, count, repeat, block_size=16, *, xp=np
+    ):
+        self.xp = xp  # Row payloads live here; selection state stays on the host.
         self.metadata = metadata
         self.directions = directions
         self.omega = omega
         self.angular = omega / omega.sum()
         self.rng = np.random.Generator(np.random.Philox([int(seed), repeat, 2077]))
         self.pilot = self.rng.random(count) < 0.9
-        self.slots = {k: np.empty((count, *v.shape[1:]), v.dtype) for k, v in schema.items()}
-        self.pending = {k: np.empty((block_size, *v.shape[1:]), v.dtype) for k, v in schema.items()}
+        self.slots = {k: xp.empty((count, *v.shape[1:]), v.dtype) for k, v in schema.items()}
+        self.pending = {k: xp.empty((block_size, *v.shape[1:]), v.dtype) for k, v in schema.items()}
         self.j = np.empty(count, dtype=int)
         self.raw = np.empty(count)
         self.total = 0.0
@@ -69,6 +72,7 @@ class Lane:
         return offset + n
 
     def _check(self, rows):
+        """Refuse substeps and gaps. ``rows`` holds host copies of the key columns."""
         ids = rows["flight_id"]
         start = self.seen + self.fill
         if (
@@ -87,7 +91,7 @@ class Lane:
         """Pending rows with local flight IDs, ready for the pilot."""
         rows = {k: v[: self.fill] for k, v in self.pending.items()}
         local = dict(self.metadata, **rows)
-        local["flight_id"] = np.arange(self.fill)
+        local["flight_id"] = self.xp.arange(self.fill)
         return local
 
     def push(self, rows):
@@ -138,8 +142,9 @@ class Lane:
         self.fill = 0
 
     def _write(self, slots, i, j, raw):
+        to, frm = self.xp.asarray(slots), self.xp.asarray(i)
         for k, v in self.slots.items():
-            v[slots] = self.pending[k][i]
+            v[to] = self.pending[k][frm]
         self.j[slots] = j
         self.raw[slots] = raw[i, j]
         self.writes += len(slots)
@@ -162,25 +167,38 @@ class Lane:
         return self.slots, (self.j, q, self.rng.random(count), self.rng.random(count))
 
 
-def _flush_together(lanes, directions, omega):
+def _flush_together(lanes, directions, omega, pilot=None):
     """Evaluate the pending pilot blocks of several lanes in one call.
 
     Pilot weights are per flight, so concatenating blocks changes only the
     call count. Each lane still consumes its own block with its own stream.
     """
+    xp = lanes[0].xp
     blocks = [lane.block() for lane in lanes]
     sizes = [len(b["flight_id"]) for b in blocks]
     rows = dict(lanes[0].metadata)
     for k in lanes[0].pending:
-        rows[k] = np.concatenate([b[k] for b in blocks])
-    rows["flight_id"] = np.arange(sum(sizes))
+        rows[k] = xp.concatenate([b[k] for b in blocks])
+    rows["flight_id"] = xp.arange(sum(sizes))
     start = perf_counter()
-    raw = flight.pilot_weights(rows, directions, omega)
+    raw = (pilot or flight.pilot_weights)(rows, directions, omega)
+    raw = getattr(xp, "asnumpy", np.asarray)(raw)
     elapsed = perf_counter() - start
     for lane, part, size in zip(lanes, np.split(raw, np.cumsum(sizes)[:-1]), sizes, strict=True):
         lane.pilot_seconds += elapsed * size / len(rows["flight_id"])
         lane.pilot_calls += 1 / len(lanes)
         lane.consume(part)
+
+
+def stream_chunks(lanes, chunks, directions, omega, pilot=None):
+    """Feed ``{lane: [rows, 0]}`` chunks, evaluating full blocks together."""
+    while chunks:
+        for i, item in chunks.items():
+            item[1] = lanes[i]._accept(*item)
+        ready = [lanes[i] for i in chunks if lanes[i].full]
+        if ready:
+            _flush_together(ready, directions, omega, pilot)
+        chunks = {i: c for i, c in chunks.items() if c[1] < len(c[0]["flight_id"])}
 
 
 def replay(
@@ -213,13 +231,7 @@ def replay(
                     chunks[i] = [chunk, 0]
                 else:
                     lanes[i].push(chunk)
-        while chunks:
-            for i, item in chunks.items():
-                item[1] = lanes[i]._accept(*item)
-            ready = [lanes[i] for i in chunks if lanes[i].full]
-            if ready:
-                _flush_together(ready, directions, omega)
-            chunks = {i: c for i, c in chunks.items() if c[1] < len(c[0]["flight_id"])}
+        stream_chunks(lanes, chunks, directions, omega)
     if batched:
         tail = [lane for lane in lanes if lane.fill]
         if tail:
