@@ -531,8 +531,8 @@ def test_cuda_stopping_carries_the_sbethe_table_and_straggling_scale():
     assert "xp.exp(log_stopping)" in interpolation
 
     kernel = resources.files("pyrite.montecarlo.transport").joinpath("_jit_kernel.py").read_text()
-    assert "dEds = _dEds_sbethe(" in kernel
-    assert "stopping_scale = dEds / reference_dEds" in kernel
+    assert "dEds, sbethe_upper = _dEds_sbethe(" in kernel
+    assert "stopping_scale = dEds / _dEds_packed(" in kernel
     # Both kernels hand the scale to the shared Urban device sampler (#280).
     sampler_start = device.index("def _urban_sample_compound(")
     sampler = device[sampler_start : device.index("\n@", sampler_start)]

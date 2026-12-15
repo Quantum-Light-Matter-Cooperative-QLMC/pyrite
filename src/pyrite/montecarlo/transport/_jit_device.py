@@ -479,7 +479,7 @@ def _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, row, n_el, E_i):
 
 
 @jit.rawkernel(device=True)
-def _dEds_sbethe(L_logE, L_logS, row, count, E_i):
+def _dEds_sbethe(L_logE, L_logS, row, count, E_i, hint):
     """Log-log interpolate one flattened SBETHE stopping-table row.
 
     The host entry point has already checked the table domain. Endpoint clamps
@@ -488,26 +488,33 @@ def _dEds_sbethe(L_logE, L_logS, row, count, E_i):
     Validation: sbethe-corrected-stopping
     """
     log_e = xp.log(E_i)
-    if log_e <= L_logE[row]:
-        return -xp.exp(L_logS[row])
     last = count - I32_ONE
-    if log_e >= L_logE[row + last]:
-        return -xp.exp(L_logS[row + last])
-
-    lower_idx = I32_ZERO
-    upper_idx = last
-    while lower_idx < upper_idx:
-        mid_idx = (lower_idx + upper_idx) // I32_TWO
-        if L_logE[row + mid_idx] < log_e:
-            lower_idx = mid_idx + I32_ONE
-        else:
-            upper_idx = mid_idx
-    upper = lower_idx
+    # Keep the upper node of the previous query. Recheck against this
+    # layer's grid, including the original left-sided tie rule at knots.
+    upper = hint
+    if not (
+        hint > I32_ZERO
+        and hint <= last
+        and L_logE[row + hint - I32_ONE] < log_e
+        and log_e < L_logE[row + hint]
+    ):
+        if log_e <= L_logE[row]:
+            return -xp.exp(L_logS[row]), I32_ONE
+        if log_e >= L_logE[row + last]:
+            return -xp.exp(L_logS[row + last]), last
+        lower_idx = I32_ZERO
+        upper = last
+        while lower_idx < upper:
+            mid_idx = (lower_idx + upper) // I32_TWO
+            if L_logE[row + mid_idx] < log_e:
+                lower_idx = mid_idx + I32_ONE
+            else:
+                upper = mid_idx
     lower = upper - I32_ONE
     log_e_lower = L_logE[row + lower]
     fraction = (log_e - log_e_lower) / (L_logE[row + upper] - log_e_lower)
     log_stopping = L_logS[row + lower] + fraction * (L_logS[row + upper] - L_logS[row + lower])
-    return -xp.exp(log_stopping)
+    return -xp.exp(log_stopping), upper
 
 
 @jit.rawkernel(device=True)

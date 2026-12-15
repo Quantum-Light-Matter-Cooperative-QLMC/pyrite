@@ -61,7 +61,7 @@ from . import (
 # keeps its FP64 constants even when it receives float32 arguments; in
 # particular `_stream_uniform` never narrows a draw.
 MIXED_HELPERS = {
-    _jit_shell_device: ("_log_grid_lower", "_log_grid_fraction"),
+    _jit_shell_device: ("_elastic_grid_lower", "_log_grid_lower", "_log_grid_fraction"),
     _jit_device: (
         "_dEds_sbethe",
         "_interp_mott_log_alpha",

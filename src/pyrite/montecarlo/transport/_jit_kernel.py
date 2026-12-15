@@ -109,6 +109,7 @@ from ._jit_radiative_device import (
 from ._jit_shell_device import (
     I16_NO_CHANNEL,
     I32_POSITRON_BRANCH,
+    _elastic_grid_lower,
     _hard_primary_cosine,
     _hard_secondary_cosine,
     _log_grid_fraction,
@@ -216,6 +217,9 @@ def _transport_kernel(
     electron_offset = electron_index * I32_THREE
     elastic_stream_key = stream_key[electron_index]
     elastic_draw_counter = U64_ZERO
+    # Launch-local search hints only. Resuming with cold hints is exact.
+    elastic_lower_index = I32_ZERO
+    sbethe_upper = I32_ONE
     local_segment_count = I32_ZERO
     cutoff_energy_keV = E_cut_by_electrons[electron_index]
     # Per-thread optical-depth budget and flight identity; -1.0 marks "no flight
@@ -274,8 +278,8 @@ def _transport_kernel(
             if elastic_model_code == I32_TWO:
                 el_row = el_start[element_row_offset + element_index]
                 elastic_energy_count = el_len[element_row_offset + element_index]
-                elastic_lower_index = _log_grid_lower(
-                    el_logE, el_row, elastic_energy_count, log_E_eV
+                elastic_lower_index = _elastic_grid_lower(
+                    el_logE, el_row, elastic_energy_count, log_E_eV, elastic_lower_index
                 )
                 elastic_fraction = _log_grid_fraction(
                     el_logE, el_row, elastic_energy_count, log_E_eV, elastic_lower_index
@@ -393,9 +397,9 @@ def _transport_kernel(
                         mix_radiative = radiative_optical_depth / mix_bound_radiative
                 mix_stopping = F64_ZERO
                 if sbethe_on == I32_ONE:
-                    mix_stopping = _dEds_sbethe(
+                    mix_stopping, sbethe_upper = _dEds_sbethe(
                         L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                        L_sbethe_n[layer_index], table_real(energy_keV),
+                        L_sbethe_n[layer_index], table_real(energy_keV), sbethe_upper,
                     )  # fmt: skip
                 else:
                     mix_stopping = _dEds_packed(
@@ -525,7 +529,7 @@ def _transport_kernel(
         # The spliced rate only where read: without SBETHE, or as Urban's reference (#2123).
         stopping_scale = F64_ONE
         if sbethe_on == I32_ONE:
-            dEds = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(energy_keV))  # fmt: skip
+            dEds, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(energy_keV), sbethe_upper)  # fmt: skip
             if straggle_on == I32_ONE and inelastic_on == I32_ZERO:
                 stopping_scale = dEds / _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV)  # fmt: skip
         else:
@@ -652,7 +656,7 @@ def _transport_kernel(
                 # distance solves the scheme at E_mid = (E_start + E_cut)/2.
                 cutoff_energy = F64_HALF * (energy_keV + stop_energy)
                 if sbethe_on == I32_ONE:
-                    cutoff_rate = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(cutoff_energy))  # fmt: skip
+                    cutoff_rate, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(cutoff_energy), sbethe_upper)  # fmt: skip
                 else:
                     cutoff_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy)  # fmt: skip
                 if rad_on != I32_ZERO:
@@ -698,7 +702,7 @@ def _transport_kernel(
                     predicted_energy_keV = energy_keV + dEds * step_length_ang
                     midpoint_energy = F64_HALF * (energy_keV + predicted_energy_keV)
                     if sbethe_on == I32_ONE:
-                        midpoint_rate = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(midpoint_energy))  # fmt: skip
+                        midpoint_rate, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(midpoint_energy), sbethe_upper)  # fmt: skip
                     else:
                         midpoint_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, midpoint_energy)  # fmt: skip
                     if rad_on != I32_ZERO:
@@ -1079,9 +1083,10 @@ def _transport_kernel(
                                 if elastic_model_code == I32_TWO:
                                     el_row = el_start[element_row_offset + k_el]
                                     elastic_energy_count = el_len[element_row_offset + k_el]
-                                    elastic_lower_index = _log_grid_lower(
-                                        el_logE, el_row, elastic_energy_count, log_E_eV
-                                    )
+                                    elastic_lower_index = _elastic_grid_lower(
+                                        el_logE, el_row, elastic_energy_count, log_E_eV,
+                                        elastic_lower_index,
+                                    )  # fmt: skip
                                     elastic_fraction = _log_grid_fraction(
                                         el_logE, el_row, elastic_energy_count, log_E_eV,
                                         elastic_lower_index,
@@ -1145,9 +1150,10 @@ def _transport_kernel(
                             el_row = el_start[element_row_offset + sel]
                             elastic_energy_count = el_len[element_row_offset + sel]
                             log_E_sel = xp.log(table_real(E_keV[electron_index] * np.float64(1e3)))
-                            elastic_lower_index = _log_grid_lower(
-                                el_logE, el_row, elastic_energy_count, log_E_sel
-                            )
+                            elastic_lower_index = _elastic_grid_lower(
+                                el_logE, el_row, elastic_energy_count, log_E_sel,
+                                elastic_lower_index,
+                            )  # fmt: skip
                             elastic_fraction = _log_grid_fraction(
                                 el_logE, el_row, elastic_energy_count, log_E_sel,
                                 elastic_lower_index,

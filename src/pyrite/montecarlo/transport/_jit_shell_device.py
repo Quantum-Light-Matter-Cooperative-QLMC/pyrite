@@ -73,6 +73,18 @@ def _log_grid_lower(log_grid, row, n, log_e):
 
 
 @jit.rawkernel(device=True)
+def _elastic_grid_lower(log_grid, row, n, log_e, hint):
+    """Reuse a bracket only if it still contains this energy on this element."""
+    if (
+        hint < n - I32_ONE
+        and log_grid[row + hint] <= log_e
+        and log_e < log_grid[row + hint + I32_ONE]
+    ):
+        return hint
+    return _log_grid_lower(log_grid, row, n, log_e)
+
+
+@jit.rawkernel(device=True)
 def _log_grid_fraction(log_grid, row, n, log_e, lo):
     """Fraction of ``log_e`` above node ``lo``, clamped like ``_log_grid_frac``."""
     if log_e <= log_grid[row]:
