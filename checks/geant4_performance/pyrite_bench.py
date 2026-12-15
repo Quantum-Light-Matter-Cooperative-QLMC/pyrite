@@ -1238,6 +1238,11 @@ def main():
         help="emit photon and terminal rows directly with this many slots per active history",
     )
     parser.add_argument(
+        "--discrete-tail-rows",
+        type=int,
+        help="physical row quantum for underfilled direct-emission rounds (#2123)",
+    )
+    parser.add_argument(
         "--forward-pool",
         choices=["clear", "persistent"],
         default="clear",
@@ -1387,6 +1392,16 @@ def main():
     if args.tally == "absorbing" and (args.forward_request or args.forward_rule):
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
+        )
+    if args.discrete_tail_rows is not None and (
+        args.discrete_direct_rows is None
+        or not args.discrete_direct_rows
+        <= args.rows_per_round
+        <= args.discrete_tail_rows
+        <= 2**31 - 1
+    ):
+        parser.error(
+            "--discrete-tail-rows requires direct slots <= rows per round <= tail <= int32 max"
         )
     if args.discrete_direct_rows is not None and args.discrete_direct_rows <= 0:
         parser.error("--discrete-direct-rows requires a positive capacity")
@@ -1733,6 +1748,7 @@ def main():
                 discrete.floor_eV if discrete is not None and not args.discrete_retain_all else None
             ),
             _photon_rows_per_history=args.discrete_direct_rows,
+            _photon_tail_rows=args.discrete_tail_rows,
         ),
     )
     log = Messages()
@@ -2199,6 +2215,7 @@ def main():
             estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
             row_retention=retention,
             direct_rows_per_history=args.discrete_direct_rows,
+            direct_tail_rows=args.discrete_tail_rows,
             purpose="profiling",
             discrete_forward=discrete.record(),
             discrete_scoring_profile=discrete.profile(),

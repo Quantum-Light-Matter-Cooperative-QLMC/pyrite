@@ -56,7 +56,7 @@ def _value(history, ordinal):
 def _fake_core(lengths, launches):
     """NumPy core with the continuation kernel's slot/state/row contract."""
 
-    def core(run, *args, continuation, path_statistics=None):
+    def core(run, *args, continuation, path_statistics=None, photon_rows=None):
         _start, count, cap, _keys = run
         scratch, (seg_count, exit_code) = args[0], args[1]
         slots, state_i32, _state_u64, _state_f64 = continuation
@@ -65,7 +65,13 @@ def _fake_core(lengths, launches):
             history = int(slots[lane])
             done = int(state_i32[history, 0])  # the stand-in's step is its row count
             emit = min(cap, int(lengths[history]) - done)
-            if path_statistics is None:
+            if photon_rows is not None:
+                # Terminal-only direct emission, including empty suspended rounds.
+                _, stride, emitted = photon_rows
+                emitted[lane] = int(done + emit == lengths[history])
+                if emitted[lane]:
+                    scratch[2][lane * stride] = _value(history, done + emit - 1)
+            elif path_statistics is None:
                 for j in range(emit):
                     slot = lane * cap + j
                     scratch[0][slot] = _value(history, done + j)
@@ -873,3 +879,24 @@ def test_row_sink_rejects_a_full_history_pass():
             transport_core="per-electron",
             per_electron_config=PerElectronTransportConfig(schedule="auto", continuation=sink),
         )
+
+
+def test_direct_tail_extends_only_physical_quantum():
+    records = []
+    cont = TransportContinuationConfig(
+        rows_per_round=4,
+        active_histories=4,
+        _photon_score_floor_eV=1e4,
+        _photon_rows_per_history=2,
+        _photon_tail_rows=64,
+        on_round=records.append,
+    )
+    lengths = np.array([2, 2, 2, 104, 1])
+    counts, rows, launches, _ = _drive(cont, lengths=lengths)
+    rounds = [r for r in records if r["phase"] == "round"]
+    assert [r["rows_per_round"] for r in rounds[:2]] == [4, 4]
+    assert max(r["rows_per_round"] for r in rounds) == 64
+    assert len(launches) < 10
+    assert all(r["scratch_bytes"] == 8 * r["row_bytes"] for r in rounds)
+    assert counts[0] == len(lengths)
+    np.testing.assert_array_equal(rows[2][:5], [1, 1001, 2001, 3103, 4000])

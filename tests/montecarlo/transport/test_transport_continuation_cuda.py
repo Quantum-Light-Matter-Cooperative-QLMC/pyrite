@@ -790,6 +790,7 @@ def test_direct_photon_rows_preserve_discrete_forward_scores():
         continuation=TransportContinuationConfig(
             rows_per_round=31,
             active_histories=29,
+            _photon_tail_rows=512,
             _photon_score_floor_eV=10_000.0,
             _photon_rows_per_history=1,
         ),

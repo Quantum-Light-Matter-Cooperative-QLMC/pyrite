@@ -149,6 +149,9 @@ class TransportContinuationConfig:
     # Private #1901 output: one smooth path sum and physical row count per primary.
     _path_proxy_direction: tuple[float, float, float] | None = None
 
+    # Optional larger physical quantum for underfilled direct-emission launches.
+    _photon_tail_rows: int | None = None
+
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
             raise ValueError("rows_per_round must be a positive integer or None")
@@ -156,14 +159,7 @@ class TransportContinuationConfig:
             raise ValueError("active_histories must be a positive integer or None")
         if self.staging_budget_bytes is not None and int(self.staging_budget_bytes) < 0:
             raise ValueError("staging_budget_bytes must be non-negative or None")
-        slots = self._photon_rows_per_history
-        if slots is not None and (
-            not isinstance(slots, int) or slots < 1 or self._photon_score_floor_eV is None
-        ):
-            raise ValueError(
-                "direct photon rows need a positive integer capacity and a score floor"
-            )
-
+        self._validate_photon_rows()
         if self._path_proxy_direction is not None:
             direction = np.asarray(self._path_proxy_direction, dtype=np.float64)
             if direction.shape != (3,) or not np.isclose(
@@ -173,6 +169,34 @@ class TransportContinuationConfig:
             if self._row_sink is not None or self._photon_score_floor_eV is not None:
                 raise ValueError("path statistics cannot be combined with row output options")
             object.__setattr__(self, "_path_proxy_direction", tuple(map(float, direction)))
+
+    def _validate_photon_rows(self):
+        slots = self._photon_rows_per_history
+        if slots is not None and (
+            not isinstance(slots, int) or slots < 1 or self._photon_score_floor_eV is None
+        ):
+            raise ValueError(
+                "direct photon rows need a positive integer capacity and a score floor"
+            )
+
+        tail = self._photon_tail_rows
+        if tail is not None and (
+            slots is None
+            or self.rows_per_round is None
+            or not isinstance(tail, int)
+            or not slots <= self.rows_per_round <= tail <= 2**31 - 1
+        ):
+            raise ValueError("direct tail requires slots <= rows_per_round <= tail <= int32 max")
+
+    def _launch_quantum(self, quantum, population, remaining, automatic):
+        if automatic:
+            # Draining: spread the fixed scratch over the remaining lanes.
+            return min(AUTO_ROWS_PER_ROUND[1], population * quantum // remaining)
+        # #2123: limit growth to 8192 lanes and wait for substantial
+        # attrition. The independent photon-slot limit still forces a yield.
+        if self._photon_tail_rows is not None and remaining <= min(8192, population // 4):
+            return self._photon_tail_rows
+        return quantum
 
     def _output_quantum(self, quantum):
         if self._path_proxy_direction is not None:
@@ -774,6 +798,8 @@ def _drive_continuation_rounds(
     joined, stragg_dE)``.
     """
     cont = config.continuation
+    if vacuum is not None and cont._photon_tail_rows is not None:
+        raise ValueError("direct tail scheduling cannot extend vacuum scratch")
     quantum = initial_quantum(cont)
     # An automatic quantum is chosen once, after the first round (#1396).
     automatic = sizing = cont.rows_per_round is None
@@ -788,15 +814,15 @@ def _drive_continuation_rounds(
     tallies = dict.fromkeys(_TALLIED, 0)
     active = pending[:n_active]
     next_pending = active.size
+    cap = quantum
     generated_rows = rounds = 0
     from ..runner import _nsys_pop, _nsys_push
 
     while active.size:
         m = int(active.size)
         cap = quantum
-        if automatic and not sizing and next_pending == Ne:
-            # Draining: spread the fixed scratch over the remaining lanes.
-            cap = min(AUTO_ROWS_PER_ROUND[1], max(quantum, n_active * quantum // m))
+        if not sizing and next_pending == Ne:
+            cap = cont._launch_quantum(quantum, n_active, m, automatic)
         launch, stride, output_counts, floor = _round_output(
             cont, cap, seg_count[:m], None if emitted is None else emitted[:m]
         )
@@ -870,6 +896,6 @@ def _drive_continuation_rounds(
         if finished.any() and on_batch is not None:
             on_batch(int(next_pending - active.size), Ne)
 
-    _record_pass(quantum, n_active, rounds)
+    _record_pass(cap if cont._photon_tail_rows is not None else quantum, n_active, rounds)
     joined = output.finish(scratch[: len(out_bufs)], out_bufs)
     return (output.nseg, *(tallies[code] for code in _TALLIED), joined, to_host(d_stragg))
