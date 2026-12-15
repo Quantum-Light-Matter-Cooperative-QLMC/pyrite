@@ -1656,6 +1656,9 @@ def main():
         if cp is not None:
             cp.cuda.Device().synchronize()
 
+    if discrete is not None:
+        discrete.sync = sync  # synchronized scoring phases (#2082)
+
     def free(*, request=False):
         # "block" keeps the historical release before every block's scoring;
         # "request" keeps the cache warm across blocks and releases between requests.
@@ -2190,6 +2193,7 @@ def main():
             direct_rows_per_history=args.discrete_direct_rows,
             purpose="profiling",
             discrete_forward=discrete.record(),
+            discrete_scoring_profile=discrete.profile(),
         )
     elif reducer is None:
         record["raw_scores_sha256"] = file_sha256(npz)
