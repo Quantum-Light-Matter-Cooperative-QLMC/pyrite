@@ -116,6 +116,10 @@ field to the following object.
 }
 ```
 
+The worker accepts `[4, 4]` and `[8, 8]` at `1e-8` and a separate `[8, 8]`
+trial at `1e-9`. Lowering the transmission threshold keeps more pieces.
+Fix both settings before sealing a campaign. A failed attempt stays in its original inventory.
+
 Each of `line_grid_sha256`, `brem_grid_sha256` and `hkl_sha256` in the policy
 uses a single `fixed` key. Hash the corresponding `E_grid_line.tolist()`,
 `E_grid_brem.tolist()` and empty reflection list with `canonical_json_digest`.
@@ -130,5 +134,5 @@ additional subtraction slack of `1e-12 * full_peak`. See the
 A missing capture fails the attempt. Keep the bounds with their individual
 realizations. The pooled spectrum uses the accepted prefix, and the reducer
 computes its transfer debit directly from paired observable scores. Include
-both scores and spectrum and certificate writes in the timing. This pilot supplies no
+both scoring calls and the writes of spectra and certificates in the timing. This pilot supplies no
 population bound or change to production stopping.

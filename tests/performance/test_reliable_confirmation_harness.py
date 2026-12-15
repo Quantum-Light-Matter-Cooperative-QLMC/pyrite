@@ -261,7 +261,10 @@ def test_ordinary_worker_reserves_distinct_current_science_streams():
     assert first != source({"Ne": 3}, arm, 1980001)[0]
 
 
-def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("cells", "threshold"), [(4, 1e-8), (8, 1e-8), (8, 1e-9)])
+def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(
+    tmp_path, monkeypatch, cells, threshold
+):
     from pyrite._util.hashing import canonical_json_digest
     from scripts.reliable_precision import worker
     from scripts.reliable_precision.spectral_readback import check_omission, read_fields
@@ -280,8 +283,8 @@ def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(tmp_path, mo
         full={"continuum": "analog"},
         output={
             "continuum": "bremslib-final-continuum-pruning-v1",
-            "threshold": 1e-8,
-            "coarsen": [8, 8],
+            "threshold": threshold,
+            "coarsen": [cells, cells],
         },
     )
     digest = {"fixed": canonical_json_digest(grid.tolist())}
@@ -290,6 +293,10 @@ def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(tmp_path, mo
         brem_grid_sha256=digest,
         hkl_sha256={"fixed": canonical_json_digest([])},
     )
+    with pytest.raises(ValueError, match="invalid matched"):
+        worker.scoring_policy(
+            case, {**config, "output": {**config["output"], "coarsen": [16, 16]}}, pins
+        )
     policies = worker.scoring_policy(case, config, pins)
     with pytest.raises(ValueError, match="brem_grid"):
         worker.scoring_policy(case, config, {**pins, "brem_grid_sha256": {}})
@@ -314,9 +321,14 @@ def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(tmp_path, mo
     with pytest.raises(FloatingPointError, match="missing continuum certificate"):
         worker.score(case, policies, arm, 1, tmp_path)
     calls.clear()
-    monkeypatch.setattr(
-        worker, "certified_output", lambda request, rows: (score(request, rows), grid * 1e-7)
-    )
+
+    def certified(request, rows, coarsen):
+        assert coarsen == (cells, cells)
+        assert request["absorption_pruning"]["threshold"] == threshold
+        assert "_certificate_cells" not in request
+        return score(request, rows), grid * 1e-7
+
+    monkeypatch.setattr(worker, "certified_output", certified)
     row = worker.score(case, policies, arm, 2, tmp_path)
     assert calls == ["transport", "full", "output"]
     full, output = (
