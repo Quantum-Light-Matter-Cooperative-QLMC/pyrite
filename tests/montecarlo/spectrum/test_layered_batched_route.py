@@ -12,11 +12,17 @@ import pytest
 
 import pyrite.montecarlo.spectrum.cxr._policy as _policy
 from pyrite._backend import REAL, xp
+from pyrite._device_constants import case_constants_scope
 from pyrite.materials.attenuation import _mu_total_inv_ang
 from pyrite.materials.photon_cross_sections import photoelectric_edges
 from pyrite.montecarlo import mc_cxr_spectrum
 from pyrite.montecarlo.groove import blazed_groove_spec
-from pyrite.montecarlo.spectrum.cxr import SpectrumRequest, _needs_per_hkl_route, _prepare_spectrum
+from pyrite.montecarlo.spectrum.cxr import (
+    SpectrumRequest,
+    _escape_mu,
+    _needs_per_hkl_route,
+    _prepare_spectrum,
+)
 from pyrite.montecarlo.spectrum.cxr._escape_mu import exact_mu_table
 from tests.helpers import to_device, to_host
 
@@ -208,6 +214,73 @@ def test_exact_mu_table_is_nan_outside_the_epdl_band():
     table = exact_mu_table(GRAPHITE)
     out = to_host(table(xp.asarray([0.5, 2.0e11], dtype=REAL)))
     assert np.isnan(out).all()
+
+
+@pytest.mark.skipif(xp is not np and xp.__name__ != "cupy", reason="cache targets NumPy and CuPy")
+def test_exact_escape_cache_preserves_layer_order_and_density(monkeypatch):
+    from types import SimpleNamespace
+
+    dense = [(el, 2.0 * n) for el, n in GRAPHITE]
+    layers = [(0, 1000, GRAPHITE), (1000, 2000, dense), (2000, 3000, GRAPHITE)]
+    request = SimpleNamespace(layers=layers, groove=None)
+    energy = to_device(np.array([300.0, 1e3, 2e3], dtype=REAL))
+    with monkeypatch.context() as reference:
+        reference.setattr(_escape_mu, "_USE_EXACT_MU_CACHE", False)
+        uncached = _escape_mu.escape_mu_tables(request, GRAPHITE)
+        expected = _escape_mu.escape_mu(uncached, energy)
+    original_call = _escape_mu.ExactMuTable.__call__
+    calls = []
+
+    def count(table, values):
+        calls.append(table)
+        return original_call(table, values)
+
+    monkeypatch.setattr(_escape_mu.ExactMuTable, "__call__", count)
+    with case_constants_scope():
+        first = _escape_mu.escape_mu_tables(request, GRAPHITE)
+        second = _escape_mu.escape_mu_tables(request, GRAPHITE)
+        assert all(a is b for a, b in zip(first, second, strict=True))
+        assert first[0] is first[2] and first[0] is not first[1]
+        assert first[0] is not uncached[0]
+        actual = _escape_mu.escape_mu(second, energy)
+    assert len(calls) == 2
+    np.testing.assert_array_equal(to_host(actual), to_host(expected))
+    with case_constants_scope():
+        assert _escape_mu.escape_mu_tables(request, GRAPHITE)[0] is not first[0]
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        pytest.param(
+            {
+                "layers": [
+                    (0.0, 900.0, GRAPHITE),
+                    (900.0, 1800.0, [("C", 2 * GRAPHITE[0][1])]),
+                    (1800.0, 4000.0, GRAPHITE),
+                ],
+                "n_hat": TILTED_N_HAT,
+            },
+            id="layered",
+        ),
+        pytest.param({"groove": GROOVE, "n_hat": GROOVE_N_HAT}, id="grooved"),
+        pytest.param({"n_hat": TILTED_N_HAT}, id="slab"),
+    ],
+)
+def test_exact_escape_cache_preserves_spectrum(geometry, monkeypatch):
+    monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", True)
+    segments = _segments()
+    kwargs = dict(
+        crystal="hopg", hkl_list=HKLS, B_ang2=0.8, E_grid_eV=np.arange(500.0, 4000.0, 2.0)
+    )
+    with monkeypatch.context() as reference:
+        reference.setattr(_escape_mu, "_USE_EXACT_MU_CACHE", False)
+        expected = to_host(mc_cxr_spectrum(segments, **kwargs, **geometry))
+    with case_constants_scope():
+        for _ in range(2):
+            actual = to_host(mc_cxr_spectrum(segments, **kwargs, **geometry))
+            np.testing.assert_array_equal(actual, expected)
+    assert np.max(expected) > 0
 
 
 def _host_mu_tables(request, abs_comp):
