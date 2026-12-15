@@ -261,6 +261,11 @@ def parity(Ne=32, seed=2077, count=48, repeat=3, dump=None):
         report[name] = {"flushes": sink.flushes, "peak_flush_rows": sink.peak_flush_rows}
     _, slots, _ = batch.pack(retained)
     host = flight.pilot_weights(slots, directions, omega)
+    from pyrite import _backend
+
+    if _backend.xp is np:
+        report["device_pilot"] = "skipped: NumPy spectrum backend (PYRITE_MC_BACKEND=cpu)"
+        return report
     try:
         import cupy
 

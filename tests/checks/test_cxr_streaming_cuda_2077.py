@@ -90,7 +90,8 @@ def test_cuda_sink_matches_cpu_replay_and_resumes_exactly():
     report = route.parity(Ne=8, count=48)
     assert report["rows"] > 8
     assert "device_pilot_error" not in report, report.get("device_pilot_traceback")
-    assert report["device_pilot_max_rel"] < 1e-9
+    if "device_pilot" not in report:  # Only GPU spectrum backends run it.
+        assert report["device_pilot_max_rel"] < 1e-9
 
 
 @pytest.mark.hardware
