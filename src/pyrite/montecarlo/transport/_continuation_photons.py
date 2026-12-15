@@ -36,7 +36,12 @@ extern "C" __global__ void photon_slots(
             const int kind = event[slot];
             keep = energy[slot] >= floor || (kind >= first_terminal && kind <= last_terminal);
         }
+#if defined(__HIP_PLATFORM_AMD__)
+        /* Keep this 32-lane group's bits from the HIP wavefront ballot. */
+        const unsigned int mask = (unsigned int)(__ballot(keep) >> (__lane_id() & 32u));
+#else
         const unsigned int mask = __ballot_sync(0xffffffffu, keep);
+#endif
         if (keep) slots[begin + selected + __popc(mask & preceding)] = slot;
         selected += __popc(mask);
     }
