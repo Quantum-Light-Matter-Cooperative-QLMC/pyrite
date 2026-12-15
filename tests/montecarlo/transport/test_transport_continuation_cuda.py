@@ -899,6 +899,7 @@ def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
             radiative_cutoff_eV=1_000.0,
             bremslib_tables={"Si": _table(1e5, atomic_number=14)},
             transport_core="cuda",
+            transport_precision="fp64",  # the skip proof covers FP64 tables only
             transport_lut_config=NO_LUT,
             per_electron_config=config,
         )

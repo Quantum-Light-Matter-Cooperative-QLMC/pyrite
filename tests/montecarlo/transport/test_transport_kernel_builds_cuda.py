@@ -83,9 +83,10 @@ def _with_build(run, monkeypatch, build, *args, **kwargs):
     reference = run(*args, **kwargs)
     kernels = {}
 
-    def variant(*key):
+    def variant(*args, **kwargs):
+        key = (*args, *sorted(kwargs.items()))
         if key not in kernels:
-            kernels[key] = RawModuleKernel(original(*key), build)
+            kernels[key] = RawModuleKernel(original(*args, **kwargs), build)
         return kernels[key]
 
     monkeypatch.setattr(_jit_launch, "transport_kernel_variant", variant)
