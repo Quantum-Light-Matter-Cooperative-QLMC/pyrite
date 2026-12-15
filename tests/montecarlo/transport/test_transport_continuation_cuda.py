@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.materials import CATALOG
 from pyrite.montecarlo import shell_configuration
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
@@ -35,6 +36,7 @@ from pyrite.montecarlo.transport import (
     _simulate_trajectories as simulate_trajectories,
 )
 from pyrite.montecarlo.transport import continuation as continuation_module
+from pyrite.montecarlo.transport._continuation_statistics import smooth_path_reference
 from pyrite.montecarlo.transport.batching import PerElectronTransportConfig
 from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
 from pyrite.montecarlo.transport.continuation import (
@@ -812,3 +814,65 @@ def test_direct_photon_rows_preserve_discrete_forward_scores():
     assert direct.primary.keys() == full.primary.keys()
     for key in full.primary:
         np.testing.assert_array_equal(direct.primary[key], full.primary[key])
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="compact path statistics require NVIDIA CUDA")
+@pytest.mark.parametrize(("quantum", "lanes", "shell"), [(1, 7, False), (None, 31, True)])
+def test_compact_path_statistics_match_full_rows(quantum, lanes, shell):
+    direction = (0.6, 0.0, 0.8)
+    kw = dict(
+        Ne=43,
+        _electron_start=173,
+        transport_precision="fp64",
+        seed=42,
+        keep_segments_on_device=True,
+        _complete_hard_photons=False,
+        beam_fwhm_mm=0.002,
+        crystal_width_mm=0.002,
+        crystal_height_mm=0.002,
+    )
+    transport = partial(_shell, radiative=True) if shell else _radiative
+    joined = transport(REFERENCE, **kw)
+    full = smooth_path_reference(joined, direction)
+    records = []
+    compact_config = replace(
+        REFERENCE,
+        continuation=TransportContinuationConfig(
+            rows_per_round=quantum,
+            active_histories=lanes,
+            on_round=records.append,
+            _path_proxy_direction=direction,
+        ),
+    )
+    if quantum == 1:
+        with pytest.raises(TransportStepLimitError):
+            transport(compact_config, max_steps=1, **kw)
+        records.clear()
+    compact = transport(compact_config, **kw)
+    assert "L_ang" not in compact
+    assert compact["_electron_start"] == 173
+    assert compact["radiative"] == joined["radiative"]
+    assert isinstance(compact["_smooth_path_ang"], cupy.ndarray)
+    rows = _host(compact["_physical_rows_by_electron"])
+    np.testing.assert_array_equal(rows, full.physical_rows)
+    # The GPU dot can contract FMAs. The full-row oracle uses a host dot and
+    # the arithmetic is amplified by 1/(1-cos(18 degrees)) before exponentiation.
+    np.testing.assert_allclose(
+        _host(compact["_smooth_path_ang"]), full.smooth_path_ang, rtol=5e-13, atol=0
+    )
+    assert np.any(rows == 0) and np.any(rows > 0)
+    assert compact["n_missed"] > 0
+    for key in (
+        "n_backscattered",
+        "n_transmitted",
+        "n_side_exited",
+        "n_cutoff_stopped",
+        "n_missed",
+    ):
+        assert compact[key] == joined[key]
+    assert all(r["scratch_bytes"] == 0 and r["retained_rows"] == 0 for r in records)
+    assert sum(r["rows"] for r in records) == rows.sum()
+    if quantum == 1:
+        assert any(r["refilled"] > 0 for r in records)
+        assert rows.max() > quantum

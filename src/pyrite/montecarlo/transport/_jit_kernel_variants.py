@@ -82,7 +82,11 @@ monolithic_grooved_transport_kernel = _bind_transport_kernel({"grooved_on": np.i
 
 @cache
 def transport_kernel_variant(
-    switches: TransportKernelSwitches, precision: str = "fp64", *, photon_rows: bool = False
+    switches: TransportKernelSwitches,
+    precision: str = "fp64",
+    *,
+    photon_rows: bool = False,
+    path_statistics: bool = False,
 ):
     """Return the exact kernel compiled for ``switches``, built once per pair.
 
@@ -102,4 +106,5 @@ def transport_kernel_variant(
     """
     constants = {name: np.int32(value) for name, value in switches._asdict().items()}
     constants["photon_rows_on"] = np.int32(photon_rows)
+    constants["path_statistics_on"] = np.int32(path_statistics)
     return _bind_transport_kernel(constants, precision)

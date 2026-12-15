@@ -39,6 +39,7 @@ import numpy as np
 
 from ..._util.env import env_value
 from ._continuation_join import RUN_BYTES, _host_run_copy, join_rounds
+from ._continuation_statistics import PathStatistics
 from .cores import (
     EXIT_BACKSCATTERED,
     EXIT_CUTOFF_STOPPED,
@@ -145,6 +146,8 @@ class TransportContinuationConfig:
     # Direct CUDA emission uses at most this many output slots per active history.
     # The physical-row quantum still bounds the time between yields.
     _photon_rows_per_history: int | None = None
+    # Private #1901 output: one smooth path sum and physical row count per primary.
+    _path_proxy_direction: tuple[float, float, float] | None = None
 
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
@@ -161,7 +164,19 @@ class TransportContinuationConfig:
                 "direct photon rows need a positive integer capacity and a score floor"
             )
 
+        if self._path_proxy_direction is not None:
+            direction = np.asarray(self._path_proxy_direction, dtype=np.float64)
+            if direction.shape != (3,) or not np.isclose(
+                np.linalg.norm(direction), 1.0, rtol=0.0, atol=1e-12
+            ):
+                raise ValueError("path statistics need a finite unit sample-frame direction")
+            if self._row_sink is not None or self._photon_score_floor_eV is not None:
+                raise ValueError("path statistics cannot be combined with row output options")
+            object.__setattr__(self, "_path_proxy_direction", tuple(map(float, direction)))
+
     def _output_quantum(self, quantum):
+        if self._path_proxy_direction is not None:
+            return 0
         slots = self._photon_rows_per_history
         return quantum if slots is None else min(quantum, slots)
 
@@ -663,6 +678,74 @@ def _finish_rounds(xp, cont, retained, pending_rows, Ne, columns, out_bufs, keep
     return joined
 
 
+class _ContinuationOutput:
+    """Own attempt-local statistics or the retained rounds awaiting assembly."""
+
+    def __init__(self, xp, cont, Ne, keep_on_device, to_host):
+        self.cont = cont
+        self.xp = xp
+        self.to_host = to_host
+        self.keep_on_device = keep_on_device
+        self.Ne = Ne
+        self.kernel_args = {}
+        self.statistics = None
+        self.nseg = 0
+        direction = cont._path_proxy_direction
+        if direction is not None:
+            # Index by original history. A retry starts with fresh device state.
+            self.statistics = PathStatistics(
+                xp.zeros(Ne, dtype=xp.float64), xp.zeros(Ne, dtype=xp.int64)
+            )
+            self.kernel_args["path_statistics"] = (direction, self.statistics)
+        else:
+            sink = cont._row_sink
+            self.retained = _Retained(xp, cont, keep_on_device, to_host, flush=sink is not None)
+            self.rows_total = np.zeros(Ne, dtype=np.int64)
+            self.chunks = []
+            # Only the since-last-flush records matter when using a sink.
+            self.staged_chunks = [] if sink is not None else self.chunks
+
+    def stage(self, columns, counts, output_counts, stride, floor):
+        if self.statistics is not None:
+            return self.to_host(counts), None, 0
+        physical, kept, staged = _stage_round(
+            self.xp, columns, output_counts, stride, floor, self.retained, self.to_host
+        )
+        self.nseg += staged
+        if self.cont._photon_rows_per_history is not None:
+            physical = self.to_host(counts)
+        return physical, kept, staged
+
+    def commit(self, active, kept, columns):
+        if kept is not None:
+            self.staged_chunks.append((active.copy(), kept))
+            self.rows_total[active] += kept
+            if self.retained.full():  # never without a sink
+                _flush_rounds(
+                    self.xp,
+                    self.retained,
+                    self.staged_chunks,
+                    self.Ne,
+                    columns,
+                    self.cont._row_sink,
+                )
+
+    def finish(self, columns, out_bufs):
+        if self.statistics is not None:
+            return self.statistics
+        pending = (self.chunks, self.staged_chunks, self.rows_total, self.nseg)
+        return _finish_rounds(
+            self.xp,
+            self.cont,
+            self.retained,
+            pending,
+            self.Ne,
+            columns,
+            out_bufs,
+            self.keep_on_device,
+        )
+
+
 def _drive_continuation_rounds(
     core,
     core_args,
@@ -699,18 +782,13 @@ def _drive_continuation_rounds(
     scratch, seg_count, exit_code, emitted = _round_buffers(
         xp, alloc_scratch, n_active, quantum, cont
     )
-    sink = cont._row_sink
-    retained = _Retained(xp, cont, keep_on_device, to_host, flush=sink is not None)
+    output = _ContinuationOutput(xp, cont, Ne, keep_on_device, to_host)
     state = tuple(xp.zeros((Ne, _STATE_WORDS), dtype=t) for t in (xp.int32, xp.uint64, xp.float64))
     pending = _pending_order(Ne, history_order)
-    rows_total = np.zeros(Ne, dtype=np.int64)
-    chunks = []
-    # Records of the rounds staged since the last flush; ``chunks`` without a sink.
-    staged_chunks = [] if sink is not None else chunks
     tallies = dict.fromkeys(_TALLIED, 0)
     active = pending[:n_active]
     next_pending = active.size
-    nseg = generated_rows = rounds = 0
+    generated_rows = rounds = 0
     from ..runner import _nsys_pop, _nsys_push
 
     while active.size:
@@ -732,22 +810,13 @@ def _drive_continuation_rounds(
             *extra_args,
             continuation=(xp.asarray(active), *state),
             **launch,
+            **output.kernel_args,
         )
         _nsys_pop()
         # The first device read in the stage range is also the launch's sync.
         _nsys_push("pyrite.transport.continuation.stage")
-        counts, kept, staged = _stage_round(
-            xp,
-            scratch[: len(out_bufs)],
-            output_counts,
-            stride,
-            floor,
-            retained,
-            to_host,
-        )
-        nseg += staged
-        if emitted is not None:
-            counts = to_host(seg_count[:m])
+        columns = scratch[: len(out_bufs)]
+        counts, kept, staged = output.stage(columns, seg_count[:m], output_counts, stride, floor)
         codes = to_host(exit_code[:m])
         if vacuum is not None:
             vacuum.retain(active, codes)
@@ -756,10 +825,7 @@ def _drive_continuation_rounds(
         generated_rows += round_rows
         if generated_rows > max_segments:
             raise RuntimeError("segment buffer exhausted")
-        staged_chunks.append((active.copy(), kept))
-        rows_total[active] += kept
-        if retained.full():  # never without a sink
-            _flush_rounds(xp, retained, staged_chunks, Ne, scratch[: len(out_bufs)], sink)
+        output.commit(active, kept, columns)
         rounds += 1
         for code in tallies:
             tallies[code] += int((codes == code).sum())
@@ -778,7 +844,7 @@ def _drive_continuation_rounds(
             if resized != quantum:
                 quantum = resized
                 n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
-                del scratch, seg_count, exit_code, emitted, output_counts, launch
+                del scratch, columns, seg_count, exit_code, emitted, output_counts, launch
                 scratch, seg_count, exit_code, emitted = _round_buffers(
                     xp, alloc_scratch, n_active, quantum, cont
                 )
@@ -805,8 +871,5 @@ def _drive_continuation_rounds(
             on_batch(int(next_pending - active.size), Ne)
 
     _record_pass(quantum, n_active, rounds)
-    pending_rows = (chunks, staged_chunks, rows_total, nseg)
-    joined = _finish_rounds(
-        xp, cont, retained, pending_rows, Ne, scratch[: len(out_bufs)], out_bufs, keep_on_device
-    )
-    return (nseg, *(tallies[code] for code in _TALLIED), joined, to_host(d_stragg))
+    joined = output.finish(scratch[: len(out_bufs)], out_bufs)
+    return (output.nseg, *(tallies[code] for code in _TALLIED), joined, to_host(d_stragg))

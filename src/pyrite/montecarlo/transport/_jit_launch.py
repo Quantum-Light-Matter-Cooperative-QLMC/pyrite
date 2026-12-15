@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import cupy as xp
 import numpy as np
 
+from ._continuation_statistics import SMOOTH_PATH_WIDTH
 from ._jit_device import _stage_urban_levels
 from ._jit_kernel import _transport_kernel
 from ._jit_kernel_variants import (
@@ -271,6 +272,7 @@ def run_transport_kernel(
     cone_args=None,
     groove_args=None,
     photon_rows=None,
+    path_statistics=None,
 ):
     """Launch one thread per electron over ``[e_start, e_start + e_count)``.
 
@@ -325,6 +327,10 @@ def run_transport_kernel(
     ``mixed_args`` (#894) is :func:`.mixed_elastic.mixed_device_args`, which
     selects mixed elastic transport. Its per-history state is written by the
     kernel and persists across launches, so continuation adds nothing for it.
+
+    The trailing ``path_*`` kernel arguments matter only with ``path_statistics``;
+    ``path_sum`` and ``path_rows`` are indexed by block-wide history, so they
+    carry across continuation rounds, unlike the launch-local ``seg_count``.
 
     ``precision`` (#838) is ``"fp64"`` or ``"mixed"``; see
     :mod:`._jit_precision`. ``"mixed"`` needs the specialized kernel and passes
@@ -400,37 +406,24 @@ def run_transport_kernel(
         sr_rate_over_joy = L_sr_rate_numer / xp.where(L_sr_joy_numer > 0, L_sr_joy_numer, 1.0)
     sbethe_width = int(L_sbethe_logE.shape[1])
     n_blocks = (e_count + n_threads - 1) // n_threads
-    grooved = groove_args is not None
-    kernel = monolithic_grooved_transport_kernel if grooved else monolithic_transport_kernel
-    if precision != "fp64" and not _SPECIALIZE_TRANSPORT_KERNEL:
-        raise ValueError(f"transport precision {precision!r} needs the specialized kernel")
-    if photon_rows is not None and not _SPECIALIZE_TRANSPORT_KERNEL:
-        raise ValueError("direct photon rows need the specialized CUDA kernel")
-    if cone_args is not None and (
-        not _SPECIALIZE_TRANSPORT_KERNEL
-        or precision != "fp64"
-        or mixed_args is not None
-        or elastic_model_code != 2
-    ):
-        raise ValueError("detector-cone splitting needs specialized FP64 ELSEPA transport")
-    if _SPECIALIZE_TRANSPORT_KERNEL:
-        kernel = transport_kernel_variant(
-            TransportKernelSwitches.normalized(
-                elastic_model_code=elastic_model_code,
-                energy_model_code=energy_model_code,
-                finite_footprint=bool(finite_footprint),
-                sbethe_on=bool(sbethe_on),
-                straggle_on=bool(straggle_on),
-                inelastic_on=inelastic_on,
-                rad_on=radiative_arguments[0],
-                cont_on=continuation is not None,
-                mixed_on=mixed_args is not None,
-                cone_on=cone_args is not None,
-                grooved_on=grooved,
-            ),
-            precision,
-            photon_rows=photon_rows is not None,
-        )
+    kernel = _select_transport_kernel(
+        TransportKernelSwitches.normalized(
+            elastic_model_code=elastic_model_code,
+            energy_model_code=energy_model_code,
+            finite_footprint=bool(finite_footprint),
+            sbethe_on=bool(sbethe_on),
+            straggle_on=bool(straggle_on),
+            inelastic_on=inelastic_on,
+            rad_on=radiative_arguments[0],
+            cont_on=continuation is not None,
+            mixed_on=mixed_args is not None,
+            cone_on=cone_args is not None,
+            grooved_on=groove_args is not None,
+        ),
+        precision,
+        photon_rows=photon_rows is not None,
+        path_statistics=path_statistics is not None,
+    )
     kernel(
         (n_blocks,),
         (n_threads,),
@@ -514,9 +507,33 @@ def run_transport_kernel(
                 *_cone_kernel_args(cone_args, E_keV),
                 *_groove_kernel_args(groove_args, E_keV, seg_count),
                 *_photon_row_kernel_args(photon_rows, seg_count),
+                *_path_statistics_kernel_args(path_statistics, E_keV, seg_count),
             ),
             precision,
         ),
+    )
+
+
+def _select_transport_kernel(switches, precision, *, photon_rows, path_statistics):
+    if switches.cone_on and (
+        not _SPECIALIZE_TRANSPORT_KERNEL
+        or precision != "fp64"
+        or switches.mixed_on
+        or switches.elastic_model_code != 2
+    ):
+        raise ValueError("detector-cone splitting needs specialized FP64 ELSEPA transport")
+    if _SPECIALIZE_TRANSPORT_KERNEL:
+        return transport_kernel_variant(
+            switches, precision, photon_rows=photon_rows, path_statistics=path_statistics
+        )
+    if precision != "fp64":
+        raise ValueError(f"transport precision {precision!r} needs the specialized kernel")
+    if photon_rows:
+        raise ValueError("direct photon rows need the specialized CUDA kernel")
+    if path_statistics:
+        raise ValueError("path statistics need the specialized CUDA kernel")
+    return (
+        monolithic_grooved_transport_kernel if switches.grooved_on else monolithic_transport_kernel
     )
 
 
@@ -525,6 +542,13 @@ def _photon_row_kernel_args(photon_rows, seg_count):
         return np.float64(0), np.int32(0), seg_count
     floor, capacity, counts = photon_rows
     return np.float64(floor), np.int32(capacity), counts
+
+
+def _path_statistics_kernel_args(path_statistics, placeholder, seg_count):
+    if path_statistics is None:
+        return (np.float64(0),) * 4 + (placeholder, seg_count)
+    direction, output = path_statistics
+    return (*map(np.float64, direction), np.float64(SMOOTH_PATH_WIDTH), *output)
 
 
 def _cone_kernel_args(cone_args, placeholder):

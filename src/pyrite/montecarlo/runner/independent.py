@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from ..._precision import sampling_model
+from ..._util.env import env_value
 from .adaptive import StoppingMonitor, case_measure
 from .adaptive_report import monitor_work_attribution
 
@@ -57,6 +58,14 @@ class IndependentStoppingMonitor:
     @property
     def measured(self):
         return self.cxr.measured
+
+    def brem_chunk_limit(self, start: int, limit: int) -> int:
+        """Cap speculative transport while the independent brem population is live."""
+        # Each new pass resets the monitor when its first block arrives.
+        cap = self.brem.settings.max_histories
+        if (start == 0 or self.brem_count is None) and start < cap:
+            return min(limit, cap)
+        return limit
 
     def on_block(self, start, stop, block):
         if start == 0:
@@ -153,6 +162,15 @@ class IndependentStoppingMonitor:
             )
         record["work_attribution"] = monitor_work_attribution(record)
         return record
+
+
+def experimental_brem_prefix_cap(case) -> bool:
+    """Admit the private scheduling experiment for ordinary primary histories."""
+    return (
+        env_value("PYRITE_EXPERIMENT_BREM_PREFIX_CAP") == "1"
+        and case.get("secondary_threshold_eV") is None
+        and case.get("cone_split") is None
+    )
 
 
 def case_stopping_monitor(case, settings, clock=None):

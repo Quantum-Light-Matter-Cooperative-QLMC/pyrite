@@ -1061,10 +1061,17 @@ def add_radiative_result_fields(
         complete_hard_radiative_events(
             result, tables, seed, track_keys=track_keys, schiff_angles=schiff_angles
         )
+    result["radiative"] = radiative_result_identity(
+        tables, cutoff_eV, plasma_energy_eV_by_layer, schiff_angles=schiff_angles
+    )
+
+
+def radiative_result_identity(tables, cutoff_eV, plasma_energy_eV_by_layer, *, schiff_angles=False):
+    """Radiative transport provenance shared by row and statistics outputs."""
     plasma = np.asarray(
         [] if plasma_energy_eV_by_layer is None else plasma_energy_eV_by_layer, dtype=float
     )
-    result["radiative"] = {
+    return {
         "model": "bremslib-seltzer-berger-candidate" if schiff_angles else "bremslib-soft-hard",
         **(
             {

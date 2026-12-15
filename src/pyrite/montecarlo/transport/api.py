@@ -7,6 +7,7 @@ Validation: sbethe-corrected-stopping
 
 import logging
 
+from ._continuation_statistics import validate_path_statistics_request
 from .arguments import TransportInputs
 from .batching import DEFAULT_PER_ELECTRON_TRANSPORT_CONFIG
 from .beam_entry import check_electron_block
@@ -559,6 +560,7 @@ def _simulate_trajectories(
         _crystal_shape=_crystal_shape,
         _entry_design=_entry_design,
     )
+    validate_path_statistics_request(inputs)
     from .cone_split import ConeSplit
 
     if isinstance(_cone_split, ConeSplit):

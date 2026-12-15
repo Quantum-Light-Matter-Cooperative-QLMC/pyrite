@@ -10,9 +10,15 @@ import pytest
 
 from pyrite._precision import Precision
 from pyrite.montecarlo import runner
-from pyrite.montecarlo.runner.adaptive import run_stopping_rule, without_wall_clock
+from pyrite.montecarlo.runner.adaptive import (
+    run_case_adaptive,
+    run_stopping_rule,
+    without_wall_clock,
+)
+from pyrite.montecarlo.runner.block_transport import transport_monitored_blocks
 from pyrite.montecarlo.runner.independent import IndependentStoppingMonitor
-from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _case
+from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan, MemoryBlockSizer
+from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _assert_identical, _case
 
 _TARGET = "brem_target_rse must be a positive finite number"
 _ORDERED = "need 2 <= brem_min_histories <= brem_max_histories"
@@ -273,6 +279,78 @@ def test_independent_record_does_not_depend_on_the_transport_chunk(chunk):
     assert without_wall_clock(chunked) == without_wall_clock(whole)
 
 
+@pytest.mark.parametrize("recheck", [False, True], ids=["stopping", "range-replay"])
+@pytest.mark.parametrize(
+    ("brem_stop", "brem_max", "block_size", "first_stop", "replayed"),
+    [
+        (40, 40, None, 40, False),
+        (40, 120, 40, 40, False),
+        (40, 120, None, 64, True),
+        (120, 120, None, 64, False),
+        (40, 40, "memory", 40, False),
+        (200, 200, None, 64, False),
+    ],
+)
+def test_cap_bounds_live_brem_transport(
+    brem_stop, brem_max, block_size, first_stop, replayed, recheck
+):
+    settings = _policy(
+        target_rse=1e-6,
+        brem_min_histories=brem_stop,
+        brem_max_histories=brem_max,
+    )
+    values = np.random.default_rng(366).lognormal(0, 0.5, settings.max_histories)
+
+    def run(cap):
+        transported, measured, kept = [], [], []
+
+        def simulate(start, stop):
+            transported.append((start, stop))
+            return {"Ne": stop - start, "electron_id": np.arange(stop - start)}
+
+        def measure_line(start, stop, _):
+            return {"cxr": values[start:stop]}
+
+        def measure_brem(start, stop, _):
+            measured.append((start, stop))
+            return {"brem": np.ones(stop - start)}
+
+        sizer = MemoryBlockSizer(1, None) if block_size == "memory" else block_size
+        plan = AdaptiveChunkPlan(64, block_limit=sizer)
+        monitor = IndependentStoppingMonitor(settings, measure_line, measure_brem)
+        if recheck:
+            # Enter the next pass with a brem count carried from the old table range.
+            monitor.on_block(0, brem_stop, {})
+            monitor.should_stop(brem_stop)
+            assert monitor.brem_count == brem_stop
+            measured.clear()
+        transport_monitored_blocks(
+            simulate,
+            plan,
+            monitor,
+            settings.max_histories,
+            seed=366,
+            bunch={},
+            consume=lambda block: kept.extend(block["electron_id"]),
+            cap_brem_prefix=cap,
+            recheck=recheck,
+        )
+        if cap and isinstance(sizer, MemoryBlockSizer):
+            assert sizer.spans == transported
+        assert kept == list(range(settings.max_histories))
+        return without_wall_clock(monitor.record()), transported, measured
+
+    reference, _, _ = run(False)
+    candidate, transported, measured = run(True)
+    assert candidate == reference
+    assert candidate["realized_electrons_brem"] == brem_stop
+    assert transported[0] == (0, first_stop)
+    assert all(stop <= brem_max for _, stop in measured)
+    assert (len(transported) > len({start for start, _ in transported})) == replayed
+    if brem_stop < settings.max_histories:
+        assert any(start == brem_stop for start, _ in transported)
+
+
 def test_independent_brem_stop_with_explicit_keys_round_trips():
     independent = _policy()
     assert Precision.from_dict(independent.to_dict()) == independent
@@ -318,6 +396,23 @@ def test_brem_only_observable_keeps_the_shared_rule_on_brem():
     assert brem_only.brem_target_rse is None
     assert "brem_target_rse" not in brem_only.to_dict()
     assert brem_only.to_dict()["observables"] == ("brem",)
+
+
+@pytest.mark.parametrize("observable", ["brem", "cxr"])
+def test_prefix_cap_preserves_single_observable_spectra(monkeypatch, observable):
+    case = dict(_case())
+    if observable == "brem":
+        case["cxr_source"] = "none"
+    settings = Precision(
+        target_rse=1.0, min_histories=4, max_histories=8, observables=(observable,), **_RULE_ONLY
+    )
+    monkeypatch.delenv("PYRITE_EXPERIMENT_BREM_PREFIX_CAP", raising=False)
+    reference, reference_record = run_case_adaptive(case, settings, transport_core="per-electron")
+    monkeypatch.setenv("PYRITE_EXPERIMENT_BREM_PREFIX_CAP", "1")
+    candidate, candidate_record = run_case_adaptive(case, settings, transport_core="per-electron")
+
+    assert without_wall_clock(candidate_record) == without_wall_clock(reference_record)
+    _assert_identical(candidate, reference)
 
 
 def test_brem_cannot_exceed_the_cxr_maximum():

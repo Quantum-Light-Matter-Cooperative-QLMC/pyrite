@@ -58,11 +58,14 @@ from ._jit_device import (
     _first_surface_event,
     _groove_mul,
     _interp_mott_log_alpha,
+    _load_continuation,
     _rate_mott,
     _rate_sr,
     _save_continuation,
     _searchsorted_right,
+    _smooth_path_increment,
     _sr_energy_factor,
+    _store_path_statistics,
     _store_segment_row,
     _stream_uniform,
     _urban_flight_key,
@@ -117,7 +120,6 @@ from ._jit_shell_device import (
 
 F64_EV_PER_KEV = np.float64(1e3)
 
-
 # Switch globals bound to the `*_arg` parameters; see `_jit_kernel_variants`.
 elastic_model_code = kernel_parameter("elastic_model_code_arg", np.int32)
 energy_model_code = kernel_parameter("energy_model_code_arg", np.int32)
@@ -132,9 +134,9 @@ mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
 grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
 photon_rows_on = I32_ZERO
+path_statistics_on = I32_ZERO
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
-
 table_real = math_real = np.float64
 
 
@@ -163,6 +165,7 @@ def _transport_kernel(
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
     photon_floor, photon_cap, photon_count,
+    path_x, path_y, path_z, path_width, path_sum, path_rows,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
@@ -219,8 +222,7 @@ def _transport_kernel(
     flight_id = I32_ZERO
     substep_id = I32_ZERO
     energy_controlled = max_dE_frac > F64_ZERO
-    # Shell mode: hard optical depth (one draw per physical flight, like the
-    # elastic one) and this electron's hard-stream counter.
+    # Shell mode: hard optical depth (one draw per flight) and its hard-stream counter.
     hard_optical_depth = -F64_ONE
     hard_key = U64_ZERO
     hard_draw_counter = U64_ZERO
@@ -242,15 +244,9 @@ def _transport_kernel(
 
     step = I32_ZERO
     if resuming:
-        step = cont_i32[electron_offset]
-        flight_id = cont_i32[electron_offset + I32_ONE]
-        substep_id = cont_i32[electron_offset + I32_TWO]
-        elastic_draw_counter = cont_u64[electron_offset]
-        hard_draw_counter = cont_u64[electron_offset + I32_ONE]
-        radiative_draw_counter = cont_u64[electron_offset + I32_TWO]
-        elastic_optical_depth = cont_f64[electron_offset]
-        hard_optical_depth = cont_f64[electron_offset + I32_ONE]
-        radiative_optical_depth = cont_f64[electron_offset + I32_TWO]
+        step, flight_id, substep_id, elastic_draw_counter, hard_draw_counter, radiative_draw_counter, elastic_optical_depth, hard_optical_depth, radiative_optical_depth = _load_continuation(electron_offset, cont_i32, cont_u64, cont_f64)  # fmt: skip
+    if path_statistics_on == I32_ONE:
+        path_total = path_sum[electron_index]
     running = True
     while running and step < max_steps:
         step += I32_ONE
@@ -905,7 +901,9 @@ def _transport_kernel(
                 segment_event >= events.EVENT_EXIT_TOP and segment_event <= events.EVENT_CUTOFF
             )
             local_photon_count += np.int32(store_row)
-        if store_row:
+        if path_statistics_on == I32_ONE:
+            path_total += _smooth_path_increment(step_length_ang, direction_x, direction_y, direction_z, path_x, path_y, path_z, path_width)  # fmt: skip
+        elif store_row:
             slot = local_electron_index * row_cap + row_index
             segment_offset = slot * I32_THREE
             _store_segment_row(
@@ -1244,6 +1242,8 @@ def _transport_kernel(
                 cont_groove[electron_index, 1] = zero_surface_events
 
     seg_count[local_electron_index] = local_segment_count
+    if path_statistics_on == I32_ONE:
+        _store_path_statistics(path_sum, path_rows, electron_index, path_total, local_segment_count)  # fmt: skip
     if photon_rows_on == I32_ONE:
         photon_count[local_electron_index] = local_photon_count
     if grooved_on == I32_ONE:
