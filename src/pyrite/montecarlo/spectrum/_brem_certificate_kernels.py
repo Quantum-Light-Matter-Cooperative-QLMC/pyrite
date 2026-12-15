@@ -11,7 +11,14 @@ from functools import cache
 import numpy as np
 
 _SOURCE = r"""
+#ifdef __CUDACC_RTC__
+// NVRTC provides device math intrinsics without host headers.
+#ifndef INFINITY
+#define INFINITY __longlong_as_double(0x7ff0000000000000LL)
+#endif
+#else
 #include <math.h>
+#endif
 
 __device__ double transmission_upper(double depth) {
     const double x = fmin(depth, 700.0);
