@@ -13,7 +13,11 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.geometry.Box
    pyrite.geometry.CSG
    pyrite.geometry.Cylinder
+   pyrite.geometry.PhotonSceneInspection
    pyrite.geometry.Placement
+   pyrite.geometry.ProfileSlab
+   pyrite.geometry.Quadric
+   pyrite.geometry.RayCrossing
    pyrite.geometry.RaySpan
    pyrite.geometry.Sphere
    pyrite.geometry.Slab
@@ -164,6 +168,72 @@ records the operation, child references and local poses. The existing filter
 and transport solvers reject direct Boolean solids. See the
 [geometry claim and limits](../../validation/ledger-transport-background.md#general-csg-navigation).
 
+### Identify both owners at a crossing
+
+For the drilled plate above, inspect the boundary faces along the same
+transverse ray in lab mm.
+
+```python
+hits = fixture.crossings((-10, 0, 0), (1, 0, 0))
+assert [(h.distance_mm, h.before, h.after) for h in hits] == [
+    (10.5, "/plate", None),
+    (11.5, None, "/plate"),
+    (20.0, "/plate", None),
+]
+assert hits[0].faces == (("/plate", 1, "side"),)
+assert hits[0].normal == (1, 0, 0)
+```
+
+Each experimental `RayCrossing` records a positive distance, a lab point
+in mm, and the paths immediately before and after it. `None` means vacuum.
+A probe starting on a boundary takes the forward owner. It skips the
+zero-distance event. A direct handoff lists both faces in path order.
+
+A face key combines the occurrence path, the zero-based leaf index in
+left-to-right expression order, and a local face name. The names are
+`-x`, `+x`, `-y`, `+y`, `-z`, `+z` for box planes, `-z`, `+z`, `side`
+for a cylinder and `sphere` for a sphere. A clipped quadric uses the box
+names on its clipping planes and `quadric` on its polynomial surface.
+The clipping plane wins an exact tie. Keys survive manifest reload.
+Editing the expression can renumber leaves. For tied changes the first
+changing child wins at each changing Boolean node. Box corners prefer x,
+then y, then z. Cylinder rims prefer a cap. The first listed face supplies
+a lab unit normal pointing toward the next owner.
+
+Use `trace()` to diagnose overlaps or inspect profiles. `crossings()`
+refuses sampled overlaps, profile slabs and unresolved normals. It only
+checks ownership along this ray. See the
+[boundary conventions and evidence](../../validation/beam-transport/general-csg-boundaries.md).
+
+### Clip a quadric or plane
+
+Use experimental `Quadric(size_mm, coefficients, include_surface=False)`
+for a polynomial cut inside a centered box. Its three full lengths define
+physical boundaries. The ten coefficients multiply $x^2$, $y^2$, $z^2$,
+$xy$, $xz$, $yz$, $x$, $y$, $z$ and $1$ in that order, in local mm.
+A plane has six leading zeros. Keep the negative side. For complementary
+cuts, negate all coefficients and set `include_surface=True` on exactly
+one side to assign coplanar rays and section points.
+
+```python
+from pyrite.geometry import Assembly, Placement, Quadric, SubstanceRef
+
+# Keep the part of the box outside a bore of radius 1 mm.
+block = Quadric((6, 4, 4), (-1, -1, 0, 0, 0, 0, 0, 0, 0, 1))
+mount = Assembly(
+    (Placement("mount", block, substance=SubstanceRef("medium", "aluminum"), role="transport"),)
+)
+hits = mount.crossings((-4, 0, 0), (1, 0, 0))
+assert [h.distance_mm for h in hits] == [1, 3, 5, 7]
+```
+
+Place or combine these solids like other CSG operands. The preview rejects
+constant polynomials and unresolved chords. Move the origin closer if
+two hits round to the same distance or the normal is unresolved.
+Plotly and VTK use the sampled Boolean mesh. Production transport and
+filter lowering remain unavailable for quadrics. See the
+[derivation and limits](../../validation/beam-transport/bounded-quadric-navigation.md).
+
 ### Probe an assembly before transport
 
 A CPU preview can use unresolved substance references. With the two foils above,
@@ -192,6 +262,30 @@ global disjointness. Finite precision can affect nearly coincident faces.
 `filter_issues()` lists every shape or role that blocks the filter adapter.
 Neither CPU nor GPU transport of general assemblies is enabled by preview.
 The existing solver chooses a backend only after lowering supported inputs.
+
+### Inspect an enabled photon scene
+
+For an experimental photon aperture scene built with
+`filters=loaded.to_filters()`, call `report = loaded.inspect_photon_scene(scene)`
+before running histories. This checks the exact filter order, paths and
+bodies, runs production lowering and resource preparation, and checks the
+aperture and material regions for overlaps. Preparation can load physics
+tables. Unsupported configurations raise the production error.
+
+`report.backend` is the production execution family (`cpu` or `cuda`, the
+latter including CuPy on ROCm). `report.charged_feedback` indicates whether
+photon-born charges can return through the scene. Primary charged
+transport remains confined to the target.
+
+Use `report.saved_box("/rear", record)` with a loaded checkpoint record
+containing its case and photon aperture. It checks the saved tally checksum,
+case selection and observation digest before returning a copy of the
+matching sample-frame box. Its center and half extents are in Å, the rows
+of `axes` give its local directions, and composition uses atoms per cubic Å.
+A changed physical placement or source invalidates the match. The paths
+come from the supplied assembly. Keep its manifest to preserve the original
+names, since a rename alone leaves physical identity unchanged.
+The spectrum covers the whole aperture. No per-box yield is stored.
 
 ### Render a section and a material path
 
@@ -291,6 +385,50 @@ Small holes can disappear in a sampled surface. Check critical features
 with analytic probes. Display meshes do not establish transport eligibility.
 See the [3D inspection plan](../../research/instrumentation/general-geometry.md#inspect-a-scene-in-three-dimensions)
 for CAD and saved history overlays.
+
+### Inspect a legacy grooved target
+
+Use the original slab as the source of the crystal key, thickness, pitch
+and tilt. This example displays six periods in the sample frame. The
+horizontal ray repeatedly exits the material and enters the next tooth.
+
+```python
+from pyrite.geometry import Assembly, BlazedGrooves, Slab
+from pyrite.plots.plotly.assembly import assembly_figure
+
+slab = Slab(
+    "mose2",
+    width=None,
+    height=None,
+    thickness_ang=20_000,
+    tilt_deg=35,
+    tilt_azim_deg=180,
+    entrance_face=BlazedGrooves(20_000),
+)
+sample = Assembly.from_slab(slab, periods=6, height_mm=0.004)
+probe = ((-0.007, 0, 0.00045), (1, 0, 0))
+for span in sample.trace(*probe):
+    print(span.paths, span.length_mm)
+assembly_figure(sample, probe=probe).write_html("grooves.html")
+```
+
+The entrance apex at x = 0 fixes the phase. Local +z points into the
+target. Negative x uses the same period convention as positive x.
+The finite x and y edges crop the preview. Ignore crossings of those
+edges when comparing with the laterally infinite reference. The finite
+preview never replaces a simulation target. The crystal reference
+identifies the substance only. A sample-to-lab placement and the lattice
+frame are separate decisions.
+
+For a sweep, select one resolved case and call
+`ProfileSlab.from_case(case, periods=6, height_mm=0.004)`. The mapping
+needs `thickness_ang`, `groove_spacing_ang`, `tilt_deg`, `tilt_azim_deg` and
+`theta_obs_rad`. To inspect a nonperiodic face, define
+`ProfileSlab(((-2, 0), (0, 1), (1, 0.2), (3, 0)), height_mm=2, back_mm=3)`
+in mm. Place either solid with an explicit substance and role. The
+piecewise-linear front is rendered directly from the knots at any display
+resolution. The current profile solid is a standalone placement and
+cannot be nested in a Boolean expression.
 
 ### Inspect a single STL shell
 
@@ -435,6 +573,70 @@ with the geometry. Catalog keys are resolved again on display. Shell checks
 use exact vertex matching. External references, automatic repair, crystal
 cut inference, self-intersection certification and coupled mesh transport
 are outside this inspection workflow.
+
+### Prepare STEP filter boxes for transport
+
+The optional converter records analytic bounds for rectangular solids
+whose edges follow the definition axes. Occurrences can rotate freely.
+Each active occurrence must be reviewed as a filter. For the two boxes
+above, start a separate review for a silicon filter scene.
+
+```python
+from pyrite.campaign.cad import step_filter_assembly
+
+filters = binding_template(data)
+for source, name in (("/1/1", "front"), ("/1/2", "side")):
+    filters["assignments"][source] = {
+        "path": f"/holder/{name}",
+        "role": "filter",
+        "substance": {"kind": "crystal", "key": "silicon"},
+    }
+catalog = load_material_catalog()
+reviewed = freeze_inspection(data, filters, catalog=catalog)
+assembly = step_filter_assembly(reviewed, catalog=catalog)
+Path("filters.json").write_text(json.dumps(assembly.to_manifest()), encoding="utf8")
+```
+
+Keep the reviewed snapshot for source provenance. On the worker, read
+`filters.json` with `Assembly.from_manifest(json.loads(...))` and supply
+`filters=assembly.to_filters()` to the scene. The
+[photon preflight](#inspect-an-enabled-photon-scene) checks resources and
+physical overlaps. Workers need no STEP reader. To review a revision,
+convert it again and regenerate assignments after checking the changes.
+
+Older snapshots without analytic bounds remain usable for inspection.
+Reconvert them before lowering. STL, curved solids and bores cannot use
+this route. The [placement check](../../validation/beam-transport/step-box-lowering.md)
+describes the strict face and edge requirements.
+
+### Trace a reviewed mesh alongside analytic solids
+
+Use the saved inspection from the preceding example. The first instance
+occupies x = 0 to 2 mm. The second was excluded during review.
+
+```python
+from pyrite.campaign.cad import trace_inspection
+
+spans = trace_inspection(saved, (-1, 1, 3), (1, 0, 0), catalog=load_material_catalog())
+assert [(s.paths, s.length_mm) for s in spans] == [
+    ((), 1.0),
+    (("/holder/front",), 2.0),
+]
+```
+
+This experimental CPU probe rechecks the snapshot and catalog, then scans
+every triangle. Use it for small fixtures. Pass `reference=assembly` for
+analytic parts in the same lab frame, with distinct paths. The first span
+gives the forward owner at the origin. Empty paths mean vacuum. A miss
+returns no spans. Adjacent material spans identify direct handoffs.
+A path may recur after a gap.
+
+The mesh calculation uses exact rational predicates on stored coordinates.
+Analytic spans retain their binary64 endpoints. The probe refuses overlaps,
+ambiguous edge contacts, coplanar intersections and distances that collapse
+on conversion to mm. It tests the entire mesh line, including behind the
+origin. See [mesh reference limits](../../validation/beam-transport/general-mesh-navigation.md).
+A successful probe cannot certify a mesh for transport.
 
 ## Crystal cuts
 

@@ -1,4 +1,8 @@
 // Optional inspection converter. No OCCT linkage in PyRITE or on workers.
+#include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
@@ -13,6 +17,8 @@
 #include <XCAFDoc_ShapeTool.hxx>
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <set>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -57,6 +63,79 @@ static json triangles(const TopoDS_Shape& shape, double chord, double angle) {
     return result;
 }
 
+// Only exact local boxes. Keep the analytic record independent of tessellation.
+using Point = std::array<double, 3>;
+using Corners = std::set<Point>;
+
+static json rectangular_bounds(const TopoDS_Shape& shape) {
+    std::set<Corners> faces;
+    std::array<std::set<double>, 3> coordinates;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto& face = TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surface(face);
+        if (surface.GetType() != GeomAbs_Plane) return nullptr;
+        auto plane = surface.Plane();
+        auto normal = plane.Axis().Direction();
+        if (std::abs(normal.X()) + std::abs(normal.Y()) + std::abs(normal.Z()) != 1.0)
+            return nullptr;
+        Corners corners;
+        int edge_count = 0;
+        for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More(); edges.Next()) {
+            const auto& edge = TopoDS::Edge(edges.Current());
+            BRepAdaptor_Curve curve(edge);
+            if (++edge_count > 4 || curve.GetType() != GeomAbs_Line)
+                return nullptr;
+            auto line = curve.Line();
+            Corners ends;
+            for (TopExp_Explorer vertices(edge, TopAbs_VERTEX); vertices.More(); vertices.Next()) {
+                auto p = BRep_Tool::Pnt(TopoDS::Vertex(vertices.Current()));
+                for (int k = 1; k <= 3; ++k) {
+                    if (normal.Coord(k) != 0 && p.Coord(k) != plane.Location().Coord(k))
+                        return nullptr;
+                    if (line.Direction().Coord(k) == 0 && p.Coord(k) != line.Location().Coord(k))
+                        return nullptr;
+                }
+                ends.insert({p.X(), p.Y(), p.Z()});
+            }
+            if (ends.size() != 2) return nullptr;
+            int changes = 0;
+            for (int i = 0; i < 3; ++i) {
+                bool varies = (*ends.begin())[i] != (*ends.rbegin())[i];
+                if (varies != (line.Direction().Coord(i + 1) != 0)) return nullptr;
+                changes += varies;
+            }
+            if (changes != 1) return nullptr;
+            corners.insert(ends.begin(), ends.end());
+        }
+        if (edge_count != 4 || corners.size() != 4 || !faces.insert(corners).second)
+            return nullptr;
+        for (const auto& corner : corners)
+            for (int i = 0; i < 3; ++i)
+                coordinates[i].insert(corner[i]);
+    }
+    if (faces.size() != 6) return nullptr;
+    Point lo, hi;
+    for (int i = 0; i < 3; ++i) {
+        if (coordinates[i].size() != 2) return nullptr;
+        lo[i] = *coordinates[i].begin();
+        hi[i] = *coordinates[i].rbegin();
+        if (!(hi[i] - lo[i] > Precision::Confusion())) return nullptr;
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (double side : coordinates[i]) {
+            Corners expected;
+            for (double x : coordinates[0])
+                for (double y : coordinates[1])
+                    for (double z : coordinates[2]) {
+                        Point p{x, y, z};
+                        if (p[i] == side) expected.insert(p);
+                    }
+            if (!faces.count(expected)) return nullptr;
+        }
+    }
+    return json::array({lo, hi});
+}
+
 static void visit(const TDF_Label& node, const TopLoc_Location& parent, std::string path,
                   double chord, double angle, json& output) {
     TDF_Label definition = node;
@@ -85,7 +164,10 @@ static void visit(const TDF_Label& node, const TopLoc_Location& parent, std::str
             visit(children.Value(i), world, path + "/" + std::to_string(i), chord, angle, output);
     } else if (!output["definitions"].contains(id)) {
         try {
-            output["definitions"][id] = triangles(Shapes::GetShape(definition), chord, angle);
+            auto shape = Shapes::GetShape(definition);
+            output["definitions"][id] = triangles(shape, chord, angle);
+            auto bounds = rectangular_bounds(shape);
+            if (!bounds.is_null()) output["box_bounds_mm"][id] = bounds;
         } catch (const std::exception& e) {
             throw std::runtime_error(path + ": " + e.what());
         }

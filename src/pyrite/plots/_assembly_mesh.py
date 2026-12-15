@@ -10,7 +10,17 @@ import numpy as np
 
 from .._planar_geometry import PlanarPose
 from .._scene_geometry import crystal_mesh
-from ..campaign.assembly import CSG, Assembly, Box, Cylinder, Placement, Sphere, _compose
+from ..campaign.assembly import (
+    CSG,
+    Assembly,
+    Box,
+    Cylinder,
+    Placement,
+    ProfileSlab,
+    Quadric,
+    Sphere,
+    _compose,
+)
 
 
 def _round_mesh(item: Cylinder | Sphere, n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -51,6 +61,35 @@ def _round_mesh(item: Cylinder | Sphere, n: int) -> tuple[np.ndarray, np.ndarray
     return vertices, faces
 
 
+def _profile_mesh(item: ProfileSlab) -> tuple[np.ndarray, np.ndarray]:
+    """Join rectangular sections along x, retaining every front slope exactly."""
+    x, front = np.asarray(item.knots_mm).T
+    half = item.height_mm / 2
+    back = np.full(len(x), item.back_mm)
+    # The four corners of each section wind toward +x. Keep back vertices
+    # at every knot so adjacent trapezoids meet without T-junctions.
+    vertices = np.column_stack(
+        (
+            np.repeat(x, 4),
+            np.tile((-half, half, half, -half), len(x)),
+            np.column_stack((front, front, back, back)).ravel(),
+        )
+    )
+    rings = np.arange(len(vertices)).reshape(-1, 4)
+    start = rings[:-1].ravel()
+    end = np.roll(rings[:-1], -1, axis=1).ravel()
+    cap = np.array([[0, 1, 2], [0, 2, 3]])
+    faces = np.vstack(
+        (
+            cap[:, ::-1],
+            np.column_stack((start, end, end + 4)),
+            np.column_stack((start, end + 4, start + 4)),
+            cap + rings[-1, 0],
+        )
+    )
+    return vertices, faces
+
+
 def _bounds(item, pose: PlanarPose) -> tuple[np.ndarray, np.ndarray]:
     """Conservative local bounds. A cutter cannot enlarge its host."""
     if isinstance(item, CSG):
@@ -62,7 +101,7 @@ def _bounds(item, pose: PlanarPose) -> tuple[np.ndarray, np.ndarray]:
             return np.minimum(left[0], right[0]), np.maximum(left[1], right[1])
         return np.maximum(left[0], right[0]), np.minimum(left[1], right[1])
     center = np.asarray(pose.center_mm)
-    if isinstance(item, Box):
+    if isinstance(item, (Box, Quadric)):
         axes = np.asarray((pose.x_axis, pose.y_axis, pose.normal))
         radius = np.asarray(item.size_mm) @ np.abs(axes) / 2
     elif isinstance(item, Cylinder):
@@ -122,7 +161,9 @@ def assembly_meshes(
             faces[:2] = faces[:2, ::-1]
         elif isinstance(item, (Cylinder, Sphere)):
             points, faces = _round_mesh(item, resolution)
-        elif isinstance(item, CSG):
+        elif isinstance(item, ProfileSlab):
+            points, faces = _profile_mesh(item)
+        elif isinstance(item, (CSG, Quadric)):
             points, faces = _boolean_mesh(path, part, resolution)
         else:
             raise ValueError(f"{path}: no 3D surface for {type(item).__name__}")

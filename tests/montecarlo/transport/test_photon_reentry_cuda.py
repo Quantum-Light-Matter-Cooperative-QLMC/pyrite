@@ -43,7 +43,7 @@ def test_public_cuda_filter_feedback_is_explicit_and_one_primary_pass(
     scene = _filtered_scene(component, feedback, material)
     calls, clips, launches = [], [], []
     original = runner._transport_case
-    clip = module._layer_intervals
+    clip = module._scene_intervals
     launch = feedback_module._launch_cascade
 
     def transport(*args, **kw):
@@ -61,7 +61,7 @@ def test_public_cuda_filter_feedback_is_explicit_and_one_primary_pass(
         return launch(base, *args, **kw)
 
     monkeypatch.setattr(runner, "_transport_case", transport)
-    monkeypatch.setattr(module, "_layer_intervals", device_clip)
+    monkeypatch.setattr(module, "_scene_intervals", device_clip)
     monkeypatch.setattr(feedback_module, "_launch_cascade", charged)
     result = api.simulate(scene)
     assert calls == [1]

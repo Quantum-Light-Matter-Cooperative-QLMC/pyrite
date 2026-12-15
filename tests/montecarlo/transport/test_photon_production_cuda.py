@@ -324,3 +324,36 @@ def test_cuda_pair_electron_positron_feedback_closes_rest_reservoir(cuda, monkey
     assert np.all(
         np.abs(coupled_ledger_residual_eV(tracked.ledger)) <= 1e-11 * tracked.ledger["incident_eV"]
     )
+
+
+def test_assembly_filter_preflight_and_saved_cuda_box(cuda, tmp_path):
+    """Two placed copies with one definition, one real aperture run."""
+    from pyrite.checkpoints import _checkpoint_store as store
+    from pyrite.results.store import store_result
+
+    plate = geometry.Box((0.5, 0.5, 0.001))
+    assembly = geometry.Assembly(
+        tuple(
+            geometry.Placement(
+                key,
+                plate,
+                detectors.PlanarPose((0, 0, z)),
+                substance=geometry.SubstanceRef("crystal", "silicon"),
+                role="filter",
+            )
+            for key, z in (("front", 0.25), ("rear", 0.75))
+        )
+    )
+    scene = replace(_scene(), filters=assembly.to_filters())
+    report = assembly.inspect_photon_scene(scene)
+    assert report.backend == "cuda"
+    case = api.build_case(scene)
+    output = runner.run_case(case, transport_core="cuda")
+    records = {}
+    store_result(records, case, output)
+    store.save("plates", tmp_path, records)
+    loaded = store.load("plates", tmp_path)[case.name][case.E0_keV]
+    for key, radius in (("/front", 2.5e6), ("/rear", 7.5e6)):
+        box = report.saved_box(key, loaded)
+        # The 5 degree sample rotation preserves the target-to-center distance.
+        np.testing.assert_allclose(np.linalg.norm(box["center_ang"]), radius, rtol=1e-14)

@@ -1,4 +1,4 @@
-"""Experimental, inspection-only CAD exchange. No solver admission."""
+"""Experimental CAD inspection and reviewed analytical STEP filter boxes."""
 
 from __future__ import annotations
 
@@ -20,7 +20,10 @@ from ._assembly_manifest import _fields
 from .stl import _check_shell, inspect_stl
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..materials.catalog import MaterialCatalog
+    from .assembly import Assembly, RaySpan
 
 type Record = dict[str, Any]
 
@@ -94,7 +97,11 @@ def _positive(value: object) -> bool:
 
 def _validate(data: Record) -> None:
     common = {"schema", "format", "source_sha256", "nodes", "definitions"}
-    _fields(data, common, ("source_unit", "occt", "chord_mm", "angle_rad", "mm_per_unit"))
+    _fields(
+        data,
+        common,
+        ("source_unit", "occt", "chord_mm", "angle_rad", "mm_per_unit", "box_bounds_mm"),
+    )
     if not isinstance(data["nodes"], dict) or not isinstance(data["definitions"], dict):
         raise ValueError("expected CAD occurrence and definition mappings")
     digest = data.get("source_sha256")
@@ -130,6 +137,7 @@ def _validate(data: Record) -> None:
         except ValueError as error:
             raise ValueError(f"CAD definition {key}: {error}") from error
     _validate_nodes(data)
+    _validate_boxes(data)
 
 
 def _validate_nodes(data: Record) -> None:
@@ -201,7 +209,10 @@ def changed_occurrences(before: Record, after: Record) -> list[str]:
 
     def signatures(data):
         _validate(data)
-        hashes = {key: canonical_json_digest(tri) for key, tri in data["definitions"].items()}
+        hashes = {
+            key: canonical_json_digest([tri, data.get("box_bounds_mm", {}).get(key)])
+            for key, tri in data["definitions"].items()
+        }
         return {path: (node, hashes[node["definition"]]) for path, node in _leaves(data).items()}
 
     old, new = signatures(before), signatures(after)
@@ -245,3 +256,106 @@ def freeze_inspection(data: Record, bindings: Record, *, catalog: MaterialCatalo
     return dict(
         schema="pyrite.cad-inspection.v1", geometry=deepcopy(data), bindings=deepcopy(bindings)
     )
+
+
+def trace_inspection(
+    snapshot: Record,
+    origin_mm: Sequence[float],
+    direction: Sequence[float],
+    *,
+    catalog: MaterialCatalog,
+    reference: Assembly | None = None,
+) -> tuple[RaySpan, ...]:
+    """Probe a reviewed CAD snapshot with one unit lab ray (experimental).
+
+    Return forward spans in mm through the last exit. An empty paths tuple
+    denotes vacuum. Excluded occurrences are ignored. The optional analytic
+    assembly shares the lab frame and must have distinct paths. Refuse
+    ambiguous mesh contacts, overlaps and lost gaps. For small inspections
+    only, without any transport admission. Validation: general-mesh-navigation
+    """
+    from ._mesh_navigation import trace
+
+    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
+        raise ValueError("expected a CAD inspection snapshot")
+    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
+    return trace(checked, origin_mm, direction, reference)
+
+
+def step_filter_assembly(snapshot: Record, *, catalog: MaterialCatalog) -> Assembly:
+    """Lower reviewed STEP filter boxes to a lab-frame assembly in mm.
+
+    ADR-0025 rigid placements. Use only exact local rectangular definitions
+    recognized by the trusted XDE converter. Identity placement preserves
+    the local centre. Refuse unreviewed or unsupported occurrences.
+    Validation: step-box-lowering
+    """
+    from .._planar_geometry import PlanarPose
+    from .assembly import Assembly, Box, Placement
+
+    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
+        raise ValueError("expected a CAD inspection snapshot")
+    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
+    data = checked["geometry"]
+    if data["format"] != "step":
+        raise ValueError("requires STEP with analytic box records")
+    tree: Record = {}
+    for source, node in sorted(_leaves(data).items()):
+        row = checked["bindings"]["assignments"][source]
+        if "exclude" in row:
+            continue
+        bounds = data.get("box_bounds_mm", {}).get(node["definition"])
+        if row["role"] != "filter" or bounds is None:
+            raise ValueError(f"{source}: requires analytic STEP box with filter role")
+        lower, upper = np.asarray(bounds, dtype=float)
+        transform = np.asarray(node["lab_mm"])
+        axes = transform[:, :3]
+        size = upper - lower
+        center = axes @ (lower + size / 2) + transform[:, 3]
+        pose = PlanarPose(tuple(center), tuple(axes[:, 2]), tuple(axes[:, 0]))
+        *groups, key = row["path"][1:].split("/")
+        parent = tree
+        for group in groups:
+            parent = parent.setdefault(group, {})
+            if not isinstance(parent, dict):
+                raise ValueError("a filter path cannot also name a group")
+        if key in parent:
+            raise ValueError("a filter path cannot also name a group")
+        parent[key] = Placement(
+            key, Box(tuple(size)), pose, SubstanceRef(**row["substance"]), "filter"
+        )
+
+    def assemble(items):
+        return Assembly(
+            tuple(
+                Placement(key, assemble(item)) if isinstance(item, dict) else item
+                for key, item in items.items()
+            )
+        )
+
+    return assemble(tree)
+
+
+def _validate_boxes(data):
+    """Cross-check converter records against the display mesh, never infer from it."""
+    if "box_bounds_mm" not in data:
+        return
+    boxes = data["box_bounds_mm"]
+    if (
+        data["format"] != "step"
+        or not isinstance(boxes, dict)
+        or boxes.keys() - data["definitions"].keys()
+    ):
+        raise ValueError("invalid STEP box definitions")
+    for key, bounds in boxes.items():
+        pair = np.asarray(bounds, dtype=float)
+        if pair.shape != (2, 3) or not np.isfinite(pair).all() or not np.all(pair[0] < pair[1]):
+            raise ValueError(f"{key}: invalid box bounds")
+        points = np.asarray(data["definitions"][key])
+        corners = np.unique(points.reshape(-1, 3), axis=0)
+        if (
+            len(corners) != 8
+            or not np.all((corners == pair[0]) | (corners == pair[1]))
+            or not np.all(np.any(np.ptp(points, axis=1) == 0, axis=1))
+        ):
+            raise ValueError(f"{key}: display geometry conflicts with analytic box")

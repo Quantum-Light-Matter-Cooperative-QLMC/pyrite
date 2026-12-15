@@ -94,3 +94,67 @@ def test_material_entry_skips_void_and_previous_stage(backend):
     stage, distance = rays.next_material([0, 2], [-1, 0, 1])
     np.testing.assert_array_equal(host(stage), [0, 1, 0])
     np.testing.assert_array_equal(host(distance), [0, 2, 0])
+
+
+def test_profile_visits_and_boundary_ties(backend):
+    from pyrite.montecarlo.transport.profile_navigation import profile_contains, profile_visits
+
+    xp, host = backend
+    knots = xp.asarray([(0.0, 0.0), (1.0, 1.0), (2.0, 0.0), (3.0, 1.0), (4.0, 0.0)])
+    p = xp.asarray(
+        [[-1.0, 0.0, 0.5], [5.0, 0.0, 0.5], [-1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]]
+    )
+    d = xp.asarray(
+        [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]
+    )
+    lo, hi = profile_visits(p, d, knots, 2.0, 2.0, xp=xp)
+    np.testing.assert_array_equal(
+        host(lo), [[1, 2.5, 4.5, 0]] * 2 + [[1, 0, 0, 0], [1, 0, 0, 0], [0] * 4]
+    )
+    np.testing.assert_array_equal(
+        host(hi), [[1.5, 3.5, 5, 0]] * 2 + [[5, 0, 0, 0], [2, 0, 0, 0], [0] * 4]
+    )
+    x = xp.asarray([0.0, 0.5, 1.0, 1.5, 4.0])
+    np.testing.assert_array_equal(
+        host(profile_contains(x, 0.0, 0.5, knots, 2.0, 2.0, xp=xp)),
+        [True, True, False, True, False],
+    )
+
+
+def test_legacy_batched_beam_and_escape(backend):
+    from pyrite.geometry import ProfileSlab
+    from pyrite.montecarlo.groove import blazed_groove_spec, entry_points, escape_distance_ang
+    from pyrite.montecarlo.transport.profile_navigation import profile_visits
+
+    xp, host = backend
+    case = dict(
+        tilt_deg=35,
+        tilt_azim_deg=180,
+        theta_obs_rad=np.pi / 2,
+        thickness_ang=40000,
+        groove_spacing_ang=20000,
+    )
+    profile = ProfileSlab.from_case(case, periods=12, height_mm=0.004)
+    angle = np.deg2rad(case["tilt_deg"])
+    spec = blazed_groove_spec(20000, np.pi / 2, angle, np.pi)
+    x = np.linspace(-37923, 41721, 127)
+    s, c = np.sin(angle), np.cos(angle)
+    beam = np.tile([s, 0, c], (len(x), 1))
+    escape = np.tile([c, 0, -s], (len(x), 1))
+    origins = np.column_stack((x, np.zeros_like(x), np.zeros_like(x)))
+    directions = np.vstack((beam, escape))
+    starts = np.vstack((origins, origins + [0, 0, 20000])) / 1e7
+    lo, hi = profile_visits(
+        xp.asarray(starts),
+        xp.asarray(directions),
+        xp.asarray(profile.knots_mm),
+        profile.height_mm,
+        profile.back_mm,
+        xp=xp,
+    )
+    lo, hi = host(lo) * 1e7, host(hi) * 1e7
+    assert np.all(hi[:, 1:] == 0)
+    np.testing.assert_allclose(lo[: len(x), 0], entry_points(x, spec)[1] / c, atol=1e-9, rtol=1e-13)
+    np.testing.assert_allclose(
+        hi[len(x) :, 0], escape_distance_ang(x, 20000, spec), atol=1e-9, rtol=1e-13
+    )

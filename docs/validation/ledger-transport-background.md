@@ -1348,6 +1348,19 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/transport/test_photon_reentry.py`, `tests/montecarlo/transport/test_photon_reentry_production.py`, `tests/montecarlo/transport/test_photon_reentry_cuda.py`, `tests/montecarlo/transport/test_photon_reentry_pair_cuda.py`; [independent verification](beam-transport/photon-charged-reentry.md)
 - **Notes:** Reference API plus production named-filter admission for #341. Default stack stage and identities remain unchanged. CUDA implementation/production jobs 2528 and 2529 each pass 22 tests with zero skips under FP64=1 and FP64=0; job 2530 adds the nonempty filter-born pair/annihilation full-queue probe under both settings; no thick-target/alloy/511 keV anchoring, primary charged re-entry, or pixel/acquisition support is implied. Fresh-context verification independently derived interface continuation and energy substitution, found and reproduced a rotated side-face launch loss, then rechecked the exact-face clipping repair. The pinned real witness closes 300 keV and traverses the expected 20 Å chord. Per-visit energy/escape partition checks fail closed. Exact hardware/source hashes: `checks/photon_cuda/reentry-rtx5080.json`. See the independent report for sources, probes and inherited-model limitations.
 
+## `general-profile-navigation`
+
+- **Claim:** A finite piecewise-linear entrance profile gives ordered forward visits and section membership under a rigid pose. A legacy blazed slab can be inspected within a specified sample-frame window.
+- **Code:** `montecarlo/transport/profile_navigation.py::{profile_contains,profile_intervals,profile_visits}`, `campaign/assembly.py::{ProfileSlab,Assembly.from_slab}`, `campaign/_assembly_preview.py::{_visits,section}`.
+- **Source:** [Independent affine clipping derivation](beam-transport/general-profile-navigation.md) and [blazed entrance geometry](geometry/blazed-groove-geometry.md).
+- **Equation:** For a knot interval with $\Delta x>0$ the front half-space is $(z-z_i)\Delta x-(x-x_i)\Delta z\ge0$. At opposite signs $a,b$ along the clipped chord the crossing fraction is $a/(a-b)$. Merge exact internal joins. For pitch $L$ and tilt $t$ the valley offset and depth are $L\sin^2 t$ and $L\sin t\cos t$.
+- **Assumptions:** Finite strictly ordered knots, extrusion along local y, back beyond the front, mm, unit rays, resolved binary64 products and endpoints. Legacy phase at x=0. Window edges are artificial.
+- **Limiting cases:** A level profile reduces to a box. An extra knot within a face cannot produce a material transition. Front-parallel rays on a facet are inside.
+- **Status:** anchored
+- **Checks:** Entry and escape against legacy formulas, signed coordinates, seams, repeated visits in both directions, parallel ties, transformed bounds and manifest round trips.
+- **Anchor:** `tests/campaign/test_profile_slab.py`, `tests/montecarlo/transport/test_region_intervals.py::test_profile_visits_and_boundary_ties`, `tests/plots/test_profile_mesh.py`.
+- **Notes:** CPU preview only. No claim about device performance, full periodic transport, diffraction or scattering.
+
 ## `general-csg-navigation`
 
 - **Claim:** The experimental CPU assembly preview returns the ordered positive-length visits to a bounded Boolean solid, with one occurrence path across repeated visits, and applies the same Boolean membership expression to planar section samples.
@@ -1386,3 +1399,55 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** vacuum and scattered flight delays, sampled within-row clock and bunch offset, relativistic charged gap, time-energy marginal and full trajectory replay
 - **Anchor:** `tests/montecarlo/transport/test_photon_histories.py::test_scattered_photon_arrival_accumulates_both_flights`; `tests/montecarlo/transport/test_photon_reentry.py::test_charged_vacuum_gap_advances_clock_at_relativistic_speed`; `tests/montecarlo/transport/test_photon_production.py::test_timed_histogram_keeps_bunch_offset_units_and_outside_counts`
 - **Notes:** Issue #2050. The clock measures arrival relative to the bunch reference at the target entrance. Energy/time overflow bins preserve the aperture marginal with arbitrary finite reporting windows. [Independent derivation and verification](beam-transport/photon-mc-arrival-time.md).
+
+## `general-csg-boundaries`
+
+- **Claim:** A bounded CPU inspection ray reports the adjacent occurrence paths and a deterministic oriented face normal at each positive ownership change.
+- **Code:** `campaign/_assembly_boundaries.py::{_witness,_face,crossings}`, `campaign/_assembly_csg.py::Program.events`.
+- **Source:** [Directional adjacency](beam-transport/general-csg-boundaries.md), [Boolean intervals](#general-csg-navigation) and [ADR-0025](../adr/0025-general-geometry.md#query-and-ownership-contract).
+- **Equation:** Apply the Boolean expression bitwise to $m_i=I_i(s^-)+2I_i(s^+)$. A plane normal is a rotated coordinate axis. A radial quadric normal is proportional to $RPq$. Orient toward the next span.
+- **Assumptions:** Resolved binary64 endpoints in mm, rigid placements, unit directions, exact computed ties, at most 64 box, cylinder or sphere leaves per solid and one owner per open span.
+- **Limiting cases:** An internal union seam disappears. A touching pair exchanges owners once. Reversing a perpendicular ray reverses the normal.
+- **Status:** anchored
+- **Checks:** Rotated contacts, reverse probes, fitted insert, thin gaps, overlaps, cancellation, corner and oblique cap ties.
+- **Anchor:** `tests/campaign/test_assembly_crossings.py`.
+- **Notes:** Independent membership and gradient derivation agrees, including a transverse bore probe. CPU inspection only, without global disjointness or transport admission.
+
+## `general-mesh-navigation`
+
+- **Claim:** The CPU reference recovers ordered forward visits and owners on unambiguous rays through reviewed triangle shells, optionally combined with disjoint analytic preview spans.
+- **Code:** `campaign/_mesh_navigation.py::{_intersection,_chords,_spans,trace}`, `campaign/cad.py::trace_inspection`.
+- **Source:** [Signed volume derivation and error bounds](beam-transport/general-mesh-navigation.md), [ADR-0025](../adr/0025-general-geometry.md#query-and-ownership-contract).
+- **Equation:** For oriented triangle normal $n=(b-a)\times(c-a)$, solve $t=n\cdot(a-o)/(n\cdot d)$. Three projected edge determinants with the same weak sign identify a hit.
+- **Assumptions:** Finite, non-self-intersecting closed oriented manifold shells, rigid transforms, unit ray in lab mm, resolved binary64 output distances, disjoint interior visits and transverse crossings.
+- **Limiting cases:** A coplanar face diagonal struck transversely counts once. Touching volumes exchange owners directly. A bore permits repeated visits to the same path.
+- **Status:** anchored
+- **Checks:** Rotated STEP instances, refined polygonal annulus, face and vertex ties, origin ownership, overlap, winding and gap resolution.
+- **Anchor:** `tests/campaign/test_mesh_navigation.py`, `tests/campaign/test_cad.py::test_two_instances`.
+- **Notes:** Independent signed-area derivation agrees. Annulus convergence, shared-face ownership and the hybrid foil fixture pass. No global shell certification, transport preparation or acceleration claim.
+
+## `bounded-quadric-navigation`
+
+- **Claim:** Bounded polynomial leaves produce ordered material visits and forward normals in CPU assembly inspection.
+- **Code:** `campaign/assembly.py::Quadric`, `campaign/_quadric.py::{contains,_intervals,chords,normal_at}`.
+- **Source:** [Implicit surface derivation](beam-transport/bounded-quadric-navigation.md), [ADR-0025](../adr/0025-general-geometry.md).
+- **Equation:** $F(p+td)=F(p)+t\nabla F(p)\cdot d+t^2 d^T Qd$ for symmetric $Q$.
+- **Assumptions:** Local mm, rigid frame, unit ray, centered finite clipping box, negative interior, optional equality for coplanar rays and section samples. Resolved binary64 endpoints.
+- **Limiting cases:** A plane gives at most one chord. A sphere tangent contributes no material length. An exterior can give two visits.
+- **Status:** anchored
+- **Checks:** Rotated planes, complementary ownership, quadratic tangencies, clipped exterior, repeated Boolean visits and specialized primitive comparisons.
+- **Anchor:** `tests/campaign/test_assembly_quadric.py`.
+- **Notes:** Independent derivation matched after rechecking section cancellation, underflow, coincident planes and near-parallel face classification. CPU inspection only.
+
+## `step-box-lowering`
+
+- **Claim:** A reviewed occurrence of an axis-aligned rectangular STEP definition lowers to a rigid analytic filter box in lab coordinates with its path and substance preserved.
+- **Code:** `campaign/cad.py::step_filter_assembly`.
+- **Source:** [Rigid placement contract](../adr/0025-general-geometry.md), [box derivation](beam-transport/step-box-lowering.md).
+- **Equation:** For definition bounds $a,b$ in mm and lab rotation and translation $R,t$, full sizes are $b-a$ and the centre is $R(a+b)/2+t$.
+- **Assumptions:** Trusted XDE converter, valid solid, six planar rectangular faces with straight edges, exact local corner coordinates, right-handed placement, reviewed filter roles.
+- **Limiting cases:** Identity placement leaves the centre unchanged. A quarter turn exchanges projected widths. Reject an unresolved or nonrectangular solid.
+- **Status:** anchored
+- **Checks:** Rotated copies, stale binding and rejection of unsupported shapes.
+- **Anchor:** `tests/campaign/test_cad.py`.
+- **Notes:** Independent checks passed after rejecting tilted support geometry. Recognition applies to the transferred XDE solid.
