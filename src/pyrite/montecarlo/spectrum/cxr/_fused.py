@@ -114,6 +114,8 @@ __device__ __forceinline__ pyreal _nan_real() {
 }
 
 _KERNELS = {}
+_TRIAL_ROOT_HINT = False
+_TRIAL_LOG_SPAN = False
 
 
 def _kernel(name, dtype, in_params, out_params, body):
@@ -174,6 +176,16 @@ denom_out = settled ? denom : _nan_real();
 delta_out = d;
 """
 
+_IN_MEDIUM_HINT_BODY = _IN_MEDIUM_BODY.replace(
+    "for (int pass",
+    "long long idx = 1;\nfor (int pass",
+).replace(
+    "const long long idx = _bracket(&E_tab[0], n_tab, E);",
+    """if (pass == 0 || !(E_tab[idx - 1] < E && E <= E_tab[idx])) {
+        idx = _bracket(&E_tab[0], n_tab, E);
+    }""",
+)
+
 
 def in_medium_root(denom_vac, v_dot_g, v_dot_grad, grad2, delta_tab, E_tab, *, hbarc, rtol):
     """Fused ``_in_medium_kinematics`` with a supplied ``v_dot_grad``.
@@ -187,13 +199,13 @@ def in_medium_root(denom_vac, v_dot_g, v_dot_grad, grad2, delta_tab, E_tab, *, h
     if dtype is None:
         return None
     kernel = _kernel(
-        "in_medium_root",
+        "in_medium_root_hint" if _TRIAL_ROOT_HINT else "in_medium_root",
         dtype,
         "float32 denom_vac, float32 v_dot_g, float32 v_dot_grad, float32 grad2, "
         "raw float32 delta_tab, raw float32 E_tab, int64 n_tab, float32 hbarc, "
         "float32 rtol, bool use_grad2",
         "float32 denom_out, float32 delta_out",
-        _IN_MEDIUM_BODY,
+        _IN_MEDIUM_HINT_BODY if _TRIAL_ROOT_HINT else _IN_MEDIUM_BODY,
     )
     if kernel is None:
         return None
@@ -229,6 +241,9 @@ idx = ix;
 frac = P_DIV(P_SUB(E, x0), P_SUB(x1, x0));
 below = E <= E_tab[0];
 above = E >= E_tab[n - 1];
+"""
+
+_LINE_LOG_FRAC_BODY = r"""
 const pyreal bounded = _min_nan(_max_nan(E, x0), x1);
 log_frac = P_DIV(
     P_LOG1P(P_DIV(P_SUB(bounded, x0), x0)),
@@ -236,7 +251,39 @@ log_frac = P_DIV(
 """
 
 
-def line_bracket(omega_res, delta, grad2, cxr_electron, E_tab, *, hbarc, lo_keep, hi_keep):
+_LINE_LOG_SPAN_BODY = _LINE_LOG_FRAC_BODY.replace(
+    "P_LOG1P(P_DIV(P_SUB(x1, x0), x0)));", "log_span[ix - 1]);"
+)
+
+
+def line_log_span(E_tab):
+    """Precompute denominators with the bracket kernel's working-dtype operations."""
+    dtype = _real_dtype(E_tab)
+    if dtype is None:
+        return None
+    kernel = _kernel(
+        "line_log_span",
+        dtype,
+        "float32 x0, float32 x1",
+        "float32 span",
+        "span = P_LOG1P(P_DIV(P_SUB(x1, x0), x0));",
+    )
+    return kernel(E_tab[:-1], E_tab[1:])
+
+
+def line_bracket(
+    omega_res,
+    delta,
+    grad2,
+    cxr_electron,
+    E_tab,
+    *,
+    hbarc,
+    lo_keep,
+    hi_keep,
+    log_span=None,
+    slab_mu=True,
+):
     """Fused ``k_mag``, ``E_res``, keep mask and shared interpolation bracket.
 
     Returns ``(k_mag, E_res, keep, idx, frac, log_frac, below, above)`` or ``None``.
@@ -244,18 +291,27 @@ def line_bracket(omega_res, delta, grad2, cxr_electron, E_tab, *, hbarc, lo_keep
     dtype = _real_dtype(omega_res, delta, grad2, E_tab)
     if dtype is None or cxr_electron.dtype != np.bool_:
         return None
-    kernel = _kernel(
-        "line_bracket",
-        dtype,
+    params = (
         "float32 omega_res, float32 delta, float32 grad2, bool cxr_electron, "
-        "raw float32 E_tab, int64 n_tab, float32 hbarc, float32 lo_keep, float32 hi_keep",
-        "float32 k_mag, float32 E_res, bool keep, int64 idx, float32 frac, "
-        "float32 log_frac, bool below, bool above",
-        _LINE_BRACKET_BODY,
+        "raw float32 E_tab, int64 n_tab, float32 hbarc, float32 lo_keep, float32 hi_keep"
     )
+    outputs = "float32 k_mag, float32 E_res, bool keep, int64 idx, float32 frac"
+    body, name = _LINE_BRACKET_BODY, "line_bracket"
+    if not slab_mu:
+        log_span = None
+        name = "line_bracket_couplings"
+    elif log_span is not None:
+        params += ", raw float32 log_span"
+        body += _LINE_LOG_SPAN_BODY
+        name = "line_bracket_span"
+    else:
+        body += _LINE_LOG_FRAC_BODY
+    if slab_mu:
+        outputs += ", float32 log_frac"
+    kernel = _kernel(name, dtype, params, outputs + ", bool below, bool above", body)
     if kernel is None:
         return None
-    return kernel(
+    result = kernel(
         omega_res,
         delta,
         grad2,
@@ -265,7 +321,11 @@ def line_bracket(omega_res, delta, grad2, cxr_electron, E_tab, *, hbarc, lo_keep
         dtype.type(hbarc),
         dtype.type(lo_keep),
         dtype.type(hi_keep),
+        *((log_span,) if log_span is not None else ()),
     )
+    if not slab_mu:
+        return (*result[:-2], None, *result[-2:])
+    return result
 
 
 # ``_batched._batched_incoherent_block``, one polarization: v.e and the
@@ -472,7 +532,7 @@ def recoil_slope_keep(denom, omega, inv_E, gamma, keep):
 # compiler from contracting the old f0 + frac*(f1-f0) sequence into an FMA,
 # preserving the accepted line-hkl-batch rounding for each interpolation blend
 # in float32 and float64 alike (#1588).
-_INTERP_GATHER_CXR_TABLES_BODY = r"""
+_INTERP_GATHER_COUPLINGS_BODY = r"""
 const long long bracket = (long long)idx[i];
 const int g = (int)(i % (size_t)n_g);
 const long long base = (long long)table_row[g] * (long long)n_tab;
@@ -498,7 +558,9 @@ a0 = u_im_tab[lo];
 u_im = use_lo ? u_im_tab[base]
        : (use_hi ? u_im_tab[base + n_tab - 1]
                  : P_ADD(a0, P_MUL(f, P_SUB(u_im_tab[hi], a0))));
+"""
 
+_INTERP_GATHER_MU_BODY = r"""
 const pyreal lf = log_frac[i];
 mu = P_LIT(0.0);
 for (int element = 0; element < n_mu; ++element) {
@@ -513,19 +575,31 @@ for (int element = 0; element < n_mu; ++element) {
 """
 
 
-def interp_gather_kernel(dtype):
+def interp_gather_kernel(dtype, *, slab_mu=True):
     """The fused table gather for ``float32``/``float64``, or ``None`` off CuPy."""
     if not hasattr(xp, "ElementwiseKernel"):
         return None
     name = np.dtype(dtype).name
+    inputs = f"raw I idx, raw {name} frac, "
+    tables = (
+        f"raw {name} chi_re_tab, raw {name} chi_im_tab, raw {name} u_re_tab, raw {name} u_im_tab, "
+    )
+    outputs = f"{name} chi_re, {name} chi_im, {name} u_re, {name} u_im"
+    body = _INTERP_GATHER_COUPLINGS_BODY
+    kernel_name = f"cxr_interp_gather_couplings_{name}"
+    sizes = "int32 n_g, int32 n_tab"
+    if slab_mu:
+        inputs += f"raw {name} log_frac, "
+        tables += f"raw {name} log_mu_tab, "
+        outputs += f", {name} mu"
+        body += _INTERP_GATHER_MU_BODY
+        sizes = "int32 n_g, int32 n_mu, int32 n_tab"
+        kernel_name = f"cxr_interp_gather_line_tables_{'f32' if name == 'float32' else 'f64'}"
     return xp.ElementwiseKernel(
-        f"raw I idx, raw {name} frac, raw {name} log_frac, raw bool below, raw bool above, "
-        f"raw {name} chi_re_tab, raw {name} chi_im_tab, raw {name} u_re_tab, "
-        f"raw {name} u_im_tab, raw {name} log_mu_tab, raw int32 table_row, "
-        "int32 n_g, int32 n_mu, int32 n_tab",
-        f"{name} chi_re, {name} chi_im, {name} u_re, {name} u_im, {name} mu",
-        _INTERP_GATHER_CXR_TABLES_BODY,
-        f"cxr_interp_gather_line_tables_{'f32' if name == 'float32' else 'f64'}",
+        inputs + "raw bool below, raw bool above, " + tables + "raw int32 table_row, " + sizes,
+        outputs,
+        body,
+        kernel_name,
         preamble=_DTYPE_PREAMBLE[np.dtype(dtype)],
         options=exact_rawkernel_options(xp),
     )

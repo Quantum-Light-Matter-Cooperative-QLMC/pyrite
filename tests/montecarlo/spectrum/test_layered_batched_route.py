@@ -19,7 +19,9 @@ from pyrite.montecarlo import mc_cxr_spectrum
 from pyrite.montecarlo.groove import blazed_groove_spec
 from pyrite.montecarlo.spectrum.cxr import (
     SpectrumRequest,
+    _batched,
     _escape_mu,
+    _line_interp,
     _needs_per_hkl_route,
     _prepare_spectrum,
 )
@@ -281,6 +283,39 @@ def test_exact_escape_cache_preserves_spectrum(geometry, monkeypatch):
             actual = to_host(mc_cxr_spectrum(segments, **kwargs, **geometry))
             np.testing.assert_array_equal(actual, expected)
     assert np.max(expected) > 0
+
+
+@pytest.mark.skipif(xp.__name__ != "cupy", reason="coupling-only trial targets CuPy")
+@pytest.mark.parametrize(
+    "geometry, expected_skip",
+    [
+        ({"layers": LAYERS, "n_hat": TILTED_N_HAT}, True),
+        ({"groove": GROOVE, "n_hat": GROOVE_N_HAT}, True),
+        ({"n_hat": TILTED_N_HAT}, False),
+    ],
+    ids=["layered", "grooved", "slab"],
+)
+def test_skip_slab_mu_preserves_batched_spectrum(geometry, expected_skip, monkeypatch):
+    monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", True)
+    kwargs = dict(
+        crystal="hopg", hkl_list=HKLS, B_ang2=0.8, E_grid_eV=np.arange(500.0, 4000.0, 2.0)
+    )
+    segments = _segments()
+    expected = to_host(mc_cxr_spectrum(segments, **kwargs, **geometry))
+    gather = _batched._gather_line_tables
+    skips = []
+
+    def census(native, bracket, *tables):
+        skips.append(bracket[2] is None)
+        return gather(native, bracket, *tables)
+
+    monkeypatch.setattr(_batched, "_gather_line_tables", census)
+    monkeypatch.setattr(_line_interp, "_TRIAL_SKIP_SLAB_MU", True)
+    actual = to_host(mc_cxr_spectrum(segments, **kwargs, **geometry))
+    assert skips and all(value == expected_skip for value in skips)
+    assert np.max(expected) > 0
+    np.testing.assert_array_equal(actual > 0, expected > 0)
+    np.testing.assert_allclose(actual, expected, rtol=8 * np.finfo(REAL).eps, atol=0.0)
 
 
 def _host_mu_tables(request, abs_comp):

@@ -27,6 +27,7 @@ from ...transport import C_ANG_PER_FS, beta_from_keV
 from ..coherent_population import pair_scale
 from ..coherent_transverse import require_footprint_support, transverse_spot
 from ..segment_escape import segment_escape_gradient, segment_escape_pieces
+from . import _fused
 from ._bin_quadrature import BIN_MEAN_QUADRATURE, bin_axis, validate_cxr_quadrature
 from ._cutoff_clip import _clip_segments_to_cutoff
 from ._formation import expand_escape_pieces
@@ -218,6 +219,7 @@ class _SpectrumSetup:
     escape_ends: Any = None
     escape_gradient: Any = None
     piece_fraction: Any = None
+    log_span: Any = None
     # Phased-field routes only: the electron's own midpoint age [Angstrom, c=1]
     # (no bunch ``t0``), over which the exact-recoil phase accumulates.
     # Validation: line-recoil-in-medium-root
@@ -851,6 +853,13 @@ def _coherent_offsets(
     )
 
 
+def _prepared_log_span(E_tab_g, coherent, grouped):
+    """Retain the trial table for the lifetime of its immutable working mesh."""
+    if not _fused._TRIAL_LOG_SPAN or coherent or grouped:
+        return None
+    return case_constant("cxr-log-span", (E_tab_g,), (), lambda: _fused.line_log_span(E_tab_g))
+
+
 def _prepare_spectrum(request):
     """Phase 1: validate the request and build every quantity that depends on
     neither the reflection nor the crystallite orientation.
@@ -1189,6 +1198,7 @@ def _prepare_spectrum(request):
         grouped=grouped,
         E_tab=E_tab,
         E_tab_g=E_tab_g,
+        log_span=_prepared_log_span(E_tab_g, coherent, grouped),
         log_mu_tab_g=log_mu_tab_g,
         delta_tab_g=delta_tab_g,
         mosaic_quad=mosaic_quad,

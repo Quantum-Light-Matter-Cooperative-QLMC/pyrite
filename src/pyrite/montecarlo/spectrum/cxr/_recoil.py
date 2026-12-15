@@ -55,6 +55,12 @@ def _quantum_line_factors(h, gamma, vdg, k_dot_v, k_dot_g, g2, k2, v_dot_e, g_do
 
     Validation: cbs-amplitude
     """
+    common = _quantum_line_common(h, gamma, vdg, k_dot_v, k_dot_g, g2, k2)
+    return _quantum_line_projected(h, gamma, k2, v_dot_e, g_dot_e, k_dot_e, common)
+
+
+def _quantum_line_common(h, gamma, vdg, k_dot_v, k_dot_g, g2, k2):
+    """Intermediate energies and denominator terms shared by both polarizations."""
     gg = gamma * gamma
     n_1 = h * g2 - 2.0 * gamma * vdg
     n_2 = n_1 + 2.0 * h * k_dot_g
@@ -63,16 +69,21 @@ def _quantum_line_factors(h, gamma, vdg, k_dot_v, k_dot_g, g2, k2, v_dot_e, g_do
     e_2 = xp.sqrt(gg + h * (h * k2 - 2.0 * gamma * k_dot_v))
     e_f = xp.sqrt(gg + h * n_f)
     s_if = gamma + e_f
-    ge_ke = g_dot_e + k_dot_e
-    pxr_num = (-n_f * ge_ke - k2 * (2.0 * gamma * v_dot_e - h * ge_ke)) / s_if
     s_1 = e_1 + gamma
     s_3 = e_1 + e_f
     s_4 = gamma + e_2
-    x = 2.0 * gamma * v_dot_e - h * k_dot_e
     sigma = s_if + e_1 + e_2
-    f_cbs = 2.0 * g_dot_e * s_1 / (s_3 * n_1) + x * (
-        n_1 * (n_f / s_if) * sigma - 2.0 * s_1 * s_4 * k_dot_g
-    ) / (s_3 * s_4 * n_1 * n_2)
+    cbs_num = n_1 * (n_f / s_if) * sigma - 2.0 * s_1 * s_4 * k_dot_g
+    return n_f, s_if, s_1, s_3 * n_1, cbs_num, s_3 * s_4 * n_1 * n_2
+
+
+def _quantum_line_projected(h, gamma, k2, v_dot_e, g_dot_e, k_dot_e, common):
+    """Apply one polarization without changing the multiplication and division order."""
+    n_f, s_if, s_1, cbs_den_1, cbs_num, cbs_den_2 = common
+    ge_ke = g_dot_e + k_dot_e
+    pxr_num = (-n_f * ge_ke - k2 * (2.0 * gamma * v_dot_e - h * ge_ke)) / s_if
+    x = 2.0 * gamma * v_dot_e - h * k_dot_e
+    f_cbs = 2.0 * g_dot_e * s_1 / cbs_den_1 + x * cbs_num / cbs_den_2
     return pxr_num, f_cbs
 
 

@@ -10,7 +10,7 @@ from brem_band_profile_1567 import memory_snapshot
 from score_qualification_1567_1568 import adaptive_case, realized_transport, run_sweep
 
 
-def prepare(args):
+def prepare(args, *, defer_selection=False):
     from pyrite._backend import REAL, _to_cpu, xp
     from pyrite._grid_semantics import node_bin_edges_and_widths
     from pyrite.campaign.profiles import case_content_key
@@ -59,7 +59,15 @@ def prepare(args):
     )  # fmt: skip
     emission = select_emission(case)
     selected, record = case, None
-    if case.get("reflection_selection") is not None and args.route != "characteristic":
+
+    def select():
+        return select_batch_reflections(emission, replace(batch, table_cache={}), n_brem)
+
+    if (
+        not defer_selection
+        and case.get("reflection_selection") is not None
+        and args.route != "characteristic"
+    ):
         selected, record = select_batch_reflections(emission, batch, n_brem)
 
     grid = line_grid
@@ -106,6 +114,7 @@ def prepare(args):
         "route": args.route,
         "affine_escape": True,
         "score": score,
+        "select": select,
         "band_score": band_score if args.route == "bremslib" else None,
         "energy_eV": grid,
         "weights": weights,

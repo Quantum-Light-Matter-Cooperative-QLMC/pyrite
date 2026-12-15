@@ -64,6 +64,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/_lane_trace.py": (),
     "checks/independent_pipeline_probe.py": (),  # #1631 pipeline benchmark, no physics claim
     "checks/cxr_selection_profile_1200.py": (),  # #1200 performance profile, no physics claim
+    "checks/cxr_fp64_reuse.py": (),  # Paired CXR performance screen, no physics claim
+    "checks/cxr_layer_escape_reuse.py": (),  # Layered CXR performance screen, no physics claim
     "checks/cxr_tab_grid_1201.py": (),  # #1201 table-mesh comparison, no physics claim
     "checks/node_support_window_1191.py": (),  # frozen replay qualification, not independent validation
     # Optimization comparison is a study diagnostic, not an independent physics claim.
