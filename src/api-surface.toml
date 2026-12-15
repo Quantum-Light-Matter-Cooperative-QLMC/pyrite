@@ -116,6 +116,7 @@ save_material = { target = "pyrite.materials.authoring:save_material", status = 
 [package_exports."pyrite.geometry"]
 Assembly = { target = "pyrite.campaign.assembly:Assembly", status = "experimental" }
 Box = { target = "pyrite.campaign.assembly:Box", status = "experimental" }
+CSG = { target = "pyrite.campaign.assembly:CSG", status = "experimental" }
 Cylinder = { target = "pyrite.campaign.assembly:Cylinder", status = "experimental" }
 Placement = { target = "pyrite.campaign.assembly:Placement", status = "experimental" }
 RaySpan = { target = "pyrite.campaign.assembly:RaySpan", status = "experimental" }

@@ -7,11 +7,11 @@ from typing import Any
 
 from .._planar_geometry import PlanarPose
 from ..bodies import SubstanceRef
-from .assembly import Assembly, Box, Cylinder, Placement, Sphere
+from .assembly import CSG, Assembly, Box, Cylinder, Placement, Sphere
 
 _SCHEMA = "pyrite.assembly.v1"
 _SOLIDS = {"box": Box, "cylinder": Cylinder, "sphere": Sphere}
-type _Item = Box | Cylinder | Sphere | Assembly
+type _Item = Box | Cylinder | Sphere | CSG | Assembly
 
 
 def encode(root: Assembly) -> dict[str, Any]:
@@ -24,7 +24,16 @@ def encode(root: Assembly) -> dict[str, Any]:
             return refs[id(item)]
         key = "root" if item is root else f"d{len(refs)}"
         refs[id(item)] = key
-        if isinstance(item, Assembly):
+        if isinstance(item, CSG):
+            definitions[key] = dict(
+                kind="csg",
+                operation=item.operation,
+                left=reference(item.left),
+                right=reference(item.right),
+                left_pose=asdict(item.left_pose),
+                right_pose=asdict(item.right_pose),
+            )
+        elif isinstance(item, Assembly):
             rows = []
             for part in item.placements:
                 row: dict[str, Any] = dict(
@@ -105,6 +114,18 @@ def decode(data: Mapping[str, Any]) -> Assembly:
         if kind == "assembly":
             _fields(record, {"kind", "placements"})
             item: _Item = Assembly(tuple(placement(row) for row in record["placements"]))
+        elif kind == "csg":
+            _fields(record, {"kind", "operation", "left", "right", "left_pose", "right_pose"})
+            left, right = resolve(record["left"]), resolve(record["right"])
+            if isinstance(left, Assembly) or isinstance(right, Assembly):
+                raise TypeError("CSG operands must be solids")
+            item = CSG(
+                record["operation"],
+                left,
+                right,
+                left_pose=_pose(record["left_pose"]),
+                right_pose=_pose(record["right_pose"]),
+            )
         elif isinstance(kind, str) and kind in _SOLIDS:
             solid = _SOLIDS[kind]
             _fields(record, {"kind", *solid.__dataclass_fields__})

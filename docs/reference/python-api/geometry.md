@@ -11,6 +11,7 @@ The entries below use generated docstrings, signatures, and source links. API su
 
    pyrite.geometry.Assembly
    pyrite.geometry.Box
+   pyrite.geometry.CSG
    pyrite.geometry.Cylinder
    pyrite.geometry.Placement
    pyrite.geometry.RaySpan
@@ -124,6 +125,44 @@ The digest covers ordered paths, shapes, poses, substance references and roles.
 It excludes display labels, definition sharing and catalog contents. Use the
 existing simulation identity for scientific replay. Promotion requires stable
 file migration, validated additional roles and geometry-specific backend tests.
+
+### Combine solids
+
+`CSG(operation, left, right)` accepts `"union"`, `"intersection"` and
+`"difference"`. A difference cuts the right operand out of the left.
+The optional `left_pose` and `right_pose` transform each operand into the
+combined solid's local frame. Nest expressions to model more complex shapes.
+
+```python
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import CSG, Assembly, Box, Cylinder, Placement, SubstanceRef
+
+plate = CSG(
+    "difference",
+    Box((20, 12, 1)),
+    Cylinder(radius_mm=0.5, length_mm=2),
+    right_pose=PlanarPose((1, 0, 0)),
+)
+part = Placement("plate", plate, substance=SubstanceRef("medium", "aluminum"), role="transport")
+fixture = Assembly((part,))
+assert fixture.trace((1, 0, -2), (0, 0, 1)) == ()
+visits = fixture.trace((-10, 0, 0), (1, 0, 0))
+assert [visit.length_mm for visit in visits] == [10.5, 1.0, 8.5]
+```
+
+The first ray passes through the off-center hole. The transverse ray visits
+`/plate` twice with a 1 mm vacuum gap. Internal faces of touching operands
+in a union produce no extra crossing. Separate placements retain distinct
+paths even when touching. Simultaneous means exactly equal binary64 distances.
+No fixed tolerance bridges a narrow gap. Avoid features smaller than the
+precision available at the chosen coordinates and probe distance.
+
+All operands share the enclosing placement's substance and role. A cavity
+can hold another placement. Preview supports up to 64 expanded primitives per
+Boolean solid, including repeated uses of a shared definition. The manifest
+records the operation, child references and local poses. The existing filter
+and transport solvers reject direct Boolean solids. See the
+[geometry claim and limits](../../validation/ledger-transport-background.md#general-csg-navigation).
 
 ### Probe an assembly before transport
 

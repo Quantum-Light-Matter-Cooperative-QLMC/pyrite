@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pyrite.bodies import (
         SubstanceRef as SubstanceRef,
     )
+    from pyrite.campaign.assembly import CSG as CSG
     from pyrite.campaign.assembly import Assembly as Assembly
     from pyrite.campaign.assembly import Box as Box
     from pyrite.campaign.assembly import Cylinder as Cylinder
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "Assembly": ("pyrite.campaign.assembly", "Assembly"),
     "Box": ("pyrite.campaign.assembly", "Box"),
+    "CSG": ("pyrite.campaign.assembly", "CSG"),
     "Cylinder": ("pyrite.campaign.assembly", "Cylinder"),
     "Placement": ("pyrite.campaign.assembly", "Placement"),
     "RaySpan": ("pyrite.campaign.assembly", "RaySpan"),
@@ -73,6 +75,7 @@ _EXPORTS = {
 __all__ = [
     "Assembly",
     "Box",
+    "CSG",
     "Cylinder",
     "Placement",
     "RaySpan",

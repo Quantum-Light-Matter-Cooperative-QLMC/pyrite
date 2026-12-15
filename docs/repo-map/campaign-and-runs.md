@@ -24,7 +24,8 @@ legacy wrappers retain their case, namespace and validation rules.
 ### `campaign/assembly.py`
 
 Experimental primitive solids, placement composition, path lookup and explicit
-filter lowering live here. `campaign/_assembly_preview.py` owns geometry-only CPU ray and section probes. `campaign/_assembly_manifest.py` resolves shared
+filter lowering live here. `campaign/_assembly_preview.py` owns geometry-only CPU ray and section probes.
+`campaign/_assembly_csg.py` flattens bounded Boolean solids for repeated ray visits and section membership. `campaign/_assembly_manifest.py` resolves shared
 definitions and rejects cycles in the [assembly manifest](../reference/python-api/geometry.md#experimental-assemblies).
 
 ### `campaign/model.py`

@@ -63,6 +63,53 @@ class Sphere:
         object.__setattr__(self, "radius_mm", _mm(self.radius_mm, "radius_mm"))
 
 
+def _validate_pose(pose: PlanarPose) -> None:
+    if not isinstance(pose, PlanarPose):
+        raise TypeError("pose must be a PlanarPose")
+    if any(abs(math.hypot(*axis) - 1.0) > 1e-14 for axis in (pose.normal, pose.x_axis)):
+        raise ValueError("placement axes must be unit vectors")
+
+
+@dataclass(frozen=True, slots=True)
+class CSG:
+    """Bounded Boolean solid for CPU assembly inspection (experimental).
+
+    Combine two boxes, cylinders, spheres or nested CSG solids. Both optional
+    poses map operand-local coordinates to this solid's frame (identity by
+    default, translations in mm). Difference removes the right operand
+    from the left. A single placement binds the entire result to a substance.
+    Up to 64 primitive uses are supported, counting repeats. This shape
+    cannot lower to a Scene filter or a production transport region.
+
+    Validation: general-csg-navigation
+    """
+
+    operation: Literal["union", "intersection", "difference"]
+    left: Box | Cylinder | Sphere | CSG
+    right: Box | Cylinder | Sphere | CSG
+    left_pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)), kw_only=True)
+    right_pose: PlanarPose = field(
+        default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)), kw_only=True
+    )
+
+    def __post_init__(self) -> None:
+        if self.operation not in ("union", "intersection", "difference"):
+            raise ValueError("CSG operation must be union, intersection or difference")
+        for pose in (self.left_pose, self.right_pose):
+            _validate_pose(pose)
+        if not all(
+            isinstance(child, (Box, Cylinder, Sphere, CSG)) for child in (self.left, self.right)
+        ):
+            raise TypeError("CSG operands must be solids")
+        if self._leaves() > 64:
+            raise ValueError("CSG supports at most 64 expanded primitive operands")
+
+    def _leaves(self) -> int:
+        return sum(
+            child._leaves() if isinstance(child, CSG) else 1 for child in (self.left, self.right)
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class Placement:
     """Place a solid or subassembly in its parent's right-handed frame.
@@ -75,7 +122,7 @@ class Placement:
     """
 
     key: str
-    item: Box | Cylinder | Sphere | Assembly
+    item: Box | Cylinder | Sphere | CSG | Assembly
     pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)))
     substance: SubstanceRef | None = None
     role: Literal["filter", "transport"] | None = None
@@ -86,20 +133,15 @@ class Placement:
             r"[A-Za-z0-9_][A-Za-z0-9_.-]*", self.key
         ):
             raise ValueError("placement key must be a single nonempty path component")
-        if not isinstance(self.pose, PlanarPose):
-            raise TypeError("pose must be a PlanarPose")
-        if any(
-            abs(math.hypot(*axis) - 1.0) > 1e-14 for axis in (self.pose.normal, self.pose.x_axis)
-        ):
-            raise ValueError("placement axes must be unit vectors")
+        _validate_pose(self.pose)
         if self.label is not None and (not isinstance(self.label, str) or not self.label.strip()):
             raise ValueError("label must be a nonempty string or None")
         if isinstance(self.item, Assembly):
             if self.role is not None or self.substance is not None:
                 raise ValueError("an assembly cannot carry a substance or role")
             return
-        if not isinstance(self.item, (Box, Cylinder, Sphere)):
-            raise TypeError("item must be a Box, Cylinder, Sphere or Assembly")
+        if not isinstance(self.item, (Box, Cylinder, Sphere, CSG)):
+            raise TypeError("item must be a Box, Cylinder, Sphere, CSG or Assembly")
         if not isinstance(self.substance, SubstanceRef):
             raise ValueError(f"{self.key} requires a substance reference")
         if self.role not in ("filter", "transport"):
@@ -107,7 +149,11 @@ class Placement:
 
 
 def _compose(parent: PlanarPose, child: PlanarPose) -> PlanarPose:
-    """Transform a local point by R p + t, directions by R alone."""
+    """Transform a local point by R p + t, directions by R alone.
+
+    Rigid frame composition preserves lengths and reduces to the child
+    transform for an identity parent. Validation: general-csg-navigation
+    """
     rotation = np.column_stack((parent.x_axis, parent.y_axis, parent.normal))
     return PlanarPose(
         tuple(rotation @ child.center_mm + parent.center_mm),
