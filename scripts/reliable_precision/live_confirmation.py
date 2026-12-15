@@ -7,7 +7,7 @@ from pyrite.perf._reliable_precision import evaluate_realization_look
 
 from .memory import sample_memory
 from .protocol import save
-from .spectral_readback import read_fields, scores, write_output
+from .spectral_readback import check_omission, read_fields, scores, write_output
 
 
 class Interrupted(KeyboardInterrupt):
@@ -29,6 +29,7 @@ class LiveArtifacts:
         self.worker = worker
         self.campaign = contract["campaigns"][repeat]
         self.observables = contract["request"]["observable_readback"]
+        self.certified = "continuum" in contract["request"]["matched_sample_policy"]["output"]
         self.policy_sha = canonical_json_digest(contract["request"]["matched_sample_policy"])
 
     def setup(self):
@@ -38,12 +39,14 @@ class LiveArtifacts:
         row = self.worker("score", offset=offset, directory=str(path))
         if row["stream"] != stream or row["draws"] != self.campaign["draws"]:
             raise ValueError("effective realization departed from frozen stream")
-        full, output = (
-            scores(
-                read_fields(path / f"{offset}-{label}.npz", row["sha256"][label]), self.observables
-            )
+        full_fields, output_fields = (
+            read_fields(path / f"{offset}-{label}.npz", row["sha256"][label])
             for label in ("full", "output")
         )
+        if self.certified:
+            check_omission(full_fields, output_fields)
+        full = scores(full_fields, self.observables)
+        output = scores(output_fields, self.observables)
         record = dict(
             stream=stream,
             draws=row["draws"],

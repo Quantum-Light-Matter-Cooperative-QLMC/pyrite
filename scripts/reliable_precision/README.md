@@ -94,3 +94,41 @@ report. Both replay paths work from score receipts. The live path checks raw
 spectra and pooled readbacks. The fast test fixture
 `tests/data/performance/22398-32-99.json.gz` contains job 22398's 32-99 contract,
 offsets, acquisition rows and expected output receipts for all 12 campaigns.
+
+## Paired tungsten continuum pilot
+
+For the experimental #1939 route, select
+`scripts.reliable_precision.fixtures:tungsten_slab` with `energy_keV` and
+`thickness_ang` (angstrom). The factory uses a point beam at 10° tilt and
+100° azimuth with a 5 × 5 mm footprint. Use unconditioned IID draws. The
+worker transports one population, scores the full monitor, then scores the
+pruned output on those same histories. Set the configuration's `scoring`
+field to the following object.
+
+```json
+{
+  "full": {"continuum": "analog"},
+  "output": {
+    "continuum": "bremslib-final-continuum-pruning-v1",
+    "threshold": 1e-8,
+    "coarsen": [8, 8]
+  }
+}
+```
+
+Each of `line_grid_sha256`, `brem_grid_sha256` and `hkl_sha256` in the policy
+uses a single `fixed` key. Hash the corresponding `E_grid_line.tolist()`,
+`E_grid_brem.tolist()` and empty reflection list with `canonical_json_digest`.
+Use the actual target's independent calibration, reference and stream exclusions.
+
+Each hashed output NPZ retains `brem_omission_bound` on `E_grid_brem` in
+photons/(eV sr incident electron). Acquisition and replay check the certificate
+and observed score difference against the node budget of
+`1e-6 * max(retained, 1e-9 * full_peak)`. Only the observed difference receives
+additional subtraction slack of `1e-12 * full_peak`. See the
+[bound derivation](../../docs/validation/radiation-physics/absorption-pruning-escape-bound.md).
+A missing capture fails the attempt. Keep the bounds with their individual
+realizations. The pooled spectrum uses the accepted prefix, and the reducer
+computes its transfer debit directly from paired observable scores. Include
+both scores and spectrum and certificate writes in the timing. This pilot supplies no
+population bound or change to production stopping.
