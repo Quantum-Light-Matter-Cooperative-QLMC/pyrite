@@ -139,3 +139,36 @@ def test_sampled_bore_and_outer_faces_at_two_resolutions():
         _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
         assert np.all(counts == 2)
     assert "sampled" in assembly_figure(fixture).layout.title.text.lower()
+
+
+@pytest.mark.parametrize("compare", [False, True])
+def test_registered_stl_preview_preserves_file_origin_and_reference(tmp_path, compare):
+    from pyrite.campaign.stl import inspect_stl
+    from pyrite.plots.plotly.assembly import stl_figure
+
+    # A non-centered file in centimetres, with local z mapped onto lab x.
+    vertices = [(1, 0, 0), (2, 0, 0), (1, 2, 0), (1, 0, 3)]
+    lines = ["solid part"]
+    for face in [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]:
+        lines.extend(["facet normal 0 0 0", "outer loop"])
+        lines.extend("vertex {} {} {}".format(*vertices[i]) for i in face)
+        lines.extend(["endloop", "endfacet"])
+    path = tmp_path / "part.stl"
+    path.write_text("\n".join([*lines, "endsolid part"]))
+    mesh = inspect_stl(path, mm_per_unit=10)
+    pose = PlanarPose((40, 0, 0), normal=(1, 0, 0), x_axis=(0, 1, 0))
+    scene = _fixture() if compare else None
+    view = stl_figure(mesh, pose=pose, reference=scene)
+    trace = view.data[-1]
+    assert "unbound" in trace.name
+    assert trace.meta["digest"] == mesh.digest()
+    xyz = np.column_stack((trace.x, trace.y, trace.z))
+    np.testing.assert_array_equal(xyz.min(axis=0), [40, 10, 0])
+    np.testing.assert_array_equal(xyz.max(axis=0), [70, 20, 20])
+    assert view.layout.scene.xaxis.range[1] > 70
+    if scene is not None:
+        assert view.layout.meta["assembly_digest"] == scene.digest()
+        assert view.layout.scene.xaxis.range[0] < 9
+    else:
+        assert len(view.data) == 1
+        assert "assembly_digest" not in view.layout.meta

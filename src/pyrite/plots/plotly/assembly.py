@@ -16,6 +16,8 @@ from .camera import CAMERA_PRESETS, scene_camera
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from ...campaign.stl import STLMesh
+    from ...detectors import PlanarPose
     from ...geometry import Assembly
 
 
@@ -45,6 +47,59 @@ def assembly_figure(
     write_html(include_plotlyjs=True) for an offline viewer.
     """
     fig = go.Figure()
+    colors = _add_assembly(fig, assembly, resolution)
+    has_hits = _add_probe(fig, assembly, probe, colors)
+    return _finish(fig, "Assembly inspection", resolution, has_hits=has_hits)
+
+
+def stl_figure(
+    mesh: STLMesh,
+    *,
+    pose: PlanarPose,
+    reference: Assembly | None = None,
+    resolution: int = 48,
+) -> go.Figure:
+    """Place one unbound STL surface for visual comparison in lab mm.
+
+    The pose maps the file origin and axes into the lab. Reference solids
+    use the assembly display resolution. Imported triangles remain intact.
+    No transport, material assignment or analytic probe is implied.
+    """
+    fig = go.Figure()
+    if reference is not None:
+        _add_assembly(fig, reference, resolution)
+    axes = np.asarray((pose.x_axis, pose.y_axis, pose.normal))
+    x, y, z = (mesh.vertices_mm @ axes + pose.center_mm).T
+    i, j, k = mesh.faces.T
+    fig.add_trace(
+        go.Mesh3d(
+            x=x,
+            y=y,
+            z=z,
+            i=i,
+            j=j,
+            k=k,
+            name="STL (unbound)",
+            showlegend=True,
+            color="#b74785",
+            flatshading=True,
+            meta=dict(
+                source_sha256=mesh.source_sha256,
+                mm_per_unit=mesh.mm_per_unit,
+                digest=mesh.digest(),
+                origin_mm=pose.center_mm,
+                axes=axes.tolist(),
+            ),
+            hovertemplate=(
+                f"<b>Unbound STL</b><br>{mesh.mm_per_unit:g} mm per file unit"
+                "<br>(%{x:.5g}, %{y:.5g}, %{z:.5g}) mm<extra></extra>"
+            ),
+        )
+    )
+    return _finish(fig, "STL inspection · unbound", resolution)
+
+
+def _add_assembly(fig: go.Figure, assembly: Assembly, resolution: int) -> dict[str, str]:
     colors = {}
     sampled = False
     for index, (path, part, points, triangles) in enumerate(
@@ -85,8 +140,16 @@ def assembly_figure(
                 ),
             )
         )
-    has_hits = _add_probe(fig, assembly, probe, colors)
+    fig.update_layout(
+        meta=dict(assembly_digest=assembly.digest(), sampled_csg=sampled, resolution=resolution)
+    )
+    return colors
 
+
+def _finish(fig: go.Figure, title: str, resolution: int, *, has_hits: bool = False) -> go.Figure:
+    metadata = dict(fig.layout.meta or {})
+    if metadata.get("sampled_csg"):
+        title += f" · sampled CSG ({resolution}³)"
     buttons = _camera_buttons()
     buttons.insert(
         0,
@@ -96,7 +159,7 @@ def assembly_figure(
             args=[{"scene.camera": scene_camera(-64, 25, 1.7, orthographic=True)}],
         ),
     )
-    mesh_indices = list(range(len(colors)))
+    mesh_indices = [i for i, trace in enumerate(fig.data) if trace.type == "mesh3d"]
     common = dict(
         type="buttons",
         direction="right",
@@ -109,11 +172,7 @@ def assembly_figure(
     )
     fig.update_layout(
         title=dict(
-            text=(
-                f"Assembly inspection · sampled CSG ({resolution}³)"
-                if sampled
-                else "Assembly inspection"
-            ),
+            text=title,
             x=0.035,
             y=0.97,
         ),
@@ -122,9 +181,7 @@ def assembly_figure(
         template="plotly_white",
         font=dict(family="Arial, sans-serif", color="#183044"),
         legend=dict(title="Occurrences", x=1.01, y=0.96, groupclick="togglegroup"),
-        meta=dict(
-            assembly_digest=assembly.digest(), units="mm", frame="lab", resolution=resolution
-        ),
+        meta=dict(metadata, units="mm", frame="lab"),
         scene=dict(
             domain=dict(y=[0.10 if has_hits else 0.0, 1.0]),
             **_fixed_frame(fig),

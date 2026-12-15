@@ -21,6 +21,10 @@ retain their meaning. Legacy target/filter constructors remain unchanged.
 `materials/_composition.py` owns homogeneous lookup with an explicit catalog;
 legacy wrappers retain their case, namespace and validation rules.
 
+### `campaign/stl.py`
+
+Experimental [single-shell STL inspection](../reference/python-api/geometry.md#inspect-a-single-stl-shell) checks explicit scale, topology and winding for display. It has no transport role.
+
 ### `campaign/assembly.py`
 
 Experimental primitive solids, placement composition, path lookup and explicit

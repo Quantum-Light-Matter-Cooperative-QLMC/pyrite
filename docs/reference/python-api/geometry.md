@@ -292,6 +292,38 @@ with analytic probes. Display meshes do not establish transport eligibility.
 See the [3D inspection plan](../../research/instrumentation/general-geometry.md#inspect-a-scene-in-three-dimensions)
 for CAD and saved history overlays.
 
+### Inspect a single STL shell
+
+The experimental inspector reads binary or ASCII STL. Supply the physical
+scale from the originating drawing or exporter. For example, use
+`mm_per_unit=1.0` for mm, `10.0` for cm or `25.4` for inches.
+Check the printed bounds against a known dimension before placing the part.
+
+```python
+from pyrite.campaign.stl import inspect_stl
+from pyrite.detectors import PlanarPose
+from pyrite.plots.plotly.assembly import stl_figure
+
+mesh = inspect_stl("collar.stl", mm_per_unit=1.0)
+print(mesh.bounds_mm, mesh.digest())
+pose = PlanarPose((0, 0, 0))
+stl_figure(mesh, pose=pose).write_html("collar.html")
+```
+
+The pose places the **file origin** in lab mm. It does not recenter the part.
+To compare with an authored assembly, pass `reference=fixture` to
+`stl_figure`. Both surfaces use the same fixed lab axes. Click legend entries
+to isolate parts without changing scale. The STL stays unbound, with no
+substance, role or effect on reference rays. Changing the source bytes or
+scale changes the mesh digest. Placement is recorded separately in the view.
+
+The reader merges exactly coincident vertices and checks for one connected,
+closed shell, consistent triangle order, nonzero triangle areas and positive
+signed volume. It applies no gap tolerance or automatic repair. An open seam,
+reversed face or multiple shells require review in the source model.
+Self-intersections and agreement with the original CAD tolerances remain
+unchecked. Passing inspection does not authorize transport.
+
 ## Crystal cuts
 
 `CrystalCut` sets the lattice orientation relative to a flat slab's entrance
