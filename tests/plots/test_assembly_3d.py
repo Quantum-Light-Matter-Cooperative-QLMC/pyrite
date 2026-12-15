@@ -57,7 +57,16 @@ def test_figure_probe_matches_spans_and_embeds_local_script(tmp_path):
     before = scene.digest()
     figure = assembly_figure(scene, probe=((7, 20, 30), (1, 0, 0)), resolution=8)
     assert [t.name for t in figure.data[:3]] == list(scene.occurrences())
-    assert figure.layout.scene.aspectmode == "data"
+    frame = figure.layout.scene
+    assert frame.aspectmode == "manual"
+    # Includes the probe origin, excludes the 2D distance strip. Hiding the
+    # pin and ball must never refit the remaining plate to a new lab frame.
+    for axis, lo, hi in zip("xyz", (7, 18, 27), (21, 22, 33), strict=True):
+        spec = frame[axis + "axis"]
+        assert spec.autorange is False
+        margin = (hi - lo) / 32
+        np.testing.assert_allclose(spec.range, [lo - margin, hi + margin])
+        assert frame.aspectratio[axis] / (hi - lo) == pytest.approx(1.75 / 14)
     assert figure.layout.meta["assembly_digest"] == before
     assert "aluminum" in figure.data[0].hovertemplate
     spans = scene.trace((7, 20, 30), (1, 0, 0))

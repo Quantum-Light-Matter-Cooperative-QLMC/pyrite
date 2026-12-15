@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import TYPE_CHECKING
 
+import numpy as np
 import plotly.graph_objects as go
 
 from ...campaign.assembly import CSG
@@ -86,11 +87,6 @@ def assembly_figure(
         )
     has_hits = _add_probe(fig, assembly, probe, colors)
 
-    def axis(name):
-        return dict(
-            title=f"{name} (mm)", showbackground=False, gridcolor="#d7e0e7", zerolinecolor="#aabcc9"
-        )
-
     buttons = _camera_buttons()
     buttons.insert(
         0,
@@ -131,10 +127,7 @@ def assembly_figure(
         ),
         scene=dict(
             domain=dict(y=[0.10 if has_hits else 0.0, 1.0]),
-            xaxis=axis("X"),
-            yaxis=axis("Y"),
-            zaxis=axis("Z"),
-            aspectmode="data",
+            **_fixed_frame(fig),
             camera=buttons[0]["args"][0]["scene.camera"],
             dragmode="orbit",
         ),
@@ -235,3 +228,29 @@ def _add_probe(
         )
 
     return bool(spans)
+
+
+def _fixed_frame(fig: go.Figure) -> dict:
+    """Freeze the full lab frame across legend toggles, excluding the 2D strip."""
+    axes = {}
+    widths = {}
+    spatial = [t for t in fig.data if t.type in ("mesh3d", "scatter3d")]
+    for name in "xyz":
+        coords = [getattr(t, name) for t in spatial]
+        low = min((np.min(a) for a in coords), default=0.0)
+        high = max((np.max(a) for a in coords), default=1.0)
+        width = widths[name] = high - low
+        if not np.isfinite(width) or width <= 0:
+            raise ValueError("Cannot display an unresolved 3D extent")
+        margin = width / 32
+        axes[name + "axis"] = dict(
+            title=f"{name.upper()} (mm)",
+            range=[low - margin, high + margin],
+            autorange=False,
+            showbackground=False,
+            gridcolor="#d7e0e7",
+            zerolinecolor="#aabcc9",
+        )
+    scale = 1.75 / max(widths.values())
+    ratio = {name: width * scale for name, width in widths.items()}
+    return dict(axes, aspectmode="manual", aspectratio=ratio)
