@@ -885,11 +885,22 @@ def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
     from pyrite.montecarlo.transport import _jit_launch
 
     def run():
-        return _radiative(
-            config,
+        return simulate_trajectories(
+            E0_keV=60.0,
+            Ne=300,
+            thickness_ang=4_000.0,
             composition=[("Si", 0.05)],
+            E_cut_keV=10.0,
+            seed=42,
+            energy_model="midpoint",
+            max_dE_frac=0.05,
             stopping_tables=[resolve_catalog_table("silicon").arrays()],
+            radiative_model="bremslib-soft-hard",
+            radiative_cutoff_eV=1_000.0,
             bremslib_tables={"Si": _table(1e5, atomic_number=14)},
+            transport_core="cuda",
+            transport_lut_config=NO_LUT,
+            per_electron_config=config,
         )
 
     flags = []
