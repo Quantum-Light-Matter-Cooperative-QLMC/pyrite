@@ -7,17 +7,28 @@ track lineage and the photon's ordinal within that track. The positive-photon ro
 ordered uniforms are kept together when photons are subsequently grouped by
 atomic number.
 
-## Completion precision (#1647)
+## Completion precision (#1647, #2082)
 
-Completion stages BremsLib tables and evaluates the angular DDCS in NumPy
-binary64 on every process backend. Device-resident rows gather only the photon
-indices and their input fields before transferring those values to the host.
-With the same NumPy runtime, input values, tables and RNG keys, the direction
-and target recoil fields are bitwise equal across array backends and remain
-host arrays.
+`angles="host"` stages BremsLib tables and evaluates the angular DDCS in NumPy
+binary64. Device-resident rows gather only the photon indices and their input
+fields before transferring those values to the host. With the same NumPy
+runtime, input values, tables and RNG keys, the direction and target recoil
+fields are bitwise equal across array backends and remain host arrays.
+
+Since #2082 the default angle backend follows the process: CPU and SYCL
+processes use the host; CuPy (CUDA or HIP) processes sample BremsLib polar
+angles on the device (`angles="device"`). The host still forms the incident,
+reduced-energy and node brackets and every photon-independent cosine, sine
+and cell factor. One device thread per photon repeats the binary64 node
+interpolation, cell masses, sequential cumulative sum, side-`right` cell
+search and 52 bisections with floating-point contraction off. Only `cos` and
+`sin` of the bisection midpoints use device libm, so device directions agree
+with the host to rounding rather than bitwise. Each photon's device result
+depends only on its own inputs and key. Schiff transfer angles, azimuths and
+recoil stay on the host.
 Different transport cores can supply different input rows. Coupled radiative
 dataset and case identities record `hard_radiative_completion_model`
-(`host-fp64-v1`).
+(`fp64-device-polar-v2`; `host-fp64-v1` before #2082).
 
 Each element/chunk uses one row DDCS interpolation over `(photon, theta)`.
 A bounded 128-photon, 131,072-angle-cell workset limits temporary allocations.

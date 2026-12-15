@@ -422,7 +422,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
-        "hard_radiative_completion_model": "host-fp64-v1",
+        "hard_radiative_completion_model": "fp64-device-polar-v2",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -438,7 +438,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
-        "hard_radiative_completion_model": "host-fp64-v1",
+        "hard_radiative_completion_model": "fp64-device-polar-v2",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -1049,7 +1049,7 @@ def test_shell_inelastic_mode_forks_identity_and_case_payload_only_when_on():
         "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
-        "hard_radiative_completion_model": "host-fp64-v1",
+        "hard_radiative_completion_model": "fp64-device-polar-v2",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -1174,7 +1174,7 @@ def test_default_elsepa_model_forks_identity_and_case_payload_from_mott():
         "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
-        "hard_radiative_completion_model": "host-fp64-v1",
+        "hard_radiative_completion_model": "fp64-device-polar-v2",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
