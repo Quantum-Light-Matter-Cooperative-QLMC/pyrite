@@ -21,6 +21,12 @@ retain their meaning. Legacy target/filter constructors remain unchanged.
 `materials/_composition.py` owns homogeneous lookup with an explicit catalog;
 legacy wrappers retain their case, namespace and validation rules.
 
+### `campaign/assembly.py`
+
+Experimental primitive solids, placement composition, path lookup and explicit
+filter lowering live here. `campaign/_assembly_manifest.py` resolves shared
+definitions and rejects cycles in the [assembly manifest](../reference/python-api/geometry.md#experimental-assemblies).
+
 ### `campaign/model.py`
 
 `Scene` retains body role wrappers for dotted sweep paths and exposes

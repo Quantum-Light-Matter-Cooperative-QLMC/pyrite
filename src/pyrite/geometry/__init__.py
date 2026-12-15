@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from pyrite.bodies import (
         SubstanceRef as SubstanceRef,
     )
+    from pyrite.campaign.assembly import Assembly as Assembly
+    from pyrite.campaign.assembly import Box as Box
+    from pyrite.campaign.assembly import Cylinder as Cylinder
+    from pyrite.campaign.assembly import Placement as Placement
+    from pyrite.campaign.assembly import Sphere as Sphere
     from pyrite.campaign.filter_presets import load_filter as load_filter
     from pyrite.campaign.filter_presets import load_filters as load_filters
     from pyrite.campaign.geometry import (
@@ -42,6 +47,11 @@ if TYPE_CHECKING:
     from pyrite.instrument.model import FilterPlate as FilterPlate
 
 _EXPORTS = {
+    "Assembly": ("pyrite.campaign.assembly", "Assembly"),
+    "Box": ("pyrite.campaign.assembly", "Box"),
+    "Cylinder": ("pyrite.campaign.assembly", "Cylinder"),
+    "Placement": ("pyrite.campaign.assembly", "Placement"),
+    "Sphere": ("pyrite.campaign.assembly", "Sphere"),
     "BlazedGrooves": ("pyrite.campaign.geometry", "BlazedGrooves"),
     "CrystalCut": ("pyrite.campaign.geometry", "CrystalCut"),
     "Filter": ("pyrite.instrument", "Filter"),
@@ -59,6 +69,11 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "Assembly",
+    "Box",
+    "Cylinder",
+    "Placement",
+    "Sphere",
     "BlazedGrooves",
     "CrystalCut",
     "Filter",

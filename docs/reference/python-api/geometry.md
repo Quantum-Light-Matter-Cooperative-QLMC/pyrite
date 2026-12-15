@@ -9,6 +9,11 @@ The entries below use generated docstrings, signatures, and source links. API su
    :toctree: ../../_autosummary
    :nosignatures:
 
+   pyrite.geometry.Assembly
+   pyrite.geometry.Box
+   pyrite.geometry.Cylinder
+   pyrite.geometry.Placement
+   pyrite.geometry.Sphere
    pyrite.geometry.Slab
    pyrite.geometry.Stack
    pyrite.geometry.load_target
@@ -55,6 +60,63 @@ Each semantic keyword conflicts with its corresponding numeric spelling;
 `dataclasses.replace` uses the numeric fields.
 
 See [body construction and limits](../../reference/python-scene-recipes.md#reuse-bodies-as-targets-and-filters).
+
+## Experimental assemblies
+
+Use `pyrite.geometry` to place reusable solids and assign catalog substances.
+This experimental API accepts positive lengths in mm or Pint lengths. A box
+takes full side lengths, a cylinder takes radius and full length along local z,
+and a sphere takes radius. Each solid is centered at its local origin.
+
+```python
+import json
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import Assembly, Box, Placement, SubstanceRef
+from pyrite.units import Q_
+
+foil = Box(Q_([5000, 5000, 10], "um"))
+front = Placement(
+    "front", foil, PlanarPose((0, 0, 10)),
+    substance=SubstanceRef("crystal", "silicon"), role="filter",
+)
+rear = Placement(
+    "rear", foil, PlanarPose((0, 0, 20), x_axis=(0, 1, 0)),
+    substance=SubstanceRef("medium", "aluminum"), role="filter",
+)
+mount = Assembly((front, rear))
+saved = json.dumps(mount.to_manifest())
+loaded = Assembly.from_manifest(json.loads(saved))
+assert loaded.digest() == mount.digest()
+filters = loaded.to_filters()
+axis = loaded.filter_path("/rear") + ".body.thickness_mm"
+assert axis == "filters[1].body.thickness_mm"
+```
+
+Pass `filters` to a [planar detector scene](../python-scene-recipes.md)
+and use `Sweep(scene, {axis: [0.01, 0.02]})` to change only the rear foil.
+The prefix assumes the scene uses precisely these filters in this order.
+The resulting sweep uses existing filter validation and observation identities.
+
+To nest a group, use `Assembly((Placement("stage", mount, pose),))`.
+Local poses rotate then translate into the parent. Root coordinates for
+filters are target-centred lab mm. `occurrences()` maps absolute keys such
+as `/stage/rear` to the composed placements. Display labels may repeat.
+Sibling keys must be unique. Use letters, digits, underscores, dots or hyphens
+and start with a letter, digit or underscore. Bind each leaf to a substance
+and a role. A placement does not set the crystal lattice cut.
+
+Only boxes with the `filter` role lower to scene filters. The `transport`
+role, cylinders and spheres are available for description only. Unsupported
+assemblies fail as a whole. A serialized description does not certify a
+non-overlapping scene or a supported physics route.
+
+The experimental `pyrite.assembly.v1` JSON object stores a `definitions`
+mapping with a `root` assembly. Ordered placements reference definitions by
+document-local key. Save the returned manifest to retain sharing and labels.
+The digest covers ordered paths, shapes, poses, substance references and roles.
+It excludes display labels, definition sharing and catalog contents. Use the
+existing simulation identity for scientific replay. Promotion requires stable
+file migration, validated additional roles and geometry-specific backend tests.
 
 ## Crystal cuts
 

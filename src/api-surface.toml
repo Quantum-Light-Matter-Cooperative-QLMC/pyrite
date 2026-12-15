@@ -114,6 +114,11 @@ build_crystal = { target = "pyrite.materials.authoring:build_crystal", status = 
 save_material = { target = "pyrite.materials.authoring:save_material", status = "advanced-stable" }
 
 [package_exports."pyrite.geometry"]
+Assembly = { target = "pyrite.campaign.assembly:Assembly", status = "experimental" }
+Box = { target = "pyrite.campaign.assembly:Box", status = "experimental" }
+Cylinder = { target = "pyrite.campaign.assembly:Cylinder", status = "experimental" }
+Placement = { target = "pyrite.campaign.assembly:Placement", status = "experimental" }
+Sphere = { target = "pyrite.campaign.assembly:Sphere", status = "experimental" }
 # Quantity spacing/with_spacing retain numeric spacing_ang records.
 BlazedGrooves = { target = "pyrite.campaign.geometry:BlazedGrooves", status = "advanced-stable" }
 CrystalCut = { target = "pyrite.campaign.geometry:CrystalCut", status = "advanced-stable" }

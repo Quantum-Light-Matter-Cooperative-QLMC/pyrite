@@ -38,6 +38,7 @@ all research diagnostics can be used in production `Case` instances.
 
 | Research interface | Domain owner / intended stable destination | Status, units and constraints | Facade |
 | --- | --- | --- | --- |
+| `Assembly`, `Placement`, `Box`, `Cylinder`, `Sphere` | `pyrite.geometry` | [Experimental assembly descriptions](python-api/geometry.md#experimental-assemblies) in mm. Only filter boxes lower to Scene. | Geometry domain only |
 | `directional_source(s)`, `DirectionalSpectrum` | `radiation` / `results` | Experimental detector-free signed angular-plane sampling. Escaped density **photons/(incident electron eV sr)**, not angular-bin counts; individual case/source constraints remain. | `experimental.radiation` |
 | `simulate_photon_continuum`, `PhotonContinuumObservation`, continuum tally/save/load | `transport` / `observations` | Experimental weighted-photon continuum reference and physical-aperture observations. Reduced spectra are **photons/(incident electron eV)** integrated over aperture; saved tallies cannot restart tracks. | `experimental.observations` |
 | `simulate_photon_events`, `PhotonEventObservation`, relaxation budget and event tally/save/load | `transport` / `observations` | Experimental physical-event reference with separately accounted energy budget. Event and continuum observations are not interchangeable; reduced artifacts are not checkpoints. | `experimental.observations` |
