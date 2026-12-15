@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 from ...campaign.assembly import CSG
 from .._assembly_mesh import assembly_meshes
 from .._style import assembly_color
+from ._assembly_overlay import add_comparison, add_section
 from .camera import CAMERA_PRESETS, scene_camera
 
 if TYPE_CHECKING:
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from ...campaign.stl import STLMesh
     from ...detectors import PlanarPose
     from ...geometry import Assembly
+    from ...montecarlo.trajectory_selection import TrajectorySelection
 
 
 def _camera_buttons() -> list[dict]:
@@ -35,10 +37,14 @@ def assembly_figure(
     assembly: Assembly,
     *,
     probe: tuple[Sequence[float], Sequence[float]] | None = None,
+    comparison: TrajectorySelection | None = None,
+    max_segments: int = 10000,
     resolution: int = 48,
 ) -> go.Figure:
     """Inspect an experimental assembly in lab mm, with one mesh per occurrence.
 
+    Pass a saved trajectory selection as comparison for an unassociated
+    overlay capped at max_segments steps including vacuum legs.
     The optional probe is (origin_mm, unit_direction). Its segments use the
     analytic CPU preview through the last exit. Red indicates sampled overlap.
     Curved surfaces use a multiple of four from 8 to 256 angular divisions.
@@ -49,6 +55,8 @@ def assembly_figure(
     fig = go.Figure()
     colors = _add_assembly(fig, assembly, resolution)
     has_hits = _add_probe(fig, assembly, probe, colors)
+    if comparison is not None:
+        add_comparison(fig, comparison, max_segments)
     return _finish(fig, "Assembly inspection", resolution, has_hits=has_hits)
 
 
@@ -57,12 +65,17 @@ def stl_figure(
     *,
     pose: PlanarPose,
     reference: Assembly | None = None,
+    section: PlanarPose | None = None,
+    comparison: TrajectorySelection | None = None,
+    max_segments: int = 10000,
     resolution: int = 48,
 ) -> go.Figure:
     """Place one unbound STL surface for visual comparison in lab mm.
 
     The pose maps the file origin and axes into the lab. Reference solids
     use the assembly display resolution. Imported triangles remain intact.
+    A section plane draws transverse cuts in lab mm. As in assembly_figure,
+    comparison overlays selected saved steps up to max_segments.
     No transport, material assignment or analytic probe is implied.
     """
     fig = go.Figure()
@@ -96,6 +109,10 @@ def stl_figure(
             ),
         )
     )
+    if section is not None:
+        add_section(fig, np.column_stack((x, y, z)), mesh.faces, section)
+    if comparison is not None:
+        add_comparison(fig, comparison, max_segments)
     return _finish(fig, "STL inspection · unbound", resolution)
 
 
@@ -150,6 +167,9 @@ def _finish(fig: go.Figure, title: str, resolution: int, *, has_hits: bool = Fal
     metadata = dict(fig.layout.meta or {})
     if metadata.get("sampled_csg"):
         title += f" · sampled CSG ({resolution}³)"
+    if "comparison" in metadata:
+        info = metadata["comparison"]
+        title += f" · unassociated comparison ({info['selection']['segments']}/{info['total_segments']} material steps)"
     buttons = _camera_buttons()
     buttons.insert(
         0,
@@ -294,8 +314,8 @@ def _fixed_frame(fig: go.Figure) -> dict:
     spatial = [t for t in fig.data if t.type in ("mesh3d", "scatter3d")]
     for name in "xyz":
         coords = [getattr(t, name) for t in spatial]
-        low = min((np.min(a) for a in coords), default=0.0)
-        high = max((np.max(a) for a in coords), default=1.0)
+        low = min((np.nanmin(a) for a in coords), default=0.0)
+        high = max((np.nanmax(a) for a in coords), default=1.0)
         width = widths[name] = high - low
         if not np.isfinite(width) or width <= 0:
             raise ValueError("Cannot display an unresolved 3D extent")

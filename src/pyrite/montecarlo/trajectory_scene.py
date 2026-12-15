@@ -21,6 +21,24 @@ from .trajectory_export import _BLOCK_ROWS, _field_data, _pieces, export_segment
 from .trajectory_selection import TrajectorySelection
 
 
+def _scene_frame(handle):
+    """Decode the recorded sample-to-lab placement for saved track views."""
+    case = json.loads(handle["case"].attrs["json"])
+    scene = json.loads(handle["scene"].attrs["json"]) if "scene" in handle else None
+    if scene is not None and (
+        not isinstance(scene, dict)
+        or scene.get("schema") != "pyrite.trajectory-scene.v1"
+        or scene.get("units") != "mm"
+        or scene.get("frame") != "lab"
+    ):
+        raise TrajectoryArtifactError("unsupported trajectory scene schema, units or frame")
+    rotation = case_rotation(case)
+    origin = np.asarray((scene or {}).get("sample_origin_lab_mm", [0.0, 0.0, 0.0]), dtype=float)
+    if origin.shape != (3,) or not np.all(np.isfinite(origin)):
+        raise TrajectoryArtifactError("scene sample_origin_lab_mm must be a finite 3-vector")
+    return case, scene, rotation, origin
+
+
 def scene_output_paths(output: Path) -> tuple[Path, Path]:
     """Return close-up and instrument manifest destinations for a track VTP."""
     return output.with_suffix(".vtm"), output.with_name(output.stem + ".instrument.vtm")
@@ -136,23 +154,7 @@ def export_trajectory_scene(
     staged = [directory / "closeup.vtm", directory / "instrument.vtm"]
     try:
         with h5py.File(artifact, "r") as handle:
-            case = json.loads(handle["case"].attrs["json"])
-            scene = json.loads(handle["scene"].attrs["json"]) if "scene" in handle else None
-            if scene is not None and (
-                not isinstance(scene, dict)
-                or scene.get("schema") != "pyrite.trajectory-scene.v1"
-                or scene.get("units") != "mm"
-                or scene.get("frame") != "lab"
-            ):
-                raise TrajectoryArtifactError("unsupported trajectory scene schema, units or frame")
-            rotation = case_rotation(case)
-            origin = np.asarray(
-                (scene or {}).get("sample_origin_lab_mm", [0.0, 0.0, 0.0]), dtype=float
-            )
-            if origin.shape != (3,) or not np.all(np.isfinite(origin)):
-                raise TrajectoryArtifactError(
-                    "scene sample_origin_lab_mm must be a finite 3-vector"
-                )
+            case, scene, rotation, origin = _scene_frame(handle)
             layers = case.get("abs_layers")
             thickness = float(layers[-1][1] if layers else case["thickness_ang"])
             transport = transport_view(handle)

@@ -324,6 +324,36 @@ reversed face or multiple shells require review in the source model.
 Self-intersections and agreement with the original CAD tolerances remain
 unchecked. Passing inspection does not authorize transport.
 
+### Compare a section and saved steps
+
+Use a plane in lab mm to cut the placed STL. For a collar spanning
+0 to 2 mm in lab z, try a plane at 0.75 mm. Pick a height clear of mesh
+vertices. A missed shell or numerically unresolved vertex cut raises an
+error. The lines show individual triangle intersections. They establish
+neither interior ownership nor a transport boundary.
+
+```python
+from pyrite.montecarlo.trajectory_selection import select_trajectories
+
+tracks = select_trajectories("saved.h5", first=2)
+plane = PlanarPose((0, 0, 0.75))
+view = stl_figure(mesh, pose=pose, section=plane, comparison=tracks)
+view.write_html("comparison.html", include_plotlyjs=True)
+```
+
+Use **Translucent** or hide the surface to inspect the cut. Both
+`assembly_figure` and `stl_figure` accept `comparison`. The title reports
+selected versus total material steps. Hover for recorded lineage and layer.
+The default `max_segments=10000` includes dashed vacuum legs. Select whole
+histories to include those legs. Each step has independent endpoints.
+
+The viewer rotates sample coordinates into lab axes, converts Å to mm
+and applies the recorded sample origin (zero for captures without a scene).
+A comparison does not establish that the capture belongs to the displayed
+assembly. Incompatible recorded units, frames or assembly digests raise an
+error. Very small offsets can disappear at overview scale. For a separate
+lab Å view, use the [trajectory scene export](../trajectory-workflows.md).
+
 ## Crystal cuts
 
 `CrystalCut` sets the lattice orientation relative to a flat slab's entrance
