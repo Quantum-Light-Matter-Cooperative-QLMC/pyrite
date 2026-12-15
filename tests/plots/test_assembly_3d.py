@@ -1,0 +1,84 @@
+"""3D preview surfaces share the section probes' lab-frame placements."""
+
+import json
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import Assembly, Box, Cylinder, Placement, Sphere, SubstanceRef
+from pyrite.plots._assembly_mesh import assembly_meshes
+from pyrite.plots.plotly.assembly import assembly_figure
+
+
+def _fixture():
+    pose = PlanarPose((10, 20, 30), normal=(1, 0, 0), x_axis=(0, 1, 0))
+    parts = Assembly(
+        tuple(
+            Placement(
+                key,
+                shape,
+                PlanarPose((0, 0, z)),
+                substance=SubstanceRef("medium", "aluminum"),
+                role="transport",
+            )
+            for key, shape, z in (
+                ("plate", Box((4, 6, 2)), 0),
+                ("pin", Cylinder(2, 4), 5),
+                ("ball", Sphere(1), 10),
+            )
+        )
+    )
+    return Assembly((Placement("stage", parts, pose),))
+
+
+@pytest.mark.parametrize("resolution", [8, 48])
+def test_meshes_are_closed_outward_and_placed_once(resolution):
+    assembly = _fixture()
+    meshes = list(assembly_meshes(assembly, resolution=resolution))
+    assert [block[0] for block in meshes] == list(assembly.occurrences())
+    for (_, part, points, faces), size in zip(
+        meshes, [(2, 4, 6), (4, 4, 4), (2, 2, 2)], strict=True
+    ):
+        np.testing.assert_allclose(np.ptp(points, axis=0), size, atol=1e-13)
+        np.testing.assert_allclose(points.mean(axis=0), part.pose.center_mm, atol=1e-12)
+        a, b, c = points[faces].transpose(1, 0, 2)
+        normals = np.cross(b - a, c - a)
+        assert (np.sum(normals * (a - part.pose.center_mm), axis=1) > 0).all()
+        edges = Counter(
+            (i, j) for face in faces for i, j in zip(face, np.roll(face, -1), strict=True)
+        )
+        assert all(count == edges[j, i] == 1 for (i, j), count in edges.items())
+
+
+def test_figure_probe_matches_spans_and_embeds_local_script(tmp_path):
+    scene = _fixture()
+    before = scene.digest()
+    figure = assembly_figure(scene, probe=((7, 20, 30), (1, 0, 0)), resolution=8)
+    assert [t.name for t in figure.data[:3]] == list(scene.occurrences())
+    assert figure.layout.scene.aspectmode == "data"
+    assert figure.layout.meta["assembly_digest"] == before
+    assert "aluminum" in figure.data[0].hovertemplate
+    spans = scene.trace((7, 20, 30), (1, 0, 0))
+    assert len(figure.data) == len(spans) + 4
+    for trace, span in zip(figure.data[3:-1], spans, strict=True):
+        np.testing.assert_allclose(
+            np.column_stack((trace.x, trace.y, trace.z)), [span.start_mm, span.end_mm]
+        )
+    strip = figure.data[-1]
+    np.testing.assert_allclose(strip.base, [s.entry_mm for s in spans])
+    np.testing.assert_allclose(strip.x, [s.length_mm for s in spans])
+    path = tmp_path / "preview.html"
+    figure.write_html(path, include_plotlyjs=True)
+    html = path.read_text()
+    assert "<script src=" not in html and "Plotly.newPlot" in html
+    assert json.loads(figure.to_json())["layout"]["meta"]["units"] == "mm"
+    assert scene.digest() == before
+
+
+def test_resolution_and_probe_refusals():
+    with pytest.raises(ValueError, match="resolution"):
+        assembly_figure(_fixture(), resolution=7)
+    with pytest.raises(ValueError, match="unit"):
+        assembly_figure(_fixture(), probe=((0, 0, 0), (0, 0, 0)))

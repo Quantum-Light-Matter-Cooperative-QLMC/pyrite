@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 
 from ..._planar_geometry import PlanarPose
+from .._style import assembly_color
 
 if TYPE_CHECKING:
     from ...geometry import Assembly
@@ -52,8 +53,7 @@ def plot_assembly_section(
     spans = assembly.trace(origin, plane.x_axis)
 
     parts = assembly.occurrences()
-    palette = ("#177e89", "#efad47", "#595ca6", "#66a249", "#bb6293", "#4679bb")
-    colors = {path: palette[i % len(palette)] for i, path in enumerate(parts)}
+    colors = {path: assembly_color(i) for i, path in enumerate(parts)}
     overlap, vacuum = "#d63434", "#edf1f5"
     cmap = ListedColormap([overlap, vacuum, *colors.values()])
     fig, (image, bar) = plt.subplots(

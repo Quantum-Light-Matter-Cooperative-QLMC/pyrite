@@ -1,0 +1,213 @@
+"""Interactive lab-frame assembly preview with no transport side effects."""
+
+from __future__ import annotations
+
+from html import escape
+from typing import TYPE_CHECKING
+
+import plotly.graph_objects as go
+
+from .._assembly_mesh import assembly_meshes
+from .._style import assembly_color
+from .camera import CAMERA_PRESETS, scene_camera
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ...geometry import Assembly
+
+
+def _camera_buttons() -> list[dict]:
+    buttons = []
+    for label, (axis, azimuth, elevation) in CAMERA_PRESETS.items():
+        camera = scene_camera(azimuth, elevation, 1.7, orbit_axis=axis, orthographic=True)
+        buttons.append(
+            dict(label=label.capitalize(), method="relayout", args=[{"scene.camera": camera}])
+        )
+    return buttons
+
+
+def assembly_figure(
+    assembly: Assembly,
+    *,
+    probe: tuple[Sequence[float], Sequence[float]] | None = None,
+    resolution: int = 48,
+) -> go.Figure:
+    """Inspect an experimental assembly in lab mm, with one mesh per occurrence.
+
+    The optional probe is (origin_mm, unit_direction). Its segments use the
+    analytic CPU preview through the last exit. Red indicates sampled overlap.
+    Curved surfaces use a multiple of four from 8 to 256 angular divisions.
+    This is a display approximation. Save the returned Plotly figure with
+    write_html(include_plotlyjs=True) for an offline viewer.
+    """
+    fig = go.Figure()
+    colors = {}
+    for index, (path, part, points, triangles) in enumerate(
+        assembly_meshes(assembly, resolution=resolution)
+    ):
+        assert part.substance is not None
+        ref = part.substance
+        color = colors[path] = assembly_color(index)
+        x, y, z = points.T
+        i, j, k = triangles.T
+        fig.add_trace(
+            go.Mesh3d(
+                x=x,
+                y=y,
+                z=z,
+                i=i,
+                j=j,
+                k=k,
+                name=path,
+                showlegend=True,
+                legendgroup=path,
+                color=color,
+                opacity=1.0,
+                flatshading=True,
+                lighting=dict(ambient=0.65, diffuse=0.75, specular=0.18, roughness=0.75),
+                meta=dict(
+                    path=path,
+                    role=part.role,
+                    substance=ref.key,
+                    namespace=ref.kind,
+                    label=part.label,
+                ),
+                hovertemplate=(
+                    f"<b>{escape(path)}</b><br>{escape(part.label or type(part.item).__name__)}"
+                    f"<br>{ref.kind} · {escape(ref.key)}<br>Role · {part.role}"
+                    "<br>(%{x:.5g}, %{y:.5g}, %{z:.5g}) mm<extra></extra>"
+                ),
+            )
+        )
+    spans = assembly.trace(*probe) if probe is not None else ()
+    if spans:
+        strip = []
+        for index, span in enumerate(spans):
+            x, y, z = zip(span.start_mm, span.end_mm, strict=True)
+            color = (
+                "#d63434"
+                if len(span.paths) > 1
+                else colors[span.paths[0]]
+                if span.paths
+                else "#36445a"
+            )
+            owners = " + ".join(span.paths) or "Vacuum"
+            strip.append(color if span.paths else "#dae4ec")
+            fig.add_trace(
+                go.Scatter3d(
+                    x=x,
+                    y=y,
+                    z=z,
+                    mode="lines+markers",
+                    name="Probe",
+                    legendgroup="probe",
+                    showlegend=index == 0,
+                    line=dict(color=color, width=7, dash="solid" if span.paths else "dash"),
+                    marker=dict(size=3, color=color),
+                    meta=dict(paths=span.paths, length_mm=span.length_mm),
+                    hovertemplate=f"<b>{owners}</b><br>{span.length_mm:.7g} mm<extra></extra>",
+                )
+            )
+
+        fig.add_trace(
+            go.Bar(
+                orientation="h",
+                y=["Probe"] * len(spans),
+                base=[s.entry_mm for s in spans],
+                x=[s.length_mm for s in spans],
+                marker_color=strip,
+                showlegend=False,
+                text=[" + ".join(s.paths) or "Vacuum" for s in spans],
+                textposition="none",
+                hovertemplate="<b>%{text}</b><br>%{x:.6g} mm<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            xaxis=dict(
+                domain=[0.04, 0.98],
+                range=[0, spans[-1].exit_mm],
+                fixedrange=True,
+                title="Distance along probe (mm)",
+            ),
+            yaxis=dict(domain=[0.0, 0.045], fixedrange=True, showticklabels=False),
+        )
+        hits = sum(len(s.paths) > 1 for s in spans)
+        fig.add_annotation(
+            xref="paper",
+            yref="paper",
+            x=0.04,
+            y=0.05,
+            showarrow=False,
+            xanchor="left",
+            yanchor="bottom",
+            text=f"<b>Probe</b>   ·   {len(spans)} intervals   ·   overlaps in red ({hits})   ·   gray is vacuum",
+        )
+    elif probe is not None:
+        fig.add_annotation(
+            xref="paper",
+            yref="paper",
+            x=0.5,
+            y=0.0,
+            text="Probe misses all solids",
+            showarrow=False,
+        )
+
+    def axis(name):
+        return dict(
+            title=f"{name} (mm)", showbackground=False, gridcolor="#d7e0e7", zerolinecolor="#aabcc9"
+        )
+
+    buttons = _camera_buttons()
+    buttons.insert(
+        0,
+        dict(
+            label="Overview",
+            method="relayout",
+            args=[{"scene.camera": scene_camera(-64, 25, 1.7, orthographic=True)}],
+        ),
+    )
+    mesh_indices = list(range(len(colors)))
+    common = dict(
+        type="buttons",
+        direction="right",
+        xanchor="left",
+        yanchor="bottom",
+        y=1.01,
+        bordercolor="#d7e0e7",
+        bgcolor="white",
+        showactive=False,
+    )
+    fig.update_layout(
+        title=dict(text="Assembly inspection", x=0.035, y=0.97),
+        margin=dict(t=108, r=28, b=50, l=20),
+        height=700,
+        template="plotly_white",
+        font=dict(family="Arial, sans-serif", color="#183044"),
+        legend=dict(title="Occurrences", x=1.01, y=0.96, groupclick="togglegroup"),
+        meta=dict(
+            assembly_digest=assembly.digest(), units="mm", frame="lab", resolution=resolution
+        ),
+        scene=dict(
+            domain=dict(y=[0.10 if spans else 0.0, 1.0]),
+            xaxis=axis("X"),
+            yaxis=axis("Y"),
+            zaxis=axis("Z"),
+            aspectmode="data",
+            camera=buttons[0]["args"][0]["scene.camera"],
+            dragmode="orbit",
+        ),
+        updatemenus=[
+            dict(common, x=0.01, buttons=buttons),
+            dict(
+                common,
+                x=1.0,
+                xanchor="right",
+                buttons=[
+                    dict(label=label, method="restyle", args=[{"opacity": opacity}, mesh_indices])
+                    for label, opacity in (("Solid", 1.0), ("Translucent", 0.32))
+                ],
+            ),
+        ],
+    )
+    return fig

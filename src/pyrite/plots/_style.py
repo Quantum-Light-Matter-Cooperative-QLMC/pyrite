@@ -32,3 +32,9 @@ def energy_color(E0, energies):
     except ValueError:
         i = 0
     return _ENERGY_PALETTE[i % len(_ENERGY_PALETTE)]
+
+
+def assembly_color(index: int) -> str:
+    """Shared occurrence palette for the section image and interactive surfaces."""
+    palette = ("#177e89", "#efad47", "#595ca6", "#66a249", "#bb6293", "#4679bb")
+    return palette[index % len(palette)]
