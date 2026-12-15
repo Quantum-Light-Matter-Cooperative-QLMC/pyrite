@@ -37,7 +37,6 @@ from ._kernels import (
     _RESONANCE_ROOT_RTOL,
     _accumulate_edge_truncation,
     _audit_skips_reduction,
-    _cxr_amp_sq_core,
     _cxr_kin_core,
     _cxr_weight_core,
     _escape_length,
@@ -49,7 +48,7 @@ from ._kernels import (
     _segment_escape_distance,
     _sincsq_lineshape,
 )
-from ._line_amplitude import _cxr_amp_sq_total_core
+from ._line_amplitude import _incoherent_amplitudes
 from ._line_interp import _block_line_bracket, _gather_line_tables, _line_table_bracket
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
@@ -785,47 +784,7 @@ def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron, keep, 
 
 
 def _line_amplitudes(st, bt, blk, with_components):
-    """``(A2, A2_pxr, A2_cbs)`` summed over both polarizations; the components are
-    ``None`` unless ``with_components``.
-
-    PXR/CBS amplitudes are read only by the component spectra and the line
-    attribution audit; without either, the kernel returns |A|^2 alone. The
-    first polarization seeds each sum (``0 + a2 == a2`` bit for bit, as
-    ``|A|^2 >= 0``), saving the zero fill and one add (#862).
-    """
-    A2 = A2_pxr = A2_cbs = None
-    for E_pol, g_dot_e in ((bt.ES, bt.G_DOT_ES), (bt.EP, bt.G_DOT_EP)):
-        if E_pol.ndim == 3:
-            ex, ey, ez = E_pol[..., 0], E_pol[..., 1], E_pol[..., 2]
-        else:
-            ex, ey, ez = E_pol[:, 0][None, :], E_pol[:, 1][None, :], E_pol[:, 2][None, :]
-            g_dot_e = g_dot_e[None, :]
-        v_dot_e, k_dot_e = _polarization_terms(st, blk, ex, ey, ez)
-        args = (
-            blk.chi_re,
-            blk.chi_im,
-            blk.u_re,
-            blk.u_im,
-            bt.g2,
-            g_dot_e,
-            blk.k_mag,
-            v_dot_e,
-            blk.vdg,
-            blk.k_dot_g,
-            blk.k_dot_v,
-            blk.gamma,
-            blk.detuning,
-            k_dot_e,
-            _recoil_compton_ang(),
-        )
-        if with_components:
-            a2, a2p, a2c = _cxr_amp_sq_core(*args)
-            A2_pxr = a2p if A2_pxr is None else A2_pxr + a2p
-            A2_cbs = a2c if A2_cbs is None else A2_cbs + a2c
-        else:
-            a2 = _cxr_amp_sq_total_core(*args)
-        A2 = a2 if A2 is None else A2 + a2
-    return A2, A2_pxr, A2_cbs
+    return _incoherent_amplitudes(st, bt, blk, with_components, _polarization_terms)
 
 
 def _batched_incoherent_block(st, bt, blk, cxr_batch):

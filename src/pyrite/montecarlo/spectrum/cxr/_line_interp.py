@@ -8,7 +8,18 @@ from ...._backend import REAL, xp
 from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
 from . import _fused, _pair_mask
-from ._kernels import _interp_gather_cxr_tables, _interp_index, _log_interp_fraction
+from ._kernels import (
+    _interp_gather2d,
+    _interp_gather_cxr_tables,
+    _interp_index,
+    _log_interp_fraction,
+)
+
+_TRIAL_SKIP_SLAB_MU = False
+_COUPLING_GATHER = {
+    np.dtype(dtype): _fused.interp_gather_kernel(dtype, slab_mu=False)
+    for dtype in (np.float32, np.float64)
+}
 
 
 def _ferrite_line_bracket(native, st, bt, pack_incoherent):
@@ -76,6 +87,13 @@ def _block_line_bracket(native, st, bt, pack_incoherent, omega_res, delta, grad2
         bt.hi_keep,
         native_bracket=native_bracket,
         native_fused=native_fused,
+        log_span=st.log_span,
+        slab_mu=not (
+            _TRIAL_SKIP_SLAB_MU
+            and pack_incoherent
+            and xp.__name__ == "cupy"
+            and bt.escape_mu is not None
+        ),
     )
     return (k_mag, E_res, keep), bracket, native_bracket
 
@@ -91,6 +109,8 @@ def _line_bracket(
     *,
     native_bracket=None,
     native_fused=None,
+    log_span=None,
+    slab_mu=True,
 ):
     """Refracted ``|k|``, ``E_res``, the keep mask and the shared bracket.
 
@@ -117,11 +137,13 @@ def _line_bracket(
         hbarc=HBARC_EV_ANG,
         lo_keep=lo_keep,
         hi_keep=hi_keep,
+        log_span=log_span,
+        slab_mu=slab_mu,
     )
     if fused is not None:
         return fused
     k_mag, E_res, keep = _line_kinematics(omega_res, delta, grad2, cxr_electron, lo_keep, hi_keep)
-    return k_mag, E_res, keep, *_line_table_bracket(E_res, E_tab_g, native_bracket)
+    return k_mag, E_res, keep, *_line_table_bracket(E_res, E_tab_g, native_bracket, slab_mu=slab_mu)
 
 
 def _line_kinematics(omega_res, delta, grad2, cxr_electron, lo_keep, hi_keep):
@@ -131,11 +153,11 @@ def _line_kinematics(omega_res, delta, grad2, cxr_electron, lo_keep, hi_keep):
     return k_mag, E_res, keep
 
 
-def _line_table_bracket(E_res, E_tab_g, native_bracket):
+def _line_table_bracket(E_res, E_tab_g, native_bracket, *, slab_mu=True):
     if native_bracket is not None:
         return native_bracket(np.ascontiguousarray(E_res), np.ascontiguousarray(E_tab_g))
     idx, frac, below, above = _interp_index(E_res, E_tab_g)
-    log_frac = _log_interp_fraction(E_res, E_tab_g, idx)
+    log_frac = _log_interp_fraction(E_res, E_tab_g, idx) if slab_mu else None
     return idx, frac, log_frac, below, above
 
 
@@ -144,6 +166,8 @@ def _ferrite_cxr_rayon():
 
 
 def _gather_line_tables(native, bracket, table_rows, *tables):
+    if bracket[2] is None:
+        return (*_gather_couplings(bracket, table_rows, tables[:-1]), None)
     if native is None:
         return _interp_gather_cxr_tables(*bracket, *tables, table_rows)
     # Packed CPU scoring uses one row per survivor. Ferrite's flat bracket
@@ -165,3 +189,22 @@ def _gather_line_tables(native, bracket, table_rows, *tables):
     else:
         values = native.line_gather(*args)
     return tuple(a[:, None] for a in values) if packed else values
+
+
+def _gather_couplings(bracket, table_rows, tables):
+    idx, frac, _, below, above = bracket
+    kernel = _COUPLING_GATHER.get(frac.dtype)
+    if kernel is None or idx.dtype.kind not in "iu" or any(t.dtype != frac.dtype for t in tables):
+        return tuple(_interp_gather2d(idx, frac, below, above, t, table_rows) for t in tables)
+    flat = kernel(
+        idx,
+        frac,
+        below,
+        above,
+        *tables,
+        xp.ascontiguousarray(table_rows, dtype=xp.int32),
+        np.int32(idx.shape[-1]),
+        np.int32(tables[0].shape[1]),
+        size=idx.size,
+    )
+    return tuple(value.reshape(idx.shape) for value in flat)

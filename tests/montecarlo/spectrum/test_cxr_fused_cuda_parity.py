@@ -11,7 +11,7 @@ import pytest
 from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo.spectrum import segment_escape
-from pyrite.montecarlo.spectrum.cxr import _fused, _kernels, _line_amplitude
+from pyrite.montecarlo.spectrum.cxr import _batched, _fused, _kernels, _line_amplitude, _line_interp
 
 cp = pytest.importorskip("cupy")
 
@@ -78,7 +78,8 @@ def chain(monkeypatch):
 
 
 @pytest.mark.parametrize("with_grad2", [True, False])
-def test_in_medium_root_matches_chain(chain, with_grad2):
+@pytest.mark.parametrize("hint", [False, True])
+def test_in_medium_root_matches_chain(chain, with_grad2, hint, monkeypatch):
     if _REAL == np.float32 and REAL == np.float64:
         pytest.skip("the chain promotes its NaN fill to the float64 backend dtype")
     e_tab = _e_tab()
@@ -89,13 +90,15 @@ def test_in_medium_root_matches_chain(chain, with_grad2):
     v_dot_grad = _f32(_RNG.uniform(-2.0, 2.0, (_N, 1)))
     grad2 = _f32(_RNG.uniform(0.0, 3.0, (_N, 1))) if with_grad2 else None
     args = (denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad, grad2)
+    monkeypatch.setattr(_fused, "_TRIAL_ROOT_HINT", hint)
     fused = _kernels._in_medium_kinematics(*args)
     chain()
     for actual, expected in zip(fused, _kernels._in_medium_kinematics(*args), strict=True):
         _assert_bitwise(actual, expected)
 
 
-def test_line_bracket_matches_chain():
+@pytest.mark.parametrize("mode", ["direct", "cached", "couplings"])
+def test_line_bracket_matches_chain(mode):
     e_tab = _e_tab()
     E_tab = cp.asarray(e_tab)
     omega = cp.asnumpy(_spiky((_N, _NG), 0.0, 2200.0 / HBARC_EV_ANG))
@@ -108,7 +111,16 @@ def test_line_bracket_matches_chain():
     electron = cp.asarray(_RNG.random((_N, 1)) > 0.1)
     lo_keep, hi_keep = 700.0 + 1e-9, 1050.0 + 3e-9
     fused = _fused.line_bracket(
-        omega, delta, grad2, electron, E_tab, hbarc=HBARC_EV_ANG, lo_keep=lo_keep, hi_keep=hi_keep
+        omega,
+        delta,
+        grad2,
+        electron,
+        E_tab,
+        hbarc=HBARC_EV_ANG,
+        lo_keep=lo_keep,
+        hi_keep=hi_keep,
+        log_span=_fused.line_log_span(E_tab) if mode == "cached" else None,
+        slab_mu=mode != "couplings",
     )
     k_mag = omega * cp.sqrt(cp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * delta + delta**2 * grad2))
     E_res = HBARC_EV_ANG * omega
@@ -117,7 +129,10 @@ def test_line_bracket_matches_chain():
     log_frac = _kernels._log_interp_fraction(E_res, E_tab, idx)
     expected = (k_mag, E_res, keep, idx, frac, log_frac, below, above)
     for actual, want in zip(fused, expected, strict=True):
-        _assert_bitwise(actual, want)
+        if mode == "couplings" and want is log_frac:
+            assert actual is None
+        else:
+            _assert_bitwise(actual, want)
 
 
 def test_polarization_and_weights_match_chain():
@@ -233,6 +248,63 @@ def test_amplitude_only_kernel_matches_full_kernel():
     _assert_bitwise(alone, full[0])
 
 
+@pytest.mark.parametrize("history", [False, True])
+@pytest.mark.parametrize("h", [0.0, 3.86e-3])
+def test_pair_amplitude_matches_separate_polarizations(history, h, monkeypatch):
+    from types import SimpleNamespace
+
+    rows = 17
+    pair = (rows, _NG)
+    pol = pair if history else (_NG,)
+    row = (rows, 1)
+    st = SimpleNamespace(escape_gradient=_spiky((rows, 3), -0.2, 0.2))
+    bt = SimpleNamespace(
+        ES=_spiky((*pol, 3), -1, 1),
+        EP=_spiky((*pol, 3), -1, 1),
+        G_DOT_ES=_spiky(pol, -1, 1),
+        G_DOT_EP=_spiky(pol, -1, 1),
+        g2=_spiky((_NG,), 0.5, 2.0),
+    )
+    blk = SimpleNamespace(
+        sb=slice(None),
+        vx=_spiky(row, -0.3, 0.3),
+        vy=_spiky(row, -0.3, 0.3),
+        vz=_spiky(row, 0.4, 0.9),
+        omega_res=_spiky(pair, 0.1, 3.0),
+        delta=_spiky(pair, -1e-4, 1e-4),
+        chi_re=_spiky(pair, -1, 1),
+        chi_im=_spiky(pair, -1, 1),
+        u_re=_spiky(pair, -1, 1),
+        u_im=_spiky(pair, -1, 1),
+        k_mag=_spiky(pair, 0.1, 3.0),
+        vdg=_spiky(pair, -0.1, 0.1),
+        k_dot_g=_spiky(pair, -0.1, 0.1),
+        k_dot_v=_spiky(pair, 0.0, 4.0),
+        gamma=_spiky(row, 1.0, 5.0),
+        detuning=_spiky(pair, -1.0, 1.0),
+    )
+    blk.vdg[0] = h * bt.g2 / (2.0 * blk.gamma[0])
+    monkeypatch.setattr(_line_amplitude, "_recoil_compton_ang", lambda: _REAL(h))
+    ref, *_ = _batched._line_amplitudes(st, bt, blk, False)
+    components = _batched._line_amplitudes(st, bt, blk, True)
+    monkeypatch.setattr(_line_amplitude, "_TRIAL_SHARED_AMPLITUDE", True)
+    actual, pxr, cbs = _batched._line_amplitudes(st, bt, blk, False)
+    assert pxr is None and cbs is None
+    actual_host = cp.asnumpy(actual)
+    for expected in (ref, components[0]):
+        expected_host = cp.asnumpy(expected)
+        np.testing.assert_array_equal(np.isfinite(actual_host), np.isfinite(expected_host))
+        np.testing.assert_array_equal(actual_host > 0, expected_host > 0)
+        # Combining the kernels can change the compiler's contraction near the sum.
+        np.testing.assert_allclose(
+            actual_host, expected_host, rtol=8 * np.finfo(_REAL).eps, atol=0, strict=True
+        )
+    for value, expected in zip(
+        _batched._line_amplitudes(st, bt, blk, True), components, strict=True
+    ):
+        _assert_bitwise(value, expected)
+
+
 @pytest.mark.parametrize("n_mu", [1, 2, 3])
 def test_interp_gather_matches_chain(n_mu, monkeypatch):
     """The fused coupling/mu gather equals the per-table CuPy blends (#1588)."""
@@ -255,6 +327,12 @@ def test_interp_gather_matches_chain(n_mu, monkeypatch):
     monkeypatch.setattr(_kernels, "_INTERP_GATHER_CXR_TABLES", {})
     chain = _kernels._interp_gather_cxr_tables(*args)
     for actual, want in zip(fused[:4], chain[:4], strict=True):
+        _assert_bitwise(actual, want)
+    without_mu = _line_interp._gather_line_tables(
+        None, (idx, frac, None, below, above), table_row, *tables, log_mu
+    )
+    assert without_mu[-1] is None
+    for actual, want in zip(without_mu[:4], chain[:4], strict=True):
         _assert_bitwise(actual, want)
     if _REAL == np.float32 and n_mu > 2:
         # Accepted #906 FP32 rounding: the kernel sums mu elements in order.
