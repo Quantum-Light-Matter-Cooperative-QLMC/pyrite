@@ -259,3 +259,95 @@ def test_ordinary_worker_reserves_distinct_current_science_streams():
     assert weight == 1
     assert first == source({"Ne": 3}, arm, 1980000)[0]
     assert first != source({"Ne": 3}, arm, 1980001)[0]
+
+
+def test_pruning_pair_scores_one_unpruned_transport_and_saves_bound(tmp_path, monkeypatch):
+    from pyrite._util.hashing import canonical_json_digest
+    from scripts.reliable_precision import worker
+    from scripts.reliable_precision.spectral_readback import check_omission, read_fields
+
+    grid = np.array([100.0, 200.0])
+    case = dict(
+        Ne=128,
+        Ne_brem=128,
+        cxr_source="none",
+        hkl_list=[],
+        E_grid_line=grid,
+        E_grid_brem=grid,
+        bremsstrahlung_model="bremslib",
+    )
+    config = dict(
+        full={"continuum": "analog"},
+        output={
+            "continuum": "bremslib-final-continuum-pruning-v1",
+            "threshold": 1e-8,
+            "coarsen": [8, 8],
+        },
+    )
+    digest = {"fixed": canonical_json_digest(grid.tolist())}
+    pins = dict(
+        line_grid_sha256=digest,
+        brem_grid_sha256=digest,
+        hkl_sha256={"fixed": canonical_json_digest([])},
+    )
+    policies = worker.scoring_policy(case, config, pins)
+    with pytest.raises(ValueError, match="brem_grid"):
+        worker.scoring_policy(case, config, {**pins, "brem_grid_sha256": {}})
+    with pytest.raises(ValueError, match="unpruned"):
+        worker.scoring_policy({**case, "absorption_pruning": {}}, config, pins)
+    segments = {"n_missed": 0}
+    calls = []
+
+    def transport(request, **kwargs):
+        assert "absorption_pruning" not in request
+        calls.append("transport")
+        return {"segs": segments}
+
+    def score(request, rows):
+        assert rows["segs"] is segments
+        calls.append("output" if "absorption_pruning" in request else "full")
+        return dict.fromkeys(worker.FIELDS, grid)
+
+    monkeypatch.setattr(worker.runner, "_transport_case", transport)
+    monkeypatch.setattr(worker.runner, "_spectrum_case", score)
+    arm = {"method": "iid", "seed": 1939}
+    with pytest.raises(FloatingPointError, match="missing continuum certificate"):
+        worker.score(case, policies, arm, 1, tmp_path)
+    calls.clear()
+    monkeypatch.setattr(
+        worker, "certified_output", lambda request, rows: (score(request, rows), grid * 1e-7)
+    )
+    row = worker.score(case, policies, arm, 2, tmp_path)
+    assert calls == ["transport", "full", "output"]
+    full, output = (
+        read_fields(tmp_path / f"2-{label}.npz", row["sha256"][label])
+        for label in ("full", "output")
+    )
+    assert "brem_omission_bound" not in full
+    np.testing.assert_array_equal(output["brem_omission_bound"], grid * 1e-7)
+    check_omission(full, output)
+    with pytest.raises(ValueError, match="ordinary"):
+        worker.score(case, policies, {**arm, "conditioned": True}, 3, tmp_path)
+
+
+@pytest.mark.parametrize("failure", ["missing", "nonfinite", "negative", "budget", "score", "axis"])
+def test_continuum_readback_fails_closed(failure):
+    from scripts.reliable_precision.spectral_readback import check_omission
+
+    full = dict(E_grid_brem=np.array([100.0, 200.0]), brem_wide=np.array([1.0, 0.0]))
+    output = {**full, "brem_omission_bound": np.array([1e-6, 1e-16])}
+    check_omission(full, output)
+    if failure == "missing":
+        del output["brem_omission_bound"]
+    elif failure == "axis":
+        output["E_grid_brem"] = np.array([100.0, 201.0])
+    elif failure == "score":
+        output["brem_wide"] = np.array([1.0, 1e-5])
+    else:
+        output["brem_omission_bound"][1] = {
+            "nonfinite": np.nan,
+            "negative": -1e-16,
+            "budget": 2e-15,
+        }[failure]
+    with pytest.raises(FloatingPointError):
+        check_omission(full, output)

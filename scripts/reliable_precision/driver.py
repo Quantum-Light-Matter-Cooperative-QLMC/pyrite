@@ -105,6 +105,13 @@ def science_worker(bundle, science):
         "PYRITE_CATALOG": str(science / "src/pyrite/data/catalog"),
         "PYRITE_USER_CATALOG": str(science / "user-catalog"),
     }
+    if "continuum" in config["scoring"]["output"]:
+        env.update(
+            PYRITE_FP64="1",
+            PYRITE_MC_TRANSPORT_PRECISION="fp64",
+            PYRITE_BREM_FP64_FUSED="auto",
+            PYRITE_MATH="reproducible",
+        )
     env.pop("PIXI_WORKSPACE_MANIFEST", None)
     with subprocess.Popen(
         args,
