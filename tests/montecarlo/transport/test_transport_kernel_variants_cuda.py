@@ -179,6 +179,7 @@ def test_variants_separate_precision_and_reject_unknown_precision():
     assert transport_kernel_variant.cache_info().currsize == before
 
 
+@pytest.mark.hardware
 @requires_cuda
 def test_search_hints_preserve_knots_clamps_and_stale_layer_indices():
     import cupy as cp

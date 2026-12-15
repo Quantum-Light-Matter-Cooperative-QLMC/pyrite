@@ -313,3 +313,30 @@ def test_direct_block_avoids_repeated_drains(monkeypatch, overrides, available_g
         assert list(BENCH["balanced_blocks"](851_968, expected)) == [(0, 851_968)]
         assert resolve(args, scene | {"energy_keV": 300}, spec, request) == 3_845_091
         assert resolve(args, scene, spec, request | {"score_floor_keV": 1}) == 4210
+
+
+@pytest.mark.parametrize(
+    ("rows", "tail", "energy", "block", "expected"),
+    [
+        (None, None, 10000, 851968, (1024, 4096)),
+        (None, None, 300, 3845091, (256, None)),
+        (None, None, 10000, 4096, (256, None)),
+        (256, None, 10000, 851968, (256, None)),
+        (None, 512, 10000, 851968, (256, 512)),
+        (512, 2048, 10000, 851968, (512, 2048)),
+    ],
+)
+def test_direct_round_defaults_respect_explicit_controls(rows, tail, energy, block, expected):
+    args = SimpleNamespace(
+        rows_per_round=rows,
+        discrete_tail_rows=tail,
+        discrete_direct_rows=4,
+        block=block,
+        histories=851968,
+        transport_precision="fp64",
+        device_staging=True,
+    )
+    assert BENCH["resolve_rounds"](args, {"energy_keV": energy}) == expected
+    args.discrete_direct_rows = None
+    if tail is None:
+        assert BENCH["resolve_rounds"](args, {"energy_keV": energy}) == (256, None)

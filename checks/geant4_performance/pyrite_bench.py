@@ -691,6 +691,24 @@ def resolve_block(args, scene, spec, request=None):
     return ordinary
 
 
+def resolve_rounds(args, scene):
+    """Choose physical launch limits independently of the four output slots."""
+    if args.rows_per_round is not None or args.discrete_tail_rows is not None:
+        rows = 256 if args.rows_per_round is None else args.rows_per_round
+        return rows, args.discrete_tail_rows
+    # #2123: on large high-energy passes, reduce synchronizations without
+    # paying the divergence cost of running 4096 steps in the dense rounds.
+    if (
+        args.discrete_direct_rows == 4
+        and args.device_staging
+        and args.transport_precision == "fp64"
+        and min(args.histories, args.block) >= 262_144
+        and scene["energy_keV"] >= 10_000
+    ):
+        return 1024, 4096
+    return 256, None
+
+
 def resolve_device_rows(args):
     """``(device_segments, flush_mib)`` from the ``auto``/``on``/``off`` and MiB controls.
 
@@ -1187,7 +1205,11 @@ def main():
     parser.add_argument(
         "--block-rows", type=int, default=0, help="retained-row budget per block; 0: scenes.json"
     )
-    parser.add_argument("--rows-per-round", type=int, default=256)
+    parser.add_argument(
+        "--rows-per-round",
+        type=int,
+        help="fixed physical quantum (default 256, or 1024 then 4096 for large direct 10 MeV passes)",
+    )
     parser.add_argument("--device-staging", action="store_true")
     parser.add_argument(
         "--device-segments",
@@ -1426,12 +1448,10 @@ def main():
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
         )
+    initial_rows = 256 if args.rows_per_round is None else args.rows_per_round
     if args.discrete_tail_rows is not None and (
         args.discrete_direct_rows is None
-        or not args.discrete_direct_rows
-        <= args.rows_per_round
-        <= args.discrete_tail_rows
-        <= 2**31 - 1
+        or not args.discrete_direct_rows <= initial_rows <= args.discrete_tail_rows <= 2**31 - 1
     ):
         parser.error(
             "--discrete-tail-rows requires direct slots <= rows per round <= tail <= int32 max"
@@ -1601,6 +1621,7 @@ def main():
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
     args.block = resolve_block(args, scene, spec, forward_request)
+    args.rows_per_round, args.discrete_tail_rows = resolve_rounds(args, scene)
     args.block_rows = args.block_rows or spec["block_rows"]
     args.max_steps = args.max_steps or scene["max_steps"]
     if forward is not None:
@@ -2248,6 +2269,7 @@ def main():
             estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
             row_retention=retention,
             direct_rows_per_history=args.discrete_direct_rows,
+            direct_max_batch=config.max_batch,
             direct_tail_rows=args.discrete_tail_rows,
             purpose="profiling",
             discrete_forward=discrete.record(),
