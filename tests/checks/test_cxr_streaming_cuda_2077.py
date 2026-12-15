@@ -120,7 +120,7 @@ def test_cuda_terminal_rows_with_hard_photons_reach_lanes_once():
     kind = np.asarray(route._host(retained["event_kind"]))
     terminal = (kind >= events.EVENT_EXIT_TOP) & (kind <= events.EVENT_CUTOFF)
     assert np.any(k > 0) and np.any(terminal)
-    _, _, sink, _ = route.streamed(Ne, seed, 48, 0, pilot=route.host_pilot, **kw)
+    _, _, sink, _ = route.streamed(Ne, seed, 48, 0, pilot=route.copy_pilot, **kw)
     owners = np.asarray(route._host(retained["electron_id"]))
     assert [lane.seen for lane in sink.lanes] == np.bincount(owners, minlength=Ne).tolist()
     assert np.any(terminal & (k > 0)), "fixture needs a terminal row carrying a photon"
