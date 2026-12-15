@@ -24,6 +24,11 @@ if TYPE_CHECKING:
     from ...montecarlo.trajectory_selection import TrajectorySelection
 
 
+def _hover(text: str) -> str:
+    """Escape user text for HTML and break Plotly ``%{...}`` references."""
+    return escape(text).replace("%{", "%\u200b{")
+
+
 def _camera_buttons() -> list[dict]:
     buttons = []
     for label, (axis, azimuth, elevation) in CAMERA_PRESETS.items():
@@ -170,7 +175,7 @@ def cad_figure(
                 flatshading=True,
                 color=color,
                 meta=dict(occurrence=key, definition=node["definition"], binding=row),
-                hovertemplate=f"<b>{escape(label)}</b> · {key}<br>{escape(description)}"
+                hovertemplate=f"<b>{_hover(label)}</b> · {key}<br>{_hover(description)}"
                 "<br>(%{x:.5g}, %{y:.5g}, %{z:.5g}) mm<extra></extra>",
             )
         )
@@ -220,8 +225,8 @@ def _add_assembly(fig: go.Figure, assembly: Assembly, resolution: int) -> dict[s
                     label=part.label,
                 ),
                 hovertemplate=(
-                    f"<b>{escape(path)}</b><br>{escape(part.label or type(part.item).__name__)}"
-                    f"<br>{ref.kind} · {escape(ref.key)}<br>Role · {part.role}"
+                    f"<b>{_hover(path)}</b><br>{_hover(part.label or type(part.item).__name__)}"
+                    f"<br>{ref.kind} · {_hover(ref.key)}<br>Role · {part.role}"
                     "<br>(%{x:.5g}, %{y:.5g}, %{z:.5g}) mm<extra></extra>"
                 ),
             )
@@ -312,7 +317,7 @@ def _add_probe(
                 if span.paths
                 else "#36445a"
             )
-            owners = " + ".join(span.paths) or "Vacuum"
+            owners = _hover(" + ".join(span.paths) or "Vacuum")
             strip.append(color if span.paths else "#dae4ec")
             fig.add_trace(
                 go.Scatter3d(

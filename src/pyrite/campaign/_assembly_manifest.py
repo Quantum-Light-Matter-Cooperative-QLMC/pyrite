@@ -113,12 +113,15 @@ def decode(data: Mapping[str, Any]) -> Assembly:
         kind = record.get("kind")
         if kind == "assembly":
             _fields(record, {"kind", "placements"})
-            item: _Item = Assembly(tuple(placement(row) for row in record["placements"]))
+            rows = record["placements"]
+            if not isinstance(rows, (list, tuple)):
+                raise ValueError(f"placements of {key!r} must be a list")
+            item: _Item = Assembly(tuple(placement(row) for row in rows))
         elif kind == "csg":
             _fields(record, {"kind", "operation", "left", "right", "left_pose", "right_pose"})
             left, right = resolve(record["left"]), resolve(record["right"])
             if isinstance(left, Assembly) or isinstance(right, Assembly):
-                raise TypeError("CSG operands must be solids")
+                raise ValueError("CSG operands must be solids")
             item = CSG(
                 record["operation"],
                 left,

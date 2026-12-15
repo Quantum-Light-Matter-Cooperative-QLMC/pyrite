@@ -93,7 +93,7 @@ order, excluding curved surfaces.
   samples from $x=\pm6$ mm along the two inward directions. The grid
   avoids boundary points, and membership comparisons used no tolerance.
 
-**Verdict** — `rederived` for well-scaled, resolved binary64 geometry in
+**Verdict** — `anchored` for well-scaled, resolved binary64 geometry in
 the experimental CPU preview. Exact ties concern computed endpoints.
 Ill-conditioned intersections and unresolved gaps are outside this check.
 There is no transport, GPU parity or global disjointness claim.

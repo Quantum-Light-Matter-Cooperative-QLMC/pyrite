@@ -101,12 +101,17 @@ def _boolean_mesh(path: str, part: Placement, n: int) -> tuple[np.ndarray, np.nd
     return low + (points.astype(float) - 0.5) * spacing, faces
 
 
+def check_resolution(resolution: int) -> None:
+    """Reject a mesh resolution that is not a multiple of four in [8, 256]."""
+    if not isinstance(resolution, int) or not 8 <= resolution <= 256 or resolution % 4:
+        raise ValueError("resolution must be a multiple of four between 8 and 256")
+
+
 def assembly_meshes(
     assembly: Assembly, *, resolution: int = 48
 ) -> Iterator[tuple[str, Placement, np.ndarray, np.ndarray]]:
     """Yield outward-wound closed surfaces. Never feed these back into tracking."""
-    if not isinstance(resolution, int) or not 8 <= resolution <= 256 or resolution % 4:
-        raise ValueError("resolution must be a multiple of four between 8 and 256")
+    check_resolution(resolution)
     for path, part in assembly.occurrences().items():
         item = part.item
         if isinstance(item, Box):

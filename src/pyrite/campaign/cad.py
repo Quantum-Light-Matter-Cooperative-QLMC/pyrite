@@ -41,14 +41,19 @@ def inspect_step(
     digest = file_sha256(source)
     with tempfile.TemporaryDirectory() as folder:
         output = Path(folder) / "inspection.json"
-        result = subprocess.run(
-            [converter, source, str(chord_mm), str(angle_rad), output],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode:
-            raise ValueError(f"STEP conversion failed: {result.stderr.strip()}")
-        data = json.loads(output.read_text(encoding="utf8"))
+        try:
+            result = subprocess.run(
+                [converter, source, str(chord_mm), str(angle_rad), output],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode:
+                raise ValueError(f"STEP conversion failed: {result.stderr.strip()}")
+            data = json.loads(output.read_text(encoding="utf8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"STEP conversion failed: {error}") from error
+        if not isinstance(data, dict):
+            raise ValueError("STEP conversion failed: expected a JSON object")
     if file_sha256(source) != digest:
         raise ValueError("STEP source changed during conversion")
     data.update(
@@ -92,8 +97,11 @@ def _validate(data: Record) -> None:
     _fields(data, common, ("source_unit", "occt", "chord_mm", "angle_rad", "mm_per_unit"))
     if not isinstance(data["nodes"], dict) or not isinstance(data["definitions"], dict):
         raise ValueError("expected CAD occurrence and definition mappings")
-    if data.get("schema") != "pyrite.cad.v1" or not re.fullmatch(
-        "[a-f0-9]{64}", data.get("source_sha256", "")
+    digest = data.get("source_sha256")
+    if (
+        data.get("schema") != "pyrite.cad.v1"
+        or not isinstance(digest, str)
+        or not re.fullmatch("[a-f0-9]{64}", digest)
     ):
         raise ValueError("invalid CAD schema or source hash")
     if data.get("format") == "step":

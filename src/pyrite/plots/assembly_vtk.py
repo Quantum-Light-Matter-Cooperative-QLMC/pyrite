@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..montecarlo.trajectory_scene import _manifest, _polydata
-from ._assembly_mesh import assembly_meshes
+from ._assembly_mesh import assembly_meshes, check_resolution
 
 if TYPE_CHECKING:
     from ..geometry import Assembly
@@ -37,6 +37,7 @@ def export_assembly_vtm(
         raise ValueError("assembly output must have a .vtm extension")
     if target.exists():
         raise FileExistsError(target)
+    check_resolution(resolution)
     metadata = {
         "schema": "pyrite.assembly-scene.v1",
         "assembly_sha256": assembly.digest(),
