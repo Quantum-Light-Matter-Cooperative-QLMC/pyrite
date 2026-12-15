@@ -369,8 +369,31 @@ def benchmark(Ne, seed, *, repeats=5, counts=(48, 192), device=True):
             print(json.dumps(record), flush=True)
 
 
+def profile(arm, Ne, seed=2077, count=48):
+    """One warm-up and one traced request of one arm, for kernel-trace profilers.
+
+    Profiled times are attribution only, never speedup evidence.
+    """
+    directions, omega = flight.sphere(8)
+    keys = [lane_key(seed, i) for i in range(Ne)]
+    for _ in range(2):
+        t0 = perf_counter()
+        if arm == "retained":
+            _, packed, offsets = batch.pack(histories(transport(Ne, seed)))
+            q = batch.plans(packed, offsets, directions, omega)
+            batch.score(packed, directions, omega, batch.draw_pairs(q, offsets, keys, count, 0))
+        else:
+            pilot = host_pilot if arm == "stream-host" else device_pilot
+            picked, pairs, _, _ = streamed(Ne, seed, count, 0, pilot=pilot)
+            batch.score(picked, directions, omega, pairs)
+        print(json.dumps({"profile": arm, "Ne": Ne, "wall_s": perf_counter() - t0}), flush=True)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if mode == "profile":
+        profile(sys.argv[2], int(sys.argv[3]))
+        sys.exit()
     device = True
     if mode in ("parity", "all"):
         report = parity()
