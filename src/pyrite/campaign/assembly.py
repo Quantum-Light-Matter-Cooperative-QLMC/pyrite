@@ -19,6 +19,7 @@ from ..instrument import Filter
 
 if TYPE_CHECKING:
     from .geometry import Slab
+    from .model import Scene
 
 
 def _mm(value: object, field: str) -> float:
@@ -447,6 +448,17 @@ class Assembly:
             filters.append(Filter(body, part.pose, name=path))
         return tuple(filters)
 
+    def inspect_photon_scene(self, scene: Scene) -> PhotonSceneInspection:
+        """Check this assembly's ordered filters through production photon lowering.
+
+        Requires exactly the filters from to_filters() and an enabled photon
+        selection. Resolves catalog and transport resources without sampling.
+        Propagates production refusals. Primary charges remain target-only.
+        """
+        from .photon_cases import inspect_filters
+
+        return inspect_filters(self, scene)
+
     def filter_path(self, path: str) -> str:
         """Return the Sweep prefix for a Scene using exactly this assembly's filters."""
         for index, plate in enumerate(self.to_filters()):
@@ -479,3 +491,36 @@ class Assembly:
             del record["label"]
             records.append((path, type(part.item).__name__, record))
         return canonical_json_digest(records)
+
+
+@dataclass(frozen=True, slots=True)
+class PhotonSceneInspection:
+    """Production photon preflight for an ordered filter assembly (experimental).
+
+    Paths are supplied by the inspected assembly. The observation digest
+    binds the physical boxes, source and scoring configuration. Display names
+    do not participate in that identity. The backend is the production
+    execution family, with CuPy devices reported as cuda.
+    """
+
+    paths: tuple[str, ...]
+    backend: str
+    charged_feedback: bool
+    observation_identity_digest: str
+
+    def saved_box(self, path: str, record: Mapping[str, Any]) -> dict[str, Any]:
+        """Select sample-frame box provenance from a checked aperture checkpoint.
+
+        The returned copy contains center_ang, axes, half_extent_ang and
+        composition (atoms/Å³). The tally itself integrates the full aperture.
+        """
+        from copy import deepcopy
+
+        from ..results.aperture import aperture_from_record
+
+        if path not in self.paths:
+            raise KeyError(path)
+        tally = aperture_from_record(record)
+        if tally is None or tally.observation_identity_digest != self.observation_identity_digest:
+            raise ValueError("checkpoint does not match the inspected photon scene")
+        return deepcopy(tally.provenance["boxes"][self.paths.index(path)])

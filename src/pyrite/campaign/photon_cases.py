@@ -51,3 +51,35 @@ def resolve_photon_transport(scene, case, numerics=None):
         context["pixel_scoring"] = pixels
     source_digest = case_content_key(case, xsgen_tables=case_table_markers(case))
     return replace(case, photon_transport=photon_case_record(case, source_digest, context))
+
+
+def inspect_filters(assembly, scene):
+    """Run production resource preparation and the queue's geometry checks."""
+    from .._photon_config import CPU_MODEL, CUDA_MODEL
+    from ..montecarlo.transport.photon_navigation import validate_photon_regions
+    from ..photon_transport import _scene_geometry
+    from .assembly import PhotonSceneInspection
+    from .lowering import build_case
+    from .model import Scene
+
+    if not isinstance(scene, Scene):
+        raise TypeError("expected a Scene")
+    filters = assembly.to_filters()
+    if scene.filters != filters:
+        raise ValueError("scene filters must match the assembly paths, order and bodies")
+    if scene.physics is None or scene.physics.photon_transport is None:
+        raise ValueError("inspection requires enabled photon transport")
+    case = build_case(scene)
+    record = case["photon_transport"]
+    layers, aperture, boxes, (width, height) = _scene_geometry(
+        case, scene.detector, scene.filter_plates
+    )
+    validate_photon_regions(
+        layers, boxes, width_ang=width, height_ang=height, surfaces=(aperture.region(),)
+    )
+    return PhotonSceneInspection(
+        paths=tuple(plate.name for plate in filters),
+        backend={CPU_MODEL: "cpu", CUDA_MODEL: "cuda"}[record["model"]],
+        charged_feedback=record["selection"]["charged_feedback"],
+        observation_identity_digest=record["observation_identity_digest"],
+    )

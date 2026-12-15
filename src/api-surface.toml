@@ -118,6 +118,7 @@ Assembly = { target = "pyrite.campaign.assembly:Assembly", status = "experimenta
 Box = { target = "pyrite.campaign.assembly:Box", status = "experimental" }
 CSG = { target = "pyrite.campaign.assembly:CSG", status = "experimental" }
 Cylinder = { target = "pyrite.campaign.assembly:Cylinder", status = "experimental" }
+PhotonSceneInspection = { target = "pyrite.campaign.assembly:PhotonSceneInspection", status = "experimental" }
 Placement = { target = "pyrite.campaign.assembly:Placement", status = "experimental" }
 RayCrossing = { target = "pyrite.campaign.assembly:RayCrossing", status = "experimental" }
 RaySpan = { target = "pyrite.campaign.assembly:RaySpan", status = "experimental" }

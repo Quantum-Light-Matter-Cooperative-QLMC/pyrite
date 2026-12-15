@@ -21,6 +21,7 @@ photon-scene-navigation
 photon-history-queue
 photon-charged-coupling
 photon-charged-reentry
+step-box-lowering
 cylinder-scene-boundary
 general-csg-navigation
 general-csg-boundaries

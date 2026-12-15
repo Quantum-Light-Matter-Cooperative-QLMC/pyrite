@@ -28,7 +28,8 @@ Experimental [single-shell STL inspection](../reference/python-api/geometry.md#i
 ### `campaign/assembly.py`
 
 Experimental primitive solids, placement composition, path lookup and explicit
-filter lowering live here. `campaign/_assembly_preview.py` owns geometry-only CPU ray and section probes.
+filter lowering live here. `campaign/photon_cases.py` checks ordered assembly filters through production
+photon lowering. `PhotonSceneInspection` associates paths with checked aperture box provenance. `campaign/_assembly_preview.py` owns geometry-only CPU ray and section probes.
 `campaign/_assembly_csg.py` flattens bounded Boolean solids for repeated ray visits and section membership.
 `campaign/_quadric.py` clips polynomial half-spaces and supplies local normals to `campaign/_assembly_boundaries.py`.
 `campaign/_assembly_manifest.py` resolves shared

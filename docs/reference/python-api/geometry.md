@@ -13,6 +13,7 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.geometry.Box
    pyrite.geometry.CSG
    pyrite.geometry.Cylinder
+   pyrite.geometry.PhotonSceneInspection
    pyrite.geometry.Placement
    pyrite.geometry.ProfileSlab
    pyrite.geometry.Quadric
@@ -261,6 +262,30 @@ global disjointness. Finite precision can affect nearly coincident faces.
 `filter_issues()` lists every shape or role that blocks the filter adapter.
 Neither CPU nor GPU transport of general assemblies is enabled by preview.
 The existing solver chooses a backend only after lowering supported inputs.
+
+### Inspect an enabled photon scene
+
+For an experimental photon aperture scene built with
+`filters=loaded.to_filters()`, call `report = loaded.inspect_photon_scene(scene)`
+before running histories. This checks the exact filter order, paths and
+bodies, runs production lowering and resource preparation, and checks the
+aperture and material regions for overlaps. Preparation can load physics
+tables. Unsupported configurations raise the production error.
+
+`report.backend` is the production execution family (`cpu` or `cuda`, the
+latter including CuPy on ROCm). `report.charged_feedback` indicates whether
+photon-born charges can return through the scene. Primary charged
+transport remains confined to the target.
+
+Use `report.saved_box("/rear", record)` with a loaded checkpoint record
+containing its case and photon aperture. It checks the saved tally checksum,
+case selection and observation digest before returning a copy of the
+matching sample-frame box. Its center and half extents are in Å, the rows
+of `axes` give its local directions, and composition uses atoms per cubic Å.
+A changed physical placement or source invalidates the match. The paths
+come from the supplied assembly. Keep its manifest to preserve the original
+names, since a rename alone leaves physical identity unchanged.
+The spectrum covers the whole aperture. No per-box yield is stored.
 
 ### Render a section and a material path
 
@@ -548,6 +573,41 @@ with the geometry. Catalog keys are resolved again on display. Shell checks
 use exact vertex matching. External references, automatic repair, crystal
 cut inference, self-intersection certification and coupled mesh transport
 are outside this inspection workflow.
+
+### Prepare STEP filter boxes for transport
+
+The optional converter records analytic bounds for rectangular solids
+whose edges follow the definition axes. Occurrences can rotate freely.
+Each active occurrence must be reviewed as a filter. For the two boxes
+above, start a separate review for a silicon filter scene.
+
+```python
+from pyrite.campaign.cad import step_filter_assembly
+
+filters = binding_template(data)
+for source, name in (("/1/1", "front"), ("/1/2", "side")):
+    filters["assignments"][source] = {
+        "path": f"/holder/{name}",
+        "role": "filter",
+        "substance": {"kind": "crystal", "key": "silicon"},
+    }
+catalog = load_material_catalog()
+reviewed = freeze_inspection(data, filters, catalog=catalog)
+assembly = step_filter_assembly(reviewed, catalog=catalog)
+Path("filters.json").write_text(json.dumps(assembly.to_manifest()), encoding="utf8")
+```
+
+Keep the reviewed snapshot for source provenance. On the worker, read
+`filters.json` with `Assembly.from_manifest(json.loads(...))` and supply
+`filters=assembly.to_filters()` to the scene. The
+[photon preflight](#inspect-an-enabled-photon-scene) checks resources and
+physical overlaps. Workers need no STEP reader. To review a revision,
+convert it again and regenerate assignments after checking the changes.
+
+Older snapshots without analytic bounds remain usable for inspection.
+Reconvert them before lowering. STL, curved solids and bores cannot use
+this route. The [placement check](../../validation/beam-transport/step-box-lowering.md)
+describes the strict face and edge requirements.
 
 ### Trace a reviewed mesh alongside analytic solids
 

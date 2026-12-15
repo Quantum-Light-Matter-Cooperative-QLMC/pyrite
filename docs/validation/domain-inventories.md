@@ -329,6 +329,7 @@ Generated browsing views of every claim in the [detailed validation ledger](phys
 | [`general-csg-boundaries`](ledger-transport-background.md#general-csg-boundaries) | A bounded CPU inspection ray reports the adjacent occurrence paths and a deterministic oriented face normal at each positive ownership change. | `anchored` |
 | [`general-mesh-navigation`](ledger-transport-background.md#general-mesh-navigation) | The CPU reference recovers ordered forward visits and owners on unambiguous rays through reviewed triangle shells, optionally combined with disjoint analytic preview spans. | `anchored` |
 | [`bounded-quadric-navigation`](ledger-transport-background.md#bounded-quadric-navigation) | Bounded polynomial leaves produce ordered material visits and forward normals in CPU assembly inspection. | `anchored` |
+| [`step-box-lowering`](ledger-transport-background.md#step-box-lowering) | A reviewed occurrence of an axis-aligned rectangular STEP definition lowers to a rigid analytic filter box in lab coordinates with its path and substance preserved. | `anchored` |
 
 ## Mosaicity & multilayer (code-cross-checked; need sign-off + measured data)
 

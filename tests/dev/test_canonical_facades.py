@@ -29,6 +29,7 @@ _GEOMETRY_OWNERS = {
     "Box": "pyrite.campaign.assembly",
     "CSG": "pyrite.campaign.assembly",
     "Cylinder": "pyrite.campaign.assembly",
+    "PhotonSceneInspection": "pyrite.campaign.assembly",
     "Placement": "pyrite.campaign.assembly",
     "RayCrossing": "pyrite.campaign.assembly",
     "RaySpan": "pyrite.campaign.assembly",

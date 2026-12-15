@@ -1438,3 +1438,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** Rotated planes, complementary ownership, quadratic tangencies, clipped exterior, repeated Boolean visits and specialized primitive comparisons.
 - **Anchor:** `tests/campaign/test_assembly_quadric.py`.
 - **Notes:** Independent derivation matched after rechecking section cancellation, underflow, coincident planes and near-parallel face classification. CPU inspection only.
+
+## `step-box-lowering`
+
+- **Claim:** A reviewed occurrence of an axis-aligned rectangular STEP definition lowers to a rigid analytic filter box in lab coordinates with its path and substance preserved.
+- **Code:** `campaign/cad.py::step_filter_assembly`.
+- **Source:** [Rigid placement contract](../adr/0025-general-geometry.md), [box derivation](beam-transport/step-box-lowering.md).
+- **Equation:** For definition bounds $a,b$ in mm and lab rotation and translation $R,t$, full sizes are $b-a$ and the centre is $R(a+b)/2+t$.
+- **Assumptions:** Trusted XDE converter, valid solid, six planar rectangular faces with straight edges, exact local corner coordinates, right-handed placement, reviewed filter roles.
+- **Limiting cases:** Identity placement leaves the centre unchanged. A quarter turn exchanges projected widths. Reject an unresolved or nonrectangular solid.
+- **Status:** anchored
+- **Checks:** Rotated copies, stale binding and rejection of unsupported shapes.
+- **Anchor:** `tests/campaign/test_cad.py`.
+- **Notes:** Independent checks passed after rejecting tilted support geometry. Recognition applies to the transferred XDE solid.

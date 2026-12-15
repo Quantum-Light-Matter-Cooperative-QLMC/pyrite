@@ -160,3 +160,56 @@ def test_two_instances(converter, tmp_path):
     )
     with pytest.raises(ValueError, match="units"):
         read(revised)
+
+
+def test_step_filter_boxes(converter):
+    from pyrite.campaign.cad import step_filter_assembly
+    from pyrite.geometry import Assembly
+
+    data = inspect_step(_STEP, converter=converter, chord_mm=0.01, angle_rad=0.1)
+    catalog = load_material_catalog()
+    review = binding_template(data)
+    for key, path in (("/1/1", "/holder/front"), ("/1/2", "/holder/side")):
+        review["assignments"][key] = dict(_assignment(path), role="filter")
+    snapshot = freeze_inspection(data, review, catalog=catalog)
+    parts = step_filter_assembly(json.loads(json.dumps(snapshot)), catalog=catalog)
+    worker = Assembly.from_manifest(json.loads(json.dumps(parts.to_manifest())))
+    filters = worker.to_filters()
+    assert [plate.name for plate in filters] == ["/holder/front", "/holder/side"]
+    np.testing.assert_allclose(filters[0].pose.center_mm, (1, 1.5, 3))
+    np.testing.assert_allclose(filters[1].pose.center_mm, (8.5, 1, 3))
+    spans = worker.trace((-1, 1, 3), (1, 0, 0))
+    assert [(s.paths, s.entry_mm, s.exit_mm) for s in spans] == [
+        ((), 0, 1),
+        (("/holder/front",), 1, 3),
+        ((), 3, 8),
+        (("/holder/side",), 8, 11),
+    ]
+    snapshot["geometry"]["nodes"]["/1/1"]["lab_mm"][0][3] += 1
+    with pytest.raises(ValueError, match="stale"):
+        step_filter_assembly(snapshot, catalog=catalog)
+    old = deepcopy(data)
+    del old["box_bounds_mm"]
+    assert changed_occurrences(data, old) == ["/1/1", "/1/2"]
+    previous = binding_template(old)
+    previous["assignments"] = review["assignments"]
+    with pytest.raises(ValueError, match="analytic STEP box"):
+        step_filter_assembly(freeze_inspection(old, previous, catalog=catalog), catalog=catalog)
+    review["assignments"]["/1/1"]["role"] = "transport"
+    with pytest.raises(ValueError, match="filter role"):
+        step_filter_assembly(freeze_inspection(data, review, catalog=catalog), catalog=catalog)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("#57 = DIRECTION('',(1.,0.,-0.));", "#57 = DIRECTION('',(1.,0.1,-0.));"),
+        ("#52 = DIRECTION('',(0.,0.,1.));", "#52 = DIRECTION('',(0.1,0.,1.));"),
+    ],
+)
+def test_tilted_support_is_not_a_box(converter, tmp_path, before, after):
+    # XDE may preserve the eight corners even with a tilted supporting plane.
+    path = tmp_path / "tilted.step"
+    path.write_text(_STEP.read_text().replace(before, after))
+    data = inspect_step(path, converter=converter, chord_mm=0.1, angle_rad=0.1)
+    assert not data.get("box_bounds_mm")
