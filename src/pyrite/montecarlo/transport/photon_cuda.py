@@ -89,11 +89,10 @@ def scene_first_interactions_cuda(
             threads=int(threads),
         )
     device_origins, device_directions = cp.asarray(origins), cp.asarray(directions)
-    start, end = nav._layer_intervals(
-        device_origins, device_directions, layers, width_ang, height_ang, xp=cp
+    rays = nav._scene_intervals(
+        device_origins, device_directions, layers, boxes, width_ang, height_ang, xp=cp
     )
-    if boxes:
-        box_start, box_end = nav._box_intervals(device_origins, device_directions, boxes, xp=cp)
-        start, end = cp.hstack((start, box_start)), cp.hstack((end, box_end))
     compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
-    return nav._interval_first_interactions(start, end, compositions, energies, uniforms, xp=cp)
+    return nav._interval_first_interactions(
+        rays.start, rays.end, compositions, energies, uniforms, xp=cp
+    )

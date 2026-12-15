@@ -54,6 +54,7 @@ from ._style import (
 # name here is resolved on first attribute access via __getattr__ below, so
 # importing this package never imports matplotlib itself.
 _LAZY_MODULES = {
+    "mpl.assembly": ("plot_assembly_section",),
     "mpl._common": ("_per_tilt_figs",),
     "mpl.detectors": (
         "_domega_of",
@@ -129,6 +130,7 @@ def __dir__():
 
 
 __all__ = [
+    "plot_assembly_section",
     "COLORS",
     "C_ANG_PER_FS",
     "MATERIAL_COMPARISON_SUMMARY_VERSION",

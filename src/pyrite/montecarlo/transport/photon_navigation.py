@@ -18,6 +18,7 @@ from ...materials.photon_cross_sections import (
     photon_cross_sections_ang2,
 )
 from ..geometry import validate_transverse_dimensions
+from ._region_intervals import RegionIntervals
 
 PHOTON_CHANNEL_ORDER = tuple(PHOTON_CHANNELS)
 
@@ -272,6 +273,22 @@ def _box_intervals(origins, directions, boxes, *, xp=np, clip=_clip_axes):
     return start, end
 
 
+def _scene_intervals(
+    origins, directions, layers, boxes, width_ang, height_ang, *, xp=np, clip=_clip_axes
+):
+    """Clip validated rays against disjoint regions in layer-then-body order.
+
+    Validation: photon-scene-navigation, cylinder-scene-boundary
+    """
+    start, end = _layer_intervals(
+        origins, directions, layers, width_ang, height_ang, xp=xp, clip=clip
+    )
+    if boxes:
+        lo, hi = _box_intervals(origins, directions, boxes, xp=xp, clip=clip)
+        start, end = xp.hstack((start, lo)), xp.hstack((end, hi))
+    return RegionIntervals(start, end, xp)
+
+
 def _coefficients(composition, energies):
     """Element-major, channel-minor macroscopic rates [Å⁻¹], shape (N, I*C)."""
     columns = []
@@ -371,14 +388,13 @@ def scene_first_interactions(
     origins, directions, energies, uniforms = _validate_flights(
         origins, directions, energies_eV, uniforms
     )
-    start, end = ray_layer_intervals(
-        origins, directions, layers, width_ang=width_ang, height_ang=height_ang
+    _validate_layers(layers)
+    width_ang, height_ang = validate_transverse_dimensions(width_ang, height_ang, unit="Ang")
+    rays = _scene_intervals(
+        origins, directions, layers, boxes, width_ang, height_ang, clip=_host_clip_axes
     )
-    if boxes:
-        box_start, box_end = ray_box_intervals(origins, directions, boxes)
-        start, end = np.hstack((start, box_start)), np.hstack((end, box_end))
     compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
-    return _interval_first_interactions(start, end, compositions, energies, uniforms)
+    return _interval_first_interactions(rays.start, rays.end, compositions, energies, uniforms)
 
 
 def _validate_flights(origins, directions, energies_eV, uniforms):

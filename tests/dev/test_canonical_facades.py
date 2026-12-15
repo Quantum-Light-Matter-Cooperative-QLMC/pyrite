@@ -25,6 +25,13 @@ _BEAM_OWNERS = {
     "TransverseSpot": "pyrite.campaign.beam",
 }
 _GEOMETRY_OWNERS = {
+    "Assembly": "pyrite.campaign.assembly",
+    "Box": "pyrite.campaign.assembly",
+    "CSG": "pyrite.campaign.assembly",
+    "Cylinder": "pyrite.campaign.assembly",
+    "Placement": "pyrite.campaign.assembly",
+    "RaySpan": "pyrite.campaign.assembly",
+    "Sphere": "pyrite.campaign.assembly",
     "BlazedGrooves": "pyrite.campaign.geometry",
     "CrystalCut": "pyrite.campaign.geometry",
     "Filter": "pyrite.instrument",

@@ -264,3 +264,24 @@ def test_unsupported_target_material_cut_pose_and_shapes_are_rejected():
         )
     with pytest.raises(TypeError, match="scalar real angle"):
         pr.Target(_body(), tilt_deg=[20, 30])
+
+
+def test_assembly_roundtrip_preserves_case_identity_and_addresses_sweep_by_occurrence():
+    pose = pr.detectors.PlanarPose((0, 0, 40), normal=(0, 1, 2))
+    body = _body(thickness_mm=0.1)
+    part = pr.geometry.Placement(
+        "window", pr.geometry.Box((5, 5, 0.1)), pose, substance=body.substance, role="filter"
+    )
+    assembly = pr.geometry.Assembly((part,))
+    restored = pr.geometry.Assembly.from_manifest(assembly.to_manifest())
+    assert restored.digest() == assembly.digest()
+    scene = _scene(filters=restored.to_filters())
+    legacy = _scene(filters=(pr.geometry.Filter(body, pose, name="window"),))
+    assert api.build_case(scene) == api.build_case(legacy)
+    assert _identity(scene) == _identity(legacy)
+    prefix = restored.filter_path("/window")
+    sweep = pr.Sweep(scene, {f"{prefix}.body.thickness_mm": [0.1, 0.2]})
+    original, changed = (s for _, s in sweep.expand())
+    assert _identity(original) == _identity(legacy)
+    assert _identity(changed).true_spatial_digest != _identity(original).true_spatial_digest
+    assert api.build_case(changed) == api.build_case(legacy)

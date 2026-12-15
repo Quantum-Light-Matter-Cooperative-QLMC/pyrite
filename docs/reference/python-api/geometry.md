@@ -9,6 +9,13 @@ The entries below use generated docstrings, signatures, and source links. API su
    :toctree: ../../_autosummary
    :nosignatures:
 
+   pyrite.geometry.Assembly
+   pyrite.geometry.Box
+   pyrite.geometry.CSG
+   pyrite.geometry.Cylinder
+   pyrite.geometry.Placement
+   pyrite.geometry.RaySpan
+   pyrite.geometry.Sphere
    pyrite.geometry.Slab
    pyrite.geometry.Stack
    pyrite.geometry.load_target
@@ -55,6 +62,379 @@ Each semantic keyword conflicts with its corresponding numeric spelling;
 `dataclasses.replace` uses the numeric fields.
 
 See [body construction and limits](../../reference/python-scene-recipes.md#reuse-bodies-as-targets-and-filters).
+
+## Experimental assemblies
+
+Use `pyrite.geometry` to place reusable solids and assign catalog substances.
+This experimental API accepts positive lengths in mm or Pint lengths. A box
+takes full side lengths, a cylinder takes radius and full length along local z,
+and a sphere takes radius. Each solid is centered at its local origin.
+
+```python
+import json
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import Assembly, Box, Placement, SubstanceRef
+from pyrite.units import Q_
+
+foil = Box(Q_([5000, 5000, 10], "um"))
+front = Placement(
+    "front",
+    foil,
+    PlanarPose((0, 0, 10)),
+    substance=SubstanceRef("crystal", "silicon"),
+    role="filter",
+)
+rear = Placement(
+    "rear",
+    foil,
+    PlanarPose((0, 0, 20), x_axis=(0, 1, 0)),
+    substance=SubstanceRef("medium", "aluminum"),
+    role="filter",
+)
+mount = Assembly((front, rear))
+saved = json.dumps(mount.to_manifest())
+loaded = Assembly.from_manifest(json.loads(saved))
+assert loaded.digest() == mount.digest()
+filters = loaded.to_filters()
+axis = loaded.filter_path("/rear") + ".body.thickness_mm"
+assert axis == "filters[1].body.thickness_mm"
+```
+
+Pass `filters` to a [planar detector scene](../python-scene-recipes.md)
+and use `Sweep(scene, {axis: [0.01, 0.02]})` to change only the rear foil.
+The prefix assumes the scene uses precisely these filters in this order.
+The resulting sweep uses existing filter validation and observation identities.
+
+To nest a group, use `Assembly((Placement("stage", mount, pose),))`.
+Local poses rotate then translate into the parent. Root coordinates for
+filters are target-centred lab mm. `occurrences()` maps absolute keys such
+as `/stage/rear` to the composed placements. Display labels may repeat.
+Sibling keys must be unique. Use letters, digits, underscores, dots or hyphens
+and start with a letter, digit or underscore. Bind each leaf to a substance
+and a role. A placement does not set the crystal lattice cut.
+
+Only boxes with the `filter` role lower to scene filters. The `transport`
+role, cylinders and spheres are available for description only. Unsupported
+assemblies fail as a whole. A serialized description does not certify a
+non-overlapping scene or a supported physics route.
+
+The experimental `pyrite.assembly.v1` JSON object stores a `definitions`
+mapping with a `root` assembly. Ordered placements reference definitions by
+document-local key. Save the returned manifest to retain sharing and labels.
+The digest covers ordered paths, shapes, poses, substance references and roles.
+It excludes display labels, definition sharing and catalog contents. Use the
+existing simulation identity for scientific replay. Promotion requires stable
+file migration, validated additional roles and geometry-specific backend tests.
+
+### Combine solids
+
+`CSG(operation, left, right)` accepts `"union"`, `"intersection"` and
+`"difference"`. A difference cuts the right operand out of the left.
+The optional `left_pose` and `right_pose` transform each operand into the
+combined solid's local frame. Nest expressions to model more complex shapes.
+
+```python
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import CSG, Assembly, Box, Cylinder, Placement, SubstanceRef
+
+plate = CSG(
+    "difference",
+    Box((20, 12, 1)),
+    Cylinder(radius_mm=0.5, length_mm=2),
+    right_pose=PlanarPose((1, 0, 0)),
+)
+part = Placement("plate", plate, substance=SubstanceRef("medium", "aluminum"), role="transport")
+fixture = Assembly((part,))
+assert fixture.trace((1, 0, -2), (0, 0, 1)) == ()
+visits = fixture.trace((-10, 0, 0), (1, 0, 0))
+assert [visit.length_mm for visit in visits] == [10.5, 1.0, 8.5]
+```
+
+The first ray passes through the off-center hole. The transverse ray visits
+`/plate` twice with a 1 mm vacuum gap. Internal faces of touching operands
+in a union produce no extra crossing. Separate placements retain distinct
+paths even when touching. Simultaneous means exactly equal binary64 distances.
+No fixed tolerance bridges a narrow gap. Avoid features smaller than the
+precision available at the chosen coordinates and probe distance.
+
+All operands share the enclosing placement's substance and role. A cavity
+can hold another placement. Preview supports up to 64 expanded primitives per
+Boolean solid, including repeated uses of a shared definition. The manifest
+records the operation, child references and local poses. The existing filter
+and transport solvers reject direct Boolean solids. See the
+[geometry claim and limits](../../validation/ledger-transport-background.md#general-csg-navigation).
+
+### Probe an assembly before transport
+
+A CPU preview can use unresolved substance references. With the two foils above,
+inspect the lab z axis and sample a section at the front foil's center.
+
+```python
+parts = loaded.occurrences()
+for span in loaded.trace((0, 0, 0), (0, 0, 1)):
+    media = [parts[path].substance.key for path in span.paths]
+    print(span.start_mm, span.end_mm, media, span.length_mm)
+
+plane = PlanarPose((0, 0, 10))
+labels = loaded.section(plane, x_mm=[-3, 0, 3], y_mm=[-3, 0, 3])
+assert labels[1, 1] == 0
+assert not loaded.filter_issues()
+```
+
+The two material spans are each 0.01 mm thick with a 9.99 mm gap. A
+`RaySpan` with multiple paths identifies an overlap along that interval.
+For a section image, plot the label array with the first row at the bottom
+for increasing y. Nonnegative values index `list(parts)`. Vacuum is −1
+and sampled overlap is −2. The same absolute paths identify filter names
+in trajectory metadata. Neither a clean image nor a single trace proves
+global disjointness. Finite precision can affect nearly coincident faces.
+
+`filter_issues()` lists every shape or role that blocks the filter adapter.
+Neither CPU nor GPU transport of general assemblies is enabled by preview.
+The existing solver chooses a backend only after lowering supported inputs.
+
+### Render a section and a material path
+
+The experimental Matplotlib helper draws the same section and the continuous
+path of a horizontal probe. This example deliberately overlaps a copper pin
+and a gold insert. Red shows the overlap, gray shows vacuum, and the legend
+maps each colored region to its occurrence and substance.
+
+```python
+from pyrite.detectors import PlanarPose
+from pyrite.geometry import Assembly, Box, Cylinder, Placement, Sphere, SubstanceRef
+from pyrite.plots import plot_assembly_section
+
+
+def body(key, shape, x, y, material):
+    return Placement(
+        key,
+        shape,
+        PlanarPose((x, y, 0)),
+        substance=SubstanceRef("medium", material),
+        role="transport",
+    )
+
+
+fixture = Assembly(
+    (
+        body("foil", Box((1, 6, 1)), -5, 0, "aluminum"),
+        body("pin", Cylinder(2, 5), -1.5, 0.6, "copper"),
+        body("insert", Sphere(1.5), 1.1, -0.4, "gold"),
+        body("window", Box((1, 5, 1)), 5, 0, "kapton"),
+    )
+)
+fig = plot_assembly_section(fixture, PlanarPose((0, 0, 0)), size_mm=(14, 8))
+for span in fixture.trace((-7, 0, 0), (1, 0, 0)):
+    if len(span.paths) > 1:
+        print(span.paths, span.start_mm, span.end_mm)
+```
+
+`size_mm` is the full section width and height. Use `probe_y_mm` to move the
+probe and `pixels=(columns, rows)` to refine sampling without changing the ray.
+The plot uses the plane's own x and y axes. The returned figure can be saved
+or displayed in a notebook.
+
+### Inspect assemblies in 3D
+
+Reuse `fixture` above in a WebGL browser or in ParaView. For the full
+example, run the script with `pixi run --locked -e viz python example.py`.
+The browser view uses Plotly. Boolean surface extraction also needs
+scikit-image. Both are available in the optional viz environment.
+
+```python
+from pyrite.plots.plotly.assembly import assembly_figure
+from pyrite.plots.assembly_vtk import export_assembly_vtm
+
+view = assembly_figure(fixture, probe=((-7, 0, 0), (1, 0, 0)), resolution=48)
+view.write_html("fixture.html", include_plotlyjs=True, config={"displaylogo": False})
+export_assembly_vtm(fixture, "fixture.vtm", resolution=48)
+```
+
+Open `fixture.html` offline. Drag to orbit, choose an axial view, or switch to
+translucent surfaces. Hover for the occurrence path, role and substance.
+Click a legend entry to hide that part. The bar below still reports the
+original analytic probe from its origin through the last exit, in mm.
+Gray marks vacuum and red marks overlapping occurrences.
+
+For a cutaway, open `fixture.vtm` in ParaView, click **Apply**, select
+**Slice** and set the origin to (0, 0, 0) and normal to (0, 0, 1).
+Compare with the section above. Keep the adjacent directory of VTP files
+with the VTM when moving it. Export to a new filename on a filesystem
+that supports hard links. The bundle contains geometry in lab mm only.
+
+For a Boolean example, reuse a plate with a 1 mm diameter hole.
+
+```python
+from pyrite.geometry import CSG
+
+plate = CSG("difference", Box((20, 12, 1)), Cylinder(0.5, 2))
+al = SubstanceRef("medium", "aluminum")
+plates = Assembly(
+    (
+        Placement("front", plate, PlanarPose((0, 0, 3)), substance=al, role="transport"),
+        Placement("rear", plate, PlanarPose((1, 0, 6)), substance=al, role="transport"),
+    )
+)
+probe = ((0, 0, 2), (0, 0, 1))
+assembly_figure(plates, probe=probe, resolution=64).write_html("plates.html")
+for span in plates.trace(*probe):
+    if span.paths:
+        print(span.paths, span.entry_mm, span.exit_mm)
+```
+
+The ray clears the front bore and crosses only `/rear` from 3.5 to 4.5 mm.
+Move the origin to (1, 0, 2) to cross only `/front` from 0.5 to 1.5 mm.
+Resolution is a multiple of four from 8 to 256. It counts angular divisions
+for curved primitives and cells per local axis for Boolean solids.
+Small holes can disappear in a sampled surface. Check critical features
+with analytic probes. Display meshes do not establish transport eligibility.
+See the [3D inspection plan](../../research/instrumentation/general-geometry.md#inspect-a-scene-in-three-dimensions)
+for CAD and saved history overlays.
+
+### Inspect a single STL shell
+
+The experimental inspector reads binary or ASCII STL. Supply the physical
+scale from the originating drawing or exporter. For example, use
+`mm_per_unit=1.0` for mm, `10.0` for cm or `25.4` for inches.
+Check the printed bounds against a known dimension before placing the part.
+
+```python
+from pyrite.campaign.stl import inspect_stl
+from pyrite.detectors import PlanarPose
+from pyrite.plots.plotly.assembly import stl_figure
+
+mesh = inspect_stl("collar.stl", mm_per_unit=1.0)
+print(mesh.bounds_mm, mesh.digest())
+pose = PlanarPose((0, 0, 0))
+stl_figure(mesh, pose=pose).write_html("collar.html")
+```
+
+The pose places the **file origin** in lab mm. It does not recenter the part.
+To compare with an authored assembly, pass `reference=fixture` to
+`stl_figure`. Both surfaces use the same fixed lab axes. Click legend entries
+to isolate parts without changing scale. The STL stays unbound, with no
+substance, role or effect on reference rays. Changing the source bytes or
+scale changes the mesh digest. Placement is recorded separately in the view.
+
+The reader merges exactly coincident vertices and checks for one connected,
+closed shell, consistent triangle order, nonzero triangle areas and positive
+signed volume. It applies no gap tolerance or automatic repair. An open seam,
+reversed face or multiple shells require review in the source model.
+Self-intersections and agreement with the original CAD tolerances remain
+unchecked. Passing inspection does not authorize transport.
+
+### Compare a section and saved steps
+
+Use a plane in lab mm to cut the placed STL. For a collar spanning
+0 to 2 mm in lab z, try a plane at 0.75 mm. Pick a height clear of mesh
+vertices. A missed shell or numerically unresolved vertex cut raises an
+error. The lines show individual triangle intersections. They establish
+neither interior ownership nor a transport boundary.
+
+```python
+from pyrite.montecarlo.trajectory_selection import select_trajectories
+
+tracks = select_trajectories("saved.h5", first=2)
+plane = PlanarPose((0, 0, 0.75))
+view = stl_figure(mesh, pose=pose, section=plane, comparison=tracks)
+view.write_html("comparison.html", include_plotlyjs=True)
+```
+
+Use **Translucent** or hide the surface to inspect the cut. Both
+`assembly_figure` and `stl_figure` accept `comparison`. The title reports
+selected versus total material steps. Hover for recorded lineage and layer.
+The default `max_segments=10000` includes dashed vacuum legs. Select whole
+histories to include those legs. Each step has independent endpoints.
+
+The viewer rotates sample coordinates into lab axes, converts Å to mm
+and applies the recorded sample origin (zero for captures without a scene).
+A comparison does not establish that the capture belongs to the displayed
+assembly. Incompatible recorded units, frames or assembly digests raise an
+error. Very small offsets can disappear at overview scale. For a separate
+lab Å view, use the [trajectory scene export](../trajectory-workflows.md).
+
+### Review STEP occurrences and freeze an inspection
+
+The experimental `pyrite.campaign.cad` interface accepts trusted,
+self-contained STEP files with one reported length unit and one solid
+per leaf. A separate converter uses Open CASCADE XDE. Build it on the
+conversion host only. For example, on Linux with Open CASCADE 7.9 and
+nlohmann/json development headers in the system include directories:
+
+```bash
+c++ -std=c++17 -I/usr/include/opencascade scripts/step_xde.cpp -o step_xde \
+  -lTKDESTEP -lTKXSBase -lTKXCAF -lTKCAF -lTKLCAF -lTKCDF -lTKMesh \
+  -lTKTopAlgo -lTKBRep -lTKG3d -lTKG2d -lTKMath -lTKernel
+```
+
+The fixture contains two instances of one 2 × 3 × 4 mm box. Both carry
+the label `duplicate`. Use occurrence paths from the report to distinguish
+them. The second box turns 90° about lab z and spans x = 7 to 10 mm.
+Linear and angular deflections are meshing inputs. Check the resulting
+surface against the drawing before accepting any small features.
+
+```python
+import json
+from pathlib import Path
+
+from pyrite.campaign.cad import (
+    binding_template,
+    freeze_inspection,
+    inspect_step,
+    inspection_report,
+)
+from pyrite.materials.catalog import load_material_catalog
+
+data = inspect_step(
+    "tests/data/two_instances.step",
+    converter="./step_xde",
+    chord_mm=0.01,
+    angle_rad=0.1,
+)
+print(inspection_report(data))
+review = binding_template(data)
+review["assignments"]["/1/1"] = {
+    "path": "/holder/front",
+    "role": "transport",
+    "substance": {"kind": "medium", "key": "aluminum"},
+}
+review["assignments"]["/1/2"] = {"exclude": "Alignment gauge removed before use"}
+snapshot = freeze_inspection(data, review, catalog=load_material_catalog())
+Path("inspection.json").write_text(json.dumps(snapshot), encoding="utf8")
+```
+
+For a single STL, use `inspect_stl_part("collar.stl", mm_per_unit=1.0)`
+from the same module and review its sole occurrence `/1`. The template
+requires a unique user path, a catalog substance and a role (`transport`
+or `filter`) for each included part. Neither role grants solver access.
+For a revised import, `changed_occurrences(old, new)` compares leaf paths,
+labels, transforms and tessellations. Review a new template whenever the
+source digest or conversion changes, even if the leaf comparison is empty.
+
+Reopen the snapshot using the intended catalog without the source STEP
+file or converter. Gray indicates an excluded occurrence. Pass
+`comparison=tracks` for the same independent saved steps as above.
+
+```python
+import json
+from pathlib import Path
+
+from pyrite.detectors import PlanarPose
+from pyrite.materials.catalog import load_material_catalog
+from pyrite.plots.plotly.assembly import cad_figure
+
+saved = json.loads(Path("inspection.json").read_text(encoding="utf8"))
+view = cad_figure(saved, catalog=load_material_catalog(), section=PlanarPose((0, 0, 3)))
+view.write_html("inspection.html", include_plotlyjs=True)
+```
+
+The snapshot embeds lab-mm transforms and local-mm display triangles.
+The source hash, converter version for STEP, units and tolerances travel
+with the geometry. Catalog keys are resolved again on display. Shell checks
+use exact vertex matching. External references, automatic repair, crystal
+cut inference, self-intersection certification and coupled mesh transport
+are outside this inspection workflow.
 
 ## Crystal cuts
 

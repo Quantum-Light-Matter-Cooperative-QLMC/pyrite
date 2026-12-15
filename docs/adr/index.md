@@ -57,6 +57,7 @@ In other words:
 0022-named-target-filter-presets
 0023-line-grid-selector-rules
 0024-texture-versus-reflection-domain
+0025-general-geometry
 ```
 
 | ADR                                                 | Title                               | Status                                 |
@@ -68,7 +69,7 @@ In other words:
 | [0005](0005-energy-grid-schema-decisions.md)        | Energy-grid schema decisions        | Accepted                               |
 | [0006](0006-consolidate-agent-work-records.md)      | Consolidate agent work records      | Accepted                               |
 | [0007](0007-project-identity.md)                    | PyRITE project identity             | Accepted                               |
-| [0008](0008-no-arbitrary-target-geometry.md)        | No arbitrary target geometry        | Accepted                               |
+| [0008](0008-no-arbitrary-target-geometry.md)        | No arbitrary target geometry        | Superseded by ADR-0025                 |
 | [0009](0009-result-persistence-format.md)           | Result persistence format           | Accepted                               |
 | [0010](0010-reduce-cli-noun-surface.md)             | Reduce the CLI noun surface          | Accepted                               |
 | [0012](0012-backlog-in-github-issues.md)            | Backlog in GitHub Issues, not TODO.md | Accepted                               |
@@ -84,3 +85,4 @@ In other words:
 | [0022](0022-named-target-filter-presets.md) | Named target and downstream filter presets | Proposed |
 | [0023](0023-line-grid-selector-rules.md) | Line-grid selector rules | Accepted |
 | [0024](0024-texture-versus-reflection-domain.md) | Texture versus CXR reflection domain | Accepted |
+| [0025](0025-general-geometry.md) | General geometry in transport | Accepted |
