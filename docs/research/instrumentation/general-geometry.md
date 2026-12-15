@@ -241,6 +241,44 @@ crystal. Qualify re-entry coherence separately before admitting that mode.
 Attach crossing records to observations by occurrence and face, with a stated
 direction and first-crossing or all-crossings policy.
 
+## Migrate blazed targets through shared navigation
+
+Keep `Slab(entrance_face=BlazedGrooves(...))` as a concise authoring form.
+A blaze is a periodic instance of a piecewise-linear profile. Use the same
+navigation queries for uneven pitch, an asymmetric notch, a flat entrance
+and a periodic blaze. The [finite preview](../../reference/python-api/geometry.md#inspect-a-legacy-grooved-target)
+already exercises the profile with CPU rays and sections. It is an inspection
+window only.
+
+1. **Compile the physical domain.** Store one unit cell in sample coordinates,
+   period and phase separately from the macroscopic footprint. Convert lengths
+   once at the interface. Keep the original launch phase independent of the
+   footprint coordinate. For an infinite repetition, locate the active cell
+   by floor division, including negative x. Advance across cell seams in
+   ray order. An unchanged region at a seam produces no event. Detect a
+   repeated state on a parallel trapped ray and report an unbounded path.
+   Skipping complete cells requires a certified bound on the front.
+2. **Share the interaction loop.** All backends consume ordered changes of
+   region, distance, face and material. Compare the next true boundary with
+   the sampled interaction using the same tie policy. Advance time through
+   vacuum while preserving unused optical depth. Re-locate secondaries using
+   their outgoing directions. Artificial seams consume no random numbers.
+   Test shell interactions, radiation, backward re-entry and continuation
+   against the same histories, including vacuum energy closure.
+3. **Share scoring and scheduling.** Compute attenuation across every
+   material visit. Use the existing single-direction blaze escape formula
+   as a reference within its angular assumptions. Retain transverse offsets
+   and phase continuity. Compare per-line, batched and streamed scores on
+   identical tracks. Verify block partition invariance, adaptive estimates,
+   table accuracy, memory and wall time for the same profile and irregular
+   scenes. Dispatch on supported navigation and physics capabilities.
+4. **Retire specialized paths only after parity.** Preserve the legacy
+   identity and explicit refusals during migration. Include apex and valley
+   ties, nearly parallel rays, multiple periods in both directions, a flat
+   limit, nested poses and replay. Measure performance on pinned hardware.
+   Keep an optimized periodic navigator behind the common interface if
+   justified. A new runner per target shape would duplicate this work.
+
 ## Inspect a scene in three dimensions
 
 **Decision for inspection.** Use [Plotly](https://plotly.com/python/is-plotly-free/)

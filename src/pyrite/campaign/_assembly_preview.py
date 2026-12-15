@@ -7,8 +7,9 @@ import numpy as np
 
 from .._planar_geometry import PlanarPose
 from ..montecarlo.transport.photon_navigation import PhotonCylinder, _clip_axes, _cylinder_intervals
+from ..montecarlo.transport.profile_navigation import profile_contains, profile_visits
 from ._assembly_csg import compile_solid
-from .assembly import Assembly, Box, Cylinder, Placement, RaySpan, Sphere
+from .assembly import Assembly, Box, Cylinder, Placement, ProfileSlab, Quadric, RaySpan, Sphere
 
 
 def _axes(pose: PlanarPose) -> np.ndarray:
@@ -22,6 +23,18 @@ def _vector(values: Sequence[float], size: int | None = None) -> np.ndarray:
     if size is not None and vector.size != size:
         raise ValueError(f"expected {size} coordinates")
     return vector
+
+
+def _cylinder_shift(item: Cylinder, p: np.ndarray, d: np.ndarray) -> float | None:
+    """Return the same rebasing distance for chord and cap classification."""
+    extents = (item.radius_mm, item.radius_mm, item.length_mm / 2)
+    # Start just before the bounding box. Otherwise the radial discriminant
+    # can lose r² when a thin wire is far from the probe origin (#2113).
+    bounds = [(i, -half, half) for i, half in enumerate(extents)]
+    near, far = _clip_axes(p[None, :], d[None, :], bounds, 1)
+    if far[0, 0] <= near[0, 0]:
+        return None
+    return max(0.0, float(near[0, 0]) - item.radius_mm)
 
 
 def _interval(part: Placement, origin: np.ndarray, direction: np.ndarray) -> tuple[float, float]:
@@ -54,14 +67,9 @@ def _interval(part: Placement, origin: np.ndarray, direction: np.ndarray) -> tup
         lo, hi = _clip_axes(p[None, :], d[None, :], bounds, 1)
     else:
         assert isinstance(item, Cylinder)
-        extents = (item.radius_mm, item.radius_mm, item.length_mm / 2)
-        # Start just before the bounding box. Otherwise the radial discriminant
-        # can lose r² when a thin wire is far from the probe origin (#2113).
-        bounds = [(i, -half, half) for i, half in enumerate(extents)]
-        near, far = _clip_axes(p[None, :], d[None, :], bounds, 1)
-        if far[0, 0] <= near[0, 0]:
+        shift = _cylinder_shift(item, p, d)
+        if shift is None:
             return 0.0, 0.0
-        shift = max(0.0, float(near[0, 0]) - item.radius_mm)
         p = p + shift * d
         radius, exponent = math.frexp(item.radius_mm)
         half = math.ldexp(item.length_mm, -exponent - 1)
@@ -73,6 +81,41 @@ def _interval(part: Placement, origin: np.ndarray, direction: np.ndarray) -> tup
     return shift + float(lo[0, 0]), shift + float(hi[0, 0])
 
 
+def _chords(part: Placement, origin: np.ndarray, unit: np.ndarray):
+    if isinstance(part.item, Quadric):
+        from ._quadric import chords
+
+        axes = _axes(part.pose)
+        yield from chords(part.item, axes @ (origin - part.pose.center_mm), axes @ unit)
+    else:
+        yield _interval(part, origin, unit)
+
+
+def _visits(part: Placement, origin: np.ndarray, unit: np.ndarray):
+    """Join touching x bands without emitting artificial material events.
+
+    Validation: general-profile-navigation
+    """
+    item = part.item
+    if not isinstance(item, ProfileSlab):
+        yield from compile_solid(part).intervals(lambda leaf: _chords(leaf, origin, unit))
+        return
+    axes = _axes(part.pose)
+    p, d = axes @ (origin - part.pose.center_mm), axes @ unit
+    lo, hi = profile_visits(p[None, :], d[None, :], item.knots_mm, item.height_mm, item.back_mm)
+    for a, b in zip(lo[0], hi[0], strict=True):
+        if b > a:
+            yield float(a), float(b)
+
+
+def _ray(origin_mm: Sequence[float], direction: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    origin, unit = _vector(origin_mm, 3), _vector(direction, 3)
+    if abs(math.hypot(*unit) - 1.0) > 1e-12:
+        raise ValueError("direction must be a unit vector")
+    unit = unit / math.hypot(*unit)
+    return origin, unit
+
+
 def trace(
     assembly: Assembly, origin_mm: Sequence[float], direction: Sequence[float]
 ) -> tuple[RaySpan, ...]:
@@ -82,15 +125,11 @@ def trace(
     per path, so touching cells exchange owners at a single event.
     Validation: general-csg-navigation
     """
-    origin, unit = _vector(origin_mm, 3), _vector(direction, 3)
-    if abs(math.hypot(*unit) - 1.0) > 1e-12:
-        raise ValueError("direction must be a unit vector")
-    unit = unit / math.hypot(*unit)
+    origin, unit = _ray(origin_mm, direction)
     events: dict[float, list[str]] = {}
     parts = assembly.occurrences()
     for path, part in parts.items():
-        program = compile_solid(part)
-        for lo, hi in program.intervals(lambda leaf: _interval(leaf, origin, unit)):
+        for lo, hi in _visits(part, origin, unit):
             events.setdefault(lo, []).append(path)
             events.setdefault(hi, []).append(path)
     result = []
@@ -120,7 +159,7 @@ def section(
 
     Apply inverse pose to plane samples and test each primitive directly.
     Curved surfaces use strict radial containment. Finite spacing can miss
-    narrow features. Validation: general-csg-navigation
+    narrow features. Validation: general-csg-navigation, general-profile-navigation
     """
     x, y = _vector(x_mm), _vector(y_mm)
     labels = np.full((len(y), len(x)), -1, dtype=np.int64)
@@ -131,10 +170,16 @@ def section(
         u, v = axes @ plane.x_axis, axes @ plane.y_axis
         a, b, c = (offset[i] + u[i] * x[None, :] + v[i] * y[:, None] for i in range(3))
         item = part.item
-        if isinstance(item, Box):
+        if isinstance(item, (Box, Quadric)):
             hit = np.ones(labels.shape, dtype=bool)
             for coordinate, size in zip((a, b, c), item.size_mm, strict=True):
                 hit &= (coordinate >= -size / 2) & (coordinate < size / 2)
+            if isinstance(item, Quadric):
+                from ._quadric import contains
+
+                hit[hit] = contains(item, a[hit], b[hit], c[hit])
+        elif isinstance(item, ProfileSlab):
+            hit = profile_contains(a, b, c, item.knots_mm, item.height_mm, item.back_mm)
         elif isinstance(item, Cylinder):
             hit = (
                 (np.hypot(a, b) < item.radius_mm)

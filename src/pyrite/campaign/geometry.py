@@ -3,9 +3,9 @@ case keys.
 
 A target is exactly one of :class:`Slab` or :class:`Stack`, optionally bounded
 by a :class:`Footprint` and -- slab only -- machined with a
-:class:`BlazedGrooves` entrance face. That closed set is deliberate: arbitrary
-geometry is a recorded non-goal, so there is no dispatch protocol, no region
-algebra, and no user-supplied target class.
+:class:`BlazedGrooves` entrance face. These legacy variants keep their case schema.
+Experimental general geometry lives in :mod:`pyrite.campaign.assembly`
+and can read a finite window of a blazed target for inspection.
 
 Each variant owns its own validity at construction, so an invalid target raises
 in the user's script rather than after profile resolution, and :meth:`Slab.lower`

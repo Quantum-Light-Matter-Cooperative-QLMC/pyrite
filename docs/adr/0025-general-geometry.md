@@ -39,7 +39,9 @@ covers only the documented routes.
    disjoint cells at preparation. Reject cases where ownership cannot be
    established. Use ordered crossings for holes and repeated visits. Retain
    periodic groove arithmetic until facet ties, re-entry, escape and timings
-   agree. Bent crystals also require a separately verified lattice orientation
+   agree. Route periodic and irregular profiles through the same navigation
+   interface. Legacy blazed targets are required regression cases for every
+   backend. Do not add groove-specific runners. Bent crystals also require a separately verified lattice orientation
    and strain field. A curved surface alone cannot supply those.
 4. **Scale by workload.** Use a bounding volume hierarchy (BVH) over many
    irregular bodies, grid stepping for regular voxels and direct tests for

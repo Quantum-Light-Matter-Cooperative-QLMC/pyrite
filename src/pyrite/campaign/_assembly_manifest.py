@@ -7,11 +7,17 @@ from typing import Any
 
 from .._planar_geometry import PlanarPose
 from ..bodies import SubstanceRef
-from .assembly import CSG, Assembly, Box, Cylinder, Placement, Sphere
+from .assembly import CSG, Assembly, Box, Cylinder, Placement, ProfileSlab, Quadric, Sphere
 
 _SCHEMA = "pyrite.assembly.v1"
-_SOLIDS = {"box": Box, "cylinder": Cylinder, "sphere": Sphere}
-type _Item = Box | Cylinder | Sphere | CSG | Assembly
+_SOLIDS = {
+    "quadric": Quadric,
+    "box": Box,
+    "cylinder": Cylinder,
+    "sphere": Sphere,
+    "profileslab": ProfileSlab,
+}
+type _Item = Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
 
 
 def encode(root: Assembly) -> dict[str, Any]:
@@ -120,7 +126,9 @@ def decode(data: Mapping[str, Any]) -> Assembly:
         elif kind == "csg":
             _fields(record, {"kind", "operation", "left", "right", "left_pose", "right_pose"})
             left, right = resolve(record["left"]), resolve(record["right"])
-            if isinstance(left, Assembly) or isinstance(right, Assembly):
+            if isinstance(left, (Assembly, ProfileSlab)) or isinstance(
+                right, (Assembly, ProfileSlab)
+            ):
                 raise ValueError("CSG operands must be solids")
             item = CSG(
                 record["operation"],

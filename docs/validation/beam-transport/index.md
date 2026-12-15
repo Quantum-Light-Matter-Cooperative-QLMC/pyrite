@@ -23,6 +23,10 @@ photon-charged-coupling
 photon-charged-reentry
 cylinder-scene-boundary
 general-csg-navigation
+general-csg-boundaries
+bounded-quadric-navigation
+general-mesh-navigation
+general-profile-navigation
 photon-mc-arrival-time
 photon-secondary-feedback
 linear-bunch-front-tilt

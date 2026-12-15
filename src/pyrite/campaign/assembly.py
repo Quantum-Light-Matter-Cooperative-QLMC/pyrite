@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from numbers import Real
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -16,6 +16,9 @@ from .._units import normalize_unit
 from .._util.hashing import canonical_json_digest
 from ..bodies import RectangularBody, SubstanceRef
 from ..instrument import Filter
+
+if TYPE_CHECKING:
+    from .geometry import Slab
 
 
 def _mm(value: object, field: str) -> float:
@@ -63,6 +66,38 @@ class Sphere:
         object.__setattr__(self, "radius_mm", _mm(self.radius_mm, "radius_mm"))
 
 
+@dataclass(frozen=True, slots=True)
+class Quadric:
+    """Polynomial half-space clipped to a centered box (experimental CPU preview).
+
+    Full side lengths are in mm. Coefficients multiply x², y², z², xy, xz,
+    yz, x, y, z and 1 in local mm. Keep negative values. Set include_surface
+    for the owner of an exactly coincident surface. Box faces retain their
+    lower-inclusive and upper-exclusive parallel-ray convention.
+    Validation: bounded-quadric-navigation
+    """
+
+    size_mm: tuple[float, float, float]
+    coefficients: tuple[float, ...]
+    include_surface: bool = False
+
+    def __post_init__(self) -> None:
+        size = Box(self.size_mm).size_mm
+        if any(side / 2 == 0 for side in size):
+            raise ValueError("unrepresentable quadric half extent")
+        values = tuple(self.coefficients)
+        if len(values) != 10 or any(
+            isinstance(x, bool) or not isinstance(x, Real) or not math.isfinite(x) for x in values
+        ):
+            raise ValueError("expected ten finite real quadric coefficients")
+        if not any(values[:-1]):
+            raise ValueError("a plane or quadric must have a nonconstant term")
+        if not isinstance(self.include_surface, bool):
+            raise TypeError("include_surface must be boolean")
+        object.__setattr__(self, "size_mm", size)
+        object.__setattr__(self, "coefficients", tuple(map(float, values)))
+
+
 def _validate_pose(pose: PlanarPose) -> None:
     if not isinstance(pose, PlanarPose):
         raise TypeError("pose must be a PlanarPose")
@@ -74,7 +109,7 @@ def _validate_pose(pose: PlanarPose) -> None:
 class CSG:
     """Bounded Boolean solid for CPU assembly inspection (experimental).
 
-    Combine two boxes, cylinders, spheres or nested CSG solids. Both optional
+    Combine two boxes, cylinders, spheres, bounded quadrics or nested CSG solids. Both optional
     poses map operand-local coordinates to this solid's frame (identity by
     default, translations in mm). Difference removes the right operand
     from the left. A single placement binds the entire result to a substance.
@@ -85,8 +120,8 @@ class CSG:
     """
 
     operation: Literal["union", "intersection", "difference"]
-    left: Box | Cylinder | Sphere | CSG
-    right: Box | Cylinder | Sphere | CSG
+    left: Box | Cylinder | Sphere | Quadric | CSG
+    right: Box | Cylinder | Sphere | Quadric | CSG
     left_pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)), kw_only=True)
     right_pose: PlanarPose = field(
         default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)), kw_only=True
@@ -98,7 +133,8 @@ class CSG:
         for pose in (self.left_pose, self.right_pose):
             _validate_pose(pose)
         if not all(
-            isinstance(child, (Box, Cylinder, Sphere, CSG)) for child in (self.left, self.right)
+            isinstance(child, (Box, Cylinder, Sphere, Quadric, CSG))
+            for child in (self.left, self.right)
         ):
             raise TypeError("CSG operands must be solids")
         if self._leaves() > 64:
@@ -108,6 +144,70 @@ class CSG:
         return sum(
             child._leaves() if isinstance(child, CSG) else 1 for child in (self.left, self.right)
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileSlab:
+    """Extrude a piecewise-linear entrance profile along y (experimental).
+
+    In local mm, knots are increasing (x, front z) pairs. The back plane
+    is z=back_mm, y is centered at zero with full extent height_mm. The
+    x limits are the first and last knots. CPU inspection only.
+    Validation: general-profile-navigation
+    """
+
+    knots_mm: tuple[tuple[float, float], ...]
+    height_mm: float
+    back_mm: float
+
+    def __post_init__(self) -> None:
+        knots = np.asarray(
+            normalize_unit(self.knots_mm, "mm", field="knots_mm", expected="length"), dtype=float
+        )
+        if knots.ndim != 2 or knots.shape[1] != 2 or len(knots) < 2:
+            raise ValueError("knots_mm requires at least two (x, z) pairs")
+        if not np.isfinite(knots).all() or not np.all(np.diff(knots[:, 0]) > 0):
+            raise ValueError("knots_mm requires finite coordinates and strictly increasing x")
+        raw = normalize_unit(self.back_mm, "mm", field="back_mm", expected="length")
+        if isinstance(raw, bool) or not isinstance(raw, Real) or not math.isfinite(raw):
+            raise ValueError("back_mm must be a finite coordinate")
+        back = float(raw)
+        if np.max(knots[:, 1]) >= back:
+            raise ValueError("back_mm must be beyond every entrance knot")
+        object.__setattr__(self, "knots_mm", tuple((float(x), float(z)) for x, z in knots))
+        object.__setattr__(self, "height_mm", _mm(self.height_mm, "height_mm"))
+        object.__setattr__(self, "back_mm", back)
+
+    @classmethod
+    def from_case(cls, case: Mapping[str, Any], *, periods: int, height_mm: float) -> ProfileSlab:
+        """Extract a finite sample-frame window from a lowered legacy groove case.
+
+        The first apex has index -(periods // 2). Preserve the apex at
+        x=0 and the legacy phase. Width and height here are inspection
+        limits independent of the macroscopic footprint. Tilt sets facet
+        slopes, never a second rotation. Validation: general-profile-navigation
+        """
+        from ..montecarlo.groove import blazed_groove_spec
+
+        if not isinstance(periods, int) or isinstance(periods, bool) or periods < 1:
+            raise ValueError("periods must be a positive integer")
+        if case.get("groove_spacing_ang") is None:
+            raise ValueError("a grooved case requires groove_spacing_ang")
+        spec = blazed_groove_spec(
+            case["groove_spacing_ang"],
+            case["theta_obs_rad"],
+            np.deg2rad(case["tilt_deg"]),
+            np.deg2rad(case["tilt_azim_deg"]),
+        )
+        pitch = spec.spacing_ang / 1e7
+        depth = spec.depth_ang / 1e7
+        valley = depth * math.tan(spec.tilt_polar_rad)
+        start = -(periods // 2)
+        knots = []
+        for i in range(start, start + periods):
+            knots.extend(((i * pitch, 0.0), (i * pitch + valley, depth)))
+        knots.append(((start + periods) * pitch, 0.0))
+        return cls(tuple(knots), height_mm, case["thickness_ang"] / 1e7)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +222,7 @@ class Placement:
     """
 
     key: str
-    item: Box | Cylinder | Sphere | CSG | Assembly
+    item: Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
     pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)))
     substance: SubstanceRef | None = None
     role: Literal["filter", "transport"] | None = None
@@ -140,8 +240,10 @@ class Placement:
             if self.role is not None or self.substance is not None:
                 raise ValueError("an assembly cannot carry a substance or role")
             return
-        if not isinstance(self.item, (Box, Cylinder, Sphere, CSG)):
-            raise TypeError("item must be a Box, Cylinder, Sphere, CSG or Assembly")
+        if not isinstance(self.item, (Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab)):
+            raise TypeError(
+                "item must be a Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab or Assembly"
+            )
         if not isinstance(self.substance, SubstanceRef):
             raise ValueError(f"{self.key} requires a substance reference")
         if self.role not in ("filter", "transport"):
@@ -160,6 +262,24 @@ def _compose(parent: PlanarPose, child: PlanarPose) -> PlanarPose:
         tuple(rotation @ child.normal),
         tuple(rotation @ child.x_axis),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class RayCrossing:
+    """A positive-distance change of owner on a CPU inspection ray.
+
+    Distances and lab points are in mm. Before and after are occurrence
+    paths, with None denoting vacuum. Each face is (path, zero-based leaf
+    index, local surface name). Faces sort by path. The lab unit normal
+    of the first face points toward the forward side of the crossing.
+    """
+
+    distance_mm: float
+    point_mm: tuple[float, float, float]
+    before: str | None
+    after: str | None
+    faces: tuple[tuple[str, int, str], ...]
+    normal: tuple[float, float, float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +328,42 @@ class Assembly:
             raise ValueError("duplicate sibling placement key")
         object.__setattr__(self, "placements", children)
 
+    @classmethod
+    def from_slab(cls, slab: Slab, *, periods: int, height_mm: float) -> Assembly:
+        """Inspect a finite window of one legacy blazed target in its sample frame.
+
+        Bind the slab crystal key to /target. Use the legacy orthogonal
+        observation direction. For sweeps, select a case first and use
+        ProfileSlab.from_case. Does not change the original target or
+        transfer diffraction, lattice orientation or transport settings.
+        Validation: general-profile-navigation
+        """
+        from .geometry import Slab
+
+        if not isinstance(slab, Slab) or slab.entrance_face is None:
+            raise ValueError("expected a Slab with BlazedGrooves")
+        values = (slab.thickness_ang, slab.tilt_deg, slab.tilt_azim_deg)
+        if any(np.ndim(v) != 0 for v in values):
+            raise ValueError("select a single geometry with ProfileSlab.from_case")
+        case = dict(
+            thickness_ang=slab.thickness_ang,
+            tilt_deg=slab.tilt_deg,
+            tilt_azim_deg=slab.tilt_azim_deg,
+            theta_obs_rad=math.pi / 2,
+            groove_spacing_ang=slab.entrance_face.spacing_ang,
+        )
+        solid = ProfileSlab.from_case(case, periods=periods, height_mm=height_mm)
+        return cls(
+            (
+                Placement(
+                    "target",
+                    solid,
+                    substance=SubstanceRef("crystal", slab.material),
+                    role="transport",
+                ),
+            )
+        )
+
     def occurrences(self) -> dict[str, Placement]:
         """Return leaves in declaration order with absolute paths and composed poses."""
         result: dict[str, Placement] = {}
@@ -234,6 +390,20 @@ class Assembly:
         from ._assembly_preview import trace
 
         return trace(self, origin_mm, direction)
+
+    def crossings(
+        self, origin_mm: Sequence[float], direction: Sequence[float]
+    ) -> tuple[RayCrossing, ...]:
+        """Inspect successive region changes on a lab ray with unit direction.
+
+        Supports bounded boxes, spheres, cylinders, quadrics and Boolean combinations.
+        Reject sampled overlaps, unresolved normals and profile slabs. Starting
+        on a boundary selects its forward owner without a zero-distance hit.
+        This experimental query cannot certify global disjointness.
+        """
+        from ._assembly_boundaries import crossings
+
+        return crossings(self, origin_mm, direction)
 
     def section(
         self, plane: PlanarPose, *, x_mm: Sequence[float], y_mm: Sequence[float]

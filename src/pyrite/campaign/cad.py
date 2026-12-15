@@ -20,7 +20,10 @@ from ._assembly_manifest import _fields
 from .stl import _check_shell, inspect_stl
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..materials.catalog import MaterialCatalog
+    from .assembly import Assembly, RaySpan
 
 type Record = dict[str, Any]
 
@@ -245,3 +248,27 @@ def freeze_inspection(data: Record, bindings: Record, *, catalog: MaterialCatalo
     return dict(
         schema="pyrite.cad-inspection.v1", geometry=deepcopy(data), bindings=deepcopy(bindings)
     )
+
+
+def trace_inspection(
+    snapshot: Record,
+    origin_mm: Sequence[float],
+    direction: Sequence[float],
+    *,
+    catalog: MaterialCatalog,
+    reference: Assembly | None = None,
+) -> tuple[RaySpan, ...]:
+    """Probe a reviewed CAD snapshot with one unit lab ray (experimental).
+
+    Return forward spans in mm through the last exit. An empty paths tuple
+    denotes vacuum. Excluded occurrences are ignored. The optional analytic
+    assembly shares the lab frame and must have distinct paths. Refuse
+    ambiguous mesh contacts, overlaps and lost gaps. For small inspections
+    only, without any transport admission. Validation: general-mesh-navigation
+    """
+    from ._mesh_navigation import trace
+
+    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
+        raise ValueError("expected a CAD inspection snapshot")
+    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
+    return trace(checked, origin_mm, direction, reference)

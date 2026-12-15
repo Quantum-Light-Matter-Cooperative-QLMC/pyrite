@@ -15,6 +15,7 @@ from pyrite.campaign.cad import (
     inspect_step,
     inspect_stl_part,
     inspection_report,
+    trace_inspection,
 )
 from pyrite.materials.catalog import load_material_catalog
 from tests.campaign.test_stl import _TETRA, _binary
@@ -131,6 +132,15 @@ def test_two_instances(converter, tmp_path):
     ]
     assert np.nanmin(fig.data[3].x) == 7
     assert np.nanmax(fig.data[3].x) == 10
+    spans = trace_inspection(
+        json.loads(json.dumps(frozen)), (-1, 1, 3), (1, 0, 0), catalog=load_material_catalog()
+    )
+    assert [(s.paths, s.entry_mm, s.exit_mm) for s in spans] == [
+        ((), 0, 1),
+        (("/front",), 1, 3),
+        ((), 3, 8),
+        (("/back",), 8, 11),
+    ]
     revised = tmp_path / "updated.stp"
     revised.write_text(_STEP.read_text().replace(".MILLI.,.METRE.", "$,.METRE."))
     scaled = read(revised)

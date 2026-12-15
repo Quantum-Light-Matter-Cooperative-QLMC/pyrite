@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from pyrite.campaign.assembly import Box as Box
     from pyrite.campaign.assembly import Cylinder as Cylinder
     from pyrite.campaign.assembly import Placement as Placement
+    from pyrite.campaign.assembly import ProfileSlab as ProfileSlab
+    from pyrite.campaign.assembly import Quadric as Quadric
+    from pyrite.campaign.assembly import RayCrossing as RayCrossing
     from pyrite.campaign.assembly import RaySpan as RaySpan
     from pyrite.campaign.assembly import Sphere as Sphere
     from pyrite.campaign.filter_presets import load_filter as load_filter
@@ -54,7 +57,10 @@ _EXPORTS = {
     "CSG": ("pyrite.campaign.assembly", "CSG"),
     "Cylinder": ("pyrite.campaign.assembly", "Cylinder"),
     "Placement": ("pyrite.campaign.assembly", "Placement"),
+    "RayCrossing": ("pyrite.campaign.assembly", "RayCrossing"),
     "RaySpan": ("pyrite.campaign.assembly", "RaySpan"),
+    "ProfileSlab": ("pyrite.campaign.assembly", "ProfileSlab"),
+    "Quadric": ("pyrite.campaign.assembly", "Quadric"),
     "Sphere": ("pyrite.campaign.assembly", "Sphere"),
     "BlazedGrooves": ("pyrite.campaign.geometry", "BlazedGrooves"),
     "CrystalCut": ("pyrite.campaign.geometry", "CrystalCut"),
@@ -78,7 +84,10 @@ __all__ = [
     "CSG",
     "Cylinder",
     "Placement",
+    "RayCrossing",
     "RaySpan",
+    "ProfileSlab",
+    "Quadric",
     "Sphere",
     "BlazedGrooves",
     "CrystalCut",

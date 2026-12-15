@@ -3,7 +3,7 @@
 Validation: general-csg-navigation
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -42,24 +42,36 @@ class Program:
                 stack.append(left & (left ^ right))
         return stack[0]
 
+    def events(
+        self, clip: Callable[[Placement], Iterable[tuple[float, float]]]
+    ) -> dict[float, list[int]]:
+        """Group simultaneous changes by exact forward distance in mm.
+
+        ADR-0025 uses half-open forward intervals. Each finite chord
+        contributes two endpoints when hi > lo, none for a tangent.
+        Validation: general-csg-boundaries
+        """
+        events: dict[float, list[int]] = {}
+        for i, leaf in enumerate(self.leaves):
+            for lo, hi in clip(leaf):
+                if not np.isfinite([lo, hi]).all():
+                    raise ValueError("CSG requires representable crossing distances")
+                if hi > lo:
+                    events.setdefault(lo, []).append(i)
+                    events.setdefault(hi, []).append(i)
+        return events
+
     def intervals(
-        self, clip: Callable[[Placement], tuple[float, float]]
+        self, clip: Callable[[Placement], Iterable[tuple[float, float]]]
     ) -> Iterator[tuple[float, float]]:
         """Emit each maximal forward material span, in order, in mm.
 
         A primitive contributes [lo, hi). All changes at an identical endpoint
         are simultaneous. Only a change of final membership creates a boundary.
-        A primitive has at most two endpoints, so there are at most 128 events.
+        A clipped quadric has at most four endpoints, hence at most 256 events.
         Validation: general-csg-navigation
         """
-        events: dict[float, list[int]] = {}
-        for i, leaf in enumerate(self.leaves):
-            lo, hi = clip(leaf)
-            if not np.isfinite([lo, hi]).all():
-                raise ValueError("CSG requires representable crossing distances")
-            if hi > lo:
-                events.setdefault(lo, []).append(i)
-                events.setdefault(hi, []).append(i)
+        events = self.events(clip)
         active = [False] * len(self.leaves)
         start = None
         for distance, changes in sorted(events.items()):
