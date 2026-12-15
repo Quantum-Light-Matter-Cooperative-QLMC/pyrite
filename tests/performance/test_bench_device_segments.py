@@ -276,6 +276,7 @@ def test_unsupported_device_row_controls_are_refused(overrides):
         ({"discrete_direct_rows": None}, 12, 4210),
         ({"discrete_direct_rows": 64}, 12, 4210),
         ({"scratch_mib": 512}, 12, 4210),
+        ({"scratch_mib": 8192}, 12, 1_703_936),
         ({"pool_fraction": 0.25}, 12, 4210),
         ({}, 3, 4210),
     ],

@@ -651,7 +651,11 @@ def _direct_block(args, scene, request):
     free, total = cp.cuda.runtime.memGetInfo()
     if min(free, total * args.pool_fraction) < 8 * 1024**3:
         return None
-    return 3_845_091 if scene["energy_keV"] <= 300 else 851_968
+    if scene["energy_keV"] <= 300:
+        return 3_845_091
+    # King 23957: one large pass saved 3.23 s over two half-size passes.
+    # Keep the smaller measured population for the 4 GiB scratch budget.
+    return 1_703_936 if args.scratch_mib >= 8192 else 851_968
 
 
 def resolve_block(args, scene, spec, request=None):
