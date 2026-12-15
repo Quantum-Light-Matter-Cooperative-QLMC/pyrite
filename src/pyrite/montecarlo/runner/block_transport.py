@@ -824,7 +824,9 @@ def _transport_case_blocks(
             # Measure-only streamed pass on a fresh run-wide track budget (#1240).
             budgets.append(_TrackBudget(n_electrons))
             sink = budgets[-1].wrap(consume or _discard)
-        with checkpoint_segment((n, recheck, energy_range, cap_brem_prefix)):
+        # The cap flag joins the key only when set, so existing checkpoints still resume.
+        segment = (n, recheck, energy_range) + ((True,) if cap_brem_prefix else ())
+        with checkpoint_segment(segment):
             return transport_monitored_blocks(
                 simulate_block,
                 plan,

@@ -62,8 +62,9 @@ class IndependentStoppingMonitor:
     def brem_chunk_limit(self, start: int, limit: int) -> int:
         """Cap speculative transport while the independent brem population is live."""
         # Each new pass resets the monitor when its first block arrives.
-        if start == 0 or self.brem_count is None:
-            return min(limit, self.brem.settings.max_histories)
+        cap = self.brem.settings.max_histories
+        if (start == 0 or self.brem_count is None) and start < cap:
+            return min(limit, cap)
         return limit
 
     def on_block(self, start, stop, block):

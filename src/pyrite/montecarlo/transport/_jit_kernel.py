@@ -1,4 +1,8 @@
-"""Counter-addressed CUDA electron transport. See the transport JIT kernel walkthrough.
+"""CUDA transport kernel: one thread owns one electron, start to finish.
+
+Each thread uses counter-addressed SplitMix64 streams as on the CPU.
+See ``docs/repo-design/compute/transport-jit-kernel-walkthrough.md`` for the
+kernel modes, branch order, and launch contract.
 
 Validation: energy-controlled-propagation
 Validation: energy-loss-straggling
@@ -161,7 +165,15 @@ def _transport_kernel(
     photon_floor, photon_cap, photon_count,
     path_x, path_y, path_z, path_width, path_sum, path_rows,
 ):  # fmt: skip
-    """One electron per thread, with a flattened ABI defined by ``run_transport_kernel``.
+    """One electron per thread, run to completion or to a continuation yield.
+
+    Phase-space and layer-element arrays are flattened C-order. The launch
+    contract and mode-specific arguments live in ``run_transport_kernel``.
+    ``_jit_kernel_variants`` binds feature switches as module globals. The
+    trailing ``path_*`` arguments are used only when ``path_statistics_on``:
+    ``path_sum`` and ``path_rows`` are indexed by the block-wide
+    ``electron_index`` so they carry across continuation rounds, unlike the
+    launch-local ``seg_count[local_electron_index]``.
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge

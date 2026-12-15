@@ -442,7 +442,7 @@
     {
       "path": "src/pyrite/montecarlo/trajectory_scene.py",
       "name": "export_trajectory_scene",
-      "cc": 37
+      "cc": 28
     },
     {
       "path": "src/pyrite/montecarlo/trajectory_selection.py",
