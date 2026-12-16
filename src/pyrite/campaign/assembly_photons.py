@@ -7,16 +7,17 @@ from itertools import combinations
 from typing import Any
 
 import numpy as np
+from numba import njit
 
 from .._util.hashing import canonical_json_bytes, canonical_json_digest
 from ..bodies import SubstanceRef
 from ..materials.catalog import MaterialCatalog
 from ..montecarlo.transport._boolean import _UNION
+from ..montecarlo.transport._mesh_predicates import prepare_mesh, prepared_chords
 from ..montecarlo.transport._photon_geometry import PhotonGeometry, _Facets, _Shell, _Volume
 from ..montecarlo.transport.photon_navigation import (
     PhotonBox,
     PhotonCylinder,
-    _clip_axes,
     _cylinder_gap,
     _OrientedCylinder,
 )
@@ -274,7 +275,8 @@ def _boolean_filter_recipe(part):
     )
 
 
-def _aligned_box_visits(bounds, p, d):
+@njit(cache=True)
+def _aligned_box_interval(bounds, p, d):
     """Clip a forward ray against the original assembly planes in mm.
 
     ADR-0025. Both sides of a contact use (face - p) / d, avoiding
@@ -282,9 +284,25 @@ def _aligned_box_visits(bounds, p, d):
     lower-inclusive, upper-exclusive ownership. One box gives one chord.
     Validation: assembly-photon-flights, general-scene-coupling
     """
-    lo, hi = _clip_axes(p[None, :], d[None, :], bounds, 1)
-    if hi[0, 0] > lo[0, 0]:
-        yield float(lo[0, 0]), float(hi[0, 0])
+    start, end = 0.0, np.inf
+    for axis, lower, upper in bounds:
+        x, v = p[axis], d[axis]
+        if v == 0:
+            if not lower <= x < upper:
+                return 0.0, 0.0
+            continue
+        a, b = (lower - x) / v, (upper - x) / v
+        start = max(start, min(a, b))
+        end = min(end, max(a, b))
+        if end <= start:
+            return 0.0, 0.0
+    return start, end
+
+
+def _aligned_box_visits(bounds, p, d):
+    start, end = _aligned_box_interval(bounds, p, d)
+    if end > start:
+        yield start, end
 
 
 def _analytic(assembly, catalog):
@@ -312,10 +330,6 @@ def _analytic(assembly, catalog):
             visits,
             (part, program),
         )
-
-
-def _mesh_visits(triangles, pose, p, d):
-    return mesh._chords(triangles, pose, mesh._vector(p), mesh._vector(d))
 
 
 def _facets(triangles, pose):
@@ -403,7 +417,7 @@ def _shells(snapshot, catalog):
             points.max(axis=0),
             SubstanceRef(**row["substance"]),
             catalog,
-            partial(_mesh_visits, triangles, pose),
+            partial(prepared_chords, prepare_mesh(triangles, pose)),
             mesh_box=frame,
             facets=facets,
         )

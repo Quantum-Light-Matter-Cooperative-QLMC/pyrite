@@ -20,6 +20,27 @@ from tests.montecarlo.cascades.test_coupled_radiative_runner import (
 from tests.montecarlo.transport.test_photon_production import _controlled_payload
 
 
+def test_scalar_box_matches_array_planes():
+    from pyrite.campaign.assembly_photons import _aligned_box_interval
+    from pyrite.montecarlo.transport.photon_navigation import _clip_axes
+
+    bounds = ((0, -1.0, 0.5), (1, -2.0, 3.0), (2, 0.0, 1.0))
+    rng = np.random.default_rng(2112)
+    p = rng.uniform(-3, 3, (512, 3))
+    d = rng.normal(size=p.shape)
+    for i, lo, hi in bounds:
+        for j, x in enumerate((lo, np.nextafter(lo, -np.inf), hi, np.nextafter(hi, lo))):
+            k = 4 * i + j
+            p[k] = (0, 0, 0.5)
+            p[k, i] = x
+            d[k] = 0.0
+            d[k, i] = -0.0
+            d[k, (i + 1) % 3] = 1.0
+    expected = np.column_stack(_clip_axes(p, d, bounds, 1))
+    actual = [_aligned_box_interval(bounds, x, v) for x, v in zip(p, d, strict=True)]
+    np.testing.assert_array_equal(actual, expected)
+
+
 def _assembly(z):
     plate = Box((1, 1, 0.01))
     silicon = SubstanceRef("crystal", "silicon")

@@ -62,6 +62,33 @@ def _cube():
     return v[faces]
 
 
+def test_prepared_exact_chords_match_fraction_inspection():
+    from pyrite.montecarlo.transport import _mesh_predicates as mesh
+
+    pose = np.array([[0.6, -0.8, 0, 0.1], [0.8, 0.6, 0, -0.2], [0, 0, 1, 0.3]])
+    triangles = _sheared_frame()
+    prepared = mesh.prepare_mesh(triangles, pose)
+    rng = np.random.default_rng(2112)
+    for _ in range(32):
+        p = rng.uniform(-2, 2, 3)
+        d = rng.normal(size=3)
+        d /= np.linalg.norm(d)
+        expected = mesh._chords(triangles, pose, mesh._vector(p), mesh._vector(d))
+        assert list(mesh.prepared_chords(prepared, p, d)) == list(expected)
+
+
+def test_prepared_mesh_preserves_edge_ownership():
+    from pyrite.montecarlo.transport import _mesh_predicates as mesh
+
+    prepared = mesh.prepare_mesh(_cube(), np.eye(3, 4))
+    # The axial ray crosses both face diagonals. The smallest positive
+    # binary64 component breaks the tie without changing the x distances.
+    for dy in (0.0, np.nextafter(0.0, 1.0)):
+        assert list(mesh.prepared_chords(prepared, (-2, 0, 0), (1, dy, 0))) == [(1, 3)]
+    with pytest.raises(ValueError, match="coplanar"):
+        list(mesh.prepared_chords(prepared, (-2, 1, 0), (1, 0, 0)))
+
+
 def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1):
     path = tmp_path / "body.stl"
     path.write_bytes(_binary(triangles))
