@@ -1391,8 +1391,23 @@ def _check_live_prefix(case, settings, geom, masses, *, engine_options=None):
             )
 
 
+@pytest.fixture
+def axial_residual(monkeypatch):
+    from pyrite.montecarlo.groove import SlabGeometry
+
+    # Reproduce the CI CPU's lab-to-sample rotation residual on every host.
+    residual = np.array([-7.437084071668725e-18, 0.0, 1.0])
+    original = SlabGeometry.directions
+
+    def directions(slab):
+        return original(slab)[0], residual.copy()
+
+    monkeypatch.setattr(SlabGeometry, "directions", directions)
+    return residual
+
+
 @pytest.mark.slow
-def test_live_cylinder_side_exits_match_fixed_axial_line_prefix():
+def test_live_cylinder_side_exits_match_fixed_axial_line_prefix(axial_residual):
     _check_axial_side_exits(None)
 
 
@@ -1921,6 +1936,19 @@ def test_prepared_offset_source_capabilities():
         resolve(capture=object())
     with pytest.raises(ValueError, match="retained CPU"):
         resolve(consumer=object())
+
+
+def test_prepared_axial_detector_preserves_exact_alignment(axial_residual):
+    from pyrite.montecarlo.runner._case_geometry import _case_geometry
+    from pyrite.montecarlo.transport._photon_geometry import PhotonGeometry
+
+    angle = np.deg2rad(30.0)
+    case = dict(E_grid=(1, 3, 1), theta_obs_rad=angle, tilt_deg=30.0)
+    np.testing.assert_array_equal(_case_geometry(case)[3], axial_residual)
+    case["abs_layers"] = PhotonGeometry((), "test")
+    np.testing.assert_array_equal(_case_geometry(case)[3], [0, 0, 1])
+    case["theta_obs_rad"] = np.nextafter(angle, 1.0)
+    np.testing.assert_array_equal(_case_geometry(case)[3], axial_residual)
 
 
 def test_prepared_offset_first_hit_and_reverse_flight():

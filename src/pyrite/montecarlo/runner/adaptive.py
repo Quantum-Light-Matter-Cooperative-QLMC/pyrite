@@ -789,6 +789,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     from ..transport._photon_geometry import PhotonGeometry
     from .emission_adapters import EmissionBatch, select_emission
 
+    geometry_case = case
     abs_layers = case.get("abs_layers")
     if isinstance(abs_layers, PhotonGeometry) and case.get("layer_radiators") is None:
         # A prepared escape scene may include passive filters. Only the
@@ -800,7 +801,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     if characteristic and "characteristic" not in observables:
         observables = (*observables, "characteristic")
     emission.preflight(case, adaptive_observables=observables)
-    E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
+    E_grid, E_brem, _beam, n_hat, groove = _case_geometry(geometry_case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
     from ._spectral_measure import spectral_measurement
 

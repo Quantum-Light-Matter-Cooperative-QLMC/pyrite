@@ -11,9 +11,21 @@ def _case_geometry(case):
 
     Returns ``(E_grid, E_brem, beam_dir, n_hat, groove)``; ``E_grid`` is the
     case's line grid before any automatic resolution.
+    Validation: line-energy-dispersion, segment-escape-average
     """
+    from ..transport._photon_geometry import PhotonGeometry
+
     E_grid, E_brem, slab = _case_slab(case)
     beam, n_hat = slab.directions()
+    # At zero azimuth the sample polar angle is theta_obs - polar.
+    # An exact zero must take the axial assembly path even if the rotation
+    # leaves a transverse residual. Preserve every genuinely oblique ray.
+    if (
+        isinstance(case.get("abs_layers"), PhotonGeometry)
+        and slab.azimuth_rad == 0
+        and slab.theta_obs_rad == slab.polar_rad
+    ):
+        n_hat = np.array([0.0, 0.0, 1.0])
     return E_grid, E_brem, beam, n_hat, slab.groove
 
 
