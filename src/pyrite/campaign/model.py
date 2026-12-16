@@ -20,6 +20,7 @@ from ..instrument import Acquisition, Filter, FilterPlate, NativeAcquisition, Pl
 from ..instrument.model import validate_downstream_scene
 from ..observations.spec import Observation
 from ..quantum import Channeling
+from .assembly import Assembly
 from .beam import Beam, BunchFrontTilt
 from .geometry import Slab, Stack
 from .geometry import Target as LegacyTarget
@@ -66,6 +67,7 @@ def _restore_scene(
     physics: Physics,
     numerics: Numerics,
     channeling: Channeling | None,
+    assembly: Assembly | None = None,
 ) -> "Scene":
     return Scene(
         beam,
@@ -73,6 +75,7 @@ def _restore_scene(
         detector,
         filters,
         acquisition=acquisition,
+        assembly=assembly,
         physics=physics,
         numerics=numerics,
         channeling=channeling,
@@ -194,6 +197,13 @@ class Scene:
     filters
         Ordered :class:`~pyrite.geometry.Filter` or :class:`~pyrite.geometry.FilterPlate` instances
         between the source and a planar detector.
+    assembly
+        Experimental lab-frame assembly of filter boxes or rectangular Boolean
+        combinations of translated boxes in mm. CPU photon transport also
+        accepts finite cylinders and equivalent filled Boolean cylinders. Bounded
+        Boolean filters with holes or multiple visits require CPU photon-only continuum
+        transport. Omit filters when supplying an assembly. Requires a physical planar
+        detector.
     physics, numerics, channeling, acquisition
         Legacy composition inputs accepted for compatibility. They are not
         stored on the physical Scene and are excluded from dataclass fields
@@ -212,6 +222,7 @@ class Scene:
     target: LegacyTarget | Target
     detector: Detector | PlanarDetector | None = field(default_factory=Detector)
     filters: tuple[FilterPlate | Filter, ...] = ()
+    assembly: Assembly | None = field(default=None, kw_only=True)
     acquisition: InitVar[Acquisition | NativeAcquisition | None] = None
     physics: InitVar[Physics] = field(default=_SCENE_DEFAULT_PHYSICS, kw_only=True)
     numerics: InitVar[Numerics] = field(default=_SCENE_DEFAULT_NUMERICS, kw_only=True)
@@ -231,7 +242,17 @@ class Scene:
             raise TypeError("Scene.beam must be a Beam")
         filters = _scene_filters(self.filters)
         object.__setattr__(self, "filters", filters)
-        _validate_scene_detector(self.detector, filters, acquisition)
+        if self.assembly is not None:
+            if not isinstance(self.assembly, Assembly):
+                raise TypeError("Scene.assembly must be an Assembly")
+            if filters:
+                raise ValueError("omit filters when supplying Scene.assembly")
+        envelopes = self.filters
+        if self.assembly is not None:
+            envelopes, _ = self.assembly._filter_envelopes(
+                allow_analytic=physics.photon_transport is not None
+            )
+        _validate_scene_detector(self.detector, envelopes, acquisition)
         object.__setattr__(
             self,
             "beam",
@@ -264,6 +285,7 @@ class Scene:
                 self.physics,
                 self.numerics,
                 self.channeling,
+                self.assembly,
             ),
         )
 
@@ -273,10 +295,35 @@ class Scene:
         return self.target.to_slab() if isinstance(self.target, Target) else self.target
 
     @property
+    def _resolved_filters(self) -> tuple[FilterPlate | Filter, ...]:
+        return self.filters if self.assembly is None else self.assembly.to_filters()
+
+    def _photon_plates(self):
+        """Pair exact filter solids with their conservative validation envelopes."""
+        from ..instrument.geometry import _BooleanPlate, _CylinderPlate
+        from .assembly import Cylinder
+        from .assembly_photons import _boolean_filter_recipe
+
+        if self.assembly is None:
+            return self.filter_plates
+        filters, analytic = self.assembly._filter_envelopes(allow_analytic=True)
+        plates = [f.to_plate() for f in filters]
+        for index, part in analytic.items():
+            p = plates[index]
+            args = (p.material, p.thickness_mm, p.size_mm, p.pose, p.name)
+            plates[index] = (
+                _CylinderPlate(*args)
+                if isinstance(part.item, Cylinder)
+                else _BooleanPlate(*args, solid=_boolean_filter_recipe(part))
+            )
+        return tuple(plates)
+
+    @property
     def filter_plates(self) -> tuple[FilterPlate, ...]:
-        """Ordered legacy plates for observation and trajectory consumers."""
+        """Ordered rectangular plates. Nonrectangular assemblies cannot be converted."""
         return tuple(
-            plate.to_plate() if isinstance(plate, Filter) else plate for plate in self.filters
+            plate.to_plate() if isinstance(plate, Filter) else plate
+            for plate in self._resolved_filters
         )
 
     def phase_matched_bunch_front_tilt(

@@ -20,7 +20,7 @@ the browser fetch returned 403, but direct download succeeded.
 
 Assumptions: disjoint analytic material bodies; no forces, interactions or
 annihilation in vacuum; Å positions, eV energies, unit directions; inherited
-local condensed transport; visit clocks restart, so no time observable;
+local condensed transport; timed rows retain their clock across visits;
 independently keyed visits rather than monolithic-flight bitwise equivalence.
 
 ## Independent derivation (before implementation inspection)
@@ -420,3 +420,73 @@ checks. This is neither an external full-track physics comparison nor a
 claim of general material accuracy or cross-precision array identity.
 Separately ledgered interaction laws and human sign-off retain their own
 validation requirements.
+
+## Prepared transport boxes
+
+Validation: `photon-charged-reentry`. Independent review rederived the CPU
+mapping from each flattened occurrence. For row axes $R$, center
+$c=10^7 c_{\rm mm}$ and half sizes $h=5\times10^6 L_{\rm mm}$ in Å,
+the local charged position is $R(r-c)+h_z e_z$ and direction is $Rv$.
+Identity axes recover the ordinary translated box with depth $[0,2h_z]$.
+The enclosing world-axis box only checks overlap. A rotated body's corners
+leave parts of that envelope empty.
+
+Both queues use the same ordered oriented boxes with no layer prefix.
+The nearest forward crossing determines entry independently of declaration
+order. A vacuum gap adds no work, and the earlier visit balance applies
+unchanged. The assembly digest binds occurrence assignments. The caller
+still supplies the matching transport tables.
+
+`test_prepared_boxes_reproduce_coupled_queue` places a tilted silicon foil
+inside a group, declares a downstream silicon block first, and compares
+eight 300 keV photons at seed 341 against explicit boxes. The ledger,
+interactions, charged rows and exits agree exactly. Synthetic BremsLib
+tables exercise accounting only. No mesh or device cascade is
+covered by this comparison.
+
+The same comparison also runs with a foil formed by the
+[intersection of two translated boxes](general-csg-navigation.md#rectangular-scene-filters).
+The local x band is $[-0.25,0.75)$ mm. Its centre cancels a translation
+of $-0.25$ mm before the mount rotation. Both queues receive the exact
+rectangular body in Å, with one occurrence ID and no internal boundary.
+The original expression remains available for optical paths. Joining two
+half-width foils or removing the outer 0.5 mm of a 1.5 mm blank also
+reproduces the explicit foil. Internal voids and rotated operands remain
+unsupported. Energy and
+lineage follow the same queue substitution as the explicit box.
+
+## Prepared cylinders
+
+Both CPU queues receive the same ordered bodies after
+[rigid placement](cylinder-scene-boundary.md#prepared-assembly-placement).
+A rolled silicon cylinder at $(1,-2,101)$ mm has radius 10 mm and length
+200 mm. Four rays offset by 8 mm on each transverse axis miss because
+$8^2 + 8^2 > 10^2$, even though they cross the bounding square.
+
+`test_prepared_cylinder_matches_radiative_feedback` compares 16 timed
+1 MeV histories at seed 341 with an explicit `PhotonCylinder`. Charged
+launches and returning photons occur. Ledger, interaction, charged and
+exit columns agree exactly, with energy residuals within $10^{-7}$ eV.
+The rotated foil comparison also runs with a downstream cylinder.
+A fresh verifier checked the occurrence order and material ownership.
+These synthetic tables test accounting and replay only. The comparison
+inherits the existing visit clock convention.
+
+For a rotated rod the local origin is the lower cap centre $c-h Q^T e_z$.
+Applying $Q$ to the displacement and velocity preserves the field-free
+flight distance and the kinetic and rest energy budget. With local $x$
+along $(0.8,0,-0.6)$ and normal $(0.6,0,0.8)$, a fused dot product
+introduced a spurious negative axial velocity at the included cap.
+Inspection, navigation and local charged entry now use the same nonfused
+projection for cylinders. The two cap rays and axial side ray in
+`test_tilted_cylinder_parallel_rays_share_ownership` have lengths
+10, 0 and 0 mm respectively. Tilt and reversal both close the seed 341
+coupled ledger with the four corner misses preserved.
+
+For a [common-frame cylinder expression](cylinder-scene-boundary.md#common-frame-boolean-cylinders),
+equal membership on all bands preserves each forward material interval
+and therefore the next positive entry distance. There is no internal
+charged transition. Intersecting cylinders with radius and length in mm
+of $(10,250)$ and $(15,200)$ gives $(10,200)$. The timed silicon replay
+at seed 341 compares all ledger, interaction, exit and charged columns
+against that explicit cylinder, including four bounding-square misses.

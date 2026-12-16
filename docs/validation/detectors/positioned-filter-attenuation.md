@@ -592,3 +592,31 @@ The 2026-09-13 pass re-confirms the marker is present.
 ## Independent verification contract
 
 A fresh-context verifier must derive the equations and units without using the new public attenuation helper as its oracle, compare at least one element and one compound `MediumSpec` against an external or source-level calculation, check normal, grazing/parallel, miss, zero-filter, and plate-order limits, and audit the source-to-code sign and unit conversion. The verifier records any discrepancy here and suggests a ledger edit; the task owner applies the status. Human sign-off remains separate.
+
+### Finite circular filters
+
+For a unit lab ray through a cylinder of radius $r$, the transverse
+half chord at impact parameter $b<r$ is $\sqrt{r^2-b^2}$. Intersect the
+[forward interval](../beam-transport/cylinder-scene-boundary.md#scene-filter-replay)
+with the finite source-to-pixel segment. For interval endpoints $a,b'$
+in Å and distance $D$ in mm this gives
+$\ell=10^{-7}\max(0,\min(b',10^7D)-a)$ in mm. The resulting optical
+depth is dimensionless. A miss has unit transmission.
+
+Independent review gives a transverse chord from 6 to 14 mm for radius
+5 mm, offset 3 mm and closest approach at 10 mm. A pixel at 12 mm sees
+6 mm of material. The pixel-grid regression also checks normal and oblique
+cap crossings and a corner pixel outside the disk. It uses synthetic
+directional spectra to isolate the detector calculation.
+
+
+## Bounded Boolean filters
+
+For a pixel at distance $D$ in mm, integrate the indicator of the
+solid along the ray from zero to $D$. Each material interval
+$[a_j,b_j)$ contributes $\max(0,\min(D,b_j)-a_j)$.
+Sum the contributions before multiplying by the attenuation coefficient
+in inverse mm. The limit of one span is the finite plate result.
+An open bore contributes zero. Independent verification with visits
+from 1 to 2 mm and 3 to 4 mm and a pixel at 3.4 mm gave 1.4 mm of
+material and transmission $\exp(-2.8)=0.06081006$ at 2/mm.

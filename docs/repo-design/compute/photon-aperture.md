@@ -42,9 +42,35 @@ still apply. With finite filters, charged descendants use the scene feedback
 stage across target/filter bodies and intervening vacuum, including backscatter
 into the target. Each filter must name a catalog material with shell, stopping,
 ELSEPA and BremsLib data; inline `MediumSpec` filters are refused for charged
-feedback. The primary charged source still uses its contiguous target stack.
+feedback. By default the primary charged source uses its contiguous target stack.
 Photon-only continuum and annihilation retain their existing filter support.
 The no-filter contiguous feedback path and its identities remain unchanged.
+
+For the weighted aperture continuum, set `primary_reentry=True` alongside
+`charged_feedback=True` in `PhotonTransport`. Select CPU
+`KernelTuning(transport_core="per-electron")`, midpoint energy integration,
+ELSEPA, shell-soft-hard and coupled BremsLib. Set equal fixed line and
+continuum counts. Match `secondary_threshold_eV` and `electron_cutoff_eV`
+to the shared electron cutoff (normally 1000 eV). Supply a single slab
+and one or more disjoint catalog filter boxes or finite cylinders. Other cores, primary event
+sources and multilayer targets are refused for this option.
+
+Only histories entering the target generate source rows. Electrons leaving
+it, including shell daughters, cross vacuum to the nearest body and can
+scatter back. The bound is 64 additional material visits along a lineage.
+An exhausted crossing budget aborts. Step storage retries use the same
+launch keys. The original target rows still feed directional spectra.
+The aperture samples those rows and the added rows together once, with
+the original incident count as denominator. Hard photons remain in the
+energy ledger without entering this estimator a second time.
+
+A full trajectory stores `primary_visits` with per-history energies in eV
+and sample-frame `segments` in Å and keV. Layer zero denotes a return to
+the slab and positive indices identify bodies in manifest order starting
+at one. The clock includes vacuum drift and the initial bunch offset.
+Replay requires these saved visits. See the
+[independent balance check](../../validation/beam-transport/photon-primary-charged-reentry.md).
+
 
 `Result.aperture` is a `PhotonContinuumTally` or `PhotonEventTally`. Its densities
 are photons/(original incident electron eV), integrated over the physical
@@ -318,3 +344,10 @@ not advance thick-target/alloy/511 keV comparison claims or add primary charged
 filter transport, time-dependent scoring, pixel/acquisition response or catalog/CLI
 configuration. Cu filters still fail preflight when charged feedback is requested
 because the existing shell model has no Cu conduction-band data.
+
+
+On the CPU photon-only continuum route, a bounded Boolean Scene filter
+uses ordered exact visits. The aperture record stores its conservative
+sample-frame envelope, pinned composition and lab-frame clipping program.
+The envelope is used for geometry admission and the program for tracking.
+Photon and centre-ray attenuation both accumulate the true material spans.

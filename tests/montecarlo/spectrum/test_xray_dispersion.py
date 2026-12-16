@@ -10,6 +10,7 @@ and the residual Jacobian are pinned below.
 import numpy as np
 import pytest
 
+from pyrite._backend import REAL, xp
 from pyrite.materials.crystal import CRYSTALS, M_E_EV, reciprocal_g_vector, refractive_index
 from pyrite.montecarlo.spectrum import mc_cxr_spectrum
 from pyrite.montecarlo.spectrum.coherent_windows import CoherentRowCollector
@@ -650,3 +651,485 @@ def test_snell_block_and_fused_amplitudes_match_full_vectors(side_face):
             np.testing.assert_allclose(
                 got, [abs(pxr + cbs) ** 2, abs(pxr) ** 2, abs(cbs) ** 2], rtol=1e-12, atol=1e-30
             )
+
+
+def _prepared_stack(offset=0.0, width=0.1, *, passive=None, y=0.0, emitter=None):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    source = Placement(
+        "source",
+        emitter or Box((0.1, 0.1, 0.01)),
+        PlanarPose((0, 0, 0.005)),
+        SubstanceRef("crystal", CRYSTAL),
+        "transport",
+    )
+    screen = Placement(
+        "screen",
+        passive or Box((width, 0.1, 0.001)),
+        PlanarPose((offset, y, -0.002)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    return prepare_photon_geometry(Assembly((source, screen)), catalog=CATALOG)
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_cxr_matches_full_stack(coherent, monkeypatch):
+    from pyrite.montecarlo.spectrum.cxr import _policy
+
+    geom = _prepared_stack()
+    source, screen = geom._validate()
+    stack = [(0.0, 10000.0, screen), (25000.0, 25000.0 + THICKNESS_ANG, source)]
+    rows = _segments()
+    rows["thickness_ang"] += 25000
+    rows["r_mid"][:, 2] += 25000
+    rows["layer"][:] = 1
+    rows["n_layers"] = 2
+    opts = dict(crystal=CRYSTAL, hkl_list=[HKL], B_ang2=B_ANG2, coherent=coherent, n_hat=N_HAT)
+    reference = mc_cxr_spectrum(rows, _COARSE_GRID, layers=stack, **opts)
+    actual = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=geom, **opts)
+    assert reference.max() > 0
+    np.testing.assert_allclose(actual, reference, rtol=1e-9, atol=1e-12 * reference.max())
+    monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", False)
+    serial = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=geom, E_cut_keV=1.0, **opts)
+    np.testing.assert_allclose(serial, actual, rtol=1e-9, atol=1e-12 * reference.max())
+
+
+@pytest.mark.skipif(xp is not np, reason="CPU assembly admission")
+def test_assembly_cxr_rejects_wrong_emitter_and_passive_wedge():
+    def score(rows, geom):
+        return mc_cxr_spectrum(
+            rows,
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=True,
+            layers=geom,
+            n_hat=N_HAT,
+        )
+
+    with pytest.raises(ValueError, match="crystal must match"):
+        score(dict(_segments(), layer=np.array([1])), _prepared_stack())
+    with pytest.raises(ValueError, match="transverse"):
+        score(dict(_segments(), initial_r_ang=np.array([[1.0, 0.0, 0.0]])), _prepared_stack())
+    with pytest.raises(ValueError, match="inside"):
+        score(dict(_segments(), r_mid=np.array([[0.0, 0.0, 1.0]])), _prepared_stack())
+    with pytest.raises(ValueError, match="parallel passive"):
+        score(_segments(), _prepared_stack(width=0.008))
+
+
+def test_assembly_gradient_rotated_emitter():
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum.cxr._formation import expand_escape_pieces
+
+    pose = PlanarPose((0, 0, 0.0005), normal=(0.6, 0.0, 0.8), x_axis=(0.8, 0.0, -0.6))
+    source = Placement(
+        "source", Box((0.1, 0.1, 0.01)), pose, SubstanceRef("crystal", CRYSTAL), "transport"
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    np.testing.assert_allclose(
+        expand_escape_pieces(_segments(), [0.0, 0.0, 1.0], layers=geom, groove=None, xp=np)[0][
+            "_assembly_gradient"
+        ],
+        [[-0.75, 0, -1]],
+        atol=2e-15,
+        rtol=0,
+    )
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_sampled_pairs_across_screen_edge(monkeypatch):
+    from pyrite.materials.crystal import composition_refractive_decrement
+    from pyrite.montecarlo.spectrum.cxr import _policy
+
+    # The first flight sees aluminium, the second sees vacuum. One primary misses.
+    geom = _prepared_stack(y=0.05)
+    opts = dict(
+        crystal=CRYSTAL, hkl_list=[HKL], B_ang2=B_ANG2, coherent=True, n_hat=N_HAT, layers=geom
+    )
+    rows = _segments()
+    rows["r_mid"][0, 1] = 50
+    screened = mc_cxr_spectrum(rows, _COARSE_GRID, **opts)
+    rows["r_mid"][0, 1] = -50
+    bare = mc_cxr_spectrum(rows, _COARSE_GRID, **opts)
+    assert 0 < screened.max() < bare.max()
+    pair = {k: np.repeat(v, 2, axis=0) if isinstance(v, np.ndarray) else v for k, v in rows.items()}
+    pair.update(Ne=3, n_missed=1, elec_id=np.array([0, 1]), t0_ang=np.array([0.0, 2.0]))
+    pair["r_mid"][:, :2] = [[0, 50], [4, -50]]
+    pair["initial_r_ang"] = np.array([[0, 50, 0], [4, -50, 0], [0, 1e6, 0]])
+    delta = composition_refractive_decrement(geom._validate()[1], _COARSE_GRID)
+    phase = _COARSE_GRID / HBARC_EV_ANG * (2 - 4 * N_HAT[0] + delta * 1e4 / abs(N_Z))
+    cross = 2 * np.sqrt(screened * bare) * np.cos(phase)
+    with pytest.raises(ValueError, match="longitudinal_rms_fs"):
+        mc_cxr_spectrum(pair, _COARSE_GRID, physical_electrons=2, longitudinal_rms_fs=1.0, **opts)
+    for batch in (True, False):
+        monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", batch)
+        for population in (1, 2, 3):
+            actual = mc_cxr_spectrum(pair, _COARSE_GRID, physical_electrons=population, **opts)
+            expected = (screened + bare + (population - 1) / 2 * cross) / 3
+            np.testing.assert_allclose(actual, expected, rtol=1e-9, atol=1e-11 * bare.max())
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_passive_boolean_foil(coherent):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Box
+
+    def score(body):
+        return mc_cxr_spectrum(
+            _segments(),
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=_prepared_stack(passive=body),
+            n_hat=N_HAT,
+        )
+
+    outer = Box((0.1, 0.1, 0.002))
+    inner = Box((0.08, 0.08, 0.001))
+    reference = score(None)
+    actual = score(CSG("difference", outer, inner))
+    np.testing.assert_allclose(actual, reference, rtol=1e-9, atol=1e-12 * reference.max())
+    # Partial overlap leaves an unmatched tilted face.
+    tilted = PlanarPose((0, 0, 0), normal=(-0.6, 0, 0.8), x_axis=(0.8, 0, 0.6))
+    with pytest.raises(ValueError, match="parallel passive"):
+        score(CSG("difference", outer, inner, right_pose=tilted))
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_boolean_emitter_reentry(coherent):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Box
+
+    def score(geom, rows):
+        return mc_cxr_spectrum(
+            rows,
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=geom,
+            n_hat=N_HAT,
+        )
+
+    def cut_at(z):
+        shape = CSG(
+            "difference",
+            Box((0.1, 0.1, 0.01)),
+            Box((0.09, 0.09, 4e-5)),
+            right_pose=PlanarPose((0, 0, z / 1e7 - 0.005)),
+        )
+        return _prepared_stack(emitter=shape)
+
+    # Exit into the 200–600 Å gap, then re-enter the same crystal.
+    # Moving the flight up by 400 Å gives the same optical column.
+    shifted = _segments()
+    shifted["r_mid"][:, 2] -= 400
+    reference = score(_prepared_stack(), shifted)
+    actual = score(cut_at(400), _segments())
+    assert reference.max() > 0
+    np.testing.assert_allclose(actual, reference, rtol=1e-9, atol=1e-11 * reference.max())
+    boundary = _segments()
+    boundary["r_mid"][0, 2] = 500
+    boundary["L_ang"][0] = 1000
+    assert score(cut_at(2000), boundary).max() > 0
+    # Both endpoints and the midpoint are material, but a cut lies between.
+    with pytest.raises(ValueError, match="contiguous"):
+        score(cut_at(2000), _segments())
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+@pytest.mark.parametrize("coherent", [False, True])
+def test_assembly_tetrahedron_escape(tmp_path, coherent):
+    from pyrite.geometry import prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+    from tests.campaign.test_mesh_navigation import _snapshot
+    from tests.campaign.test_stl import _TETRA
+
+    snapshot = _snapshot(tmp_path, _TETRA - [0.25, 0.5, 0])
+    snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key=CRYSTAL)
+    geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    # Upstream rays exit through the base at z=0, as in a planar stack.
+    opts = dict(crystal=CRYSTAL, hkl_list=[HKL], B_ang2=B_ANG2, coherent=coherent, n_hat=N_HAT)
+    reference = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=_single_layer(), **opts)
+    actual = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=geom, **opts)
+    assert reference.max() > 0
+    np.testing.assert_allclose(actual, reference, rtol=1e-9, atol=1e-11 * reference.max())
+    # Downstream, z_exit = 1.5 mm - 3x - 1.5y.
+    _, weights, left, right, grad = segment_escape_paths(
+        _segments(), [0], [0, 0, 1], layers=geom, emitter=0
+    )
+    np.testing.assert_allclose(weights, [1])
+    np.testing.assert_allclose([left, right], [[[1.5e7 - 1000]], [[1.5e7 - 9000]]], rtol=1e-14)
+    np.testing.assert_allclose(grad, [[-3, -1.5, -1]], rtol=1e-14)
+
+
+def test_assembly_tilted_internal_void_gradient():
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Box
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+
+    # Both cutter planes move together, even though the outer exit is horizontal.
+    shape = CSG(
+        "difference",
+        Box((0.1, 0.1, 0.01)),
+        Box((0.008, 0.008, 0.0002)),
+        right_pose=PlanarPose((0, 0, 0), normal=(0.6, 0, 0.8), x_axis=(0.8, 0, -0.6)),
+    )
+    geom = _prepared_stack(emitter=shape)
+    rows = dict(_segments(), r_mid=np.array([[0.0, 0.0, 30000.0]]))
+    _, weights, left, right, gradient = segment_escape_paths(
+        rows, [0], [0, 0, 1], layers=geom, emitter=0
+    )
+    np.testing.assert_allclose(weights, [1])
+    np.testing.assert_allclose([left[0, 0], right[0, 0]], [71500, 63500], rtol=1e-14)
+    np.testing.assert_allclose(gradient, [[0, 0, -1]], atol=1e-15)
+
+
+def test_assembly_mesh_edge_has_no_unique_snell_normal(tmp_path):
+    from pyrite.geometry import prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+    from tests.campaign.test_mesh_navigation import _snapshot
+    from tests.campaign.test_stl import _TETRA
+
+    geom = prepare_photon_geometry(stl=_snapshot(tmp_path, _TETRA), catalog=CATALOG)
+    rows = dict(_segments(), r_mid=np.array([[1e6, 1e6, 5000.0]]))
+    ray = np.array([-1.0, -1.0, 0.0]) / np.sqrt(2)
+    with pytest.raises(ValueError, match="edge normal"):
+        segment_escape_paths(rows, [0], ray, layers=geom, emitter=0)
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_cylinder_cap_spectrum(coherent):
+    from pyrite.geometry import Cylinder
+
+    def score(geometry):
+        return mc_cxr_spectrum(
+            _segments(),
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=geometry,
+            n_hat=N_HAT,
+        )
+
+    ref = score(_prepared_stack())
+    assert ref.max() > 0
+    got = score(_prepared_stack(emitter=Cylinder(0.05, 0.01), passive=Cylinder(0.05, 0.001)))
+    np.testing.assert_allclose(got, ref, rtol=1e-9, atol=1e-12 * ref.max())
+
+
+def test_assembly_cylinder_side_gradient_and_shadow():
+    from pyrite.geometry import Cylinder
+    from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces
+
+    geometry = _prepared_stack(emitter=Cylinder(0.05, 0.01))
+    rod = geometry._escape_solids("assembly CXR")[:1]
+    # The side exit is (4,3) in units of 10^5 Å. Its normal is (4,3,0)/5.
+    _, frac, left, right, gradient = box_escape_pieces(
+        [[0, 3e5, 1]], [[1e5, 3e5, 1]], [1, 0, 0], rod, emitter=0
+    )
+    np.testing.assert_array_equal(frac, [1])
+    np.testing.assert_allclose([left.item(), right.item()], [4e5, 3e5], rtol=1e-14)
+    np.testing.assert_allclose(gradient, [[-1, -0.75, 0]], atol=1e-15, rtol=0)
+    _, frac, left, right = box_escape_pieces([[-8e5, 3e5, -1]], [[8e5, 3e5, -1]], [0, 0, 1], rod)
+    np.testing.assert_array_equal(frac, [0.25, 0.5, 0.25])
+    np.testing.assert_array_equal(left[:, 0], [0, 1e5, 0])
+    np.testing.assert_array_equal(right, left)
+    with pytest.raises(ValueError, match="nonlinear"):
+        box_escape_pieces([[0, 3e5, 1]], [[0, 4e5, 1]], [1, 0, 0], rod, emitter=0)
+
+
+def test_assembly_cylinder_axial_beam_just_inside_side():
+    from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces
+    from pyrite.montecarlo.transport.photon_navigation import PhotonCylinder
+
+    x = np.nextafter(1.0, 0.0)
+    y = np.nextafter(2.0**-26, 0.0)
+    # x² + y² = 1 - 3·2^-106 + 2^-158. A rounded norm loses the sign.
+    rod = PhotonCylinder((0, 0, 0), 1, 1, ())
+    _, _, left, right = box_escape_pieces([[x, y, -3]], [[x, y, -2]], [0, 0, 1], [rod])
+    assert left.item() == right.item() == 2
+
+
+def test_assembly_cylinder_exact_tangent():
+    from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces
+    from pyrite.montecarlo.transport.photon_navigation import PhotonCylinder
+
+    rod = PhotonCylinder((0, 0, 0), 5, 100, ())
+    # 3:4 direction through (-19,-17) has perpendicular offset 5.
+    ray = [0.375, 0.5, np.sqrt(1 - 0.625**2)]
+    for start, end, d in [
+        ([-19, -17, 0], [-19, -17, 1], ray),
+        ([-19, -17, -101], [11, 23, -101], [0, 0, 1]),
+    ]:
+        _, _, left, right = box_escape_pieces([start], [end], d, [rod])
+        assert not left.any() and not right.any()
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_complementary_screens(coherent):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    def score(geometry):
+        return mc_cxr_spectrum(
+            _segments(),
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=geometry,
+            n_hat=N_HAT,
+        )
+
+    # Split the Al screen at x=0.0045 mm. Translate the right half along
+    # the observation ray so each path is unchanged but the parts are disjoint.
+    source = Placement(
+        "source",
+        Box((0.1, 0.1, 0.01)),
+        PlanarPose((0, 0, 0.005)),
+        SubstanceRef("crystal", CRYSTAL),
+        "transport",
+    )
+    al = SubstanceRef("medium", "aluminum")
+    left = Placement(
+        "left", Box((0.0545, 0.1, 0.001)), PlanarPose((-0.02275, 0, -0.002)), al, "transport"
+    )
+
+    def split(material):
+        center = np.array([0.02725, 0, -0.002]) + 0.01 * N_HAT
+        right = Placement(
+            "right", Box((0.0455, 0.1, 0.001)), PlanarPose(tuple(center)), material, "transport"
+        )
+        return prepare_photon_geometry(Assembly((source, left, right)), catalog=CATALOG)
+
+    ref = score(_prepared_stack())
+    actual = score(split(al))
+    assert ref.max() > 0
+    np.testing.assert_allclose(actual, ref, rtol=1e-9, atol=1e-12 * ref.max())
+    with pytest.raises(ValueError, match="parallel passive"):
+        score(split(SubstanceRef("crystal", "silicon")))
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_translated_crystal_extension(coherent):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+
+    crystal = SubstanceRef("crystal", CRYSTAL)
+
+    def part(name, shape, center):
+        return Placement(name, shape, PlanarPose(tuple(center)), crystal, "transport")
+
+    def score(geom):
+        return mc_cxr_spectrum(
+            _segments(),
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=geom,
+            n_hat=N_HAT,
+        )
+
+    # Cut at z=0 and slide the lower section down the observation ray.
+    # Every ray still exits at the equivalent of x=20000 Å.
+    whole = part("whole", Box((0.004, 0.1, 0.015)), (0, 0, 0.0025))
+    ref = score(prepare_photon_geometry(Assembly((whole,)), catalog=CATALOG))
+    upper = part("upper", Box((0.004, 0.1, 0.01)), (0, 0, 0.005))
+    lower = CSG("intersection", Box((0.004, 0.1, 0.008)), Box((0.01, 0.1, 0.005)))
+    extension = part("lower", lower, [0, 0, -0.0025] + 0.01 * N_HAT)
+    geom = prepare_photon_geometry(Assembly((upper, extension)), catalog=CATALOG)
+    _, _, start, end, gradient = segment_escape_paths(
+        _segments(), [0], N_HAT, layers=geom, emitter=0
+    )
+    np.testing.assert_allclose(gradient, [[-1 / N_HAT[0], 0, 0]] * len(gradient), rtol=1e-14)
+    np.testing.assert_allclose(np.array([start, end]).sum(axis=2), 20000 / N_HAT[0], rtol=1e-14)
+    assert ref.max() > 0
+    np.testing.assert_allclose(score(geom), ref, rtol=1e-9, atol=1e-12 * ref.max())
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_assembly_crystal_wedge(coherent):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+
+    def part(name, size, pose):
+        return Placement(name, Box(size), pose, SubstanceRef("crystal", CRYSTAL), "transport")
+
+    def score(geometry):
+        return mc_cxr_spectrum(
+            _segments(),
+            _COARSE_GRID,
+            CRYSTAL,
+            [HKL],
+            B_ang2=B_ANG2,
+            coherent=coherent,
+            layers=geometry,
+            n_hat=N_HAT,
+        )
+
+    # Exit z=0, enter x=0.020 nx, exit z=0.023 nz (mm).
+    nx, _, nz = N_HAT
+    source = part("source", (0.1, 0.1, 0.01), PlanarPose((0, 0, 0.005)))
+    screen = part(
+        "screen", (0.01, 0.1, 0.008), PlanarPose((0.020 * nx + 0.005, 0, 0.023 * nz + 0.004))
+    )
+    geom = prepare_photon_geometry(Assembly((source, screen)), catalog=CATALOG)
+    _, _, start, end, gradient = segment_escape_paths(
+        _segments(), [0], N_HAT, layers=geom, emitter=0
+    )
+    h = np.array([1 / nx, 0, -2 / nz])
+    np.testing.assert_allclose(gradient, [h] * len(gradient), rtol=1e-14)
+    np.testing.assert_allclose(
+        np.array([start, end]).sum(axis=2).ravel(),
+        30000 - 2 * (5000 + np.array([-0.5, 0.5]) * SEG_LENGTH_ANG) / nz,
+        rtol=1e-14,
+    )
+
+    # One plane with the same path 0.003 + h.r over the whole flight.
+    normal = h / np.linalg.norm(h)
+    pose = PlanarPose(tuple(0.003 * N_HAT + 0.005 * normal), normal=tuple(normal), x_axis=(0, 1, 0))
+    ref = score(
+        prepare_photon_geometry(
+            Assembly((part("single", (0.1, 0.1, 0.01), pose),)), catalog=CATALOG
+        )
+    )
+    assert ref.max() > 0
+    np.testing.assert_allclose(score(geom), ref, rtol=1e-9, atol=1e-12 * ref.max())
+
+
+def test_assembly_gradient_refuses_hidden_grazing_face():
+    from pyrite.montecarlo.spectrum._assembly_escape import _emitter_gradient
+
+    # Exit, entry and exit slopes cancel to a normal net gradient.
+    faces = {(0, (100, 0, -1)): 1, (0, (101, 0, -1)): -1, (0, (1, 0, -1)): 1}
+    with pytest.raises(ValueError, match="steeper residual face"):
+        _emitter_gradient(faces, 0, np.array([0.0, 0.0, 1.0]))

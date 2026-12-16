@@ -207,3 +207,164 @@ Hardware follow-up (2026-09-26, RTX 5080):
   transparent control grows there while raw `spec` is flat, so it is
   formation-time broadening leaving the peak window. The residual ~1 % Mott
   drift is accepted.
+
+## Separated planar layers in a finite prism (issue #2112)
+
+The earlier contiguity caveat can be removed if the cut set includes both
+ends of every material interval. Let $u$ be the fractional distance along a
+straight source segment inside the prism, $z(u)$ its depth, and
+$w(u)=z(u)+n_z D(u)$ the photon exit depth. Between switches of the first
+exit face, both depths are affine. For a disjoint layer $[a_i,b_i]$ and a
+fixed unit observation direction with $n_z\ne0$, changing the integration
+variable in the Beer–Lambert path integral from distance to depth gives
+
+$$
+\ell_i(u)=\frac{\max\{0,\min(b_i,\max(z,w))-\max(a_i,\min(z,w))\}}{\lvert n_z\rvert}.
+$$
+
+For $n_z=0$ the full distance $D$ belongs to the layer containing the
+source, with zero path in every other layer. Vacuum contributes zero optical
+depth. Paths in Å times attenuation coefficients in inverse Å give a
+nonnegative, dimensionless $\tau=\sum_i\mu_i\ell_i$ for either ray direction.
+
+The depth ordering can change only where $z$ or $w$ meets a layer edge,
+since $w-z$ has fixed sign. At a gap, the preceding upper edge and the next
+lower edge are distinct. A side exit crossing either edge can change the
+slope even for a source confined to one layer. Cutting at both gives affine
+paths on each open piece, so its fractional length weights
+{eq}`eq-segment-escape-mean`. Closing a gap merges the two cuts. Setting
+all attenuation coefficients to zero restores unit transmission.
+
+**Comparison.** `_segment_escape_paths` takes the union of all interior
+layer endpoints and tests each against the source and every candidate
+exit. The outer prism planes add no interior crossing while a face is
+active. `_layer_path_length` clips in ray distance, equivalent to the depth
+overlap above, and assigns lateral rays to half-open layers. The existing
+direction and piece-fraction thresholds still apply.
+
+For a CPU check, take coordinates in Å, layers from 0 to 5 and 6 to 10,
+and a source at depth 1 moving from $x=-2$ to $x=2$. With
+$\hat{\mathbf{n}}=(1,0,1)/\sqrt{2}$ the side at $x=4$ gives $w=5-x$.
+The predicted fractions are $1/4,1/4,1/2$. In source-layer-first order
+the paths at the four successive endpoints, in units of $\sqrt{2}$ Å, are
+$(4,1),(4,0),(4,0),(2,0)$. The routine reproduced these values within
+$10^{-14}$ Å (roundoff at this scale), including after reflecting the entire
+geometry and ray about depth 5. **Verdict** `rederived`.
+
+## Disjoint oriented boxes on the host
+
+Validation: `segment-escape-average`. The independent derivation covers
+the shared escape pieces and their expansion for coherent formation.
+The inputs are prevalidated straight material segments in Å and one
+unit observation direction in the assembly frame. There is no device,
+curved surface or full coherent spectrum qualification here.
+
+Parameterize the segment by $u$ from zero to one. In each box frame
+the ray starts at $q_j(u)=a_j+b_j u$ and has direction $d_j$.
+For $d_j\ne0$ the two face distances $(\pm h_j-q_j)/d_j$ are affine.
+Take the largest near distance including zero and the smallest far
+distance. Their positive difference gives the forward chord. A parallel
+axis requires $-h_j\le q_j<h_j$.
+
+Cut at changes of ordering within each box and at parallel band edges.
+On an open piece the active faces and the hit decision are fixed.
+Select them at the midpoint and extend that affine chord to **both**
+ends from inside the piece. This preserves jump limits even if a
+near-parallel pair of roots rounds to one cut. Combine lengths in
+occurrence order with inverse Å coefficients for dimensionless optical
+depth. The earlier Beer–Lambert mean applies on each piece. Weighting
+by the original length fractions gives unity in the transparent limit.
+
+Two analytic checks in `test_segment_escape.py` use a source spanning
+$-2\le x\le2$ Å, observed along positive z.
+
+* A plate shadow over the middle half gives transmission
+  $e^{-1/2}(1+e^{-1})/2$ with source depth $1/2$ and plate depth one.
+  Exact parallel and signed $10^{-40}$ transverse directions agree.
+  The formation expansion retains start offsets 0, 1 and 3 Å along the
+  parent flight, with the original clock advanced by offset over $\beta$.
+* Rotating a box to give $|x|+|z-4|\le1$ gives a chord
+  $2\max(0,1-|x|)$ Å. At $\mu=1/2$ inverse Å with transparent source,
+  direct integration gives $1-1/(2e)$ in either direction of travel.
+
+### Boolean combinations of oriented boxes
+
+For each occurrence, compare the affine face distances across all its
+leaves, including the zero distance. Between successive cuts their order
+is fixed. Parallel faces use the same half-open bands as above. Each
+open interval between consecutive ray crossings has a fixed set of
+containing leaves. Evaluate the Boolean expression on that set and add
+the interval length exactly once when true. Coincident faces contribute
+zero intervening length. The result is an affine sum per occurrence,
+including both skins of a hollow body. Evaluate both ends from inside
+the piece before applying the same transmission or complex field integral.
+
+An independent check uses a slab and a diamond with common midplane and
+chords $2$ and $4-2|x|$ in Å over $-2\le x\le2$. Union and intersection
+select the maximum and minimum. Subtracting the diamond from the slab
+leaves $\max(0,2|x|-2)$. The mean lengths are 2.5, 1.5 and 0.5 Å in
+either direction. A second check cuts a rectangular cavity and compares
+the complex field to the weighted sum of two constant optical depths.
+These checks cover CPU escape paths for planar box leaves only.
+
+### Strictly convex STL shells on CPU
+
+Each reviewed outward triangle supplies a supporting plane through $a$
+with normal $p=(b-a)\times(c-a)$ in the assembly frame. For an origin
+$r(u)$ in Å and unit ray $n$, impose $p\cdot(r(u)+tn-a)\le0$.
+When $p\cdot n$ is positive the upper bound on $t$ is
+$p\cdot(a-r(u))/(p\cdot n)$. A negative denominator gives a lower bound.
+Clamp entry at zero. A parallel plane gates the ray by the sign of its
+numerator. Reject a segment lying in that plane. The same ordering cuts
+and one-sided affine chords as for boxes now apply. This uses floating
+point plane intersections for scoring, distinct from exact mesh predicates
+in the flight navigator.
+
+Independent review rederived the downstream chord for the shifted test
+tetrahedron, $1.5\times10^7-3x-1.5y-z$ Å for coordinates in Å. Upstream
+escape through the base reproduces the planar line spectrum in both modes.
+
+### Reconstructing a surface endpoint
+
+A stored midpoint plus half the displacement can reconstruct an endpoint
+one binary64 step outside a box. For a validated single emitting box,
+check the local coordinates against the same roundoff scale used by the
+flight validator. Per axis this is 16 machine epsilons times the sum of
+the half size and absolute projected coordinate terms for the endpoint
+and center. Clamp only exterior coordinates within that allowance to
+the face. Convexity then guarantees zero forward entry throughout the
+open flight. This correction leaves passive screens, Boolean leaves,
+mesh planes and charged flight clocks unchanged.
+
+### Finite cylinders on the host
+
+In local transverse coordinates let $p$ be the source point in Å,
+$d$ the transverse observation direction and $s=|d|$. For $s>0$ the
+signed impact parameter is $b=(d_x p_y-d_y p_x)/s$. At constant $b$
+the side distances $(-p\cdot d/s \pm \sqrt{R^2-b^2})/s$ are affine
+in flight fraction. Clip them against the cap distances and zero.
+When $b$ varies, both cap intersections must stay strictly inside the
+disk. Testing the two endpoints suffices by convexity. This restriction
+avoids approximating a varying square root by a straight line.
+
+For $s=0$, clip the source line to the open disk instead. A diameter
+parallel to x at y = 3 in a disk of radius 5 has width 8, covering
+half the flight from x = −8 to x = 8. A stationary projection at the
+rim has zero length. Computing the squared residual before rounding
+preserves a point just inside the rim and excludes an exact tangent
+with transverse direction proportional to (3, 4).
+
+Independent re-derivation found that rounding a norm to the radius
+erased a 2 Å axial chord and that normalizing a tangent direction
+created a spurious chord. After the exact predicate repair the verifier
+confirmed the interior and exterior limits, 13 tangencies, the moving
+shadow and the cap reconstruction bound in both directions.
+
+The [CPU field reference](coherent-formation-absorption.md#transverse-cylinder-in-the-cpu-field-reference)
+also treats one upstream transverse shadow with varying impact.
+For rays parallel to the caps, $s=1$. Subtracting the two positive
+side distances gives $2\sqrt{R^2-b^2}$ between the tangencies.
+Translating either endpoint along the ray leaves the cross product
+unchanged. The diagonal regression compares offsets of 10 and
+$10^{12}$ Å per coordinate. Computing the determinant before rounding
+prevents the large offset from contaminating the shadow.

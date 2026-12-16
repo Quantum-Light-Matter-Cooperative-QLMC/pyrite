@@ -27,11 +27,13 @@ Experimental [single-shell STL inspection](../reference/python-api/geometry.md#i
 
 ### `campaign/assembly.py`
 
+`campaign/assembly_photons.py` prepares bounded analytic and reviewed convex STL occurrences for [CPU photon histories](../reference/python-api/geometry.md#track-photons-through-an-assembly).
+
 Experimental primitive solids, placement composition, path lookup and explicit
 filter lowering live here. `campaign/photon_cases.py` checks ordered assembly filters through production
 photon lowering. `PhotonSceneInspection` associates paths with checked aperture box provenance. `campaign/_assembly_preview.py` owns geometry-only CPU ray and section probes.
 `campaign/_assembly_csg.py` flattens bounded Boolean solids for repeated ray visits and section membership.
-`campaign/_quadric.py` clips polynomial half-spaces and supplies local normals to `campaign/_assembly_boundaries.py`.
+`montecarlo/transport/_boolean.py` evaluates exact Boolean visits for inspection and CPU photon replay. `montecarlo/transport/_quadric.py` clips polynomial half-spaces and supplies local normals to `campaign/_assembly_boundaries.py`.
 `campaign/_assembly_manifest.py` resolves shared
 definitions and rejects cycles in the [assembly manifest](../reference/python-api/geometry.md#experimental-assemblies).
 

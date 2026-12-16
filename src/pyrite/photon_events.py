@@ -167,7 +167,9 @@ def simulate_photon_events(
     edges = _energy_edges(edges_eV)
     case = lower_simulation(request)
     n = _event_case(case, source, electron)
-    layers, aperture, boxes, (width, height) = _scene_geometry(case, detector, scene.filter_plates)
+    layers, aperture, boxes, (width, height) = _scene_geometry(
+        case, detector, scene._photon_plates()
+    )
     effective_seed = int(case["seed"]) if seed is None else seed
     if not 0 <= effective_seed < 2**64:
         raise ValueError("resolved seed must be an unsigned 64-bit integer")

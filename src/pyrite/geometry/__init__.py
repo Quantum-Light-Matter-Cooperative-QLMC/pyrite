@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from pyrite.campaign.assembly import RayCrossing as RayCrossing
     from pyrite.campaign.assembly import RaySpan as RaySpan
     from pyrite.campaign.assembly import Sphere as Sphere
+    from pyrite.campaign.assembly_photons import prepare_photon_geometry as prepare_photon_geometry
     from pyrite.campaign.filter_presets import load_filter as load_filter
     from pyrite.campaign.filter_presets import load_filters as load_filters
     from pyrite.campaign.geometry import (
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from pyrite.instrument.model import FilterPlate as FilterPlate
 
 _EXPORTS = {
+    "prepare_photon_geometry": ("pyrite.campaign.assembly_photons", "prepare_photon_geometry"),
     "Assembly": ("pyrite.campaign.assembly", "Assembly"),
     "Box": ("pyrite.campaign.assembly", "Box"),
     "CSG": ("pyrite.campaign.assembly", "CSG"),
@@ -81,6 +83,7 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "prepare_photon_geometry",
     "Assembly",
     "Box",
     "CSG",

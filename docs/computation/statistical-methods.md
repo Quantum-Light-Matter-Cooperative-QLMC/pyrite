@@ -135,6 +135,12 @@ The phase-sensitive straggling checks and their scope are recorded under `energy
 
 An adaptive case chooses its own electron count from a target relative standard error instead of a fixed `Ne`. Catalog profiles that set no fixed counts run it by default (target 0.05, 200–20,000 electrons; see [adaptive campaign sampling](../reference/campaign-configuration.md#adaptive-electron-counts)). Select it with `Numerics(sampling=AdaptiveSampling(...))` in the [Python API](../reference/python-api/config.md), or with `pyrite profile numerics adaptive-sampling set` on a catalog profile ([adaptive campaign sampling](../reference/campaign-configuration.md#adaptive-electron-counts)). `run_case` and both phases of `run_cases` retain the policy and report realized statistics under `adaptive_sampling`. The implementation is ledgered as `adaptive-sample-size-stopping`.
 
+Grooved catalog profiles retain fixed counts. For periodic grooves, an explicit
+adaptive case can stop on incoherent CXR line mass with per-electron CPU
+transport, continuous loss, uncoupled radiation, no straggling and fixed grid
+and reflection choices. Use analog scoring without splitting or batch means.
+Each incident electron counts once across all visits, including misses.
+
 **What is watched.** Transport runs in chunks (`montecarlo/runner/block_transport.py`), and at each decision point (below) the runner folds a per-electron scalar $m_i$ into running moments for each watched observable. The shared stop watches `"cxr"` by default. Stored policies use `"line"` for this observable, and `"line"` remains accepted as an alias. Requesting both CXR and brem enables independent brem stopping (see *Independent brem stopping*). With `cxr_source="none"`, the shared rule can watch brem or characteristic fluorescence.
 
 * `"cxr"` — the electron's line mass $m_i = \sum_{\ell \in i} w_\ell \pi / a_\ell$ over the lines the kernel keeps for a fixed monitor band. This is the quantity of the #201 line-yield audit. Its mean is the band's line yield per electron.

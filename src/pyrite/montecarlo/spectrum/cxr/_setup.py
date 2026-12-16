@@ -24,6 +24,7 @@ from ....materials.crystal import (
 )
 from ...geometry import _orientation_R
 from ...transport import C_ANG_PER_FS, beta_from_keV
+from ...transport._photon_geometry import PhotonGeometry, layer_compositions
 from ..coherent_population import pair_scale
 from ..coherent_transverse import require_footprint_support, transverse_spot
 from ..segment_escape import segment_escape_gradient, segment_escape_pieces
@@ -492,6 +493,10 @@ def _refuse_incompatible_request(request):
             "coherent sum runs within one electron_id, which would make a whole "
             "shower one emitter (see shell-soft-hard-transport.md)"
         )
+    if isinstance(request.layers, PhotonGeometry):
+        from .._assembly_escape import validate_cxr_assembly
+
+        validate_cxr_assembly(request, xp)
     _refuse_mosaic_sampling(request)
     _refuse_node_support_cutoff(request)
 
@@ -578,7 +583,12 @@ def _layer_delta_omega(layers, E_grid_eV, omega_grid, use_henke):
     if layers is None:
         return None
     E = np.asarray(E_grid_eV, dtype=np.float64)
-    deltas = np.stack([composition_refractive_decrement(comp, E, use_henke) for *_, comp in layers])
+    deltas = np.stack(
+        [
+            composition_refractive_decrement(comp, E, use_henke)
+            for comp in layer_compositions(layers)
+        ]
+    )
     return xp.asarray(deltas, dtype=REAL) * omega_grid[None, :]
 
 
@@ -782,6 +792,9 @@ def _coherent_offsets(
     longitudinal_rms_fs = _longitudinal_rms_fs(request.longitudinal_rms_fs, segments)
     seg_r_geom = seg_r
     d_all_geom = seg_t_mid - _matvec3(seg_r, n_hat_d)
+    if isinstance(request.layers, PhotonGeometry) and request.physical_electrons is not None:
+        # Pair complete sampled fields below. Validation: coherent-physical-bunch-population
+        return _CoherentOffsets(seg_r, d_all_geom)
     t0_pop = xp.asarray(segments.get("initial_t0_ang", np.zeros(0)), dtype=REAL)[:Ne]
     xy0_pop = xp.asarray(
         np.asarray(segments.get("initial_r_ang", np.zeros((0, 3))))[:, :2], dtype=REAL
@@ -1066,7 +1079,7 @@ def _prepare_spectrum(request):
     # On each affine piece L(r), grad L = -e/(e.n_hat). Tangential
     # continuity then gives k_eff/omega = n_hat + delta grad L.
     # Validation: xray-in-medium-resonance
-    escape_gradient = segment_escape_gradient(segments, n_hat, groove=groove, xp=xp)
+    escape_gradient = segment_escape_gradient(segments, n_hat, layers=layers, groove=groove, xp=xp)
 
     # coherent (phased) sum precompute: the per-segment retardation scalar
     # d_j = t_abs,j - n_hat.r_j [Ang, c=1] (emission-time phase minus far-field

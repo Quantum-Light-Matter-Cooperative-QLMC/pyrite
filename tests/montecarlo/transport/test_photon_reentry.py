@@ -195,7 +195,8 @@ def test_scene_factory_checks_per_region_table_ownership():
 
 
 @pytest.mark.parametrize("species", [ELECTRON, POSITRON])
-def test_real_scene_feedback_crosses_target_gap_and_filter(silicon_stage, species):
+@pytest.mark.parametrize("top", [1.0, 2e7])
+def test_real_scene_feedback_crosses_target_gap_and_filter(silicon_stage, species, top):
     _, base = silicon_stage
     transport = {
         k: v
@@ -204,9 +205,14 @@ def test_real_scene_feedback_crosses_target_gap_and_filter(silicon_stage, specie
     }
     for name in ("stopping_tables", "inelastic_materials"):
         transport[name] = transport[name] * 2
-    box = PhotonBox((0.0, 0.0, 3e7), EYE, (1e8, 1e8, 1e7), base.transport["layers"][0][2])
+    box = PhotonBox((0.0, 0.0, top + 1e7), EYE, (1e8, 1e8, 1e7), base.transport["layers"][0][2])
     stage = scene_feedback_stage(
-        [(0.0, 1.0, box.composition)], boxes=[box], photon_cutoff_eV=1e3, **transport
+        [(0.0, 1.0, box.composition)],
+        boxes=[box],
+        width_ang=2e8,
+        height_ang=2e8,
+        photon_cutoff_eV=1e3,
+        **transport,
     )
     rows = _rows([3e5], species, z=0.5)
     result = _closed(stage, rows)
@@ -214,6 +220,22 @@ def test_real_scene_feedback_crosses_target_gap_and_filter(silicon_stage, specie
     assert result.deposited_eV[0] > 100.0
     rows["time_ang"] = np.array([20.0])
     repeated = stage(rows, 5)
+    stack = scene_feedback_stage(
+        [(0.0, 1.0, box.composition), (top, top + 2e7, box.composition)],
+        width_ang=2e8,
+        height_ang=2e8,
+        photon_cutoff_eV=1e3,
+        **transport,
+    )
+    reference = _closed(stack, rows)
+    for field in ("escaped_eV", "deposited_eV", "binding_eV", "radiated_eV", "rest_energy_eV"):
+        np.testing.assert_array_equal(getattr(reference, field), getattr(repeated, field))
+    for field in ("photons", "escaped_particles"):
+        expected = getattr(reference, field)
+        actual = getattr(repeated, field)
+        assert expected.keys() == actual.keys()
+        for key in expected:
+            np.testing.assert_array_equal(actual[key], expected[key])
     assert np.all(repeated.photons["time_ang"] >= 20.0)
     assert np.all(repeated.escaped_particles["time_ang"] >= 20.0)
     for name in result.photons:
@@ -407,3 +429,98 @@ def test_faddegon_stack_couples_charged_and_photon_histories(species):
     )
     np.testing.assert_allclose(coupled_ledger_residual_eV(coupled.ledger), 0.0, atol=1e-6)
     assert np.any(coupled.charged["fate"] == "launched")
+
+
+@pytest.mark.parametrize(
+    "construction", ["plain", "intersection", "union", "difference", "cylinder"]
+)
+def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        CSG,
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from pyrite.montecarlo.transport.photon_navigation import PhotonCylinder
+    from tests.montecarlo.transport.test_photon_coupling import _beam
+
+    _, base = silicon_stage
+    transport = {
+        k: v
+        for k, v in base.transport.items()
+        if k not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    for name in ("stopping_tables", "inelastic_materials"):
+        transport[name] = transport[name] * 2
+    si = SubstanceRef("crystal", "silicon")
+    solid = Cylinder(75, 200) if construction == "cylinder" else Box((200, 150, 200))
+    rear = Placement("rear", solid, PlanarPose((0, 0, 101)), si, "transport")
+    foil = Placement("foil", Box((1, 2, 0.01)), PlanarPose((0, 0, 0)), si, "transport")
+    if construction == "union":
+        half = Box((0.5, 2, 0.01))
+        joined = CSG(
+            "union",
+            half,
+            half,
+            left_pose=PlanarPose((-0.25, 0, 0)),
+            right_pose=PlanarPose((0.25, 0, 0)),
+        )
+        foil = replace(foil, item=joined)
+    elif construction == "difference":
+        trimmed = CSG(
+            "difference",
+            Box((1.5, 2, 0.01)),
+            Box((0.5, 3, 1)),
+            left_pose=PlanarPose((0.25, 0, 0)),
+            right_pose=PlanarPose((0.75, 0, 0)),
+        )
+        foil = replace(foil, item=trimmed)
+    elif construction == "intersection":
+        # Local [-0.25, 0.75] along x, then recenter in the tilted mount.
+        blank = Box((1.5, 2, 0.01))
+        crop = CSG("intersection", blank, blank, right_pose=PlanarPose((0.5, 0, 0)))
+        foil = replace(foil, item=crop, pose=PlanarPose((-0.25, 0, 0)))
+    pose = PlanarPose((0, 0, 0.5), (0.6, 0, 0.8), (0.8, 0, -0.6))
+    assembly = Assembly((rear, Placement("mount", Assembly((foil,)), pose)))
+    geometry = prepare_photon_geometry(assembly, catalog=CATALOG)
+    composition = base.transport["layers"][0][2]
+    axes = ((0.8, 0, -0.6), (0, 1, 0), (0.6, 0, 0.8))
+    boxes = (
+        PhotonCylinder((0, 0, 1.01e9), 7.5e8, 1e9, composition)
+        if construction == "cylinder"
+        else PhotonBox((0, 0, 1.01e9), EYE, (1e9, 7.5e8, 1e9), composition),
+        PhotonBox((0, 0, 5e6), axes, (5e6, 1e7, 5e4), composition),
+    )
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **transport)
+    assert stage.boxes == boxes
+    assert geometry.paths == ("/rear", "/mount/foil")
+    rays = _beam(8, 3e5)
+    options = dict(seed=341, photon_cutoff_eV=1e3, charged_stage=stage)
+    actual = track_coupled_histories(*rays, geometry, **options)
+    explicit = scene_feedback_stage((), boxes=boxes, photon_cutoff_eV=1e3, **transport)
+    ref = track_coupled_histories(*rays, (), boxes=boxes, **{**options, "charged_stage": explicit})
+    with pytest.raises(ValueError, match="digest"):
+        track_coupled_histories(*rays, geometry, **{**options, "charged_stage": explicit})
+    assert (actual.charged["fate"] == "launched").any()
+    assert actual.ledger["complete"].all()
+    np.testing.assert_allclose(coupled_ledger_residual_eV(actual.ledger), 0, atol=1e-7)
+    for name in ("ledger", "interactions", "charged", "exits"):
+        for key, expected in getattr(ref, name).items():
+            np.testing.assert_array_equal(getattr(actual, name)[key], expected)
+    with pytest.raises(ValueError, match="material"):
+        scene_feedback_stage(
+            geometry,
+            photon_cutoff_eV=1e3,
+            **{**transport, "inelastic_materials": ["silicon", "sio2"]},
+        )
+    with pytest.raises(ValueError, match="boxes"):
+        track_coupled_histories(*rays, geometry, boxes=boxes, **options)

@@ -22,11 +22,13 @@ from ...materials._composition import resolve_composition
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV, _atomic_number
 from ...photon_arrival import advance_photon_clock
 from ..eadl_relaxation import EADLRelaxation, load_eadl_relaxation
+from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV, _mix, sample_pair
 from .photoelectric import sample_photoelectric
 from .photon_navigation import (
     PHOTON_CHANNEL_ORDER,
     PhotonBox,
+    _BooleanRegion,
     scene_first_interactions,
     validate_photon_regions,
 )
@@ -464,7 +466,9 @@ def _flight(
     directions = np.array([p.direction for p in active], dtype=float).reshape(-1, 3)
     energies = np.array([p.energy for p in active], dtype=float)
     uniforms = np.array([rng.random(2) for rng in rngs]).reshape(-1, 2)
-    if cuda is None:
+    if isinstance(layers, PhotonGeometry):
+        flight = layers.first_interactions(origins, directions, energies, uniforms)
+    elif cuda is None:
         flight = scene_first_interactions(
             origins, directions, energies, uniforms, layers, boxes, **footprint
         )
@@ -579,7 +583,7 @@ def track_photon_histories(
     weight,
     history_id,
     event_id,
-    layers: Sequence,
+    layers: Sequence | PhotonGeometry,
     *,
     seed: int,
     photon_cutoff_eV: float,
@@ -609,6 +613,10 @@ def track_photon_histories(
     ``electron_cutoff_eV`` deposit locally; positrons are always handed off
     with ``2 m_e c²`` booked as pending rest energy. Relaxation stops at
     shells bound at or below the smaller cutoff; their binding stays terminal.
+
+    A prepared PhotonGeometry replaces layers and boxes on CPU. Its paths
+    index the interaction table, including repeated visits to one solid.
+    The following convex restrictions apply to the legacy route.
 
     ``boxes`` (e.g. filter plates from :func:`photon_box_from_pose`) join
     the same navigation, so photons scatter, fluoresce and re-enter across
@@ -646,11 +654,18 @@ def track_photon_histories(
     kinds = _validate_options(
         energy, photon_cutoff_eV, electron_cutoff_eV, max_generations, source_kind
     )
-    cuda = _execution(backend, relaxation, cuda_batch_size)
     footprint = {"width_ang": width_ang, "height_ang": height_ang}
     surfaces = () if aperture is None else (aperture.region(),)
-    validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
-    compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
+    if isinstance(layers, PhotonGeometry):
+        if backend != "cpu" or boxes or width_ang is not None or height_ang is not None:
+            raise ValueError("prepared photon geometry requires CPU and owns all material bounds")
+        compositions = layers._validate(surfaces)
+    else:
+        if backend != "cpu" and any(isinstance(box, _BooleanRegion) for box in boxes):
+            raise ValueError("Boolean filters require CPU photon transport")
+        validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
+        compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
+    cuda = _execution(backend, relaxation, cuda_batch_size)
     histories, rows = np.unique(history, return_inverse=True)
     time = _source_clock(energy, source_time_ang)
     queue = _Queue(

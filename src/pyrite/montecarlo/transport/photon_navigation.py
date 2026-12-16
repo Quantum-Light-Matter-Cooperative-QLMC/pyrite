@@ -4,8 +4,8 @@ The CPU photon history queue supplies explicit draws. Clipping and collision
 selection use sample-frame coordinates, matching the analytic stack geometry.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -166,6 +166,16 @@ class PhotonBox:
 
 
 @dataclass(frozen=True, slots=True)
+class _BooleanRegion(PhotonBox):
+    """Conservative box paired with exact CPU visits and their authored solid."""
+
+    solid: dict
+    visits_mm: Callable[[np.ndarray, np.ndarray], Iterable[tuple[float, float]]] = field(
+        repr=False, compare=False
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class PhotonCylinder:
     """Homogeneous finite circular cylinder with its axis along sample z.
 
@@ -202,40 +212,107 @@ class PhotonCylinder:
         return (float(self.radius_ang), float(self.radius_ang), float(self.half_length_ang))
 
 
+@dataclass(frozen=True, slots=True)
+class _OrientedCylinder(PhotonCylinder):
+    """Rigid frame of an assembly cylinder. Validation: cylinder-scene-boundary"""
+
+    frame: tuple[tuple[float, float, float], ...]
+
+    def __post_init__(self):
+        PhotonCylinder.__post_init__(self)
+        PhotonBox(self.center_ang, self.frame, self.half_extent_ang, self.composition)
+
+    @property
+    def axes(self):
+        return self.frame
+
+
+def _refine_radial_terms(origins, directions, cylinder, b, c, disc, uncertain):
+    """Recover signs and small residuals at a grazing or surface contact.
+
+    Exact differences and products of binary64 inputs precede the final
+    rounding. Validation: cylinder-scene-boundary
+    """
+    from fractions import Fraction
+
+    def rounded(value):
+        return np.longdouble(value.numerator) / np.longdouble(value.denominator)
+
+    cx, cy = (Fraction(float(value)) for value in cylinder.center_ang[:2])
+    radius2 = Fraction(float(cylinder.radius_ang)) ** 2
+    for i in np.flatnonzero(uncertain):
+        x, y = (Fraction(float(value)) for value in origins[i, :2])
+        x, y = x - cx, y - cy
+        u, v = (Fraction(float(value)) for value in directions[i, :2])
+        b[i] = rounded(x * u + y * v)
+        c[i] = rounded(x * x + y * y - radius2)
+        disc[i] = rounded((u * u + v * v) * radius2 - (x * v - y * u) ** 2)
+
+
+def _cylinder_local(axes, vectors):
+    """Project into cylinder coordinates without fused dot-product residuals.
+
+    Exact cancellation in a parallel direction keeps the cap test half-open.
+    Identity axes leave coordinates unchanged. Validation: cylinder-scene-boundary
+    """
+    return np.einsum("...j,kj->...k", vectors, axes)
+
+
 def _cylinder_intervals(origins, directions, cylinder, *, xp=np, clip=_clip_axes):
-    """Forward [start, end) through a z-aligned cylinder, ``(N, 1)`` each.
+    """Forward [start, end) through a locally z-aligned cylinder, (N, 1) each.
 
-    The axial band uses the half-open :func:`_clip_axes` rule. The side chord
-    solves ``|o_xy + t d_xy|^2 = R^2`` with the cancellation-free roots
-    ``q = -(b + sign(b) sqrt(b^2 - a c))``, ``t = q / a`` and ``c / q``.
-    A tangent ray (zero discriminant) has zero path length. A ray parallel to
-    the axis is inside only for ``|o_xy| < R``, so a ray along the side
-    surface carries no material, as for parallel prism faces.
-
-    Source: analytic ray/quadric intersection with the stable quadratic
-    formula; PENELOPE-2024 §1.4.4 interface continuation.
+    Axial bands remain half open. For transverse position p and direction
+    d, use Δ = |d|² R² - (p × d)² to avoid losing R² for a distant
+    origin. Tangencies and axial rays on the side have zero material.
+    Press et al. §5.6 stable roots and PENELOPE-2024 §1.4.4 continuation.
     Validation: cylinder-scene-boundary
     """
-    center = xp.asarray(cylinder.center_ang, dtype=float)
-    local = origins - center
+    if xp is not np:
+        raise ValueError("cylinder navigation is host-only")
+    if isinstance(cylinder, _OrientedCylinder):
+        # Orthogonal pullback preserves ray distance and the local cap order.
+        # Avoid fused multiply-add residuals on exact parallel directions.
+        axes = np.asarray(cylinder.axes)
+        origins = _cylinder_local(axes, origins - cylinder.center_ang)
+        directions = _cylinder_local(axes, directions)
+        cylinder = PhotonCylinder(
+            (0.0, 0.0, 0.0), cylinder.radius_ang, cylinder.half_length_ang, cylinder.composition
+        )
+    # Cap classification and assembly face lookup share binary64 endpoints.
+    local = origins - np.asarray(cylinder.center_ang, dtype=float)
     half = float(cylinder.half_length_ang)
     start, end = clip(local, directions, [(2, -half, half)], 1, xp=xp)
-    hit = end > start
-    ox, oy, dx, dy = local[:, 0], local[:, 1], directions[:, 0], directions[:, 1]
+    ox, oy = (origins[:, :2].astype(np.longdouble) - cylinder.center_ang[:2]).T
+    dx, dy = np.asarray(directions, dtype=np.longdouble)[:, :2].T
     a = dx * dx + dy * dy
     b = ox * dx + oy * dy
-    c = ox * ox + oy * oy - float(cylinder.radius_ang) ** 2
-    disc = b * b - a * c
-    crossing = (a > 0.0) & (disc > 0.0)
+    r2 = np.longdouble(cylinder.radius_ang) ** 2
+    rho2 = ox * ox + oy * oy
+    c = rho2 - r2
+    cross = ox * dy - oy * dx
+    disc = a * r2 - cross * cross
+    # A determinant near cancellation inherits error from both products.
+    # Refine the ill-conditioned region before classifying the roots.
+    scale = np.abs(ox * dy) + np.abs(oy * dx)
+    # Reserve three bits for the products and subtraction when rounding
+    # to binary64. On hosts without wider floats refine close calls too.
+    guard = min(0.01, 8 * np.finfo(np.longdouble).eps / np.finfo(float).eps)
+    uncertain = (np.abs(c) <= guard * (rho2 + r2)) | (
+        (a > 0) & (np.abs(disc) <= guard * (a * r2 + scale * scale))
+    )
+    if uncertain.any():
+        _refine_radial_terms(origins, directions, cylinder, b, c, disc, uncertain)
+    crossing = (a > 0) & (disc > 0)
     with np.errstate(divide="ignore", invalid="ignore"):
-        q = -(b + xp.where(b >= 0.0, 1.0, -1.0) * xp.sqrt(xp.where(crossing, disc, 0.0)))
+        q = -(b + np.copysign(np.sqrt(np.maximum(disc, 0)), b))
         first, second = q / a, c / q
-    lo = xp.where(crossing, xp.minimum(first, second), xp.where(c < 0.0, -np.inf, np.inf))
-    hi = xp.where(crossing, xp.maximum(first, second), xp.where(c < 0.0, np.inf, -np.inf))
-    lo = xp.maximum(start[:, 0], lo)
-    hi = xp.minimum(end[:, 0], hi)
-    hit = hit[:, 0] & (hi > lo)
-    return xp.where(hit, lo, 0.0)[:, None], xp.where(hit, hi, 0.0)[:, None]
+    axial = (a == 0) & (c < 0)
+    lo = np.where(crossing, np.minimum(first, second), np.where(axial, -np.inf, np.inf))
+    hi = np.where(crossing, np.maximum(first, second), np.where(axial, np.inf, -np.inf))
+    lo = np.maximum(start[:, 0], lo).astype(float)
+    hi = np.minimum(end[:, 0], hi).astype(float)
+    hit = hi > lo
+    return np.where(hit, lo, 0.0)[:, None], np.where(hit, hi, 0.0)[:, None]
 
 
 def ray_box_intervals(origins, directions, boxes: Sequence[PhotonBox]):
@@ -259,6 +336,8 @@ def _box_intervals(origins, directions, boxes, *, xp=np, clip=_clip_axes):
     start = xp.zeros((origins.shape[0], len(boxes)))
     end = xp.zeros_like(start)
     for j, box in enumerate(boxes):
+        if isinstance(box, _BooleanRegion):
+            raise ValueError("Boolean filters require ordered material visits")
         if isinstance(box, PhotonCylinder):
             lo, hi = _cylinder_intervals(origins, directions, box, xp=xp, clip=clip)
             start[:, j], end[:, j] = lo[:, 0], hi[:, 0]
@@ -390,11 +469,42 @@ def scene_first_interactions(
     )
     _validate_layers(layers)
     width_ang, height_ang = validate_transverse_dimensions(width_ang, height_ang, unit="Ang")
+    compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
+    if any(isinstance(box, _BooleanRegion) for box in boxes):
+        start, end, regions = _boolean_scene_visits(
+            origins, directions, layers, boxes, width_ang, height_ang
+        )
+        return _interval_first_interactions(
+            start, end, compositions, energies, uniforms, visit_regions=regions
+        )
     rays = _scene_intervals(
         origins, directions, layers, boxes, width_ang, height_ang, clip=_host_clip_axes
     )
-    compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
     return _interval_first_interactions(rays.start, rays.end, compositions, energies, uniforms)
+
+
+def _boolean_scene_visits(origins, directions, layers, boxes, width, height):
+    """Append exact solid visits to the legacy target intervals in sample Å.
+
+    Every visit to an occurrence uses its original composition and index.
+    Zero-depth vacuum between visits carries the same optical-depth draw.
+    One filled chord reduces to the legacy box flight. Validation: assembly-photon-flights
+    """
+    from ._photon_geometry import _visit_columns
+
+    start, end = _layer_intervals(origins, directions, layers, width, height, clip=_host_clip_axes)
+    starts, ends, regions = [start], [end], list(range(len(layers)))
+    origins_mm = origins / 1e7
+    for index, box in enumerate(boxes, start=len(layers)):
+        if isinstance(box, _BooleanRegion):
+            rows = [list(box.visits_mm(p, d)) for p, d in zip(origins_mm, directions, strict=True)]
+            lo, hi = _visit_columns(rows, minimum=1)
+        else:
+            lo, hi = _box_intervals(origins, directions, (box,), clip=_host_clip_axes)
+        starts.append(lo)
+        ends.append(hi)
+        regions.extend([index] * lo.shape[1])
+    return np.concatenate(starts, axis=1), np.concatenate(ends, axis=1), regions
 
 
 def _validate_flights(origins, directions, energies_eV, uniforms):
@@ -501,8 +611,14 @@ def validate_photon_regions(
             raise ValueError("a scoring surface must lie outside all modeled material")
 
 
-def _interval_first_interactions(start, end, compositions, energies, uniforms, *, xp=np):
+def _interval_first_interactions(
+    start, end, compositions, energies, uniforms, *, xp=np, visit_regions=None
+):
     """Optical-depth inversion and channel/atom choice over precomputed intervals.
+
+    Optional visit_regions maps interval columns to stable composition indices.
+    Repeated visits share rates and a single optical-depth draw across gaps.
+    Validation: periodic-profile-flights
 
     Validation: photon-scene-navigation
     """
@@ -520,7 +636,20 @@ def _interval_first_interactions(start, end, compositions, energies, uniforms, *
         rates = [xp.asarray(rate) for rate in rates]
         optical_depth = xp.asarray(-np.log1p(-uniforms[:, 0]))
         uniforms = xp.asarray(uniforms)
+        if visit_regions is not None:
+            regions = np.asarray(visit_regions)
+            if (
+                regions.shape != (start.shape[1],)
+                or regions.dtype.kind not in "iu"
+                or np.any(regions < 0)
+                or np.any(regions >= len(compositions))
+            ):
+                raise ValueError("expected one valid region index per visit column")
+            regions = xp.asarray(regions, dtype=xp.int64)
+            mu = mu[:, regions]
         distance, layer = _collision_distances(start, end, mu, optical_depth, xp=xp)
+        if visit_regions is not None:
+            layer = xp.where(layer >= 0, regions[layer], -1)
         for region in range(len(compositions)):
             rows = xp.flatnonzero(layer == region)
             if rows.size == 0:

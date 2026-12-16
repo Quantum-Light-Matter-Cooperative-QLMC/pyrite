@@ -99,18 +99,16 @@ def _energy_edges(edges_eV) -> np.ndarray:
 
 def _scene_geometry(case, detector, plates):
     """One sample-frame conversion for detector, filters and target footprint."""
+    from .instrument.geometry import _photon_region
     from .montecarlo.geometry import sample_to_lab_R
-    from .montecarlo.transport.photon_histories import PhotonAperture, photon_box_from_pose
+    from .montecarlo.transport.photon_histories import PhotonAperture
 
     R = sample_to_lab_R(
         np.deg2rad(float(case.get("tilt_deg", 0.0))),
         np.deg2rad(float(case.get("tilt_azim_deg", 0.0))),
     )
     aperture = PhotonAperture.from_pose(detector.pose, detector.size_mm, R)
-    boxes = tuple(
-        photon_box_from_pose(plate.pose, plate.size_mm, plate.thickness_mm, plate.material, R)
-        for plate in plates
-    )
+    boxes = tuple(_photon_region(plate, R) for plate in plates)
     layers = case.get("abs_layers")
     if layers is None:
         layers = [(0.0, float(case["thickness_ang"]), case["composition"])]
@@ -275,7 +273,9 @@ def simulate_photon_continuum(
 
     # Identity is resolved BEFORE tracking: a data or physical geometry change
     # cannot silently reuse a stale detector tally.
-    layers, aperture, boxes, (width, height) = _scene_geometry(case, detector, scene.filter_plates)
+    layers, aperture, boxes, (width, height) = _scene_geometry(
+        case, detector, scene._photon_plates()
+    )
     stage = None
     feedback_identity = None
     if charged_feedback:

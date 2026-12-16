@@ -120,3 +120,64 @@ def test_cuda_history_backend_is_explicit_even_for_empty_batches(monkeypatch):
         _run(_batch(0, 1e5), [], backend="cuda")
     with pytest.raises(ValueError, match="backend"):
         _run(_batch(0, 1e5), [], backend="auto")
+
+
+def _canonical_histories(parts):
+    """Compare whole histories independently of chunk and queue ordering."""
+
+    def merged(name):
+        tables = [getattr(part, name) for part in parts]
+        key = "history_id" if name == "ledger" else "key"
+        nonempty = [table for table in tables if len(table[key])]
+        if not nonempty:
+            return tables[0]
+        order = np.argsort(np.concatenate([table[key] for table in nonempty]))
+        return {
+            column: np.concatenate([table[column] for table in nonempty])[order]
+            for column in nonempty[0]
+        }
+
+    return histories.PhotonHistories(
+        **{name: merged(name) for name in ("exits", "charged", "interactions", "ledger")}
+    )
+
+
+@pytest.mark.parametrize("backend", ["cpu", "cuda"])
+def test_timed_aperture_replay_through_tilted_filter(backend, request):
+    """Original primary weights, clocks and lineage survive seeded shuffling."""
+    from pyrite.montecarlo.transport.photon_navigation import PhotonBox
+
+    if backend == "cuda":
+        request.getfixturevalue("cp")
+    n = 64
+    batch = _batch(n, 30000.0)
+    batch[0][:, 0] = np.linspace(-1.5e7, 1.5e7, n)
+    batch[2][::2] = 15000.0
+    box = PhotonBox(
+        (0, 0, 1e7), ((0.8, 0, -0.6), (0, 1, 0), (0.6, 0, 0.8)), (1e7, 1e7, 1e6), (("Al", 0.06),)
+    )
+    aperture = histories.PhotonAperture((0, 0, 2e7), (1, 0, 0), (0, 1, 0), 1.4e7, 2e7)
+    edges = np.array([1000, 10000, 20000, 31000])
+
+    def run(ids, route):
+        return _run(
+            tuple(column[ids] for column in batch),
+            [(0, 1e6, [("Si", 0.05)])],
+            backend=route,
+            boxes=[box],
+            aperture=aperture,
+            source_time_ang=batch[4][ids].astype(float),
+            cuda_batch_size=7,
+        )
+
+    reference = run(np.arange(n), "cpu")
+    assert {0, 1} <= set(reference.interactions["layer"])
+    expected = histories.detected_spectrum(reference, edges, n)
+    assert np.all(expected[1:] > 0)
+    order = np.random.default_rng(2111).permutation(n)
+    for size in (13, 37):
+        parts = [run(order[i : i + size], backend) for i in range(0, n, size)]
+        _compare(_canonical_histories([reference]), _canonical_histories(parts))
+        actual = sum(histories.detected_spectrum(part, edges, n) for part in parts)
+        # Only the order of additions of positive binary64 weights changes.
+        np.testing.assert_allclose(actual, expected, rtol=16 * np.finfo(float).eps, atol=0)

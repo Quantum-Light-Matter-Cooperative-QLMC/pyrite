@@ -16,7 +16,8 @@ def resolve_photon_transport(scene, case, numerics=None):
     if numerics is not None:
         scene = replace(scene, numerics=numerics)
     detector, numerics = _preflight_scene(scene, allow_cuda=True)
-    _, aperture, boxes, (width, height) = _scene_geometry(case, detector, scene.filter_plates)
+    plates = scene._photon_plates()
+    _, aperture, boxes, (width, height) = _scene_geometry(case, detector, plates)
     context = prepare_source(
         case,
         selection,
@@ -25,8 +26,14 @@ def resolve_photon_transport(scene, case, numerics=None):
         width,
         height,
         numerics.execution.transport_core,
-        box_materials=[plate.material for plate in scene.filter_plates],
+        box_materials=[plate.material for plate in plates],
     )
+    if scene.assembly is not None:
+        manifest = scene.assembly.to_manifest()
+        for definition in manifest["definitions"].values():
+            for placement in definition.get("placements", ()):
+                placement.pop("label", None)
+        context["assembly"] = manifest
     if detector.pixels is not None:
         from ..photon_pixels import PIXEL_MODEL, pixel_shape
 
@@ -64,15 +71,20 @@ def inspect_filters(assembly, scene):
 
     if not isinstance(scene, Scene):
         raise TypeError("expected a Scene")
-    filters = assembly.to_filters()
-    if scene.filters != filters:
+    filters, analytic = assembly._filter_envelopes(allow_analytic=True)
+    actual = (
+        scene.assembly._filter_envelopes(allow_analytic=True)
+        if scene.assembly is not None
+        else (scene.filters, {})
+    )
+    if actual != (filters, analytic):
         raise ValueError("scene filters must match the assembly paths, order and bodies")
     if scene.physics is None or scene.physics.photon_transport is None:
         raise ValueError("inspection requires enabled photon transport")
     case = build_case(scene)
     record = case["photon_transport"]
     layers, aperture, boxes, (width, height) = _scene_geometry(
-        case, scene.detector, scene.filter_plates
+        case, scene.detector, scene._photon_plates()
     )
     validate_photon_regions(
         layers, boxes, width_ang=width, height_ang=height, surfaces=(aperture.region(),)

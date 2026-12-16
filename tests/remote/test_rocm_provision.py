@@ -187,3 +187,51 @@ def test_detached_environments_only_on_request_and_across_filesystems(tmp_path):
         )
     assert completed.returncode == 0, completed.stderr
     assert "detached-environments = true" in config.read_text()
+
+
+@pytest.mark.parametrize("runtime,expected", [("71460850", 0), ("70152801", 1)])
+def test_developer_tests_require_selected_wheel_runtime(tmp_path, runtime, expected):
+    """A host fallback must not silently reintroduce HIP shutdown warnings."""
+    (tmp_path / "rocm_wheel_env.sh").write_text(
+        "_pyrite_rocm_activate_wheels() { export ROCM_SDK_TARGET_FAMILY=gfx1151; }\n"
+    )
+    fake = tmp_path / "pixi"
+    fake.write_text("""#!/bin/bash
+if [[ "$5" == python ]]; then
+    echo "$TEST_RUNTIME"
+else
+    echo "$PYRITE_TEST_BACKEND $PYRITE_MC_BACKEND $CUPY_CACHE_DIR $*"
+fi
+""")
+    fake.chmod(0o755)
+    completed = subprocess.run(  # noqa: S603
+        [
+            "/bin/bash",
+            "-c",
+            """
+. "$1"
+_PYRITE_PROVISION_DIR="$3"
+pyrite_rocm_test "$2" "$3" tests/example.py -k sample
+""",
+            "_",
+            str(SCRIPT),
+            str(fake),
+            str(tmp_path),
+        ],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "TEST_RUNTIME": runtime,
+            "PYRITE_CACHE_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == expected
+    if expected:
+        assert "71460850" in completed.stderr
+        assert "pyrite-dev test" not in completed.stdout
+    else:
+        assert f"rocm rocm {tmp_path}/cupy-714" in completed.stdout
+        assert "run --as-is -e amd pyrite-dev test tests/example.py -k sample" in completed.stdout

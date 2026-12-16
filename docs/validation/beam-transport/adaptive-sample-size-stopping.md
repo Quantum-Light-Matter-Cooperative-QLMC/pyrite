@@ -1710,3 +1710,42 @@ accepts a replay when the monitor realizes that endpoint. A failed prefix cap
 remains a failure even if CXR later passes. A prefix that passes all gates
 at the cap can converge there. A diagnostic-only series never contributes
 to the pilot or stopping predicate. Verdict for the extension: `rederived`.
+
+## Periodic entrance and vacuum re-entry
+
+Validation: `adaptive-sample-size-stopping`. Independent review rederived the
+CPU extension for incoherent line stopping with continuous energy loss,
+uncoupled radiation, no straggling and fixed reflection and grid choices.
+The earlier blanket groove refusal above describes the historical route.
+
+For independent primary histories, integrate each retained line over energy
+as above. Sum all material visits of primary $i$ into one $X_i$ in photons/sr.
+A vacuum segment adds zero and a miss contributes one zero observation.
+With $S=\sum_i X_i$, $Q=\sum_i X_i^2$ and $n>1$, Bessel's correction gives
+$r^2=(nQ/S^2-1)/(n-1)$ for $S>0$. This dimensionless quantity vanishes for
+equal positive scores and is undefined for all misses. Counting visits as
+independent would change both the denominator and the second moment.
+
+In `test_periodic_stop_and_stream_reproduce_fixed_prefix`, seed 19 fixes
+120 incident electrons at 30 keV on periodic silicon. The live monitor
+uses chunks of 13 and 37. Each reflection and the sum reproduce the fixed
+prefix uncertainty. Retained and streamed CPU spectra agree with fixed
+replay. The relaxed guards test prefix consistency only. They establish
+neither confidence interval coverage nor a recommended precision target.
+
+### Saved HOPG histories through a prepared box
+
+The CPU replay test captures 48 histories at seed 19 and separately
+scores each of four reflections. It uses an explicit one-layer stack
+for the fixed-count reference so both routes evaluate the attenuation
+coefficient at the line energy. The default unlayered slab interpolates
+a separate compound table and is outside this equivalence check.
+
+For each block, subtract its first history index from both ID columns.
+Keep all rows of a primary together. Compare each line mass to the same
+primary in the fixed population, then compare the prefix mean, relative
+standard error, stopping reason and realized count. The 3% target and
+minimum of 24 require later decisions. Blocks of 7 and 13 straddle the
+first decision. A relative tolerance of $10^{-12}$ allows binary64
+reduction roundoff. This exercises saved-track scoring and the stopping
+rule independently of live assembly transport.

@@ -21,13 +21,17 @@ photon-scene-navigation
 photon-history-queue
 photon-charged-coupling
 photon-charged-reentry
+photon-primary-charged-reentry
 step-box-lowering
 cylinder-scene-boundary
 general-csg-navigation
+assembly-photon-flights
+general-scene-coupling
 general-csg-boundaries
 bounded-quadric-navigation
 general-mesh-navigation
 general-profile-navigation
+periodic-profile-flights
 photon-mc-arrival-time
 photon-secondary-feedback
 linear-bunch-front-tilt
@@ -64,6 +68,7 @@ penelope-shell-hard-recoil
 penelope-shell-secondary-direction
 shell-soft-hard-transport
 shell-secondary-transport
+shell-visit-flight
 mixed-elastic-transport
 mixed-elastic-split
 mixed-elastic-soft-moments

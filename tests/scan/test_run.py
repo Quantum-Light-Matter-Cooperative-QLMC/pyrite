@@ -426,6 +426,14 @@ def test_brem_for_case_forwards_identical_groove_to_brem_rebuild(monkeypatch):
     assert len(transported) == len(radiated) == 1
     assert radiated[0]["groove"] is transported[0]["groove"]
 
+    from pyrite._scene_geometry import groove_spec
+    from pyrite.montecarlo.runner._case_geometry import _case_geometry
+
+    _, _, beam, _, live = _case_geometry(case)
+    assert live == groove_spec(case) == transported[0]["groove"]
+    np.testing.assert_array_equal(transported[0]["beam_dir"], beam)
+    assert groove_spec({}) is None
+
 
 def test_brem_wide_from_segments_forwards_groove_to_brem(monkeypatch):
     groove = object()

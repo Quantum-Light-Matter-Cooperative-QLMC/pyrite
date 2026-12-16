@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV
 from .photon_charged_escape import join_charged_exits
 from .photon_coupling import ChargedStageResult, stage_seed
@@ -16,6 +17,8 @@ from .photon_feedback import _charged_rows, _join_emissions, cascade_feedback_st
 from .photon_histories import POSITRON
 from .photon_navigation import (
     PhotonCylinder,
+    _BooleanRegion,
+    _cylinder_local,
     _scene_intervals,
     validate_photon_regions,
 )
@@ -40,12 +43,15 @@ class _Region:
         # The navigator already selected a nonempty material interval.
         # Roundoff in a rotated boundary transform must not make that
         # entry miss the kernel's exact local footprint admission.
-        position = np.clip(
-            (rows["position_ang"] - self.origin) @ self.axes.T, self.lower, self.upper
-        )
-        if self.radius is not None:
+        offset = rows["position_ang"] - self.origin
+        if self.radius is None:
+            position = np.clip(offset @ self.axes.T, self.lower, self.upper)
+            direction = rows["direction"] @ self.axes.T
+        else:
+            position = np.clip(_cylinder_local(self.axes, offset), self.lower, self.upper)
+            direction = _cylinder_local(self.axes, rows["direction"])
             _clip_radially(position, self.radius)
-        return {**rows, "position_ang": position, "direction": rows["direction"] @ self.axes.T}
+        return {**rows, "position_ang": position, "direction": direction}
 
     def world_rows(self, rows):
         return {
@@ -87,6 +93,7 @@ class SceneFeedbackStage:
     height_ang: float | None
     max_crossings: int = 64
     backend: str = "cpu"
+    assembly_digest: str | None = None
     transports_positrons = True
 
     @property
@@ -244,6 +251,17 @@ def _check_visit_balance(result: ChargedStageResult, rows):
         raise RuntimeError("charged material escape phase space failed energy closure")
 
 
+def _scene_inputs(layers, boxes, width_ang, height_ang, backend, transport):
+    """Resolve one ordered geometry and normalize the single-material shorthand."""
+    if isinstance(transport.get("inelastic_materials"), str):
+        transport["inelastic_materials"] = [transport["inelastic_materials"]]
+    if not isinstance(layers, PhotonGeometry):
+        return layers, boxes, None
+    bodies = layers._charged_boxes(boxes, width_ang, height_ang, backend)
+    layers._check_materials(transport.get("inelastic_materials"))
+    return (), bodies, layers.digest
+
+
 def scene_feedback_stage(
     layers,
     *,
@@ -257,6 +275,12 @@ def scene_feedback_stage(
 ):
     """Build explicit reference stages for every non-vacuum slab and box.
 
+    A prepared CPU assembly replaces layers and boxes. It can contain
+    transport boxes, exact rectangular Boolean combinations of boxes
+    and rigidly placed finite cylinders. Common-frame Boolean cylinders
+    must reduce to a single filled cylinder.
+    Supply materials and tables in occurrence order and pass the same
+    geometry to track_coupled_histories.
     Per-layer table/material lists cover all target layers (including empty
     ones), followed by all boxes. Each material body gets its own local
     contiguous stage, preserving its composition and table ownership. No
@@ -266,13 +290,12 @@ def scene_feedback_stage(
     an omitted or ``"auto"`` ``transport_core`` runs it per-electron.
     Validation: photon-charged-reentry, cylinder-scene-boundary
     """
+    layers, boxes, digest = _scene_inputs(layers, boxes, width_ang, height_ang, backend, transport)
     _admit_scene_backend(backend, transport, boxes)
     owned = ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm", "groove")
     for name in (*owned, "_crystal_shape"):
         if transport.get(name) is not None:
             raise ValueError(f"{name} is owned by the charged scene geometry")
-    if isinstance(transport.get("inelastic_materials"), str):
-        transport["inelastic_materials"] = [transport["inelastic_materials"]]
     validate_photon_regions(layers, boxes, width_ang=width_ang, height_ang=height_ang)
     if type(max_crossings) is not int or max_crossings < 1:
         raise ValueError("max_crossings must be a positive integer")
@@ -328,6 +351,7 @@ def scene_feedback_stage(
         height_ang,
         max_crossings,
         backend,
+        digest,
     )
 
 
@@ -352,6 +376,8 @@ def _admit_scene_backend(backend, transport, boxes=()):
     """Require the requested device and matching charged core before geometry setup."""
     if backend not in ("cpu", "cuda"):
         raise ValueError("charged scene backend must be cpu or cuda")
+    if any(isinstance(box, _BooleanRegion) for box in boxes):
+        raise ValueError("Boolean filters do not support charged feedback")
     if backend == "cuda" and any(isinstance(box, PhotonCylinder) for box in boxes):
         raise ValueError("charged transport through cylindrical bodies is CPU-only")
     if backend == "cuda":

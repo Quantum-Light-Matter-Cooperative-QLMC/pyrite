@@ -941,6 +941,8 @@ def adaptive_transport_core(case, settings: AdaptiveSettings, requested: str = "
             "adaptive electron counts need the per-electron or CUDA transport core; "
             f"{requested!r} resolved to 'lockstep'"
         )
+    if case.get("groove_spacing_ang") is not None and core != "per-electron":
+        raise ValueError("adaptive grooves require per-electron CPU transport")
     return core
 
 

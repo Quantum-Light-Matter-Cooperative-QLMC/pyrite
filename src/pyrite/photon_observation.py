@@ -95,7 +95,7 @@ def _validate_identity(metadata: dict, arrays: dict[str, np.ndarray]) -> None:
         payload["charged_feedback"] = provenance["charged_feedback"]
     if "execution" in provenance:
         payload["execution"] = provenance["execution"]
-    for key in ("pixel_scoring", "arrival_scoring"):
+    for key in ("pixel_scoring", "arrival_scoring", "assembly"):
         if key in provenance:
             payload[key] = provenance[key]
     digest = hashlib.sha256(_json(payload).encode()).hexdigest()

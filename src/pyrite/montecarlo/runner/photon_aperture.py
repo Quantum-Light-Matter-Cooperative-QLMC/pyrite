@@ -21,7 +21,14 @@ from ..._photon_support import (
 from ..._util.hashing import canonical_json_digest
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV
 from ..trajectories import _recorded_case_matches, case_digest
+from ..transport._boolean import boolean_filter_region
 from ..transport.photon_histories import PhotonAperture, PhotonBox
+from ..transport.photon_navigation import (
+    PhotonCylinder,
+    _BooleanRegion,
+    _OrientedCylinder,
+    validate_photon_regions,
+)
 from .case_tables import _case_bremslib_tables, case_table_markers
 from .photon_emission import _direct_exits, score_bremslib_continuum, score_photon_sources
 
@@ -109,6 +116,17 @@ def validate_photon_source(case, selection: PhotonTransport, transport_core: str
     return n
 
 
+def _validate_filter_scene(selection, backend, aperture, layers, boxes, width, height):
+    if backend != "cpu" and any(isinstance(box, PhotonCylinder) for box in boxes):
+        raise ValueError("cylinder filters require CPU photon transport")
+    if any(isinstance(box, _BooleanRegion) for box in boxes):
+        if backend != "cpu" or selection.charged_feedback or selection.source != "brem":
+            raise ValueError("Boolean filters require CPU photon-only continuum transport")
+        validate_photon_regions(
+            layers, boxes, width_ang=width, height_ang=height, surfaces=(aperture.region(),)
+        )
+
+
 def prepare_source(
     case, selection, aperture, boxes, width, height, transport_core, *, box_materials=None
 ):
@@ -124,6 +142,11 @@ def prepare_source(
     layers = case.get("abs_layers")
     if layers is None:
         layers = [(0.0, float(case["thickness_ang"]), case["composition"])]
+    _validate_filter_scene(selection, backend, aperture, layers, boxes, width, height)
+    if selection.primary_reentry:
+        from .photon_primary import target_crystal_frame, validate_primary
+
+        validate_primary(case, selection, layers, boxes, backend, transport_core)
     stage = feedback_identity = None
     if selection.charged_feedback or selection.source == "characteristic":
         feedback_case = {
@@ -152,6 +175,14 @@ def prepare_source(
                 "transport_core": "cuda",
             }
     tables = _case_bremslib_tables(case) if selection.source == "brem" else None
+    if selection.primary_reentry:
+        assert feedback_identity is not None and stage is not None
+        feedback_identity = {
+            **feedback_identity,
+            "primary_reentry": "cpu-continuum-visits-v1",
+            "target_crystal_frame": target_crystal_frame(case),
+        }
+        tables = stage.regions[0].stage.base.transport["bremslib_tables"]
     if selection.source == "brem" and tables is None:
         raise ValueError("resolved BremsLib tables are unavailable")
     return dict(
@@ -172,8 +203,9 @@ def prepare_source(
 
 def observation_identity(case, source_digest, context):
     digest, payload = _aperture_identity(case, source_digest, context)
-    if "pixel_scoring" in context:
-        payload["pixel_scoring"] = context["pixel_scoring"]
+    for key in ("pixel_scoring", "assembly"):
+        if key in context:
+            payload[key] = context[key]
     time_edges = context["selection"].time_edges_s
     if time_edges is not None:
         from ...photon_arrival import ARRIVAL_MODEL, TIME_REFERENCE
@@ -183,7 +215,7 @@ def observation_identity(case, source_digest, context):
             "time_edges_s": list(time_edges),
             "time_reference": TIME_REFERENCE,
         }
-    if "pixel_scoring" in payload or time_edges is not None:
+    if "pixel_scoring" in payload or "assembly" in payload or time_edges is not None:
         digest = canonical_json_digest(payload)
     return digest, payload
 
@@ -228,6 +260,8 @@ def photon_case_record(case, source_digest, context):
     """Build a data-only selection snapshot for Case, cache, capture and replay."""
     digest, identity = observation_identity(case, source_digest, context)
     selection = asdict(context["selection"])
+    if not selection["primary_reentry"]:
+        selection.pop("primary_reentry")
     if selection["time_edges_s"] is None:
         selection.pop("time_edges_s")
     return dict(
@@ -241,6 +275,17 @@ def photon_case_record(case, source_digest, context):
         width_ang=context["width"],
         height_ang=context["height"],
     )
+
+
+def _restore_filter(record):
+    if "radius_ang" in record:
+        return _OrientedCylinder(**record)
+    values = dict(record)
+    solid = values.pop("solid", None)
+    box = PhotonBox(**values)
+    if solid is None:
+        return box
+    return boolean_filter_region(box, solid)
 
 
 def prepare_photon_case(case, transport_core=None):
@@ -271,7 +316,7 @@ def prepare_photon_case(case, transport_core=None):
         raise ValueError("photon transport source table pins changed")
     config = PhotonTransport(**record["selection"])
     aperture = PhotonAperture(**identity["aperture"])
-    boxes = tuple(PhotonBox(**box) for box in identity["boxes"])
+    boxes = tuple(_restore_filter(box) for box in identity["boxes"])
     context = prepare_source(
         source_case,
         config,
@@ -282,6 +327,12 @@ def prepare_photon_case(case, transport_core=None):
         transport_core,
         box_materials=feedback.get("box_materials"),
     )
+    # Preserve the original digest of captures made before explicit frame pins.
+    # Their verified source_case_digest still covers the cut and target tilt.
+    if config.primary_reentry and "target_crystal_frame" not in feedback:
+        context["feedback_identity"].pop("target_crystal_frame")
+    if "assembly" in identity:
+        context["assembly"] = identity["assembly"]
     if "pixel_scoring" in identity:
         from ...photon_pixels import pixel_shape
 
@@ -296,6 +347,10 @@ def prepare_photon_case(case, transport_core=None):
 
 
 def _scoring_limits(context, *, timed):
+    if context["selection"].primary_reentry:
+        return (
+            "primary re-entry applies only to the aperture continuum from target-entering histories"
+        )
     if timed:
         return "no primary charged scene re-entry"
     if "pixel_scoring" in context:
@@ -333,6 +388,10 @@ def score_photon_aperture(case, transport):
     timed = config.time_edges_s is not None
     if config.source == "brem":
         segments = _sample_segments(transport["segs"], context["n"], timed=timed)
+        if config.primary_reentry:
+            from .photon_primary import combined_segments
+
+            segments = combined_segments(segments, transport["segs"])
         score = score_bremslib_continuum(
             segments,
             geometry[0],
@@ -340,6 +399,7 @@ def score_photon_aperture(case, transport):
             *geometry[1:],
             **common,
             n_samples=config.n_samples,
+            include_box_sources=config.primary_reentry,
             source_ceiling_eV=config.source_ceiling_eV,
             **({"timed": True} if timed else {}),
         )

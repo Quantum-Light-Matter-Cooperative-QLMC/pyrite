@@ -414,3 +414,15 @@ def _resident_transport(case, core, channeling):
     cascade_keys = ("secondary_threshold_eV", "pair_production_model", "positron_transport")
     cascade = any((v := case.get(key)) is not None and v is not False for key in cascade_keys)
     return core == "cuda" and not channeling and not ("radiative_model" in case and cascade)
+
+
+def attach_primary_visits(case, segments):
+    """Complete opt-in aperture transport before the trajectory snapshot."""
+    record = case.get("photon_transport")
+    if not record or not record["selection"].get("primary_reentry"):
+        return
+    from .photon_aperture import prepare_photon_case
+    from .photon_primary import continue_primaries
+
+    scene = prepare_photon_case(case)["stage"]
+    segments["primary_visits"] = continue_primaries(segments, scene, int(case["seed"]))

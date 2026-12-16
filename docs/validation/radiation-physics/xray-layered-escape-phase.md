@@ -217,3 +217,107 @@ roundoff of the absolute phases. RTX 5080 job `22269` verified both
 same-material checks with that allowance and compared the mixed C/Si
 spectrum directly with the CPU. Maximum peak-normalized error was
 $8.34\times10^{-6}$ at FP32 and $5.80\times10^{-16}$ at FP64.
+
+## Passive boxes in the CPU line spectrum
+
+For a passive box traversed through opposite faces $p\cdot r=b_\pm$,
+the chord $(b_+-b_-)/|p\cdot n|$ is constant on each open piece.
+Its gradient vanishes and the emitting face alone sets the Snell
+correction. Nonparallel entry and exit faces generally leave a nonzero
+gradient and require the [complementary screen check](#complementary-screens).
+A shadow edge can still change the phase.
+Use the interior limit at each end of every piece and retain all columns
+in $-E\sum_j\delta_j L_j/(\hbar c)$ and $\exp(-\sum_j\mu_j L_j/2)$.
+A missed box has zero length. Vacuum contributes neither term.
+
+The HOPG and aluminium test translates an equivalent stack and compares
+each energy bin with the prepared boxes for coherent and incoherent
+scoring. Translating all points adds only a common phase to the field.
+The test also compares batched and individual reflection scoring.
+
+### Boolean screens
+
+Evaluate occupancy immediately before and after each positive crossing.
+An exit adds its distance to total length and an entry subtracts it.
+The derivative of either distance is $-p/(p\cdot n)$ for face normal $p$.
+Group parallel faces up to sign and sum the signed counts in each group.
+For a different composition from the emitter, every group must cancel
+across the occurrences of that composition.
+Normals can differ between groups. A partially overlapping tilted cutter
+can leave an unmatched face, which still invalidates this reduction.
+Persistent ties with ambiguous normals are refused.
+
+Independent review confirmed this sufficient condition. Subtracting a
+central 1 μm foil from a 2 μm screen leaves two skins with the same
+optical column as one 1 μm foil. Both coherent and incoherent checks use
+an oblique ray. The separate screen-edge interference check tests the
+sign of the passive phase.
+
+### One Boolean crystal
+
+The source owns the initial forward interval in the emitting occurrence.
+Count only positive distances. Evaluate the
+Boolean expression at the forward clamp to check the initial owner.
+Later intervals in the same crystal contribute their full attenuation
+and phase to the same optical column. A gap changes the charged clock
+and position while leaving the common lattice origin unchanged.
+
+For HOPG with a 400 Å internal gap normal to z, an upstream ray from
+depth $z$ beyond the gap crosses $(z-400\,\mathrm{Å})/|n_z|$ of crystal.
+Translating a single flight 400 Å toward the surface of a solid box
+therefore gives the same intensity. Independent review checked both
+the sign and the remaining face gradient.
+
+### Cylinder replay
+
+The [cylinder chords](segment-escape-average.md#finite-cylinders-on-the-host)
+enter the same phase sum in Å. Parallel passive caps give constant
+thickness divided by the absolute axial direction cosine, so their
+phase gradient vanishes. A wide cylinder reproduces the box spectrum
+for coherent and incoherent emission in
+`test_assembly_cylinder_cap_spectrum`. For 48 saved HOPG histories
+(seed 19), the cylinder and one-layer stack agree on per-reflection
+line masses and the 3% stopping rule with blocks of 7 and 13 histories.
+This comparison covers rescoring saved tracks only.
+
+### Complementary screens
+
+For all occurrences with exactly the same ordered elements and
+number densities, the decrement $\delta(E)$ is identical at every
+energy. On each open piece, the sum of their phase gradients is
+proportional to
+
+$$
+\delta(E) \sum_f (N_{\rm exit,f}-N_{\rm entry,f})
+\frac{-p_f}{p_f\cdot n}.
+$$
+
+Here $f$ identifies an exactly equal normal up to sign. If each count difference
+vanishes, the emitter alone sets the resonance. The separate path columns
+still enter attenuation and phase. Different compositions cannot use this cancellation.
+
+Independent review rederived the cancellation.
+In `test_assembly_complementary_screens`, splitting aluminium at
+$x=0.0045$ mm and moving one piece 0.01 mm along the observation ray
+leaves every total path unchanged. Rays crossing the split have a side
+exit in one part and a side entry in the other. Both line estimators
+reproduce the unsplit spectrum. Substituting silicon for one half
+requires a material-dependent gradient and is refused.
+
+The starting clamp has zero derivative. After summing by composition,
+the emitting material must retain one net exit. This sufficient condition
+also covers Boolean solids. In `test_assembly_translated_crystal_extension`,
+cut HOPG at $z=0$ and displace the lower part by 0.01 mm along the ray.
+The exit and entry at the cut have opposite signs. Independent review
+found $H_x=-1/\sin(119^\circ)$ and total length
+$20000/\sin(119^\circ)$ Å to the side. Both spectra match the intact
+crystal. The displacement adds vacuum without changing the material phase.
+
+In `test_assembly_crystal_wedge` a ray exits at $z=0$, enters a second
+HOPG box at $x=0.020 n_x$ and exits at $z=0.023 n_z$ (mm). Summing
+the two material intervals gives $L=0.003+x/n_x-2z/n_z$ in mm.
+Independent review at 119° obtained a dimensionless gradient of
+$(1.143354,0,4.125331)$ and endpoint paths of 34,125.33 and 67,127.98 Å.
+A single tilted plane with the same affine path reproduces the coherent
+and incoherent spectra. Both use the
+[residual face bound](xray-in-medium-resonance.md#shared-composition-across-occurrences).

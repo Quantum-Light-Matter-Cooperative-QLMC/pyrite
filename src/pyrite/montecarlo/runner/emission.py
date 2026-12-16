@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from ..._math_mode import with_case_math_mode
+from ..groove import SlabGeometry
 from ..realization import with_realization
 from .electron_blocks import score_in_electron_blocks
 from .stage_chunks import _resolve_brem_chunk
@@ -452,16 +453,9 @@ def _brem_for_case(case, E_brem):
             segs, E_brem, case, n_hat, abs_layers, groove=groove, Ne=case["Ne_brem"]
         )
     abs_layers = case.get("abs_layers")
-    tilt_polar_rad = np.deg2rad(case.get("tilt_deg", 0.0))
-    tilt_azim_rad = np.deg2rad(case.get("tilt_azim_deg", 0.0))
-    beam, n_hat = runner.tilted_geometry(case["theta_obs_rad"], tilt_polar_rad, tilt_azim_rad)
-    # Build once, then forward the identical groove through electron entry and
-    # bremsstrahlung photon escape, matching the live-sweep path.
-    groove = None
-    if case.get("groove_spacing_ang") is not None:
-        groove = runner.blazed_groove_spec(
-            case["groove_spacing_ang"], case["theta_obs_rad"], tilt_polar_rad, tilt_azim_rad
-        )
+    slab = SlabGeometry.from_case(case)
+    beam, n_hat = slab.directions()
+    groove = slab.groove
 
     from .transport_options import split_transport_kwargs
 
@@ -484,8 +478,8 @@ def _brem_for_case(case, E_brem):
         **runner._beam_kwargs(case),
         crystal_width_mm=case.get("crystal_width_mm"),
         crystal_height_mm=case.get("crystal_height_mm"),
-        tilt_polar_rad=tilt_polar_rad,
-        tilt_azim_rad=tilt_azim_rad,
+        tilt_polar_rad=slab.polar_rad,
+        tilt_azim_rad=slab.azimuth_rad,
         groove=groove,
         stopping_tables=runner._case_stopping_tables(case),
         # The elastic model is transport physics: a repair replays it.

@@ -69,6 +69,7 @@ def _identity(
     """
     from .datasets import EADL, EPDL, EPDL_DIFFERENTIAL
     from .montecarlo.transport.compton_profiles import COMPTON_PROFILE_SHA256
+    from .montecarlo.transport.photon_navigation import PhotonCylinder, _BooleanRegion
 
     def vec(value):
         return np.asarray(value, dtype=float).tolist()
@@ -103,8 +104,16 @@ def _identity(
         "boxes": [
             {
                 "center_ang": vec(box.center_ang),
-                "axes": vec(box.axes),
-                "half_extent_ang": vec(box.half_extent_ang),
+                **(
+                    {
+                        "frame": vec(box.axes),
+                        "radius_ang": float(box.radius_ang),
+                        "half_length_ang": float(box.half_length_ang),
+                    }
+                    if isinstance(box, PhotonCylinder)
+                    else {"axes": vec(box.axes), "half_extent_ang": vec(box.half_extent_ang)}
+                ),
+                **({"solid": box.solid} if isinstance(box, _BooleanRegion) else {}),
                 "composition": [[str(el), float(density)] for el, density in box.composition],
             }
             for box in boxes

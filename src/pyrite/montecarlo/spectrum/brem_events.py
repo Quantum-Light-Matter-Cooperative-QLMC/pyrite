@@ -14,6 +14,7 @@ from ...materials.attenuation import (
     _mu_total_inv_ang,
     _normalize_composition,
 )
+from ..transport._photon_geometry import PhotonGeometry
 from ..transport.events import EVENT_CUTOFF, EVENT_HARD_RADIATIVE
 from ._brem_primary_bands import _PackedBandWeights
 from .brem import _jit_reduction_enabled, mc_brem_spectrum
@@ -227,6 +228,12 @@ def mc_soft_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables, **
 
 def _hard_event_escape_direction(segments, theta_obs_rad, n_hat, layers, groove):
     """Resolve the direction and validate the point emitter geometry."""
+    if isinstance(layers, PhotonGeometry):
+        if groove is not None:
+            raise ValueError("assembly escape cannot be combined with groove escape")
+        return np.asarray(_observation_direction(theta_obs_rad, n_hat), dtype=float)
+    if "thickness_ang" not in segments:
+        raise ValueError("hard-radiative event scoring requires thickness_ang")
     if layers is None and segments.get("n_layers", 1) != 1:
         raise ValueError("layered hard-radiative rows require the absorbing layers")
     if (segments.get("crystal_width_ang") is None) != (segments.get("crystal_height_ang") is None):
@@ -239,6 +246,28 @@ def _hard_event_escape_direction(segments, theta_obs_rad, n_hat, layers, groove)
     elif segments.get("crystal_width_ang") is None and abs(direction[2]) < 1e-12:
         raise ValueError("observation direction must cross a slab face")
     return direction
+
+
+def _hard_event_compositions(layers, element, n_atoms_per_ang3, composition):
+    if isinstance(layers, PhotonGeometry):
+        return layers._validate()
+    if layers is None:
+        return [_normalize_composition(element, n_atoms_per_ang3, composition)]
+    return [layer_comp for _, _, layer_comp in layers]
+
+
+def _hard_event_paths(endpoint, incident, direction, segments, layers, groove):
+    if isinstance(layers, PhotonGeometry):
+        return layers._event_paths(endpoint, incident, direction)
+    thickness = float(segments["thickness_ang"])
+    if np.any(endpoint[:, 2] < -1e-8) or np.any(endpoint[:, 2] > thickness + 1e-8):
+        raise ValueError("hard-radiative event endpoint lies outside the slab")
+    # Point emitter: per-layer escape path from the event endpoint, as the
+    # track scorers use at their segment ends. Validation: segment-escape-average
+    return np.asarray(
+        BACKEND.to_cpu(_escape_paths_at(endpoint, direction, segments, layers, groove, np)),
+        dtype=float,
+    )
 
 
 def mc_hard_brem_event_spectrum(
@@ -275,6 +304,11 @@ def mc_hard_brem_event_spectrum(
     layered stack is scored in one call. Groove escape supports a single
     slab observed along the working-facet normal.
 
+    Alternatively pass a prepared CPU photon geometry as layers. Supply
+    host rows in the assembly frame (Å). The assembly replaces all slab
+    dimensions and includes the emitter. Every forward visit contributes
+    to attenuation at the sampled photon energy.
+
     Returns photons per incident electron per eV per sr at the energy-grid
     nodes.
 
@@ -291,16 +325,11 @@ def mc_hard_brem_event_spectrum(
         "v_hat",
         "L_ang",
         "Ne",
-        "thickness_ang",
     ):
         if field not in segments:
             raise ValueError(f"hard-radiative event scoring requires {field}")
     direction = _hard_event_escape_direction(segments, theta_obs_rad, n_hat, layers, groove)
-    layer_comps = (
-        [_normalize_composition(element, n_atoms_per_ang3, composition)]
-        if layers is None
-        else [layer_comp for _, _, layer_comp in layers]
-    )
+    layer_comps = _hard_event_compositions(layers, element, n_atoms_per_ang3, composition)
     kind = np.asarray(BACKEND.to_cpu(segments["event_kind"]))
     n_rows = kind.size
     k_all = np.asarray(BACKEND.to_cpu(segments["hard_radiative_k_eV"]), dtype=float)
@@ -331,15 +360,7 @@ def mc_hard_brem_event_spectrum(
     if np.any(~np.isfinite(k)) or np.any(k < cutoff_eV) or np.any(k > energy) or np.any(Z <= 0):
         raise ValueError("hard-radiative photon energy, cutoff, or atomic number is invalid")
     endpoint = r + 0.5 * length[:, None] * v
-    thickness = float(segments["thickness_ang"])
-    if np.any(endpoint[:, 2] < -1e-8) or np.any(endpoint[:, 2] > thickness + 1e-8):
-        raise ValueError("hard-radiative event endpoint lies outside the slab")
-    # Point emitter: per-layer escape path from the event endpoint, as the
-    # track scorers use at their segment ends. Validation: segment-escape-average
-    path = np.asarray(
-        BACKEND.to_cpu(_escape_paths_at(endpoint, direction, segments, layers, groove, np)),
-        dtype=float,
-    )
+    path = _hard_event_paths(endpoint, v, direction, segments, layers, groove)
     tau = np.zeros(k.size, dtype=float)
     for index, layer_comp in enumerate(layer_comps):
         mu = np.asarray(BACKEND.to_cpu(_mu_total_inv_ang(layer_comp, k)), dtype=float)
@@ -364,7 +385,7 @@ def mc_hard_brem_event_spectrum(
         staged = stage_bremslib_table(table)
         isotropic = bremslib_segment_state(staged, T_keV)
         directional = bremslib_segment_state(staged, T_keV, v[rows] @ direction)
-        # The ratio is unit-free: FP32 cells in millibarn keep backward tip
+        # Area units cancel, leaving the ratio in sr⁻¹. FP32 mb keep backward tip
         # angles out of the subnormal range (#1019); binary64 keeps cm².
         unit = _cell_unit_cm2(staged)
         sdcs = np.asarray(

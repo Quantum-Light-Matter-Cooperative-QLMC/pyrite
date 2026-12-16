@@ -48,6 +48,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ...transport import beta_from_keV
+from ...transport._photon_geometry import PhotonGeometry
 from ..segment_escape import _identity_box_pieces, segment_escape_paths
 from ._kernels import _SEG_ARRAYS
 from ._position_twins import F64_TWINS
@@ -175,12 +176,21 @@ def expand_escape_pieces(segments, n_hat, *, layers=None, groove=None, keep_f64=
     Validation: coherent-formation-absorption, xray-layered-escape-phase
     """
     n_rows = int(xp.asarray(segments["L_ang"]).shape[0])
-    owner, fraction, path_start, path_end = segment_escape_paths(
-        segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp
+    emitter = int(segments["layer"][0]) if n_rows and isinstance(layers, PhotonGeometry) else None
+    owner, fraction, path_start, path_end, *gradient = segment_escape_paths(
+        segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp, emitter=emitter
     )
     if _identity_box_pieces(segments, n_hat, layers, groove, xp, owner, n_rows):
         rows = slice(None)
         offset = xp.zeros_like(fraction)
+    elif isinstance(layers, PhotonGeometry):
+        # Keep local phases and boundary positions independent of batch size.
+        rows = owner
+        offset = np.zeros_like(fraction)
+        first = 0
+        for count in np.bincount(owner, minlength=n_rows):
+            offset[first + 1 : first + count] = np.cumsum(fraction[first : first + count - 1])
+            first += count
     else:
         # Each owner's pieces are ordered along travel, so a piece's start
         # offset is the running fraction of its owner's pieces.
@@ -191,6 +201,8 @@ def expand_escape_pieces(segments, n_hat, *, layers=None, groove=None, keep_f64=
         offset = cumulative - cumulative[first]
 
     pieces = dict(segments)
+    if gradient:
+        pieces["_assembly_gradient"] = gradient[0]
     pieces["line_parent_L_ang"] = xp.asarray(segments["L_ang"], dtype=REAL)[rows]
     pieces["line_piece_fraction"] = fraction.astype(REAL)
     for key in _SEG_ARRAYS:

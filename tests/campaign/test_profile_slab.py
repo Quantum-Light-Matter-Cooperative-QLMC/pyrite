@@ -99,3 +99,76 @@ def test_legacy_refusals():
         )
     with pytest.raises(ValueError, match="periods"):
         ProfileSlab.from_case({}, periods=0, height_mm=1)
+
+
+@pytest.mark.parametrize("pitch", [None, 2000.0])
+def test_legacy_slab_runner_preserves_directions_and_kernel_inputs(pitch):
+    from pyrite.montecarlo.geometry import tilted_geometry
+    from pyrite.montecarlo.runner._case_geometry import _case_geometry
+    from pyrite.montecarlo.transport.profile_navigation import PeriodicProfile
+
+    case = dict(
+        E_grid=(500.0, 2000.0, 10.0),
+        theta_obs_rad=np.pi / 2,
+        tilt_deg=35.0,
+        tilt_azim_deg=180.0,
+        thickness_ang=40_000.0,
+        groove_spacing_ang=pitch,
+        crystal_width_mm=2.0,
+        crystal_height_mm=1.0,
+    )
+    before = case.copy()
+    _, _, beam, detector, spec = _case_geometry(case)
+    angles = (np.pi / 2, np.deg2rad(35.0), np.pi)
+    np.testing.assert_array_equal((beam, detector), tilted_geometry(*angles))
+    if pitch is None:
+        assert spec is None
+    else:
+        assert spec == blazed_groove_spec(pitch, *angles)
+        reference = PeriodicProfile.from_case(case)
+        assert reference.knots_ang[-1][0] == spec.spacing_ang
+        assert reference.knots_ang[1][1] == spec.depth_ang
+        assert reference.phase_ang == 0
+        assert (reference.width_ang, reference.height_ang) == (2e7, 1e7)
+        preview = ProfileSlab.from_case(case, periods=3, height_mm=2e-3)
+        # The middle preview period starts at the common phase. Inspection
+        # limits differ from the real macroscopic footprint by construction.
+        np.testing.assert_array_equal(preview.knots_mm[2:5], np.asarray(reference.knots_ang) / 1e7)
+    assert case == before
+
+
+def test_finite_flat_slab_retains_physical_footprint_and_sample_frame():
+    from pyrite.geometry import Box, Footprint, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    slab = Slab("silicon", thickness_ang=40000, footprint=Footprint(2, 3), tilt_deg=35)
+    scene = Assembly.from_slab(slab)
+    restored = Assembly.from_manifest(json.loads(json.dumps(scene.to_manifest())))
+    assert restored.digest() == scene.digest()
+    target = restored.occurrences()["/target"]
+    assert target.item == Box((2, 3, 0.004))
+    assert target.pose == PlanarPose((0, 0, 0.002))
+    assert target.substance == SubstanceRef("crystal", "silicon")
+    assert restored.trace((0, 0, 0), (0, 0, 1))[0].length_mm == 0.004
+    assert restored.trace((0, 0, 0.002), (1, 0, 0))[0].length_mm == 1
+    assert not restored.trace((0, 1.6, 0), (0, 0, 1))
+    geom = prepare_photon_geometry(restored, catalog=CATALOG)
+    (box,) = geom._charged_boxes((), None, None, "cpu")
+    np.testing.assert_array_equal(box.center_ang, (0, 0, 20000))
+    np.testing.assert_array_equal(box.half_extent_ang, (1e7, 1.5e7, 20000))
+    with pytest.raises(ValueError, match="BlazedGrooves"):
+        Assembly.from_slab(slab, periods=2, height_mm=1)
+    with pytest.raises(ValueError, match="finite"):
+        Assembly.from_slab(Slab("silicon", width=None, height=None))
+    with pytest.raises(ValueError, match="single"):
+        Assembly.from_slab(Slab("silicon", footprint=Footprint([1, 2], 3)))
+    with pytest.raises(ValueError, match="periods"):
+        Assembly.from_slab(
+            Slab(
+                "silicon",
+                width=None,
+                height=None,
+                tilt_azim_deg=180,
+                entrance_face=BlazedGrooves(2000),
+            )
+        )

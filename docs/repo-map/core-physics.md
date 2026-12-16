@@ -214,6 +214,8 @@ sampled EADL cascade. `transport/photon_sampling.py` supplies explicit-draw
 validation and stable angular rotations. CPU photon histories call these
 references; integrated EPDL rates own channel/atom competition.
 
+`transport/_photon_geometry.py` packs repeated visits by occurrence for the CPU history queue.
+
 `transport/photon_histories.py` chains those references into a host photon
 history queue with optional bounded CUDA event waves: lineage-keyed Philox streams, isotropic relaxation emission
 (photoabsorption and Compton vacancies share the sampled EADL cascade),

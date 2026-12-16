@@ -15,6 +15,7 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.geometry.Cylinder
    pyrite.geometry.PhotonSceneInspection
    pyrite.geometry.Placement
+   pyrite.geometry.prepare_photon_geometry
    pyrite.geometry.ProfileSlab
    pyrite.geometry.Quadric
    pyrite.geometry.RayCrossing
@@ -109,6 +110,33 @@ and use `Sweep(scene, {axis: [0.01, 0.02]})` to change only the rear foil.
 The prefix assumes the scene uses precisely these filters in this order.
 The resulting sweep uses existing filter validation and observation identities.
 
+With a planar detector, use `Scene(beam, target, detector, assembly=loaded)`
+to keep the hierarchy. This experimental keyword accepts rectangular filters
+in target-centred lab mm. Omit `filters`. The explicit `scene.filters`
+tuple stays empty and `scene.filter_plates` returns the resolved plates.
+For the indexed sweep above, use the explicit filters form.
+
+With CPU photon transport enabled, you can also pass a finite cylinder
+through `Scene.assembly`. For example, replace the rear box in the example
+above with `Cylinder(radius_mm=0.5, length_mm=0.01)` and keep its
+`filter` role. The pose normal sets the cylinder axis. The radius and
+length are in lab mm. A Boolean combination of cylinders with identical
+resolved centres and axes is accepted if it fills one cylinder. Hollow
+and stepped profiles are refused. Overlap checks use the enclosing box,
+so two nearby rims can fail preflight even when the cylinders are disjoint.
+
+Use `assembly.inspect_photon_scene(scene)` to check this route.
+`to_filters()`, `filter_issues()` and `scene.filter_plates` describe the
+rectangular adapter only. The photon queue and the detector's centre-ray
+attenuation both use circular chords. CUDA and ROCm refuse this shape.
+
+With production photon transport enabled, the aperture checkpoint stores
+the assembly manifest without display labels. Reconstruct it with
+`Assembly.from_manifest(tally.provenance["assembly"])` after loading the
+checked aperture tally. The observation digest includes the hierarchy,
+shared definitions and occurrence keys. The primary source digest stays
+unchanged. Scenes using explicit filters retain their existing identities.
+
 To nest a group, use `Assembly((Placement("stage", mount, pose),))`.
 Local poses rotate then translate into the parent. Root coordinates for
 filters are target-centred lab mm. `occurrences()` maps absolute keys such
@@ -117,10 +145,10 @@ Sibling keys must be unique. Use letters, digits, underscores, dots or hyphens
 and start with a letter, digit or underscore. Bind each leaf to a substance
 and a role. A placement does not set the crystal lattice cut.
 
-Only boxes with the `filter` role lower to scene filters. The `transport`
-role, cylinders and spheres are available for description only. Unsupported
-assemblies fail as a whole. A serialized description does not certify a
-non-overlapping scene or a supported physics route.
+For rectangular Scene filters, assign the `filter` role to a box or an exactly rectangular
+Boolean combination of translated boxes. The experimental
+[CPU photon route](#track-photons-through-an-assembly) accepts bounded solids
+with the `transport` role. Each adapter rejects unsupported assemblies as a whole.
 
 The experimental `pyrite.assembly.v1` JSON object stores a `definitions`
 mapping with a `root` assembly. Ordered placements reference definitions by
@@ -164,9 +192,123 @@ precision available at the chosen coordinates and probe distance.
 All operands share the enclosing placement's substance and role. A cavity
 can hold another placement. Preview supports up to 64 expanded primitives per
 Boolean solid, including repeated uses of a shared definition. The manifest
-records the operation, child references and local poses. The existing filter
-and transport solvers reject direct Boolean solids. See the
+records the operation, child references and local poses. The Scene filter
+adapter accepts translated boxes when every operation yields one nonempty
+box. For example, join two halves along a full face or trim a slab off one
+end. Gaps, notches and internal voids fail this check. Use identity rotations
+for operands. The placement of the entire solid can rotate. The final local
+centre, widths and half-widths must be exactly representable in binary64.
+The aperture checkpoint retains the authored expression, including operands
+that do not change the final box. See the
 [geometry claim and limits](../../validation/ledger-transport-background.md#general-csg-navigation).
+
+### Track photons through an assembly
+
+Use `pyrite.geometry.prepare_photon_geometry` for small experimental CPU
+photon histories. The assembly axes define the tracking frame. For the
+drilled plate above, launch a photon at the left edge along positive x.
+Convert positions from mm to Å and supply the photon energy in eV.
+
+```python
+from pyrite.geometry import prepare_photon_geometry
+from pyrite.materials.catalog import load_material_catalog
+from pyrite.montecarlo.transport.photon_histories import track_photon_histories
+
+geometry = prepare_photon_geometry(fixture, catalog=load_material_catalog())
+result = track_photon_histories(
+    position_ang=[[-1e8, 0, 0]],
+    direction=[[1, 0, 0]],
+    energy_eV=[30000],
+    weight=[1.0],
+    history_id=[0],
+    event_id=[0],
+    layers=geometry,
+    seed=341,
+    photon_cutoff_eV=1000,
+    electron_cutoff_eV=1000,
+)
+owners = [geometry.paths[i] for i in result.interactions["layer"]]
+```
+
+Each straight flight spends a single optical depth across the ordered
+visits. Both sides of the hole have the same occurrence ID. The queue
+tracks scattered and daughter photons. Charged daughters are handed off
+in `result.charged`. This route does not run charged transport, coherent
+emission, the Scene aperture runner or device kernels.
+
+The CPU reference supports charged feedback for boxes, exactly rectangular
+Boolean combinations of translated boxes and finite cylinders. A cylinder
+can tilt or reverse. Use the local lower cap as the included end
+to preserve which cap owns a ray travelling in the cap plane. Pass the prepared geometry as `layers` to
+`pyrite.montecarlo.transport.photon_reentry.scene_feedback_stage` and
+`pyrite.montecarlo.transport.photon_coupling.track_coupled_histories`.
+Use the returned stage as `charged_stage`. Supply the shell material keys
+and per-body tables to the stage in `geometry.paths` order. The caller
+owns table provenance. Omit extra boxes and footprint dimensions.
+The charged stage requires orthonormal axes to within $10^{-12}$.
+Boolean cylinders with the same resolved centre and axes can also enter
+feedback and line scoring when the entire expression fills one cylinder.
+For example, intersecting a long narrow rod and a short wide rod keeps
+the smaller radius and shorter length. A hollow tube, a stepped shaft,
+the drilled plate above and imported shells cannot enter feedback.
+This interface does not persist a Scene.
+
+For CPU line spectra, pass `layers=geometry` to `mc_cxr_spectrum` with
+transport boxes, Boolean combinations of boxes, finite cylinders or strictly convex
+STL shells with triangular facets.
+For a cylinder, observe along the axis for a circular shadow. Oblique
+views work when the signed transverse offset of the ray from the axis
+is constant along the flight, or when the extended rays cross both cap
+disks strictly inside their rims for the whole flight. Other side paths
+are refused because their lengths can vary nonlinearly.
+
+Each call scores one crystal occurrence. Set the
+integer `layer` on each flight to its zero-based index in `geometry.paths`.
+Use the same crystal catalog for preparation and scoring. Express positions
+(Å), directions and crystal orientation in the assembly frame. The box
+pose rotates the boundary only. Each flight must stay in one continuous
+material interval. A Boolean crystal uses one lattice origin and orientation
+across all visits. Split a track at gaps and retain its clock and ID.
+On each open piece, the CPU scorer cancels parallel entries and exits
+across all occurrences with identical ordered element densities, including
+Boolean solids. For the emitting composition it adds the remaining signed
+path gradients. If any residual face has a larger gradient magnitude than
+the sum, the scorer refuses the piece to preserve the critical-angle check.
+For example, a second piece of the same crystal can intercept the ray
+through a face parallel to the first exit. Its side face can then set the
+line energy. A wedge of a different material with unmatched faces is
+unsupported. Avoid persistent edge hits and rays in a
+mesh supporting plane. The CPU reference partitions at pairwise changes
+of face order, so use small meshes.
+
+For coherent scoring with transverse offsets, supply `physical_electrons`
+and equally weighted independent histories. Include misses in `Ne`.
+Use the realized positions in `r_mid` and the sampled arrival delay on
+each row in `t0_ang` (Å of light travel, default zero). Population arrays
+such as `initial_t0_ang` do not set row phases. Omit `longitudinal_rms_fs`
+for physical pairs. Assembly scoring retains the correlation between
+position, delay and the material crossed.
+
+For sampled hard bremsstrahlung events, pass the same `layers=geometry`
+to `mc_hard_brem_event_spectrum` with host segment rows in the assembly
+frame (Å). Include the emitter in the assembly. The scorer checks material
+immediately upstream of each endpoint and counts all forward visits.
+This option applies only to the hard-event scorer.
+
+Supply an assembly, a reviewed `stl=` snapshot from `freeze_inspection`, or
+both. Use explicit `transport` roles. Place all solids in the same mm frame
+with disjoint bounding boxes and keep any aperture outside those boxes.
+Analytic occurrences come first in declaration order, then included STL
+occurrences sorted by source path. Each STL triangle must be a full convex
+hull facet. Coplanar subdivisions, concave shells, STEP display triangles
+and cropped periodic profiles are refused. Ambiguous mesh contacts raise
+during tracing. Exact mesh predicates scan every triangle on every flight.
+
+Save the input manifests, catalog, source arrays, seed and cutoffs. Check
+the reconstructed `geometry.digest` and `geometry.paths` before comparing
+histories. The digest binds geometry, assignments and resolved compositions.
+It does not cover the source, transport tables or run settings. See the
+[flight derivation and limits](../../validation/beam-transport/assembly-photon-flights.md).
 
 ### Identify both owners at a crossing
 
@@ -274,18 +416,41 @@ tables. Unsupported configurations raise the production error.
 
 `report.backend` is the production execution family (`cpu` or `cuda`, the
 latter including CuPy on ROCm). `report.charged_feedback` indicates whether
-photon-born charges can return through the scene. Primary charged
-transport remains confined to the target.
+photon-born charges can return through the scene. Primary charges stay in the target by
+default. The [CPU continuum option](../../repo-design/compute/photon-aperture.md)
+extends target exits through supported boxes and cylinders.
 
 Use `report.saved_box("/rear", record)` with a loaded checkpoint record
 containing its case and photon aperture. It checks the saved tally checksum,
 case selection and observation digest before returning a copy of the
-matching sample-frame box. Its center and half extents are in Å, the rows
-of `axes` give its local directions, and composition uses atoms per cubic Å.
+matching sample-frame body. Boxes store `axes` and `half_extent_ang`.
+Cylinders store `frame`, `radius_ang` and `half_length_ang`. Each frame
+lists local x, y and z directions as rows. The centre and lengths are in Å
+and composition uses atoms per cubic Å.
+
+With `Physics.photon_transport` enabled for the CPU continuum and charged
+feedback disabled, `Scene.assembly` also accepts bounded Boolean filters.
+Give the drilled plate above a `filter` role and place it between the
+source and detector. All material visits to the plate share one occurrence
+ID. A ray through the open bore contributes zero plate length; both spans
+of a ray that crosses the bore laterally contribute to attenuation.
+Conservative filter envelopes must clear the target, each other and the
+aperture. `saved_box` returns the sample-frame envelope and a `solid`
+clipping program in lab mm. The full authored assembly manifest is stored
+with the observation. Replay uses the clipping program to restore the
+actual material spans.
 A changed physical placement or source invalidates the match. The paths
 come from the supplied assembly. Keep its manifest to preserve the original
 names, since a rename alone leaves physical identity unchanged.
 The spectrum covers the whole aperture. No per-box yield is stored.
+
+For CPU primary re-entry, new aperture records store the nominal target
+orientation in `provenance["charged_feedback"]["target_crystal_frame"]`.
+Region zero identifies the slab on every return. The record includes the
+crystal key, direct or reciprocal axis, roll and miscut in radians, and
+target tilt and tilt azimuth in degrees. Mosaic draws are separate.
+Positive region IDs index filter bodies starting at one. A body pose
+does not imply a crystal cut. Older records retain their source case digest.
 
 ### Render a section and a material path
 
@@ -386,6 +551,23 @@ with analytic probes. Display meshes do not establish transport eligibility.
 See the [3D inspection plan](../../research/instrumentation/general-geometry.md#inspect-a-scene-in-three-dimensions)
 for CAD and saved history overlays.
 
+### Convert a finite flat target
+
+Pass a single flat slab to `Assembly.from_slab` without window arguments.
+The box at `/target` retains the crystal key and full physical footprint
+in the sample frame. Its entrance is at zero. The adapter leaves the
+beam, tilt relative to the lab, lattice cut and mosaic settings to the
+caller. Infinite flat slabs and sweep dimensions require a separate
+choice of finite geometry.
+
+```python
+from pyrite.geometry import Assembly, Footprint, Slab
+
+slab = Slab("silicon", thickness_ang=40_000, footprint=Footprint(2, 3))
+sample = Assembly.from_slab(slab)
+assert sample.trace((0, 0, 0), (0, 0, 1))[0].length_mm == 0.004
+```
+
 ### Inspect a legacy grooved target
 
 Use the original slab as the source of the crystal key, thickness, pitch
@@ -413,7 +595,8 @@ assembly_figure(sample, probe=probe).write_html("grooves.html")
 ```
 
 The entrance apex at x = 0 fixes the phase. Local +z points into the
-target. Negative x uses the same period convention as positive x.
+target. The preview and periodic ray reference use the same apex, valley
+and pitch. Negative x follows the same period convention as positive x.
 The finite x and y edges crop the preview. Ignore crossings of those
 edges when comparing with the laterally infinite reference. The finite
 preview never replaces a simulation target. The crystal reference

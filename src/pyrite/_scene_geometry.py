@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .montecarlo.geometry import project_beam_entry, sample_to_lab_R
-from .montecarlo.groove import GrooveSpec, surface_depth_ang
+from .montecarlo.groove import GrooveSpec, SlabGeometry, surface_depth_ang
 
 _IDENTITY_R = np.eye(3)
 _GROOVE_MAX_PERIODS = 200
@@ -35,26 +35,12 @@ def groove_spec(case: Mapping[str, Any]) -> GrooveSpec | None:
     """Blazed :class:`~pyrite.montecarlo.groove.GrooveSpec` for a case carrying a
     ``groove_spacing_ang`` knob, or ``None`` when it is absent.
 
-    Mirrors ``montecarlo.runner._transport_case``'s spec construction exactly
-    (``blazed_groove_spec(spacing, theta_obs_rad, tilt_polar_rad,
-    tilt_azim_rad)``) so the penetration figures transport electrons through the
-    SAME relief facets the spectrum runner does -- no new physics, no new
-    convention. ``blazed_groove_spec`` validates the restricted geometry
-    (theta_obs = 90 deg, tilt_azim = 180 deg, 0 < tilt_polar < 90 deg) and
-    raises ``ValueError`` otherwise; callers that build cases via
-    ``sweep.build_cases`` never hit that because it rejects the same geometries
-    up front."""
-    spacing = case.get("groove_spacing_ang")
-    if spacing is None:
+    Use the transport and replay slab frame. A flat display record can
+    omit the observation angle because it has no groove to resolve.
+    """
+    if case.get("groove_spacing_ang") is None:
         return None
-    from .montecarlo.groove import blazed_groove_spec
-
-    return blazed_groove_spec(
-        spacing,
-        case["theta_obs_rad"],
-        np.deg2rad(case.get("tilt_deg", 0.0)),
-        np.deg2rad(case.get("tilt_azim_deg", 0.0)),
-    )
+    return SlabGeometry.blaze_from_case(case)
 
 
 def groove_profile_knots(

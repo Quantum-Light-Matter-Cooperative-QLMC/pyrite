@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from ._photon_geometry import PhotonGeometry
 from .pair_production import _mix
 from .photon_histories import (
     ELECTRON,
@@ -247,7 +248,7 @@ def track_coupled_histories(
     weight,
     history_id,
     event_id,
-    layers: Sequence,
+    layers: Sequence | PhotonGeometry,
     *,
     seed: int,
     photon_cutoff_eV: float,
@@ -283,6 +284,22 @@ def track_coupled_histories(
     change physical means); the stage's own transport claims.
     Validation: photon-charged-coupling
     """
+    from ._shell_cascade import AssemblyShellStage
+
+    if isinstance(layers, PhotonGeometry) and not isinstance(charged_stage, AssemblyShellStage):
+        from .photon_reentry import SceneFeedbackStage
+
+        if not isinstance(charged_stage, SceneFeedbackStage) or charged_stage.backend != "cpu":
+            raise ValueError("prepared geometry requires a CPU charged scene stage")
+        photon_options["boxes"] = layers._charged_boxes(
+            photon_options.get("boxes", ()),
+            width_ang,
+            height_ang,
+            photon_options.get("backend", "cpu"),
+        )
+        if charged_stage.assembly_digest != layers.digest:
+            raise ValueError("charged stage must match the prepared assembly digest")
+        layers = ()
     if not isinstance(max_rounds, int) or max_rounds < 0:
         raise ValueError("max_rounds must be a non-negative integer")
     if "electron_cutoff_eV" in photon_options:

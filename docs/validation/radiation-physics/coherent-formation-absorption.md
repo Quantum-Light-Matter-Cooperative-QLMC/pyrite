@@ -184,3 +184,80 @@ The listed anchors pass: 44 passed, 1 skipped (CUDA).
 ## Status
 
 `rederived` (fresh-context verification above, 2026-09-26). CUDA hardware run of the gated parity tests passed (2026-09-26); the before/after split ladder is recorded under `segment-escape-average`. Human sign-off pending.
+
+## CPU reference for an assembly of oriented boxes
+
+The internal `box_field_average` accepts straight emitting flights and
+one column per energy. The caller supplies the two vacuum phases in
+radians on a common clock, including the spatial lattice phase. For
+each occurrence $j$, supply attenuation $\mu_j$ and the signed decrement
+$d_j=\delta_j E/(\hbar c)$ in inverse Å. The
+[one-sided chords](segment-escape-average.md) $L_j$ are in Å.
+
+Independent integration uses fractional flight time $u$. On each affine
+piece $[a,b]$ take both endpoint limits from its interior and set
+
+$$
+Z(u)=i\left[\Phi_0+u(\Phi_1-\Phi_0)-\sum_j d_j L_j(u)\right]
+-\tfrac12\sum_j\mu_j L_j(u).
+$$
+
+The normalized field is the sum of
+$(b-a)\exp((Z(a)+Z(b))/2)\sinh(w)/w$ with $w=(Z(b)-Z(a))/2$.
+At zero slope the ratio is one. Vacuum gaps contribute no material
+phase. A subdivision preserves the field when the subfields use the same
+phase reference and are weighted by their fractions of the duration.
+
+The diamond test checks both travel directions and unequal subdivisions.
+It integrates the analytic chord $2\max(1-|x|,0)$ in Å with 24-point
+Gauss–Legendre quadrature on each smooth interval. The absolute allowance
+of $2\times10^{-14}$ covers binary64 arithmetic on these order-one
+phases and chords. This test does not bound the small-argument series
+over the full domain. The reference assumes validated emitting flights
+and supplied optical data. It does not select reflections, determine
+resonance directions or change the public spectrum routes.
+
+## Transverse cylinder in the CPU field reference
+
+For one passive cylinder, take both source endpoints strictly between
+the caps and upstream of the whole disk. The observation ray is normal
+to the cylinder axis. Its signed impact $b$ is affine in flight fraction
+$u$. The forward intersections are separated by
+$L=2\sqrt{R^2-b^2}$ in Å for $|b|<R$. A tangent or miss contributes
+zero length. Split at $b=\pm R$ and at all affine face switches.
+On each shadow interval normalize the local coordinate to $t\in[0,1]$.
+With the other occurrences and vacuum contributing exponent $C+Mt$,
+the mean field is
+
+$$
+\int_0^1 \exp(C+Mt-qL)\,dt,\qquad q=\mu/2+i\delta E/(\hbar c).
+$$
+
+The substitution $b=R\sin\theta$ removes the endpoint singularity.
+It gives $L=2R\cos\theta$ and $dt=R\cos\theta\,d\theta/(b_1-b_0)$.
+Reversing the flight reverses both signs. Weight each mean by its
+original flight fraction. With zero optics this recovers the phased sinc.
+
+For angular span $H$ use equal panels of width
+$w\le 1/[4(1+|MR/(b_1-b_0)|+2R|q|)]$ for every energy.
+Refuse more than 4096 panels per interval. On the complex disk of radius
+$2w$ about each midpoint, the exponent changes by at most
+$e^{1/2}/2$ since the sine and cosine derivatives are bounded by
+$e^{2w}$. The real midpoint field has modulus at most one.
+The cosine Jacobian is bounded by its midpoint value plus $2we^{1/2}$.
+After summing and normalizing, this costs at most
+$(w/2)/\sin(w/2)+\pi^2 e^{1/2}$ because the mean cosine over the span
+is at least $(1-\cos H)/H\ge 2H/\pi^2$.
+The 16-point Gauss rule integrates degree 31 exactly. Cauchy's estimate
+bounds the remaining Taylor tail on the real panel by
+$4^{-32}/(1-1/4)$ times the disk bound. Counting both integral and
+positive quadrature weights gives absolute truncation error below
+$6\times10^{-18}$ in exact arithmetic.
+
+For $R=3$ Å, $b=-4+8u$ Å, $q=0.3+0.7i$ per Å and vacuum phase
+$0.2+3u$ radians, independent integration with analytic vacuum tails and
+64 to 256 Gauss nodes gives $-0.013905057331606-0.021834973474143i$.
+The regression adds one Å of source optics and allows $3\times10^{-14}$
+for floating-point evaluation at these scales. The bound excludes
+roundoff. This check covers supplied phases and optics only. It leaves
+the resonance gradient and production line selection outside its scope.

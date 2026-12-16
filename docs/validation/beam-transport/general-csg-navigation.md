@@ -97,3 +97,40 @@ order, excluding curved surfaces.
 the experimental CPU preview. Exact ties concern computed endpoints.
 Ill-conditioned intersections and unresolved gaps are outside this check.
 There is no transport, GPU parity or global disjointness claim.
+
+## Rectangular Scene filters
+
+In a local frame with translation-only operands, a box supplies a band
+$[c_i-s_i/2,c_i+s_i/2)$ along each axis in mm. Sum translations along
+each branch. Intersection commutes with taking a ray preimage, and the
+product of the three band intersections is one rectangle in each section.
+For each axis let $a$ be the largest lower endpoint and $b$ the smallest
+upper endpoint. Require $b>a$. Identical boxes recover the original box.
+
+The adapter computes these bounds as exact fractions of the stored
+binary64 inputs. It accepts only representable centres $(a+b)/2$,
+widths $b-a$ and half-widths $(b-a)/2$. A positive subnormal width can
+round to the wrong nonzero half-width. Independent review caught that
+case and verified the exact comparison after correction.
+
+For parent pose $(R,t)$ the resulting filter has centre $t+Rc$ and
+axes $R$, with ordinary binary64 placement arithmetic. The rotated
+fixture maps local centre $(1,0.5,-0.5)$ to $(0.5,3,4.5)$ mm.
+The result matches the same directly authored rectangular filter.
+Instrument and transport consumers retain their own boundary rules.
+The aperture observation stores the original construction. The tests
+check its identity, checkpoint reload and a CPU primary re-entry run.
+
+For a union, form the smallest enclosing axis-aligned box $H$. The
+operand faces partition it into half-open cells of positive volume.
+Each cell lies wholly inside or outside the union, including its lower
+faces. Thus $|H|=|A|+|B|-|A\cap B|$ is necessary and sufficient for
+equality. Exact rational arithmetic keeps even a one-step gap visible.
+
+For subtraction, disjoint boxes leave the first box unchanged.
+Otherwise compare the six bounds of $A\cap B$ with those of $A$.
+Each unequal bound leaves a slab. Zero slabs means empty, one slab is
+rectangular, and two or more leave a split or a notch. In the latter
+case the enclosing box of the remaining slabs contains removed points.
+Apply these tests at every node before converting the final local box
+to binary64. No internal seam survives as a transport boundary.

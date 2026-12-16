@@ -34,6 +34,7 @@ from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _layer_dz, _layer_path_length
 from ..geometry import first_prism_exit
 from ..groove import escape_distance_ang
+from ..transport._photon_geometry import PhotonGeometry
 from ._prism_exit_cpu import cpu_box_escape
 from ._prism_exit_cuda import blocked_prism_exit, box_escape_paths, fused_box_prism
 
@@ -85,7 +86,7 @@ def _escape_paths_at(r, n_hat, segments, layers, groove, xp):
     )
 
 
-def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
+def segment_escape_gradient(segments, n_hat, *, layers=None, groove=None, xp=np):
     """Gradient of each affine piece's escape distance, in the sample frame.
 
     Planar ray intersection gives ``grad L = -e/(e.n_hat)``; this is the
@@ -95,6 +96,10 @@ def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
     A z-only slab uses the same formula, independent of its thickness.
     Validation: xray-in-medium-resonance
     """
+    if isinstance(layers, PhotonGeometry):
+        if not len(segments["L_ang"]):
+            return np.empty((0, 3), dtype=REAL)
+        return segments["_assembly_gradient"].astype(REAL)
     n = case_array(xp, n_hat, REAL)
     count = int(xp.asarray(segments["L_ang"]).size)
     if groove is not None:
@@ -263,7 +268,12 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
             _escape_paths_at(r1, n_hat, segments, None, None, xp),
         )
     cuts = [xp.zeros(n_rows, dtype=np.float64), xp.ones(n_rows, dtype=np.float64)]
-    boundaries = [] if layers is None else [float(layer[0]) for layer in layers[1:]]
+    # A vacuum gap has two distinct faces. Contiguous layers share one.
+    edges = set()
+    if layers is not None:
+        for top, bottom, _ in layers:
+            edges.update((float(top), float(bottom)))
+    boundaries = sorted(edges - {0.0, float(segments["thickness_ang"])})
     for boundary in boundaries:
         cuts.append(_cut_at_zero(r0[:, 2] - boundary, r1[:, 2] - boundary, xp))
 
@@ -318,13 +328,30 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
     return owner, fraction, path0, path1
 
 
-def segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp=np):
+def segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp=np, emitter=None):
     """Escape pieces, optionally using the streamed caller's scratch recovery.
 
     The private runtime callback returns the same ordered geometry arrays;
     spectral reductions still see the complete population in its original order.
-    Validation: segment-escape-average
+    Validation: segment-escape-average, xray-in-medium-resonance, xray-layered-escape-phase
     """
+    if isinstance(layers, PhotonGeometry):
+        from ._assembly_escape import box_escape_pieces
+
+        if xp is not np or groove is not None:
+            raise ValueError("prepared assembly escape requires CPU without grooves")
+        mid = np.asarray(segments["r_mid"], dtype=float)[index]
+        half = 0.5 * np.asarray(segments["L_ang"], dtype=float)[index, None]
+        offset = half * np.asarray(segments["v_hat"], dtype=float)[index]
+        r0, r1 = mid - offset, mid + offset
+        return box_escape_pieces(
+            r0,
+            r1,
+            n_hat,
+            layers._escape_solids("segment escape"),
+            emitter=emitter,
+            compositions=tuple(v.bounds.composition for v in layers._volumes),
+        )
     evaluate = segments.get("_stream_escape_recovery", _segment_escape_paths)
     return evaluate(segments, index, n_hat, layers=layers, groove=groove, xp=xp)
 

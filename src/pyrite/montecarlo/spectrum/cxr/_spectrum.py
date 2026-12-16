@@ -175,6 +175,13 @@ def mc_cxr_spectrum(
     layers, groove
         Optional film-first absorber stack, and optional blazed-groove escape
         geometry for the beam-entrance face.
+        On CPU, layers also accepts prepared boxes, Boolean box solids and
+        strictly convex triangular-facet STL shells with one
+        emitting crystal occurrence per call. Supply occurrence indices in
+        segment layer and crystal orientation in the assembly frame.
+        Positive crossings must cancel in parallel entry/exit pairs per
+        occurrence and piece, leaving one emitting exit. For transverse offsets supply physical_electrons and sampled
+        per-row t0_ang (zero by default), without longitudinal_rms_fs.
     coherent
         Sum segment fields coherently instead of segment intensities.
     electron_limit, E_cut_keV

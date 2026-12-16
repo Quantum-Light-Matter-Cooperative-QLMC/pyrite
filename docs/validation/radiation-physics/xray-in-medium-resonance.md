@@ -496,3 +496,79 @@ Measured: the traced seed falls from 7602 to 8.03e-07, inside the healthy popula
 New anchors, all in `tests/montecarlo/spectrum/test_xray_dispersion.py`: `test_the_two_cycle_root_is_rejected_rather_than_returned`, `test_the_rejected_root_would_otherwise_have_passed_the_energy_window` (which pins that the 10 eV cut cannot serve as the guard), `test_a_converged_root_is_untouched_by_the_guard`, and `test_the_guard_is_inert_across_the_xray_regime`.
 
 **Still owed on this row.** Section 2 above still presents the contraction rate as unconditional; it wants rewriting to state the domain in which it holds, and the `rederived` verdict wants re-confirming in fresh context at the same time. That belongs to whoever owns this validation, not to the branch that found the defect. `cbs-amplitude` carries the matching correction for its `v·g → 0` row.
+
+## Prepared oriented boxes on CPU
+
+For a unit ray $n$ in the common frame and an active emitting face
+$e\cdot r=b$, the outward normal satisfies $m=e\cdot n>0$.
+The distance is $(b-e\cdot r)/m$, so its dimensionless gradient is
+$h=-e/m$ and $n\cdot h=-1$. Tangential continuity changes the normal
+component of the normalized wave vector by
+$\sqrt{m^2-2\delta+\delta^2}-m$, giving $n+\delta h$ to first order
+away from critical incidence. With $e=(0.6,0,0.8)$ and $n=(0,0,1)$,
+$h=(-0.75,0,-1)$. A 4 Å shift along x shortens the path by 3 Å.
+
+The crystal orientation is specified in the common frame. The solid pose
+rotates its faces only. Check flight containment before splitting, and
+restart the fractional distance from zero on every flight. This keeps
+the result independent of preceding rows in a replay block.
+
+For Boolean screens of a different composition the [signed crossing argument](xray-layered-escape-phase.md#boolean-screens)
+sets the passive gradient to zero on each admitted open piece.
+The emitting composition then sets the root.
+
+For an isolated Boolean emitter with a single lattice frame, write its forward
+material as $[0,b_0)$ followed by $[a_j,b_j)$. On each open piece, the
+signed counts of [positive crossings](xray-layered-escape-phase.md#boolean-screens)
+sum to one because the source starts inside and the ray ends outside.
+If only one normal family remains after cancellation, its count is
+therefore one and its gradient is $h$. The clamp contributes zero.
+Independent review checked a tilted void with a 2000 Å normal thickness
+and $|p\cdot n|=0.8$ for unit $p$. Its 2500 Å chord removes a constant
+length, leaving the horizontal exit gradient unchanged.
+
+A strictly convex STL emitter uses its unique active exit plane. In the
+shifted tetrahedron the downstream gradient is $(-3,-1.5,-1)$. If two
+faces tie over an entire piece the direction derivative can depend on
+the chosen facet. Reject that case before evaluating the root.
+Independent review confirmed the guard after identifying an order-dependent
+edge hit. Check both halves of the
+charged flight from its midpoint against the first contiguous visit.
+The mm check allows 16 binary64 epsilons times the largest coordinate
+bound for cancellation at an endpoint. The separate Å partition still
+requires material ownership on every open piece. A void between the
+midpoint and an endpoint invalidates the flight.
+
+### Cylinder side and cap exits
+
+For the [affine cylinder pieces](segment-escape-average.md#finite-cylinders-on-the-host)
+a side exit has a constant radial normal $e$. Implicit differentiation of
+the radial constraint gives $\nabla L=-e/(e\cdot n)$ just as for the
+tangent plane. At a transverse exit (4, 3) with observation (1, 0, 0),
+this gives (−1, −0.75, 0). A cap uses the rotated local axis.
+Combine all crossings by [composition](xray-layered-escape-phase.md#complementary-screens). A persistent
+cap and side tie has no unique normal and is refused.
+
+### Shared composition across occurrences
+
+For a crossing at $s=(b-p\cdot r)/(p\cdot n)$ the derivative with respect
+to the source position is $-p/(p\cdot n)$. For each composition $c$, sum
+these vectors with signs for exits and entries to obtain $H_c$.
+Differentiating the layered phase gives
+$k_{\rm eff}=\omega(n+\sum_c\delta_c H_c)$.
+Only the emitting composition may have a nonzero gradient. For that
+composition the net exit count is one, so $n\cdot H_c=-1$.
+The face may belong to another occurrence. Independent review checked
+the [translated extension](xray-layered-escape-phase.md#complementary-screens)
+where the two horizontal crossings cancel and the side sets the root.
+
+For multiple residual faces of the emitting composition the same
+decrement multiplies every term. Require $|h_f|^2 \le |H_c|^2$ for each
+residual distance gradient $h_f$. The solver's critical-angle bound
+$2|\delta_c||H_c|^2<1$ then holds for each such face separately.
+This sufficient condition can exclude valid rays. For observation along
+$+z$, planes $z=ax+b$ with successive exit, entry and exit slopes
+100, 101 and 1 yield $H_c=(0,0,-1)$ despite two grazing crossings.
+The scorer refuses this case. The check concerns residual terms in the
+straight-ray phase model. It does not test cancelled pairs or model
+cumulative bending.

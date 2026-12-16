@@ -18,6 +18,7 @@ from ...transport import (
     _element_crossover_keV,
     beta_from_keV,
 )
+from ...transport._photon_geometry import layer_compositions
 from ._kernels import _SEG_ARRAYS, _RowStager
 from ._packed_rows import keep_all
 from ._position_twins import shorten_position_twin, stage_row, with_position_twins
@@ -191,14 +192,14 @@ def _clip_segments_to_cutoff(
     E = xp.asarray(out["E_keV"], dtype=REAL)
     old_L = xp.asarray(out["L_ang"], dtype=REAL)
     layer_index = xp.asarray(out["layer"])
-    layer_compositions = [composition] if layers is None else [item[2] for item in layers]
+    compositions = [composition] if layers is None else layer_compositions(layers)
 
     stopping_tables = segments.get("stopping_tables")
 
     def _stopping_at(E_eval):
         if stopping_tables is not None:
             return _sbethe_stopping_magnitude_xp(E_eval, layer_index, stopping_tables)
-        return _spliced_stopping_magnitude_xp(E_eval, layer_index, layer_compositions)
+        return _spliced_stopping_magnitude_xp(E_eval, layer_index, compositions)
 
     midpoint_rows = "E_end_keV" in out and "E_repr_keV" in out
     E_cut = REAL(E_cut_keV)

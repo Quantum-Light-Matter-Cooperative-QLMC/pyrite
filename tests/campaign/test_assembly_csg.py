@@ -92,8 +92,12 @@ def test_manifest_and_refusal():
     assert restored.digest() == scene.digest()
     assert scene.digest() != _assembly(replace(solid, operation="union")).digest()
     assert scene.digest() != _assembly(replace(solid, left_pose=_ZERO)).digest()
+    part = replace(restored.placements[0], role="filter")
+    expected = replace(part, item=Box((2, 2, 1)), pose=PlanarPose((0, 0, 1.5)))
+    assert Assembly((part,)).to_filters() == Assembly((expected,)).to_filters()
+    notch = replace(solid, left_pose=PlanarPose((1, 0, 1)))
     with pytest.raises(ValueError, match="CSG"):
-        Assembly((replace(scene.placements[0], role="filter"),)).to_filters()
+        Assembly((replace(part, item=notch),)).to_filters()
     definition = next(d for d in saved["definitions"].values() if d["kind"] == "csg")
     definition["right"] = "root"
     with pytest.raises(ValueError, match="cycle"):

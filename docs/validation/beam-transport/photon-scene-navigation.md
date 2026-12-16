@@ -720,3 +720,10 @@ and no raw dollar delimiters. This appended section uses the same math syntax.
 - **Suggested ledger change:** task owner changes the claim to `rederived`,
   links this repair verification and retains all historical discrepancy evidence;
   never `signed-off`.
+
+### Circular Scene filters
+
+For a CPU cylinder the plate frame sets the cap order and the diameter
+sets the conservative overlap envelope. The actual material interval uses
+the [circular side and both caps](cylinder-scene-boundary.md#scene-filter-replay).
+The tilted replay and bounding-square miss were independently rederived.

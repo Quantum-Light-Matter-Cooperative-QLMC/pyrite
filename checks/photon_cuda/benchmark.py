@@ -2,7 +2,7 @@
 
 Remote GPU allocation only. Run as a module so the original maintained
 workload is reused: ``pixi run -e nvidia python -m
-checks.photon_cuda.benchmark scaling|trace|tune``. Timings include host rates
+checks.photon_cuda.benchmark scaling|histories|trace|tune``. Timings include host rates
 and both transfer directions. No physical parameters or numerical defaults
 are optimized. GPU-event elapsed time includes idle gaps between dispatches;
 use the Nsight trace to distinguish active GPU kernels from host dispatch.
@@ -119,6 +119,134 @@ def scaling(cp):
     }
 
 
+def _history_workload(n, count):
+    """Si slab followed by disjoint, aperiodically tilted and offset bodies."""
+    from pyrite.montecarlo.transport.photon_histories import PhotonAperture
+
+    rng = np.random.default_rng(SEED)
+    positions = np.column_stack((rng.uniform(-1e7, 1e7, (n, 2)), np.full(n, -8e6)))
+    directions = np.column_stack((rng.uniform(-0.015, 0.015, (n, 2)), np.ones(n)))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    energy = np.where(np.arange(n) % 2, 27000.0, 33000.0)
+    batch = positions, directions, energy, np.linspace(0.5, 1.5, n), np.arange(n), np.zeros(n, int)
+    layers = [(0, 1e6, (("Si", 0.05),))]
+    boxes = []
+    for i in range(count):
+        angle = rng.uniform(-0.26, 0.26)
+        x, y = rng.uniform(-0.8e7, 0.8e7, 2)
+        c, s = np.cos(angle), np.sin(angle)
+        boxes.append(
+            nav.PhotonBox(
+                (x, y, (i + 1) * 1e7),
+                ((c, 0, s), (0, 1, 0), (-s, 0, c)),
+                tuple(rng.uniform([4e6, 4e6, 1e6], [7e6, 7e6, 2.5e6])),
+                ((("Al", 0.060), ("Si", 0.050), ("C", 0.10))[i % 3],),
+            )
+        )
+    aperture = PhotonAperture(((0, 0, (count + 1) * 1e7)), (1, 0, 0), (0, 1, 0), 2e7, 2e7)
+    return (*batch, layers), dict(
+        boxes=tuple(boxes), aperture=aperture, photon_cutoff_eV=1000, electron_cutoff_eV=1000
+    )
+
+
+def _compare_histories(expected, actual):
+    from pyrite.montecarlo.transport.photon_histories import ledger_residual_eV
+
+    for group in ("exits", "charged", "interactions", "ledger"):
+        left, right = getattr(expected, group), getattr(actual, group)
+        assert left.keys() == right.keys()
+        for key, values in left.items():
+            if values.dtype.kind in "biu":
+                np.testing.assert_array_equal(right[key], values, err_msg=f"{group}.{key}")
+            else:
+                np.testing.assert_allclose(
+                    right[key], values, rtol=3e-11, atol=1e-5, err_msg=f"{group}.{key}"
+                )
+    for result in (expected, actual):
+        residual = ledger_residual_eV(result.ledger)
+        assert np.all(np.abs(residual) <= 1e-12 * result.ledger["incident_eV"])
+
+
+def _profile_history(run, flight_name):
+    profile = cProfile.Profile()
+    profile.runcall(run)
+    stats = pstats.Stats(profile)
+    flight = sum(row[3] for (_, _, name), row in stats.stats.items() if name == flight_name)
+    return {"profile_seconds": stats.total_tt, "first_flight_seconds": flight}
+
+
+def _time_histories(arms, repeats=5):
+    times = {name: [] for name in arms}
+    for repeat in range(repeats):
+        order = tuple(arms) if repeat % 2 == 0 else tuple(reversed(arms))
+        for name in order:
+            start = perf_counter()
+            arms[name]()
+            times[name].append(perf_counter() - start)
+    return times
+
+
+def histories(cp):
+    """Measure full photon queues on geometries supported by both backends."""
+    from checks.characteristic_device_memory_1455 import AllocationPeak
+    from pyrite.montecarlo.transport.photon_histories import (
+        detected_spectrum,
+        track_photon_histories,
+    )
+
+    rows = []
+    edges = np.array([1000, 12000, 20000, 30000, 40000])
+    for count in (4, 48):
+        for n in (512, 4096):
+            start = perf_counter()
+            args, kwargs = _history_workload(n, count)
+            prep_seconds = perf_counter() - start
+            run = partial(track_photon_histories, *args, seed=SEED, **kwargs)
+            arms = {name: partial(run, backend=name) for name in ("cpu", "cuda")}
+            # Two warmups per arm. Keep comparisons and profiling out of timed repeats.
+            for _ in range(2):
+                expected, actual = arms["cpu"](), arms["cuda"]()
+            _compare_histories(expected, actual)
+            for result in (expected, actual):
+                assert np.any(result.interactions["layer"] > 0)
+                assert np.any(result.exits["detected"])
+                assert result.ledger["complete"].all()
+            expected_tally = detected_spectrum(expected, edges, n)
+            np.testing.assert_allclose(
+                detected_spectrum(actual, edges, n), expected_tally, rtol=1e-12, atol=0
+            )
+
+            times = _time_histories(arms)
+            profiles = {
+                "cpu": _profile_history(arms["cpu"], "scene_first_interactions"),
+                "cuda": _profile_history(arms["cuda"], "cuda_first_flights"),
+            }
+            # Isolate pool high water for this arm; collecting it perturbs wall time.
+            cp.get_default_memory_pool().free_all_blocks()
+            memory = AllocationPeak(cp)
+            with memory.track(), memory.span("device_history"):
+                arms["cuda"]()
+            rows.append(
+                {
+                    "histories": n,
+                    "offset_boxes": count,
+                    "energy_eV": [27000, 33000],
+                    "photon_cutoff_eV": kwargs["photon_cutoff_eV"],
+                    "electron_cutoff_eV": kwargs["electron_cutoff_eV"],
+                    "interactions": len(actual.interactions["layer"]),
+                    "box_interactions": int(np.count_nonzero(actual.interactions["layer"] > 0)),
+                    "aperture_hits": int(np.count_nonzero(actual.exits["detected"])),
+                    "host_scene_setup_seconds": prep_seconds,
+                    "queue_seconds": times,
+                    "profile": profiles,
+                    "cuda_pool": memory.spans["device_history"],
+                    "device_memory_at_pool_high_water": memory.device_high_water,
+                    "parity": "pass",
+                }
+            )
+    return {"histories": rows}
+
+
 def tune(cp):
     from pyrite.optimization import Categorical, Objective, OptunaOptimizer, ParameterSpace
 
@@ -188,11 +316,13 @@ def trace(cp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("scaling", "trace", "tune"))
+    parser.add_argument("mode", choices=("scaling", "histories", "trace", "tune"))
     args = parser.parse_args()
     backend = select_backend("cuda")
     cp = backend.xp
-    result = {"scaling": scaling, "trace": trace, "tune": tune}[args.mode](cp)
+    result = {"scaling": scaling, "histories": histories, "trace": trace, "tune": tune}[args.mode](
+        cp
+    )
     root = Path(__file__).resolve().parents[2]
     sources = (
         "checks/photon_cuda/benchmark.py",
@@ -201,6 +331,12 @@ def main():
         "src/pyrite/montecarlo/transport/_photon_cuda_kernel.py",
         "src/pyrite/montecarlo/transport/photon_navigation.py",
     )
+    if args.mode == "histories":
+        sources += (
+            "checks/characteristic_device_memory_1455.py",
+            "src/pyrite/montecarlo/transport/photon_histories.py",
+            "src/pyrite/montecarlo/transport/photon_cuda_events.py",
+        )
     result.update(
         {
             "device": backend.device.name,

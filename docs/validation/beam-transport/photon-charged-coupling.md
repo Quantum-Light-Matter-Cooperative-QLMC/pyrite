@@ -102,3 +102,35 @@ comparison; their internal bookkeeping is not an external shower oracle.
 This verdict certifies the stated energy substitution and handoff conventions.
 It does not certify generalized charged geometry, external full-track spectra,
 GPU parity or production support. Human sign-off remains separate.
+
+## Nonradiative shell handoff in prepared CPU assemblies
+
+The internal `AssemblyShellStage` uses the
+[shell visit cascade](shell-visit-flight.md) in the same prepared geometry
+as the photon queue. Every charged birth in that queue comes from a
+material interaction. An electron emitted outward at a face can immediately
+escape. Requiring a positive outgoing chord to launch it would incorrectly
+book its kinetic energy as a local deposit.
+
+For each launched electron, convert kinetic energy from eV to keV and
+retain the photon daughter's key, position in Å, direction and clock if
+present. Use the same threshold for the queue, electron cutoff and shell
+daughter launch. Summing over descendants cancels the kinetic energy
+transferred to each launched child. Thus a root with weight $w$ and
+kinetic energy $T$ in eV contributes
+
+$$
+wT=1000w\sum_i (D_i+B_i+K_{\mathrm{escape},i}),
+$$
+
+where the three endpoint terms are in keV. The stage verifies each
+unweighted balance. The queue applies the weight once to that root's
+original history. There are no returned photons. Subthreshold electrons
+remain local in the photon queue and positrons remain pending.
+
+The seeded test uses 12 photons at 5 keV across a drilled aluminum plate
+and a reviewed aluminum tetrahedron. Each history has weights 0.5 and 1,
+giving 7500 eV incident. Synthetic electron rates isolate the handoff.
+The test checks the weighted residual at relative scale $10^{-12}$,
+reverse batch order, zero-round truncation and device refusal. It does
+not qualify radiative feedback or production material tables.

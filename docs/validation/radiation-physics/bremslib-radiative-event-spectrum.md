@@ -180,3 +180,20 @@ Units, limits and sign conventions pass. The scorer evaluates the periodic
 path from the hard-event endpoint and applies the same conditional photon
 weight and bin normalization as for a planar slab. The groove extension is
 rederived.
+
+## Assembly point emitters
+
+For prepared CPU [photon geometry](../beam-transport/assembly-photon-flights.md),
+the event endpoint is the segment midpoint plus half the segment length
+along the incoming velocity. The reverse incident ray must start in material.
+For the outgoing direction, sum the lengths in Å of every forward interval
+of occurrence $j$ to obtain $L_j$. Independent survival through successive
+homogeneous intervals gives $\exp(-\sum_j \mu_j(k)L_j)$, with no contribution
+from gaps. The single-chord case recovers the slab weight above.
+
+Fresh-context review checked the geometry in
+`test_assembly_hard_escape_counts_return_and_mesh`. From $(-2,0,0)$ mm
+along positive x, the drilled plate contributes $[-2,-1]$ and $[1,3]$ mm.
+The tetrahedron adds $1-0.5/2-0.75/3=0.5$ mm. A synthetic attenuation
+coefficient of $10^{-7}$ Å$^{-1}$ gives transmission $e^{-3.5}$ relative
+to the transparent case. This checks geometry and weighting only.

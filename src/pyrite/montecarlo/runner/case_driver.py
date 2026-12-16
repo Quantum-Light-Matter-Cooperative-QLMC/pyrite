@@ -89,6 +89,7 @@ from .transport_options import (
     _spectrum_stage_done,
     _spectrum_stage_start,
     _zone_transport,
+    attach_primary_visits,
     report_transport_finished,
     tuned_transport_kwargs,
 )
@@ -417,6 +418,7 @@ def _transport_case(
         # Line cutoffs past the brem prefix: the realized pair's own runs.
         E_cut_by_electrons = electron_cutoffs(case, piecewise=True)
 
+    attach_primary_visits(case, segs_all)
     report_transport_finished(transport_progress, Ne_transport)
 
     # Line resolution needs the transport distribution, so it is chosen after
