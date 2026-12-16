@@ -139,6 +139,7 @@ path_statistics_on = I32_ZERO
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
 table_real = math_real = np.float64
+flight_log = xp.log
 
 
 def _transport_kernel(
@@ -311,7 +312,7 @@ def _transport_kernel(
             element_index += I32_ONE
         mean_free_path_ang = np.float64(1e8) / total_rate
         if elastic_optical_depth < F64_ZERO:
-            elastic_optical_depth = -xp.log(
+            elastic_optical_depth = -flight_log(
                 _stream_uniform(elastic_stream_key, elastic_draw_counter)
             )
             elastic_draw_counter = elastic_draw_counter + U64_ONE
@@ -351,7 +352,9 @@ def _transport_kernel(
                 log_E_eV, table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
             if radiative_optical_depth < F64_ZERO:
-                radiative_optical_depth = -xp.log(_stream_uniform(rad_key, radiative_draw_counter))
+                radiative_optical_depth = -flight_log(
+                    _stream_uniform(rad_key, radiative_draw_counter)
+                )
                 radiative_draw_counter = radiative_draw_counter + U64_ONE
             if mu_rad > F64_ZERO and radiative_optical_depth / mu_rad < step_length_ang:
                 step_length_ang = radiative_optical_depth / mu_rad

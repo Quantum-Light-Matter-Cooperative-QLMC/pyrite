@@ -182,7 +182,11 @@ def test_mixed_helpers_compute_in_fp32_and_fp64_build_never_narrows(switches):
     assert functions["_stream_uniform"][0].startswith("__device__ double")
     body = mixed.split("__global__")[1]
     assert "log((float)" in body
-    assert "log(_stream_uniform" in body  # free-path draws stay FP64
+    assert "pyrite_flight_log" not in fp64
+    expected = (1 + int(bool(switches[6]))) if cupy.cuda.runtime.is_hip else 0
+    assert body.count("pyrite_flight_log(_stream_uniform") == expected
+    if switches[5]:
+        assert "log(_stream_uniform" in body  # Hard-inelastic draws retain libm.
 
 
 @requires_cupy
@@ -394,3 +398,30 @@ def test_mixed_elsepa_tail_matches_fp64_above_mu_099(energy_MeV):
     # The stratum's first and second moments keep binary32 relative precision.
     np.testing.assert_allclose(mixed.sum(), fp64.sum(), rtol=1e-4)
     np.testing.assert_allclose(np.sum(mixed**2), np.sum(fp64**2), rtol=1e-4)
+
+
+@pytest.mark.hardware
+@requires_cuda
+def test_flight_log_preserves_adjacent_draw_order_and_endpoints():
+    from pyrite.montecarlo._cupy_jit import jit
+    from pyrite.montecarlo.transport._jit_precision import _flight_log
+
+    @jit.rawkernel()
+    def probe(draws, depths, n):
+        i = np.int32(jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x)
+        if i < n:
+            depths[i] = -_flight_log(draws[i])
+
+    # The first reciprocal correction alone reversed the order near these
+    # FP32 ties. Also straddle the mantissa carry and both RNG endpoints.
+    scale = 2**53
+    centers = np.array([0, 6396214010445825, 6072302609367041, scale - 0x95F6200000000, scale - 1])
+    ticks = np.unique(np.clip(centers[:, None] + np.arange(-8, 9), 0, scale - 1))
+    draws = ticks.astype(np.float64) / scale
+    out = cupy.empty(draws.size, dtype=cupy.float64)
+    probe(((draws.size + 127) // 128,), (128,), (cupy.asarray(draws), out, np.int32(draws.size)))
+    depth = out.get()
+    assert np.isposinf(depth[0])
+    assert np.all(depth[1:] > 0)
+    assert np.all(np.diff(depth) <= 0)
+    np.testing.assert_allclose(depth[1:], -np.log(draws[1:]), rtol=4 * np.finfo(float).eps, atol=0)
