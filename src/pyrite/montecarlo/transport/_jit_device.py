@@ -392,6 +392,9 @@ def _cutoff_solve_idle(lazy, bound, E_keV, E_cut_keV, step_ang):
     proof and the per-layer ``bound`` are that module's.
     """
     delta = E_keV - E_cut_keV
+    if lazy == I32_TWO:
+        # Mixed tables have a factor-of-two margin for this FP64 product.
+        return delta > bound * step_ang
     return lazy == I32_ONE and delta > F64_ZERO and delta / bound > step_ang
 
 

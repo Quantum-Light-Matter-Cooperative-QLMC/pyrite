@@ -881,7 +881,8 @@ def test_compact_path_statistics_match_full_rows(quantum, lanes, shell):
 
 
 @pytest.mark.parametrize("config", [REFERENCE, _continued(7, 37)])
-def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
+@pytest.mark.parametrize("precision, flag", [("fp64", 1), ("mixed", 2)])
+def test_lazy_cutoff_skip_is_bitwise(config, precision, flag, monkeypatch):
     """The CUDA lazy midpoint cutoff (#2123) skips only solves that cannot truncate."""
     from pyrite.montecarlo.transport import _jit_launch
 
@@ -900,7 +901,7 @@ def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
             radiative_cutoff_eV=1_000.0,
             bremslib_tables={"Si": _table(1e5, atomic_number=14)},
             transport_core="cuda",
-            transport_precision="fp64",  # the skip proof covers FP64 tables only
+            transport_precision=precision,
             transport_lut_config=NO_LUT,
             per_electron_config=config,
         )
@@ -915,7 +916,7 @@ def test_lazy_cutoff_skip_is_bitwise(config, monkeypatch):
 
     monkeypatch.setattr(_jit_launch, "_cutoff_bound_args", recorded)
     lazy = run()
-    assert flags and set(flags) == {1}
+    assert flags and set(flags) == {flag}
     monkeypatch.setattr(
         _jit_launch, "_cutoff_bound_args", lambda *args: (np.int32(0), cupy.zeros(1))
     )

@@ -299,3 +299,34 @@ def test_population_cutoff_uploads_only_surviving_host_rows(monkeypatch):
     np.testing.assert_array_equal(to_host(clipped["E_keV"]), [10.0, 12.0])
     np.testing.assert_array_equal(to_host(clipped["L_ang"]), [1.0, 1.0])
     assert staged_sizes and max(staged_sizes) == 2
+
+
+def test_mixed_cutoff_bound_uses_rounded_nodes_and_ignores_padding():
+    from pyrite.montecarlo.transport._jit_cutoff_bound import mixed_cutoff_bound
+
+    counts = np.array([2, 3])
+    grid = np.array([[1, 2, np.nan], [1, 2, 3]], dtype=np.float32)
+    logs = np.array([[0, -1, np.nan], [-1, 0, 1]], dtype=np.float32)
+    bound = mixed_cutoff_bound(counts, grid, logs, None, 1000)
+    np.testing.assert_allclose(bound, [2, 2 * np.e])
+    grid[1, 1] = 1 + 1e-9
+    assert mixed_cutoff_bound(counts, grid, logs, None, 1000) is None
+    grid[1, 1] = 2
+    logs[1, 1] = -100
+    assert mixed_cutoff_bound(counts, grid, logs, None, 1000) is None
+
+
+def test_mixed_cutoff_bound_requires_covered_nonnegative_soft_table():
+    from pyrite.montecarlo.transport._jit_cutoff_bound import mixed_cutoff_bound
+
+    grid = np.array([[1, 2]], dtype=np.float32)
+    args = (np.array([2]), grid, np.zeros_like(grid))
+    # Plasma, offset, count, energies, their logs, then three moments per node.
+    packed = np.array([0, 0, 2, 1000, 2000, 6.91, 7.60, 10, 0, 0, 20, 0, 0], np.float32)
+    np.testing.assert_allclose(mixed_cutoff_bound(*args, packed, 1000), [2.04])
+    assert mixed_cutoff_bound(*args, packed[:1], 1000) is None
+    assert mixed_cutoff_bound(*args, packed, 999) is None
+    for index, value in [(6, packed[5]), (7, -1), (10, np.inf), (2, 3)]:
+        invalid = packed.copy()
+        invalid[index] = value
+        assert mixed_cutoff_bound(*args, invalid, 1000) is None

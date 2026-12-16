@@ -131,3 +131,53 @@ def widen_cutoff_bound(ok, bound):
             return False
         bound[layer] *= 1.0 + CUTOFF_BOUND_MARGIN
     return True
+
+
+def _mixed_grid_ok(grid):
+    """Require finite, distinct FP32 knots and normal interpolation widths."""
+    return np.all(np.abs(grid) <= 80) and np.all(np.diff(grid) >= np.finfo(np.float32).tiny)
+
+
+def mixed_cutoff_bound(counts, log_energy, log_stopping, packed, least_eV):
+    """Bound mixed midpoint stopping in keV/Angstrom, or refuse the entire launch.
+
+    Inputs are the rounded device tables. For |log S| <= 80, interpolating
+    between adjacent nodes with a bracketed fraction costs less than 1e-4
+    absolute log error (four FP32 roundings at scale <= 160, u = 2**-24).
+    exp stays normal. The soft term is a clamped convex combination of
+    nonnegative nodes. Its upper limit below keeps both products and their
+    sum finite. Doubling the combined maximum covers interpolation, exp,
+    rounding the total back to float and the FP64 step product. Thus even
+    a distance tie cannot be skipped. Exact quadrature has no node bound.
+
+    Validation: gpu-mixed-precision-tables
+    """
+    layers = counts.size
+    bound = np.empty(layers)
+    for layer, count in enumerate(counts):
+        if not 2 <= count <= log_energy.shape[1]:
+            return None
+        if not _mixed_grid_ok(log_energy[layer, :count]):
+            return None
+        values = log_stopping[layer, :count]
+        if not np.all(np.abs(values) <= 80):
+            return None
+        bound[layer] = np.exp(float(values.max()))
+    if packed is not None:
+        total, extra = divmod(packed.size - 3 * layers, 5)
+        if extra or not 0 < total < 2**24:
+            return None
+        energies = packed[3 * layers : 3 * layers + total]
+        logs = packed[3 * layers + total : 3 * layers + 2 * total]
+        soft = packed[3 * layers + 2 * total :: 3]
+        if not np.all((soft >= 0) & (soft <= np.finfo(np.float32).max / 4)):
+            return None
+        for layer in range(layers):
+            start = int(packed[layers + layer])
+            stop = start + int(packed[2 * layers + layer])
+            if not (0 <= start < stop - 1 < total and energies[start] <= least_eV):
+                return None
+            if not _mixed_grid_ok(logs[start:stop]):
+                return None
+            bound[layer] += float(soft[start:stop].max()) * 1e-3
+    return 2 * bound
