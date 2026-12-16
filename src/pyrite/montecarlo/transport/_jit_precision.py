@@ -176,6 +176,21 @@ def fp32_twins() -> dict[str, Any]:
     return twins
 
 
+@cache
+def _mixed_primary_rotation():
+    """Share one FP64 reciprocal per norm only in the mixed primary rotation.
+
+    The frame axis choice bounds the first norm away from zero for unit
+    inputs, and the rotated direction is unit length up to rounding. Keep
+    the original division order for FP64 and secondary directions.
+    Validation: gpu-mixed-precision-math
+    """
+    func = _jit_shell_device._store_rotated_in_frame._func
+    namespace = {**func.__globals__, "SHARE_ROTATION_RSQRT": True}
+    twin = types.FunctionType(func.__code__, namespace, func.__name__)
+    return jit.rawkernel(device=True)(twin)
+
+
 def precision_globals(precision: str) -> dict[str, Any]:
     """Kernel-template globals that select ``precision`` (empty for ``fp64``).
 
@@ -186,4 +201,9 @@ def precision_globals(precision: str) -> dict[str, Any]:
         return {}
     if precision != "mixed":
         raise ValueError(f"transport precision must be one of {TRANSPORT_PRECISIONS}")
-    return {**fp32_twins(), "table_real": np.float32, "math_real": np.float32}
+    return {
+        **fp32_twins(),
+        "_store_rotated_in_frame": _mixed_primary_rotation(),
+        "table_real": np.float32,
+        "math_real": np.float32,
+    }

@@ -18,6 +18,7 @@ Validation: shell-soft-hard-transport
 """
 
 import cupy as xp
+import cupyx
 import numpy as np
 
 from .._cupy_jit import jit
@@ -41,6 +42,7 @@ from .hard_inelastic import (
     POSITRON_BRANCH_OFFSET,
 )
 
+SHARE_ROTATION_RSQRT = False
 F64_MC2_EV = np.float64(_MC2_EV)
 F64_TWO_MC2_EV = np.float64(2.0 * _MC2_EV)
 F64_THREE = np.float64(3.0)
@@ -345,10 +347,17 @@ def _store_rotated_in_frame(out, at, dx, dy, dz, cos_t, sin_theta, cos_phi, sin_
     basis_u_x = -dz * reference_y
     basis_u_y = dz * reference_x
     basis_u_z = dx * reference_y - dy * reference_x
-    basis_u_norm = xp.sqrt(basis_u_x * basis_u_x + basis_u_y * basis_u_y + basis_u_z * basis_u_z)
-    basis_u_x /= basis_u_norm
-    basis_u_y /= basis_u_norm
-    basis_u_z /= basis_u_norm
+    basis_u_sq = basis_u_x * basis_u_x + basis_u_y * basis_u_y + basis_u_z * basis_u_z
+    if SHARE_ROTATION_RSQRT:
+        inv_basis_u_norm = cupyx.rsqrt(basis_u_sq)
+        basis_u_x *= inv_basis_u_norm
+        basis_u_y *= inv_basis_u_norm
+        basis_u_z *= inv_basis_u_norm
+    else:
+        basis_u_norm = xp.sqrt(basis_u_sq)
+        basis_u_x /= basis_u_norm
+        basis_u_y /= basis_u_norm
+        basis_u_z /= basis_u_norm
     basis_w_x = dy * basis_u_z - dz * basis_u_y
     basis_w_y = dz * basis_u_x - dx * basis_u_z
     basis_w_z = dx * basis_u_y - dy * basis_u_x
@@ -357,10 +366,17 @@ def _store_rotated_in_frame(out, at, dx, dy, dz, cos_t, sin_theta, cos_phi, sin_
     rotated_x = cos_t * dx + rotation_u * basis_u_x + rotation_w * basis_w_x
     rotated_y = cos_t * dy + rotation_u * basis_u_y + rotation_w * basis_w_y
     rotated_z = cos_t * dz + rotation_u * basis_u_z + rotation_w * basis_w_z
-    direction_norm = xp.sqrt(rotated_x * rotated_x + rotated_y * rotated_y + rotated_z * rotated_z)
-    out[at] = rotated_x / direction_norm
-    out[at + I32_ONE] = rotated_y / direction_norm
-    out[at + I32_TWO] = rotated_z / direction_norm
+    direction_sq = rotated_x * rotated_x + rotated_y * rotated_y + rotated_z * rotated_z
+    if SHARE_ROTATION_RSQRT:
+        inv_direction_norm = cupyx.rsqrt(direction_sq)
+        out[at] = rotated_x * inv_direction_norm
+        out[at + I32_ONE] = rotated_y * inv_direction_norm
+        out[at + I32_TWO] = rotated_z * inv_direction_norm
+    else:
+        direction_norm = xp.sqrt(direction_sq)
+        out[at] = rotated_x / direction_norm
+        out[at + I32_ONE] = rotated_y / direction_norm
+        out[at + I32_TWO] = rotated_z / direction_norm
     return F64_ZERO
 
 

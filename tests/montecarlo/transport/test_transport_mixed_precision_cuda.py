@@ -153,6 +153,11 @@ def test_mixed_helpers_compute_in_fp32_and_fp64_build_never_narrows(switches):
     mixed = _transpile(switches, "mixed")
     # `table_real`/`math_real` are identity casts in the default build.
     assert "(float)" not in fp64 and "<float" not in fp64
+    # Only the primary rotation shares its two FP64 reciprocal square roots.
+    assert "rsqrt(" not in fp64
+    assert mixed.count("rsqrt(") == 2
+    assert re.search(r"double inv_basis_u_norm = \(?rsqrt\(basis_u_sq\)", mixed)
+    assert re.search(r"double inv_direction_norm = \(?rsqrt\(direction_sq\)", mixed)
     helpers = {name for names in MIXED_HELPERS.values() for name in names}
     functions = _device_functions(mixed)
     called = helpers & functions.keys()
