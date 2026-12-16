@@ -88,3 +88,14 @@ The production replay moves that slot toward the entrance, leaving
 100 Å before the gap so primaries reach the far side. The saved
 rows exclude the slot. Per-primary balance, target returns, a
 forced capacity retry and replay without transport are checked.
+
+## Curved and triangulated filters
+
+Independent review rederived the [shared visit transform](photon-charged-reentry.md#general-cpu-material-visits).
+A material segment ends at the first exit. A gap $g$ adds $g/\beta$ to
+the flight clock in Å with no energy loss. The filter retains its
+occurrence index across visits. The CPU aperture test follows four
+primaries with a drilled plate and a reloaded sheared triangle shell.
+The saved bore case also checks the vacuum gap, target returns, energy
+balance, forced storage retry and replay. Synthetic radiation tables
+check bookkeeping only.

@@ -638,3 +638,19 @@ queues. With the filter centred at 100,000 Å and a central slot,
 forward intervals are $[30000,90000)$ and $[110000,170000)$ Å.
 The gap contributes $20000/\beta$ Å to the clock and no energy loss.
 The rotated regression checks both travel directions.
+
+## General CPU material visits
+
+With local axes as the rows of $R$, front origin $o$ in Å and local
+position $p$, query the photon navigator at $(pR+o)/10^7$ mm in direction
+$dR$. Orthogonality preserves length. Multiply both endpoints by $10^7$
+to recover Å. On continuation discard the interval connected to zero.
+Reconstruct a distant entrance by tracing backwards from the midpoint
+of the selected chord. Reject an unresolved chord or a reverse distance
+inconsistent with its half length. A generic exit ends the visit without
+identifying a physical face.
+
+Independent review found cancellation at entry into a sphere of radius
+10 Å from 1 mm away. After rebasing, impact 3 Å gives $2\sqrt{91}$ Å.
+Removing a concentric sphere of radius 5 Å leaves two $\sqrt{91}-4$ Å
+spans separated by 8 Å. The energy check also covers a sheared STL foil.

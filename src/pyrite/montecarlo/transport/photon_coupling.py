@@ -262,9 +262,9 @@ def _coupled_geometry(layers, charged_stage, width_ang, height_ang, photon_optio
         )
         if charged_stage.assembly_digest != layers.digest:
             raise ValueError("charged stage must match the prepared assembly digest")
-        from ._cell_boundary import CellBody
+        from ._cell_boundary import SpanBody
 
-        if any(isinstance(box, CellBody) for box in boxes):
+        if any(isinstance(box, SpanBody) for box in boxes):
             return layers, photon_options, None
         if len(owners) != len(layers.paths):
             occurrence_ids = np.asarray(owners, dtype=np.int64)

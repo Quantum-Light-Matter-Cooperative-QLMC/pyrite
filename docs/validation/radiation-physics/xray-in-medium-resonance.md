@@ -676,3 +676,10 @@ endpoints. Independent review found a maximum slope change below
 0.00099924 from 0 to 9000 Å impact at radius 10000 Å in either
 direction. At 98% of the radius the total slope change already exceeds
 4.9, so even 4096 panels allowing 0.001 each cannot cover that flight.
+
+## Direct mesh gradients
+
+Differentiating the [signed escape sum](segment-escape-average.md#direct-triangle-projection)
+on an open piece gives $H=-\sum s n/(n\cdot d)$. One exit recovers the
+plane gradient. Independent review obtained $H_y=-1$ for the annulus
+source observed along positive y. The existing grazing guards apply.

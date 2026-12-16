@@ -855,3 +855,38 @@ def test_cylinder_field_short_arc_limit():
         for pair in (impact, impact[::-1]):
             field = _side_field(np.longdouble(5), pair, zero, zero, optics)
             np.testing.assert_allclose(field, expected, atol=3e-14, rtol=0)
+
+
+def test_characteristic_affine_row_independent_of_curved_neighbor():
+    """Only the second flight crosses the cylinder shadow."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum._assembly_escape import characteristic_transmission
+
+    carbon = SubstanceRef("crystal", "hopg")
+    source = Placement(
+        "source", Box((2e-5, 1e-4, 2e-5)), PlanarPose((-6e-5, 0, 0)), carbon, "transport"
+    )
+    rod = Placement("rod", Cylinder(3e-5, 6e-5), PlanarPose((0, 0, 0)), carbon, "transport")
+    geom = prepare_photon_geometry(Assembly((source, rod)), catalog=CATALOG)
+    rows = dict(
+        r_mid=np.array([[-600, 400, 0], [-600, 0, 0]]),
+        v_hat=np.array([[1, 0, 0], [0, 1, 0]]),
+        L_ang=np.array([100, 100]),
+    )
+    transmit = characteristic_transmission(geom, rows, slice(None), [1, 0, 0])
+    mu = np.full((2, 1), 1.2e-5)
+    isolated = transmit(slice(1), mu)
+    mixed = transmit(slice(None), mu)
+    # The first flight sees 150 to 50 Å of carbon and no rod.
+    expected = np.exp(-50 * 1.2e-5) * (-np.expm1(-100 * 1.2e-5) / (100 * 1.2e-5))
+    np.testing.assert_allclose(isolated, expected, rtol=64 * np.finfo(float).eps, atol=0)
+    np.testing.assert_allclose(mixed[:1], isolated, rtol=64 * np.finfo(float).eps, atol=0)

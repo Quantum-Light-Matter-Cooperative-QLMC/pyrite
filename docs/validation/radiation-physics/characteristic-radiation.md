@@ -443,7 +443,22 @@ $$
 T_\ell = \int_0^1 \exp\left[-\sum_j \mu_j(E_\ell)L_j(u)\right]\,du .
 $$
 
-The [field integral](coherent-formation-absorption.md#transverse-cylinder-in-the-cpu-field-reference)
+On each interval with affine optical depth the CPU scorer uses the
+[slab transmission mean](segment-escape-average.md#derivation), weighted
+by the interval's fraction of the flight. This also applies when another
+flight in the batch crosses a curved shadow. The zero-phase formation
+series previously approximated the same integral. With half the optical
+depth difference $q$, its small-argument branch gives
+$\cosh(q)(1-q^2/3)$ times the midpoint transmission. Relative to
+$\sinh(q)/q$ the leading error is $-2q^4/15$.
+
+Four consecutive 100 Å flights viewed through the entrance cap at
+$\mu=1.2\times10^{-5}$ Å$^{-1}$ have $q=0.0006$ in magnitude.
+The full mean is $(1-\exp(-0.0048))/0.0048$. The slab, prepared box
+and 33-sided annular shell agree with the analytic attenuation of
+the transparent spectrum within 64 binary64 epsilons per bin.
+
+For curved intervals the [field integral](coherent-formation-absorption.md#transverse-cylinder-in-the-cpu-field-reference)
 evaluated with zero phase and twice the intensity coefficients in
 inverse Å returns this mean directly. Squaring would attenuate twice.
 For a transparent assembly it gives one. The emitter contributes its

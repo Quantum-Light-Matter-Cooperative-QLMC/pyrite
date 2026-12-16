@@ -939,3 +939,55 @@ def test_rotated_sample_filter_slot_visits():
         local = stage.regions[0].enter(rows, gap, np.array([True]))
         assert local["position_ang"][0, 2] == pytest.approx(7e4 + sign * 1e4, abs=1e-9)
         np.testing.assert_allclose(local["direction"], [[0, 0, sign]], atol=1e-15)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mesh", [False, True])
+def test_general_charged_chord(silicon_stage, mesh, tmp_path):
+    from pyrite.campaign.cad import freeze_inspection
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Placement, Sphere, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    # A sheared cube and a sphere each have a 20 Å central chord.
+    from tests.campaign.test_mesh_navigation import _cube, _snapshot
+
+    triangles = _cube().astype(float)
+    triangles[:, :, 0] += 0.5 * triangles[:, :, 2]
+    solid = Sphere(1e-6)
+    part = Placement(
+        "foil", solid, PlanarPose((0, 0, 0)), SubstanceRef("crystal", "silicon"), "transport"
+    )
+    if mesh:
+        snapshot = _snapshot(tmp_path, triangles, mm_per_unit=1e-6)
+        bindings = snapshot["bindings"]
+        bindings["assignments"]["/1"]["substance"] = dict(kind="crystal", key="silicon")
+        snapshot = freeze_inspection(snapshot["geometry"], bindings, catalog=CATALOG)
+        geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    else:
+        geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    _, base = silicon_stage
+    opts = {
+        k: v
+        for k, v in base.transport.items()
+        if k not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    stage = scene_feedback_stage(geom, photon_cutoff_eV=1e3, **opts)
+    if not mesh:
+        from pyrite.montecarlo.transport._cell_boundary import entry_points, ray_exit
+
+        body = stage.boxes[0]
+        p = np.array([3.0, 0.0, -9999990.0])
+        d = np.array([0.0, 0.0, 1.0])
+        gap = body.span(p, d)[0]
+        (q,) = entry_points(body, p[None, :], d[None, :], np.array([gap]), [False])
+        chord = ray_exit(*q, *d, 0, 20, None, body, 0)[0]
+        assert chord == pytest.approx(2 * np.sqrt(91), rel=1e-14)
+    rows = _rows([1e6, 1e6], z=-30)
+    rows["position_ang"][1, :2] = [9, 9]
+    rows["time_ang"] = np.zeros(2)
+    result = _closed(stage, rows, seed=341)
+    exits = result.escaped_particles
+    z = exits["position_ang"][np.argsort(exits["parent"]), 2]
+    np.testing.assert_allclose(z, [10, 10 if mesh else -30], atol=1e-12, rtol=0)
+    assert result.deposited_eV[0] > 0

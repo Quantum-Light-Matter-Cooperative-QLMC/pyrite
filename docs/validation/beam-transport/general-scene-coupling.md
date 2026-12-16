@@ -82,3 +82,68 @@ Storage retry and saved replay use exact array comparisons.
 derivation. Synthetic radiation tables test bookkeeping only. This result
 does not establish absolute yields, coherent radiation on return, charged
 continuation through meshes or Boolean solids, or GPU parity.
+
+## Prepared charged flights with continuous stopping
+
+For the separate CPU primary route, apply the field-free flight rule of
+{cite:t}`salvat2024penelope` §1.4.4 to a ray with unit direction in the
+sample frame. Intersect the material with its forward half-line. Each
+ordered interval $[a_i,b_i)$ of positive length has one owner, selected
+on the forward side at contact. With $b_0=0$, the vacuum distance is
+$g_i=a_i-b_{i-1}$ and the available material chord is $L_i=b_i-a_i$
+in Å. A repeated owner can have several visits. A turn invalidates the
+remaining intersections.
+
+Integrating $d(ct)/ds=1/\beta$ over the gap gives the free-flight
+increment above at the preceding exit energy. Over a material step of
+length $\ell\le L_i$, integration of the positive stopping power
+$S_i$ (keV/Å) and elastic rate $\Sigma_i$ (Å$^{-1}$) gives
+
+$$
+T_{\mathrm{out}}=T_{\mathrm{in}}-\int_0^\ell S_i(T(s))\,ds,
+\qquad
+\tau_{\mathrm{left}}=\tau_{\mathrm{in}}-\int_0^\ell \Sigma_i(T(s))\,ds .
+$$
+
+Here $T$ is in keV and the residual collision depth is dimensionless.
+Both integrands vanish in vacuum. A gap contributes no material row.
+For constant rates and visits $[2,5)$ and $[9,10)$ in Å, the total
+loss is $4\,\mathrm{Å}\,S$ and the gap contribution to $ct$ is
+$2\,\mathrm{Å}/\beta(T_0)+4\,\mathrm{Å}/\beta(T_0-3\,\mathrm{Å}\,S)$.
+Contact removes the second delay. With no forward interval there is
+no next entry, and an initial miss contributes zero material length.
+
+### Comparison with the prepared CPU route
+
+$P(\tau>x+y\mid\tau>x)=\exp(-y)$ for exponential collision depth.
+Thus a survivor at an interface can draw a fresh depth. This preserves
+the distribution even though a split chord can change the sampled track.
+
+- `SceneBoundary.visits` converts mm to Å, sorts by entry distance and
+  retains each occurrence index. `entered` excludes initial misses.
+  `advance` uses the gap and the current kinetic energy before the core
+  records the material start time. The core carries subsequent intervals
+  across crossings and retraces after a change of direction.
+- Two unequal-width boxes touch at $z=0.5$ mm. From $z=0.053$ mm along
+  positive $z$, the first chord is 4,470,000 Å. Subtracting each centre
+  before clipping gave a second entry one binary64 step inside the first
+  box. Using the [shared plane](assembly-photon-flights.md#geometric-conditions)
+  gives zero intervening flight time. The regression checks both directions
+  from two distances and keeps a positive gap when the backing centre
+  advances one binary64 step from 0.75 mm.
+- `make_cpu_transport_core` uses the occurrence index for material tables,
+  limits the step at the chord end, and stores the same index with the
+  segment. Its signed `dEds` equals $-S_i$. The midpoint model estimates
+  stopping at the predicted midpoint and evaluates inverse speed at the
+  mean endpoint energy. The elastic depth decrement is $\ell/\lambda_i$
+  for mean free path $\lambda_i$ frozen over the step. A numerical substep
+  retains the residual depth, while an internal crossing starts a new flight.
+- A direct boundary check supplied the two intervals above in reverse
+  order, with gap energies $m_ec^2$ and $m_ec^2/2$. The selected indices
+  were 1 then 0, with entry positions 2 and 9 Å. The accumulated vacuum
+  clock agreed with $(4/\sqrt{3}+12/\sqrt{5})$ Å to relative tolerance
+  $10^{-14}$ for double precision roundoff. A parallel miss was excluded.
+
+**Verdict.** The prepared primary flight matches the derivation for
+resolved disjoint intervals. This checks how the core uses the intervals.
+It does not validate mesh intersection algorithms or the stopping tables.

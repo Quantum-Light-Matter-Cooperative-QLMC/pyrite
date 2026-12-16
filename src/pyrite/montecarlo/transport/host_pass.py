@@ -517,7 +517,11 @@ def _sample_entry(p, c, stack, launch, electron_start):
         )
         if launch is not None:
             radiative_args = (launch.radiative_keys,) + radiative_args[1:]
+    from ._scene_boundary import SceneBoundary
+
     alive = footprint_alive(pos, c)
+    if isinstance(p._crystal_shape, SceneBoundary):
+        alive = p._crystal_shape.entered(pos, dirs)
     n_missed = int((~alive).sum())
     # per-electron clock: cumulative flight "time" sum(L/beta) [Ang, c=1], the
     # same unit as the radiation interaction time t_L. Recorded at each segment's
@@ -724,11 +728,18 @@ def _per_electron_core(t, lut):
     from ._footprint import FOOTPRINT_CELLS
 
     if t.controls.footprint == FOOTPRINT_CELLS:
+        from ._cell_boundary import RayBody
+        from ._scene_boundary import SceneBoundary
         from .core_specializations import cell_core
 
         if lut:
             raise ValueError("cell boundaries require exact charged transport")
-        return cell_core(t.controls.shell_mode, t.controls.radiative_mode), np
+        return cell_core(
+            t.controls.shell_mode,
+            t.controls.radiative_mode,
+            ray=isinstance(t.inputs._crystal_shape, RayBody),
+            scene=isinstance(t.inputs._crystal_shape, SceneBoundary),
+        ), np
     if (ferrite := selected_core(t)) is not None:
         return ferrite, np
     shell_mode = t.controls.shell_mode

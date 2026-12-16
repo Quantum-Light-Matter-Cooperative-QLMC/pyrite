@@ -21,9 +21,9 @@ def footprint_code(p, transport_core, width_mm, height_mm) -> int:
     Validation: cylinder-scene-boundary
     """
     shape = p._crystal_shape
-    from ._cell_boundary import CellBody
+    from ._cell_boundary import SpanBody
 
-    if isinstance(shape, CellBody):
+    if isinstance(shape, SpanBody):
         if (
             transport_core != "per-electron"
             or p.groove is not None
@@ -65,7 +65,12 @@ def footprint_alive(position_ang, controls) -> np.ndarray:
 
 
 def footprint_dimensions(p, c):
-    """CPU cell specialization consumes the local box array in the width slot."""
+    """CPU cell specialization receives an array or navigator in the width slot."""
     if c.footprint == FOOTPRINT_CELLS:
+        from ._cell_boundary import RayBody
+        from ._scene_boundary import SceneBoundary
+
+        if isinstance(p._crystal_shape, (RayBody, SceneBoundary)):
+            return p._crystal_shape, 0.0
         return np.asarray(p._crystal_shape.cells), 0.0
     return float(c.width_ang or 0), float(c.height_ang or 0)

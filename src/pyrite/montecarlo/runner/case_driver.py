@@ -47,6 +47,7 @@ from ..spectrum.cxr._temporal import case_temporal_profiles, temporal_outputs
 from ..trajectories import TrajectoryCapture
 from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
+from ..transport._photon_geometry import layer_composition
 from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry, _case_slab
@@ -754,7 +755,7 @@ def _cxr_for_segments_once(
             hkl_list=rad["hkl_list"],
             n_hat=n_hat,
             B_ang2=rad["B_ang2"],
-            composition=abs_layers[L][2],
+            composition=layer_composition(abs_layers, L),
             beam_uvw=rad.get("beam_uvw"),
             surface_hkl=rad.get("surface_hkl"),
             azimuth_rad=rad.get("azimuth_rad", case.get("azimuth_rad", 0.0)),

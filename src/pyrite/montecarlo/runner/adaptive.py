@@ -790,7 +790,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     from .emission_adapters import EmissionBatch, select_emission
 
     abs_layers = case.get("abs_layers")
-    if isinstance(abs_layers, PhotonGeometry):
+    if isinstance(abs_layers, PhotonGeometry) and case.get("layer_radiators") is None:
         # A prepared escape scene may include passive filters. Only the
         # selected source needs charged tables and emission data.
         case = dict(case, abs_layers=None)

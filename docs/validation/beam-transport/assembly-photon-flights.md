@@ -47,6 +47,15 @@ interior owners. The [Boolean](general-csg-navigation.md) and
 [mesh](general-mesh-navigation.md) intersection rules supply the visits
 for resolved crossings.
 
+For an unrotated box, the original bounds in mm are its physical planes.
+Along axis $i$ with $d_i\ne 0$, the crossing of plane $f$ occurs at
+$(f-p_i)/d_i$. Neighbouring boxes sharing that plane therefore use
+identical operands, including for reverse rays. For $d_i=0$ the lower
+face belongs to the box and the upper face does not. This applies only
+to identity poses up to translation. A rotated box still needs local
+clipping. The [charged contact check](general-scene-coupling.md#comparison-with-the-prepared-cpu-route)
+exercises the same interval provider.
+
 For an outward triangle with vertices $a,b,c$, every other vertex $v$
 must satisfy
 

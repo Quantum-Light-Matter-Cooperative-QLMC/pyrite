@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ._cell_boundary import CellBody, entry_points, first_span
+from ._cell_boundary import RayBody, SpanBody, entry_points, first_span
 from ._cell_grid import filter_cells
 from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV
@@ -36,7 +36,7 @@ class _Region:
     lower: np.ndarray
     upper: np.ndarray
     radius: float | None = None
-    cells: CellBody | None = None
+    cells: SpanBody | None = None
 
     def local_rows(self, rows):
         """Body-local rows clipped into the box, and radially into a cylinder.
@@ -69,7 +69,7 @@ class _Region:
 
     def enter(self, rows, distance, previous):
         shape = self.cells
-        if isinstance(shape, CellBody):
+        if isinstance(shape, SpanBody):
             p, d = self.cell_ray(rows["position_ang"], rows["direction"])
             position = entry_points(shape, p, d, distance, previous)
             _cross_gap(rows, distance)
@@ -160,18 +160,21 @@ class SceneFeedbackStage:
             xp=xp,
         )
         for j, box in enumerate(self.navigation_boxes or self.boxes):
-            if isinstance(box, CellBody):
+            if isinstance(box, SpanBody):
                 rays.end[:, len(self.layers) + j] = 0
         chosen, distance = rays.next_material(self.material_indices, previous)
         for index, region in enumerate(self.regions):
             if region.cells is None:
                 continue
-            cells = np.asarray(region.cells.cells)
+            body = region.cells
+            cells = None if isinstance(body, RayBody) else np.asarray(body.cells)
             origins, directions = region.cell_ray(position, direction)
             for row, p in enumerate(origins):
-                start, _, _ = first_span(
-                    cells, p, directions[row], previous is not None and previous[row] == index
-                )
+                past = previous is not None and previous[row] == index
+                if isinstance(body, RayBody):
+                    start, _ = body.span(p, directions[row], past)
+                else:
+                    start, _, _ = first_span(cells, p, directions[row], past)
                 if start < distance[row]:
                     chosen[row], distance[row] = index, start
         from .secondaries import _host
@@ -339,13 +342,14 @@ def scene_feedback_stage(
     A prepared CPU assembly replaces layers and boxes. It can contain
     transport boxes (including verified STL cuboids), Boolean combinations of translated boxes
     that form separated boxes in a common rigid frame or connected
-    axis-aligned cells on the exact per-electron core,
+    axis-aligned cells, reviewed STL shells, spheres, quadrics and
+    curved differences on the CPU per-electron core,
     and rigidly placed finite cylinders, including unions separated by
     resolved gaps along lab axes, local bounding box normals or cross
     products of box edges. Two rods may also clear one another by
     projected disk and cap supports.
-    Other common-frame Boolean cylinders
-    must reduce to a single filled cylinder.
+    General ray queries run the event loop in Python. A filled
+    common-frame cylinder keeps its specialized compiled boundary.
     Supply materials and tables in occurrence order and pass the same
     geometry to track_coupled_histories.
     Per-layer table/material lists cover all target layers (including empty
@@ -459,7 +463,7 @@ def _body_specs(layers, boxes, width_ang, height_ang):
                 2 * half[1],
                 box.composition,
                 radius,
-                box if isinstance(box, CellBody) else None,
+                box if isinstance(box, SpanBody) else None,
             )
         )
     return specs
@@ -469,7 +473,7 @@ def _admit_scene_backend(backend, transport, boxes=()):
     """Require the requested device and matching charged core before geometry setup."""
     if backend not in ("cpu", "cuda"):
         raise ValueError("charged scene backend must be cpu or cuda")
-    if backend == "cuda" and any(isinstance(box, (_BooleanRegion, CellBody)) for box in boxes):
+    if backend == "cuda" and any(isinstance(box, (_BooleanRegion, SpanBody)) for box in boxes):
         raise ValueError("Boolean filters require CPU charged feedback")
     if backend == "cuda" and any(isinstance(box, PhotonCylinder) for box in boxes):
         raise ValueError("charged transport through cylindrical bodies is CPU-only")

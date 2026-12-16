@@ -137,8 +137,9 @@ def test_catalog_filter_without_shell_data_refuses_before_resource_loading(filte
         ("sio2", False, False),
         ("silicon", True, False),
         ("silicon", False, True),
+        ("silicon", False, "bore"),
     ],
-    ids=["silicon", "sio2", "silicon-cylinder", "slot"],
+    ids=["silicon", "sio2", "silicon-cylinder", "slot", "bore"],
 )
 def test_primary_reentry_capture_and_replay(
     filter_case, tmp_path, monkeypatch, material, round_filter, slot
@@ -157,13 +158,13 @@ def test_primary_reentry_capture_and_replay(
     if slot:
         from pyrite.campaign.assembly_photons import _boolean_filter_recipe
         from pyrite.detectors import PlanarPose
-        from pyrite.geometry import CSG, Box, Placement, SubstanceRef
+        from pyrite.geometry import CSG, Box, Cylinder, Placement, SubstanceRef
         from pyrite.montecarlo.transport._boolean import boolean_filter_region
 
         shape = CSG(
             "difference",
             Box((2, 2, 0.014)),
-            Box((1.5, 3, 0.002)),
+            Cylinder(0.75, 0.002) if slot == "bore" else Box((1.5, 3, 0.002)),
             right_pose=PlanarPose((-0.5, 0, -0.00599)),
         )
         part = Placement(
@@ -220,7 +221,12 @@ def test_primary_reentry_capture_and_replay(
     plate = rows["layer"] == 1
     local = (rows["r_mid"][plate] - box.center_ang) @ np.asarray(box.axes).T
     if slot:
-        assert np.all((abs(local[:, 2] + 59900) >= 1e4) | (local[:, 0] >= 2.5e6))
+        outside = (
+            np.hypot(local[:, 0] + 5e6, local[:, 1]) >= 7.5e6
+            if slot == "bore"
+            else local[:, 0] >= 2.5e6
+        )
+        assert np.all((abs(local[:, 2] + 59900) >= 1e4) | outside)
         assert np.any((local[:, 2] > -49900) & (rows["visit"][plate] >= 2))
     if round_filter:
         assert np.all(np.hypot(local[:, 0], local[:, 1]) <= box.radius_ang)

@@ -115,7 +115,7 @@ class CSG:
     default, translations in mm). Difference removes the right operand
     from the left. A single placement binds the entire result to a substance.
     Up to 64 primitive uses are supported, counting repeats. This shape
-    can enter prepare_photon_geometry with a transport role or CPU photon-only
+    can enter prepare_photon_geometry with a transport role or CPU
     continuum transport with a filter role.
 
     Validation: general-csg-navigation

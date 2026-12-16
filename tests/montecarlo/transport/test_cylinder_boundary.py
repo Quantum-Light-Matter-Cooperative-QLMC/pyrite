@@ -651,7 +651,7 @@ def test_tilted_cylinder_parallel_rays_share_ownership():
     assert next(visits) == [[(0, 10)], [], []]
 
 
-def test_boolean_cylinder_requires_one_filled_radial_and_axial_product():
+def test_boolean_cylinder_specialization_requires_one_filled_product():
     from pyrite.detectors import PlanarPose
     from pyrite.geometry import CSG, Cylinder
 
@@ -669,5 +669,16 @@ def test_boolean_cylinder_requires_one_filled_radial_and_axial_product():
         CSG("union", rod, Cylinder(np.nextafter(10.0, 0.0), 201)),
     ):
         geometry = _prepared_cylinder(pose, solid)
-        with pytest.raises(ValueError, match="charged feedback"):
-            scene_feedback_stage(geometry, photon_cutoff_eV=1e3)
+        if solid.operation == "union":
+            with pytest.raises(ValueError, match="charged feedback"):
+                geometry._charged_boxes((), None, None, "cpu")
+        else:
+            from pyrite.montecarlo.transport._cell_boundary import RayBody
+
+            (body,) = geometry._charged_boxes((), None, None, "cpu")
+            assert isinstance(body, RayBody)
+            if solid == shell:
+                p = np.array([-20.0, 0.0, 100.0]) * 1e7
+                d = np.array([1.0, 0.0, 0.0])
+                assert body.span(p, d) == pytest.approx((1e8, 1.9e8))
+                assert body.span(np.array([-1e7, 0.0, 1e9]), d, True) == pytest.approx((2e7, 1.1e8))

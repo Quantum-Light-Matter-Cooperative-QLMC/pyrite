@@ -1498,3 +1498,21 @@ def test_curved_line_local_panel_budget(reverse):
     np.testing.assert_allclose(
         grad[:, 0, 1] * np.diff(b), right[:, 0] - left[:, 0], rtol=0, atol=1e-11
     )
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly comparison")
+def test_direct_annulus_escape(tmp_path, coherent):
+    """The source lies in an annulus wall, well inside its upstream cap."""
+    from pyrite.geometry import prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_mesh_navigation import _ring, _snapshot
+
+    snapshot = _snapshot(tmp_path, _ring(33) + [1.5, 0.125, 1])
+    snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key=CRYSTAL)
+    geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    opts = dict(crystal=CRYSTAL, hkl_list=[HKL], B_ang2=B_ANG2, coherent=coherent, n_hat=N_HAT)
+    reference = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=_single_layer(), **opts)
+    actual = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=geom, **opts)
+    assert reference.max() > 0
+    np.testing.assert_allclose(actual, reference, rtol=1e-9, atol=1e-11 * reference.max())

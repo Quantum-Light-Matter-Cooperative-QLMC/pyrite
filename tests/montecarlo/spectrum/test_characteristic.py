@@ -982,3 +982,44 @@ def test_characteristic_cylinder_emitter(monkeypatch):
             rows, grid, _electron_band_eV=(249.0, 291.0), **options
         )
         np.testing.assert_allclose(mass, [2 * mean * reference.sum(), 0], rtol=2e-12)
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly scoring")
+def test_characteristic_affine_slab_parity(tmp_path, monkeypatch):
+    """Four thin flights through a planar cap have the same Beer average."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_mesh_navigation import _ring, _snapshot
+
+    source = Placement(
+        "carbon",
+        Box((1, 1, 2)),
+        PlanarPose((0, 0, 1)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    box = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    snapshot = _snapshot(tmp_path, _ring(33) + [1.5, 0.125, 1])
+    snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+    shell = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    comp = box._volumes[0].bounds.composition
+    # Optical depth changes by 0.0012 per flight. The integrated
+    # transmission over all four flights is (1-exp(-0.0048))/0.0048.
+    rows = _carbon_segments([100.0] * 4)
+    grid = np.arange(250.0, 291.0, 2.0)
+
+    def score(layers):
+        return characteristic.mc_characteristic_spectrum(
+            rows, grid, composition=comp, layers=layers, n_hat=[0.0, 0.0, -1.0]
+        )
+
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", _zero_mu)
+    expected = score(None) * (-np.expm1(-0.0048) / 0.0048)
+    assert expected.max() > 0
+    monkeypatch.setattr(
+        characteristic, "_mu_total_inv_ang", lambda material, energy: np.full_like(energy, 1.2e-5)
+    )
+    slab = score(None)
+    for spectrum in (slab, score(box), score(shell)):
+        np.testing.assert_allclose(spectrum, expected, rtol=64 * np.finfo(float).eps, atol=0)

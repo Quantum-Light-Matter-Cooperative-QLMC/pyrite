@@ -6,6 +6,8 @@ operations remain in ``cores.make_cpu_transport_core``'s compiled body.
 
 from numba import njit
 
+from ..._jit_cache import stabilize_closure_cache
+
 
 def validate_core_axes(grooved, per_electron, lut, inelastic, radiative, cone_split, mixed):
     """Refuse axis combinations that have no CPU core specialization."""
@@ -287,4 +289,24 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
                 radiative_args,
             )
 
+    return core
+
+
+def finish_cpu_core(body, flags, cells, cache_key):
+    """Adapt the event loop, preserving the cache key for compiled specializations."""
+    grooved, per_electron, lut, _, _, _, cone_split, mixed = flags
+    # Arbitrary prepared navigators use Python predicates (including exact
+    # rational mesh intersections). Run the same event loop without JIT.
+    reference = cells in ("ray", "scene")
+    core = adapt_cpu_transport_core(
+        getattr(body, "py_func", body) if reference else body,
+        per_electron=per_electron,
+        lut=lut,
+        grooved=grooved,
+        cone_split=cone_split,
+        mixed=mixed,
+    )
+    if reference:
+        return getattr(core, "py_func", core)
+    stabilize_closure_cache(core, body, cache_key)
     return core

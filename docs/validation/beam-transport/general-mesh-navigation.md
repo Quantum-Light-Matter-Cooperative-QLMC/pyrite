@@ -106,3 +106,14 @@ Independent interpolation on the 33-sided annulus at $x=0$ gives
 inner intercept $h=0.9966007265356246$ mm from the stored binary32
 vertices. From $y=\pm3$ mm toward the centre, the two intervals are
 $[3-2h,3-h)$ and $[3+h,3+2h)$ mm. Both directions matched exactly.
+
+## Triangle shadows
+
+For source $p(u)=p_0+u(p_1-p_0)$ and direction $d$, each oriented edge
+test $d\cdot((a-p(u))\times(b-p(u)))$ is affine because the quadratic
+cross product vanishes. Intersect its signed nonnegative band with
+those of the other edges and with positive depth. Exact rational
+bounds separate the open pieces. Coincident copies of the same plane
+count once. Persistent conflicting normals and coplanar contacts are
+refused. Independent review checked the signed projection and its
+[escape integral](../radiation-physics/segment-escape-average.md#direct-triangle-projection).

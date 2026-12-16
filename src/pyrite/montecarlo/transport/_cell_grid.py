@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from ._cell_boundary import CellBody
+from ._cell_boundary import CellBody, RayBody
 
 
 def occupied_blocks(leaves, evaluate):
@@ -119,8 +119,15 @@ def filter_cells(box):
             or tuple(pose["normal"]) != (0, 0, 1)
             or tuple(pose["x_axis"]) != (1, 0, 0)
         ):
-            raise ValueError(
-                "Boolean filters require CPU photon-only continuum transport unless charged feedback uses translated boxes"
+            from ..._util.hashing import canonical_json_digest
+
+            return RayBody(
+                box.center_ang,
+                box.axes,
+                box.half_extent_ang,
+                box.composition,
+                canonical_json_digest(box.solid),
+                box.visits_mm,
             )
         leaves.append((pose["center_mm"], leaf["shape"]["size_mm"]))
     program = Program(tuple(leaves), tuple(box.solid["code"]))

@@ -1782,3 +1782,47 @@ prefix rule. Seed 19 HOPG 002 runs use 7 and 13 histories per block
 and compare the realized rows and spectra with fixed counts. The
 oblique cylinder case distinguishes the side escape from slab-only
 attenuation. This comparison makes no finite-sample coverage claim.
+
+## Prepared contiguous stacks
+
+Independent review recovered the same prefix rule by summing all
+emitting layers within each primary before forming $S$ and $Q$.
+A layer boundary adds no independent sample. At seed 19 a 5000 Å HOPG
+film and 5000 Å aluminium backing match the explicit stack in both
+rectangular and circular footprints. Blocks of 7 and 13 reproduce
+the retained layer indices, positions, directions, lengths and stopping
+statistics. Final spectra match a fixed run at the realized count.
+
+## Retained CPU histories through separated and mesh occurrences (#2112)
+
+Independent derivation from ADR-0025 and the fixed-prefix rule.
+For continuous energy loss, let $I_{ij}$ be the disjoint material intervals
+of primary $i$ in occurrence $j$, measured along its path in Å. With stopping
+power $S_j$ in eV/Å, the energy loss in eV is
+
+$$
+\Delta E_i = \sum_j \int_{I_{ij}} S_j(E_i(s))\,ds .
+$$
+
+A vacuum gap changes the next entry point but contributes zero loss. An
+offset body the ray misses has an empty interval set. A mesh enclosing
+the same cuboid gives the same chord for a transverse crossing. Touching
+equal-footprint boxes recover the layered path. The outgoing photon has
+its own ray, with lengths assigned to the same occurrence indices.
+
+For the incoherent line monitor let $m_i$ sum $w\pi/a$ over all lines
+from all material visits by primary $i$. A miss contributes one zero.
+At decision count $n$, set $A=\sum_{i=1}^n m_i$ and
+$B=\sum_{i=1}^n m_i^2$. For $n>1$ and $A>0$, dividing the unbiased
+sample variance by $n$ and the squared mean gives the dimensionless
+
+$$
+r_n^2 = \frac{nB-A^2}{(n-1)A^2}.
+$$
+
+For example, two equal positive scores give zero relative error, while
+one positive score and one miss give unity. With fixed per-primary random
+streams, geometry, cutoffs and scoring, changing block boundaries preserves
+the ordered scores and hence every guard at each decision. Retaining the
+first $n$ histories must therefore reproduce fixed-count transport at $n$,
+including repeated visits and excluding any overshoot.

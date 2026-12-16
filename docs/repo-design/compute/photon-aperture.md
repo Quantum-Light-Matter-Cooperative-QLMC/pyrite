@@ -52,7 +52,9 @@ For the weighted aperture continuum, set `primary_reentry=True` alongside
 ELSEPA, shell-soft-hard and coupled BremsLib. Set equal fixed line and
 continuum counts. Match `secondary_threshold_eV` and `electron_cutoff_eV`
 to the shared electron cutoff (normally 1000 eV). Supply a single slab
-and one or more disjoint catalog filter boxes or finite cylinders. Other cores, primary event
+and one or more disjoint catalog filters. Boxes and finite cylinders use
+compiled boundaries. Curved Boolean programs and reviewed triangle shells
+use the CPU ray navigator and Python event loop. Other cores, primary event
 sources and multilayer targets are refused for this option.
 
 Only histories entering the target generate source rows. Electrons leaving
@@ -346,7 +348,7 @@ configuration. Cu filters still fail preflight when charged feedback is requeste
 because the existing shell model has no Cu conduction-band data.
 
 
-On the CPU photon-only continuum route, a bounded Boolean Scene filter
+On the CPU continuum route, a bounded Boolean Scene filter
 uses ordered exact visits. The aperture record stores its conservative
 sample-frame envelope, pinned composition and lab-frame clipping program.
 The envelope is used for geometry admission and the program for tracking.

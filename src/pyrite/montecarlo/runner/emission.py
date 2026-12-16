@@ -11,6 +11,7 @@ import numpy as np
 from ..._math_mode import with_case_math_mode
 from ..groove import SlabGeometry
 from ..realization import with_realization
+from ..transport._photon_geometry import layer_composition
 from .electron_blocks import score_in_electron_blocks
 from .stage_chunks import _resolve_brem_chunk
 
@@ -147,15 +148,15 @@ def _uncoupled_brem_from_segments(
         brem_wide = brem_wide + runner.mc_brem_spectrum(
             sL,
             E_brem,
-            composition=abs_layers[L][2],
+            composition=layer_composition(abs_layers, L),
             n_hat=n_hat,
             chunk=brem_chunk,
-            photon_block=photon_block(abs_layers[L][2]),
+            photon_block=photon_block(layer_composition(abs_layers, L)),
             layers=abs_layers,
             groove=groove,
             electron_limit=Ne,
             E_cut_keV=case.get("E_cut_brem_keV", 1.0),
-            **layer_kwargs(L, abs_layers[L][2]),
+            **layer_kwargs(L, layer_composition(abs_layers, L)),
         )
     return brem_wide
 
@@ -199,7 +200,7 @@ def _coupled_brem_from_segments(
         [(None, segs_b, case["composition"])]
         if n_lay == 1
         else [
-            (index, runner._segments_in_layer(segs_b, index), abs_layers[index][2])
+            (index, runner._segments_in_layer(segs_b, index), layer_composition(abs_layers, index))
             for index in range(n_lay)
         ]
     )
@@ -270,7 +271,10 @@ def _layer_brem_from_segments(
     if n_lay == 1:
         view, composition = segs_b, case["composition"]
     else:
-        view, composition = runner._segments_in_layer(segs_b, layer), abs_layers[layer][2]
+        view, composition = (
+            runner._segments_in_layer(segs_b, layer),
+            layer_composition(abs_layers, layer),
+        )
         if "radiative" not in view and "radiative" in segs_b:
             view = {**view, "radiative": segs_b["radiative"]}
     if tabled_only:
@@ -406,7 +410,7 @@ def _characteristic_from_segments(
             characteristic = characteristic + runner.mc_characteristic_spectrum(
                 layer_segments,
                 E_grid,
-                composition=abs_layers[layer_index][2],
+                composition=layer_composition(abs_layers, layer_index),
                 n_hat=n_hat,
                 chunk=characteristic_chunk,
                 layers=abs_layers,

@@ -33,6 +33,7 @@ from ...materials.crystal import (
     dominant_reflections,
     reciprocal_g_vector,
 )
+from ..transport._photon_geometry import layer_composition
 from ._selection_profile import measured_selection, selection_call
 from .part_map import StagedParts, map_parts
 
@@ -543,7 +544,7 @@ def selection_call_sizes(case: dict, grid: np.ndarray) -> dict:
     if layered:
         abs_layers = case["abs_layers"]
         radiators = [
-            (layer, radiator, abs_layers[layer][2])
+            (layer, radiator, layer_composition(abs_layers, layer))
             for layer, radiator in enumerate(case["layer_radiators"])
             if radiator is not None
         ]

@@ -237,7 +237,7 @@ in `result.charged`. This route does not run charged transport, coherent
 emission, the Scene aperture runner or device kernels.
 
 The CPU reference supports charged feedback for boxes, resolved
-Boolean combinations of translated boxes and finite cylinders. A cylinder
+Boolean solids, spheres, quadrics, reviewed STL shells and finite cylinders. A cylinder
 can tilt or reverse. Use the local lower cap as the included end
 to preserve which cap owns a ray travelling in the cap plane. Pass the prepared geometry as `layers` to
 `pyrite.montecarlo.transport.photon_reentry.scene_feedback_stage` and
@@ -281,27 +281,46 @@ The charged stage requires orthonormal axes to within $10^{-12}$.
 Boolean cylinders with the same resolved centre and axes can also enter
 feedback and line scoring when the entire expression fills one cylinder.
 For example, intersecting a long narrow rod and a short wide rod keeps
-the smaller radius and shorter length. A hollow tube, a stepped shaft,
-and the drilled plate above cannot enter feedback. A reviewed transport
-STL can enter feedback when its six supporting planes bound a local
-axis-aligned box and its local centre and half sizes are exactly
-representable in binary64. The lab placement can rotate the box.
+the smaller radius and shorter length. Hollow tubes and drilled plates
+can use the CPU ray navigator for feedback. This path also handles
+spheres, quadrics and reviewed STL shells. It runs the per-electron
+event loop in Python and calls the photon navigator at each step.
+Expect higher costs for large meshes. Unresolved entry chords and
+ambiguous contacts raise errors. Pure unions of boxes and cylinders
+still require one of the reductions above. A reviewed cuboid with
+exactly representable local centre and half sizes keeps the compiled
+box path.
 This interface does not persist a Scene.
 
 For retained CPU runs, a case mapping can supply a prepared geometry
 as `abs_layers` to `pyrite.montecarlo.runner.run_case` with
-`transport_core="per-electron"`. This experimental route accepts one
-crystalline box or cylinder in the sample frame. Centre the entrance
-at the origin, align the axes and match the case crystal, composition
-and thickness. Omit the transverse dimensions or match the full widths
-in mm. The charged boundary, adaptive monitor and final spectra share
-the same occurrence. The output includes `assembly_digest`. Use the
-same geometry for fixed-count replay. Multi-body adaptive transport,
-trajectory capture and streaming are unsupported for this input.
+`transport_core="per-electron"`. Match the entrance crystal and composition.
+Place the first occurrence with its front bound at sample $z=0$ and
+the last with its back bound at `thickness_ang`. Include vacuum gaps
+in this depth. Keep all bounds between those planes. Omit the transverse
+dimensions or match the first occurrence's full bounding widths in mm.
+For multiple occurrences supply `layer_radiators` in occurrence order,
+with a crystal record per radiator and `None` for each medium. For
+example, a HOPG film and aluminium backing use `[film, None]`.
+
+Touching centred boxes with a common footprint and coaxial cylinders
+of equal radius retain the specialized stack path. For separated or
+offset bodies, unequal footprints and reviewed STL shells, set
+`inelastic_model=None` and `secondary_threshold_eV=None` for continuous
+stopping. This CPU reference loop traces the prepared material intervals
+in Python. A primary can miss the first occurrence, enter another or
+return through a gap. Vacuum advances the flight clock without adding a
+material segment. The adaptive monitor and final spectra use the same
+geometry and count incident primaries, including misses.
+
+Use the same geometry for fixed-count replay and check `assembly_digest`
+in the result. This route requires retained segments and excludes
+trajectory capture, streaming and coupled photon transport. The escape
+constraints below also apply to adaptive runs.
 
 For CPU line spectra, pass `layers=geometry` to `mc_cxr_spectrum` with
 transport boxes, Boolean combinations of boxes, finite cylinders or
-convex and partitionable STL shells. A ray that stays on an edge or in
+closed, embedded STL shells. A ray that stays on an edge or in
 a facet plane can be refused even on an extension of an internal cut.
 For a cylinder, observe along the axis for a circular shadow. Oblique
 views work when the signed transverse offset of the ray from the axis
@@ -389,9 +408,10 @@ Supply an assembly, a reviewed `stl=` snapshot from `freeze_inspection`, or
 both. Use explicit `transport` roles. Place all solids in the same mm frame
 with disjoint bounding boxes and keep any aperture outside those boxes.
 Analytic occurrences come first in declaration order, then included STL
-occurrences sorted by source path. Use a convex shell or an embedded
-shell with at most 4096 triangles and 4096 pairs of overlapping closed
-triangle bounding boxes. Direct flights need no partition.
+occurrences sorted by source path. Direct flights need no partition.
+Beyond the partition budget the CPU scorer projects each oriented
+triangle along the observation ray and sums signed crossing distances.
+Contact checks during preparation can take quadratic time.
 Triangles may tile a face. STEP display triangles
 and cropped periodic profiles are refused. Ambiguous mesh contacts raise
 during tracing. Exact mesh predicates scan every triangle on every flight.
@@ -510,7 +530,7 @@ tables. Unsupported configurations raise the production error.
 latter including CuPy on ROCm). `report.charged_feedback` indicates whether
 photon-born charges can return through the scene. Primary charges stay in the target by
 default. The [CPU continuum option](../../repo-design/compute/photon-aperture.md)
-extends target exits through supported boxes and cylinders.
+extends target exits through supported filters.
 
 Use `report.saved_box("/rear", record)` with a loaded checkpoint record
 containing its case and photon aperture. It checks the saved tally checksum,
@@ -528,8 +548,10 @@ into this grid. A slot can give several material visits under one
 filter ID. Replaying the saved observation reconstructs the occupied
 cells from its clipping program.
 
-With `Physics.photon_transport` enabled for the CPU continuum and charged
-feedback disabled, `Scene.assembly` also accepts bounded Boolean filters.
+With `Physics.photon_transport` enabled for the CPU continuum,
+`Scene.assembly` also accepts bounded Boolean filters. Curved and
+triangulated filters use the CPU ray navigator for charged feedback
+and primary re-entry.
 Give the drilled plate above a `filter` role and place it between the
 source and detector. All material visits to the plate share one occurrence
 ID. A ray through the open bore contributes zero plate length; both spans
@@ -917,7 +939,7 @@ reviewed = freeze_inspection(data, bindings, catalog=catalog)
 assembly = stl_filter_assembly(reviewed, catalog=catalog)
 ```
 
-Pass `assembly=assembly` to a Scene with CPU photon-only continuum
+Pass `assembly=assembly` to a Scene with CPU continuum
 transport enabled and omit `filters`. The adapter tries a compact
 plane representation first. It handles up to 64 distinct supporting
 planes for a convex shell. A flat face may
@@ -948,12 +970,12 @@ minimal expression.
 All stored centred cuts must be exactly representable. Each block owns its
 lower faces and excludes its upper faces. A square frame can therefore
 produce two visits under one path. Direct CPU photon flights also accept
-these tiled shells within the triangle and pair limits below.
+these tiled shells after contact checks.
 Direct triangle probes still refuse ambiguous coplanar contacts.
 
 For other concave shapes the adapter partitions an outward closed
-surface along its face planes. Direct concave flights and the partitioner
-check at most 4096 triangles and 4096 pairs whose closed axis-aligned
+surface along its face planes. The bounded partitioner checks at most
+4096 triangles and 4096 pairs whose closed axis-aligned
 bounds overlap in local coordinates. Even a single point of contact
 counts. The partitioner accepts up to 64 distinct oriented face planes.
 It rejects self-intersections and
@@ -966,8 +988,7 @@ the first nonzero component of its outward local normal is negative.
 The same partition supports CPU crystal line escape through repeated
 visits for both tiled and irregular shells. Line escape counts shared
 initial cuts once toward its 64-plane budget. It evaluates the original
-cells and combines their intervals before attenuation. Charged feedback still
-requires a verified cuboid.
+cells and combines their intervals before attenuation.
 
 When the compiler exceeds its plane, triangle or contact budget, or
 cannot represent a plane exactly, the manifest stores the local triangles
@@ -977,16 +998,16 @@ and assembly reload. The contact check can take quadratic time. Each
 ray scans every triangle with exact signed-volume predicates. Coplanar
 contacts and ambiguous edge or vertex hits raise an error. Use
 `Assembly.trace` for spans. Surface normals from `Assembly.crossings`
-are unavailable for these filters. This fallback applies to CPU
-photon-only filters. Direct transport and line scoring keep their
-separate budgets.
+are unavailable for these filters. CPU feedback can use these same
+triangles. Direct transport and line scoring accept a reviewed transport
+snapshot after full contact checks.
 
 The assembly manifest stores the plane program or the triangle shell.
 A worker can reload it with `Assembly.from_manifest` without reading
 the STL. Use the original reviewed snapshot for source provenance and
 repeat the review when the part changes. The aperture checkpoint pins
-the clipping program and composition. Charged feedback and device
-transport remain unsupported for these plane intersections.
+the clipping program and composition. Device transport remains
+unsupported for these plane intersections.
 
 For charged feedback with rectangular STL filters, use
 `stl_filter_assembly(reviewed, catalog=catalog, as_boxes=True)`. Each included

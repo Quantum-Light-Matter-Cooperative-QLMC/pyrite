@@ -6,8 +6,9 @@ from itertools import combinations, groupby
 
 import numpy as np
 
-from ..transport._photon_geometry import _Facets
+from ..transport._photon_geometry import _Facets, _Shell
 from ..transport.photon_navigation import PhotonCylinder, _cylinder_local
+from ._mesh_escape import MeshProjection, project_mesh
 
 
 def _shared_supports(leaves):
@@ -329,6 +330,8 @@ def _occurrence_bounds(body, endpoints, ray, cuts, *, emitting):
     fraction. A single box needs only its own switches.
     Validation: segment-escape-average
     """
+    if isinstance(body, _Shell):
+        return project_mesh(body, endpoints, ray, cuts), None
     if not isinstance(body, tuple):
         return _bounds(body, endpoints, ray, cuts, emitting=emitting), None
     leaves, evaluate = body
@@ -352,6 +355,11 @@ def _occurrence_lengths(spec, edges):
     Validation: segment-escape-average
     """
     bounds, evaluate = spec
+    if isinstance(bounds, MeshProjection):
+        lengths = np.empty((2, len(edges) - 1), dtype=np.longdouble)
+        for j, (_, a, b) in enumerate(bounds.pieces(edges)):
+            lengths[:, j] = a, b
+        return np.maximum(lengths, 0)
     if evaluate is None:
         return _lengths(bounds, edges)
     faces = [_active_faces(b, edges) for b in bounds]
@@ -445,6 +453,12 @@ def _face_counts(spec, evaluate, edges, emitting):
     subtracts one. A missed screen contributes zero.
     Validation: xray-in-medium-resonance, xray-layered-escape-phase
     """
+    if isinstance(spec, MeshProjection):
+        for j, (counts, _, _) in enumerate(spec.pieces(edges)):
+            if sum(counts.values()) != int(emitting):
+                raise ValueError("CXR source must start inside the emitting occurrence only")
+            yield j, counts
+        return
     if evaluate is not None:
         faces = [_crossings(clip, edges) for clip in spec]
         for j, t in enumerate((edges[:-1] + edges[1:]) / 2):
@@ -767,7 +781,7 @@ def _overlap_field(active, base, slope):
     return result
 
 
-def _interval_field(shadows, interval, base, slope):
+def _interval_field(shadows, interval, base, slope, *, intensity=False):
     """Split at every tangent and combine coincident projected chords.
 
     Validation: segment-escape-average, coherent-formation-absorption, characteristic-radiation
@@ -788,6 +802,12 @@ def _interval_field(shadows, interval, base, slope):
             if sides:
                 active.append((r, pair, q * (sides / 2)))
     if not active:
+        if intensity:
+            from .segment_escape import mean_transmission
+
+            # Keep affine pieces on the slab rule even when another
+            # flight in this chunk requires cylinder quadrature.
+            return mean_transmission(-base.real, -(base + slope).real)
         return _side_field(None, None, base, slope, None)
     radius, bounds, coefficient = active[0]
     for r, pair, q in active[1:]:
@@ -797,7 +817,7 @@ def _interval_field(shadows, interval, base, slope):
     return _side_field(radius, bounds, base, slope, coefficient)
 
 
-def _curved_field(boxes, r0, r1, n_hat, start, end, mu, delta):
+def _curved_field(boxes, r0, r1, n_hat, start, end, mu, delta, *, intensity=False):
     """Clipped cylinder shadows plus affine occurrences per row.
 
     Validation: segment-escape-average, coherent-formation-absorption, characteristic-radiation
@@ -827,7 +847,7 @@ def _curved_field(boxes, r0, r1, n_hat, start, end, mu, delta):
             right -= b[:, None] * optics[j]
         for k, width in enumerate(np.diff(edges)):
             result[i] += width * _interval_field(
-                shadows, edges[k : k + 2], left[k], right[k] - left[k]
+                shadows, edges[k : k + 2], left[k], right[k] - left[k], intensity=intensity
             )
     return result
 
@@ -993,25 +1013,34 @@ def validate_emitting_occurrence(geometry, segments, composition, xp, *, channel
 def characteristic_transmission(geometry, segments, index, n_hat):
     """Return chunked mean Beer intensity for each emitted line.
 
-    With zero phase and twice the attenuation, the field integrand is
-    exp(-sum(mu L)) itself. Do not square the average. Vacuum gives one.
+    Use the slab Beer mean for affine optical depths. Curved shadows
+    require the zero-phase field integral with twice the attenuation.
+    Both average intensity directly and give one in vacuum.
     Validation: characteristic-radiation, segment-escape-average
     """
+    from .segment_escape import mean_transmission
+
+    boxes = geometry._escape_solids("field average")
     mid = np.asarray(segments["r_mid"], dtype=float)[index]
     direction = np.asarray(segments["v_hat"], dtype=float)[index]
     offset = np.asarray(segments["L_ang"], dtype=float)[index, None] * direction / 2
 
     def transmission(rows, mu):
-        phase = np.zeros((len(mid[rows]), mu.shape[1]))
-        return box_field_average(
-            geometry,
-            mid[rows] - offset[rows],
-            mid[rows] + offset[rows],
-            n_hat,
-            phase,
-            phase,
-            2.0 * mu.astype(float),
-            np.zeros_like(mu),
-        ).real
+        mu = np.asarray(mu, dtype=float)
+        if mu.ndim != 2 or len(mu) != len(boxes) or not np.isfinite(mu).all() or np.any(mu < 0):
+            raise ValueError("expected finite nonnegative occurrence attenuation")
+        r0, r1 = mid[rows] - offset[rows], mid[rows] + offset[rows]
+        result = np.zeros((len(r0), mu.shape[1]))
+        if not mu.shape[1]:
+            return result
+        try:
+            owner, fraction, left, right = box_escape_pieces(r0, r1, n_hat, boxes)
+        except _NonlinearSide:
+            return _curved_field(
+                boxes, r0, r1, n_hat, result, result, 2.0 * mu, np.zeros_like(mu), intensity=True
+            ).real
+        pieces = mean_transmission(left @ mu, right @ mu)
+        np.add.at(result, owner, fraction[:, None] * pieces)
+        return result
 
     return transmission

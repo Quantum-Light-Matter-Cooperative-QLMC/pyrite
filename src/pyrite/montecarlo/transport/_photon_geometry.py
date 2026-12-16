@@ -16,6 +16,14 @@ from .photon_navigation import (
 
 
 @dataclass(frozen=True, slots=True)
+class _Shell:
+    """Reviewed embedded shell with local mm vertices and rigid pose."""
+
+    triangles: np.ndarray
+    pose: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
 class _Facets:
     """Outward supporting planes of a reviewed convex shell in assembly Å."""
 
@@ -34,7 +42,7 @@ class _Volume:
         default=None, repr=False
     )
     crystal: str | None = None
-    facets: _Facets | tuple[tuple[_Facets, ...], Callable] | None = field(
+    facets: _Shell | _Facets | tuple[tuple[_Facets, ...], Callable] | None = field(
         default=None, repr=False, compare=False
     )
     cylinder: Callable[[], PhotonCylinder] | None = field(default=None, repr=False)
@@ -56,6 +64,13 @@ class _Volume:
             return factory()
         except ValueError as error:
             raise ValueError(f"{self.path}: {purpose}: {error}") from error
+
+
+def layer_composition(layers, index):
+    """Look up the emitting composition without replacing the escape geometry."""
+    if isinstance(layers, PhotonGeometry):
+        return layers._volumes[index].bounds.composition
+    return layers[index][2]
 
 
 def layer_compositions(layers):

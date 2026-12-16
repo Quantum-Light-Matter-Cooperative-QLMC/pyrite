@@ -402,3 +402,13 @@ the original interval fraction. Each material uses the same edges and
 the same clock. Independent review found agreement of projected
 gradients with length changes within $1.82\times10^{-12}$ Å across
 2140 nonuniform panels in both directions.
+
+## Direct mesh phase
+
+Use the [signed length](segment-escape-average.md#direct-triangle-projection)
+once per occurrence in $-\omega\sum_j\delta_j L_j$ with $\omega$ in
+inverse Å. Repeated crossings change the length of that column.
+A triangulation seam adds no phase. Independent review recovered the
+single forward exit limit and the signed derivative on each open piece.
+The upstream cap of a 33-sided annulus reproduces the planar reference
+for coherent and incoherent spectra.

@@ -569,3 +569,12 @@ direction $(3/5,0,4/5)$, the side is $25/3$ Å away, before a cap
 at $z=10$ Å. At $y=4$ Å a positive x ray travels 3 Å to the side
 versus 5 Å to the bounding square. Independent review confirmed the
 same dimensions and outgoing root across retained transport blocks.
+
+## Contiguous coaxial layers
+
+For common radius $R$ the radial inequality $x^2+y^2<R^2$ is independent
+of the axial layer. Compare the positive radial exit with the next
+interface or cap. Each homogeneous band owns its own tables. The
+single-band limit recovers the finite rod. Independent review checked
+this reduction. The seeded [stack replay](adaptive-sample-size-stopping.md#prepared-contiguous-stacks)
+compares a circular film and backing against explicit layers.

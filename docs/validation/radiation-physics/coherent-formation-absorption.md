@@ -369,8 +369,9 @@ bounds above still apply because the **complete** exponent has
 nonpositive real part at every real panel midpoint. The variation
 estimate uses the corrected slope and scaled side coefficients.
 `_curved_field` weights by interval width. `characteristic_transmission`
-uses twice the intensity coefficient in `box_field_average` with
-both phases zero.
+uses twice the intensity coefficient with both phases zero for
+curved intervals. Affine intervals use the
+[direct intensity mean](characteristic-radiation.md#assembly-escape).
 
 For $R=3$ Å, $H=2$ Å and direction $(0.8,0,0.6)$, take the source
 $(-6,y,z)$ in Å with $-4\le y\le4$, phase $0.2y$ radians and

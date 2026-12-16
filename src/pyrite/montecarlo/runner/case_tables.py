@@ -45,13 +45,15 @@ _ELASTIC_PREPARERS = MappingProxyType(
 
 
 def material_layers(case):
-    """Prepared single sources use scalar tables and separate escape geometry."""
+    """Resolve ordered charged layers separately from the escape geometry."""
     from ..transport._photon_geometry import PhotonGeometry
 
     layers = case.get("abs_layers")
     if isinstance(layers, PhotonGeometry):
         if len(layers.paths) != 1:
-            raise ValueError("prepared transport requires one emitting occurrence")
+            from ._case_geometry import prepared_stack
+
+            return prepared_stack(case, layers)[1]
         return None
     return layers
 

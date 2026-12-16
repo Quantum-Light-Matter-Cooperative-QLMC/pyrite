@@ -12,10 +12,11 @@ from .._util.hashing import canonical_json_bytes, canonical_json_digest
 from ..bodies import SubstanceRef
 from ..materials.catalog import MaterialCatalog
 from ..montecarlo.transport._boolean import _UNION
-from ..montecarlo.transport._photon_geometry import PhotonGeometry, _Facets, _Volume
+from ..montecarlo.transport._photon_geometry import PhotonGeometry, _Facets, _Shell, _Volume
 from ..montecarlo.transport.photon_navigation import (
     PhotonBox,
     PhotonCylinder,
+    _clip_axes,
     _cylinder_gap,
     _OrientedCylinder,
 )
@@ -71,6 +72,19 @@ def _volume(
         components = _disjoint_components(*analytic, box.composition)
     elif mesh_box is not None:
         components = (partial(PhotonBox, *mesh_box, box.composition),)
+    else:
+        components = (_ray_body(box, visits, path),)
+    if (
+        analytic is not None
+        and not components
+        and cylinder is None
+        and body is None
+        and (
+            any(not isinstance(leaf.item, (Box, Cylinder)) for leaf in analytic[1].leaves)
+            or any(op < 0 and op != _UNION for op in analytic[1].code)
+        )
+    ):
+        components = (_ray_body(box, visits, path),)
     return bounds_mm, _Volume(
         path,
         box,
@@ -82,6 +96,14 @@ def _volume(
         facets,
         cylinder,
         components,
+    )
+
+
+def _ray_body(box, visits, path):
+    from ..montecarlo.transport._cell_boundary import RayBody
+
+    return partial(
+        RayBody, box.center_ang, box.axes, box.half_extent_ang, box.composition, path, visits
     )
 
 
@@ -252,6 +274,19 @@ def _boolean_filter_recipe(part):
     )
 
 
+def _aligned_box_visits(bounds, p, d):
+    """Clip a forward ray against the original assembly planes in mm.
+
+    ADR-0025. Both sides of a contact use (face - p) / d, avoiding
+    independent rounding of two local origins. Parallel rays retain
+    lower-inclusive, upper-exclusive ownership. One box gives one chord.
+    Validation: assembly-photon-flights, general-scene-coupling
+    """
+    lo, hi = _clip_axes(p[None, :], d[None, :], bounds, 1)
+    if hi[0, 0] > lo[0, 0]:
+        yield float(lo[0, 0]), float(hi[0, 0])
+
+
 def _analytic(assembly, catalog):
 
     for path, part in assembly.occurrences().items():
@@ -259,13 +294,22 @@ def _analytic(assembly, catalog):
             raise ValueError(f"{path}: expected bounded solids with transport role")
         program = compile_solid(part)
         low, high = _bounds(part.item, part.pose)
+        if (
+            isinstance(part.item, Box)
+            and part.pose.normal == (0, 0, 1)
+            and part.pose.x_axis == (1, 0, 0)
+        ):
+            bounds = tuple((i, low[i], high[i]) for i in range(3))
+            visits = partial(_aligned_box_visits, bounds)
+        else:
+            visits = partial(_analytic_visits, program)
         yield _volume(
             path,
             low,
             high,
             part.substance,
             catalog,
-            partial(_analytic_visits, program),
+            visits,
             (part, program),
         )
 
@@ -316,14 +360,18 @@ def _shell_geometry(triangles, pose):
     try:
         planes = _supporting_planes(triangles, mesh._vector((0, 0, 0)))
     except _NonConvex:
-        from ._polyhedral_stl import _PlaneBudget, checked_cells
+        from ._polyhedral_stl import _ContactBudget, _PlaneBudget, checked_cells, checked_faces
 
         try:
             cells = checked_cells(triangles)
+        except _ContactBudget:
+            checked_faces(triangles, bounded=False)
         except _PlaneBudget:
-            # Embeddedness is proven before partitioning. Direct flights use triangles.
-            return None, None
-        return None, _cell_faces(cells, pose)
+            # Embeddedness was already proven before partitioning.
+            pass
+        else:
+            return None, _cell_faces(cells, pose)
+        return None, _Shell(np.asarray(triangles), pose)
     facets = _facets([faces[0] for faces in planes.values()], pose)
     box = _mesh_box(triangles, planes)
     if box is None:
@@ -367,10 +415,9 @@ def prepare_photon_geometry(
     """Compile a CPU photon geometry from an assembly and/or reviewed STL snapshot.
 
     Use transport roles in one common frame (mm). STL shells must be
-    convex or embedded with at most 4096 triangles and 4096 pairs of
-    overlapping closed triangle bounds. Concave line escape needs at
-    most 64 distinct oriented planes and 64 partition plane uses
-    after sharing common prefixes.
+    closed and embedded. Beyond the contact or partition budgets,
+    preparation completes the full contact scan and line escape uses
+    individual triangles. Ambiguous contacts raise during tracing.
     Conservative bounding boxes must be disjoint.
     Reject STEP display triangles and profile windows.
     Pass the result as layers to track_photon_histories with rays in Å.

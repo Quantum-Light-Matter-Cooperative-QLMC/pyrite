@@ -204,6 +204,8 @@ def test_charged_feedback_resources_and_refusal(scene):
         "rim",
         "stl",
         "notch",
+        "curve",
+        "triangles",
     ],
     ids=[
         "False",
@@ -217,6 +219,8 @@ def test_charged_feedback_resources_and_refusal(scene):
         "rim",
         "stl",
         "notch",
+        "curve",
+        "triangles",
     ],
 )
 def test_primary_filter_admission(scene, monkeypatch, route, tmp_path):
@@ -276,10 +280,27 @@ def test_primary_filter_admission(scene, monkeypatch, route, tmp_path):
         enabled = replace(enabled, filters=(), assembly=assembly)
     if route in builds:
         enabled = replace(enabled, filters=(), assembly=builds[route](5))
-    if route == "notch":
+    if route == "triangles":
+        from pyrite.campaign.assembly import TriangleShell
+        from tests.campaign.test_mesh_navigation import _cube
+
+        first, last = _assembly(5).placements
+        vertices = _cube() * [0.5, 0.5, 0.005]
+        vertices[:, :, 0] += vertices[:, :, 2]
+        shell = TriangleShell(vertices.tolist())
+        assembly = Assembly((replace(first, item=shell), last))
+        enabled = replace(
+            enabled, filters=(), assembly=Assembly.from_manifest(assembly.to_manifest())
+        )
+    if route in ("notch", "curve"):
+        from pyrite.geometry import Cylinder
+
         first, last = _assembly(5).placements
         shape = CSG(
-            "difference", first.item, Box((0.25, 0.25, 1)), right_pose=PlanarPose((0.25, 0, 0))
+            "difference",
+            first.item,
+            Cylinder(0.125, 1) if route == "curve" else Box((0.25, 0.25, 1)),
+            right_pose=PlanarPose((0.25, 0, 0)),
         )
         enabled = replace(
             enabled, filters=(), assembly=Assembly((replace(first, item=shape), last))
@@ -524,7 +545,7 @@ def test_round_filter_refusals(scene, monkeypatch):
     with pytest.raises(ValueError, match="/last"):
         replace(hollow_scene, physics=pr.Physics())
     feedback = replace(scene.physics.photon_transport, charged_feedback=True)
-    with pytest.raises(ValueError, match="CPU photon-only continuum"):
+    with pytest.raises(ValueError, match="shell-soft-hard"):
         build_case(replace(hollow_scene, physics=replace(scene.physics, photon_transport=feedback)))
     bound = replace(scene, filters=(), assembly=_round_filter(5))
     with pytest.raises(ValueError, match="match"):
@@ -555,7 +576,6 @@ def test_drilled_filter_scene_replay(scene, monkeypatch, tmp_path):
     from pyrite.montecarlo.geometry import sample_to_lab_R
     from pyrite.montecarlo.transport import photon_navigation
     from pyrite.montecarlo.transport.photon_cuda import scene_first_interactions_cuda
-    from pyrite.montecarlo.transport.photon_reentry import scene_feedback_stage
 
     first = _assembly(5).placements[0]
     drilled = CSG("difference", first.item, Cylinder(0.2, 0.02))
@@ -595,8 +615,9 @@ def test_drilled_filter_scene_replay(scene, monkeypatch, tmp_path):
                 boxes=context["boxes"],
                 implementation=implementation,
             )
-    with pytest.raises(ValueError, match="charged feedback"):
-        scene_feedback_stage((), boxes=context["boxes"], photon_cutoff_eV=1000)
+    from pyrite.montecarlo.transport._cell_grid import filter_cells
+
+    assert filter_cells(context["boxes"][0]).visits_mm is context["boxes"][0].visits_mm
 
     record = _checkpoint_record(enabled, case, monkeypatch, tmp_path)
     report = assembly.inspect_photon_scene(enabled)
@@ -923,8 +944,8 @@ def test_rectilinear_stl_bore_scene_replay(scene, tmp_path, monkeypatch, shear):
     review["assignments"]["/1"]["role"] = "transport"
     transport = freeze_inspection(data, review, catalog=CATALOG)
     prepared = prepare_photon_geometry(stl=transport, catalog=CATALOG)
-    with pytest.raises(ValueError, match="charged feedback"):
-        prepared._charged_boxes((), None, None, "cpu")
+    (charged,) = prepared._charged_boxes((), None, None, "cpu")
+    assert charged.span(np.array([-2e7, 0, 5e6]), np.array([1, 0, 0])) == (0.5e7, 1.5e7)
     from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces, box_field_average
 
     # Traverse the emitting arm at a fixed depth, collecting the far arm
@@ -1124,8 +1145,8 @@ def test_refined_bore_rejects_contact_and_checks_large_shell(tmp_path):
     from tests.campaign.test_mesh_navigation import _snapshot
 
     refined = _subdivide(_subdivide(_sheared_frame()))
-    with pytest.raises(ValueError, match="candidate face pairs"):
-        prepare_photon_geometry(stl=_snapshot(tmp_path, refined), catalog=CATALOG)
+    prepared = prepare_photon_geometry(stl=_snapshot(tmp_path, refined), catalog=CATALOG)
+    assert list(prepared._volumes[0].visits_mm((-5, 0, 0), (1, 0, 0))) == [(2, 4), (6, 8)]
     shell = _persist_plate(tmp_path, refined)
     assert [s.length_mm for s in shell.trace((-5, 0, 0), (1, 0, 0)) if s.paths] == [2, 2]
 

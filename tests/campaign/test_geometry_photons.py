@@ -158,7 +158,7 @@ def test_refuse_coupled_scene_before_first_flight():
     from tests.montecarlo.transport.test_photon_coupling import HalfRadiator
 
     geom = prepare_photon_geometry(Assembly((_plate(),)), catalog=CATALOG)
-    with pytest.raises(ValueError, match="charged feedback requires Box"):
+    with pytest.raises(ValueError, match="shell materials"):
         scene_feedback_stage(geom, photon_cutoff_eV=1e3)
     with pytest.raises(ValueError, match="charged"):
         track_coupled_histories(
@@ -246,8 +246,9 @@ def test_only_axial_supports_give_an_exact_local_mesh_box(tmp_path):
     # A sheared parallelepiped still has six supporting planes.
     triangles[:, :, 0] += triangles[:, :, 2]
     geometry = prepare_photon_geometry(stl=_snapshot(tmp_path, triangles), catalog=CATALOG)
-    with pytest.raises(ValueError, match="charged feedback"):
-        geometry._charged_boxes((), None, None, "cpu")
+    (sheared,) = geometry._charged_boxes((), None, None, "cpu")
+    # In the local envelope, x = 0 crosses only the middle 2 mm.
+    np.testing.assert_allclose(sheared.span(np.zeros(3), np.array([0, 0, 1])), (2e7, 4e7))
 
 
 def test_crossed_slots_keep_four_separated_feedback_boxes():
@@ -327,5 +328,19 @@ def test_many_plane_bore_keeps_direct_photon_flights(tmp_path):
     # The inner polygon lies between its apothem and unit radius.
     assert np.cos(np.pi / 33) - np.finfo(np.float32).eps <= start <= 1
     assert end == 2 * start
-    with pytest.raises(ValueError, match="64 plane uses"):
-        model._escape_solids("CXR")
+    from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces
+
+    solids = model._escape_solids("CXR")
+    # A source inside the near wall sees its residual thickness plus the far wall.
+    a, b = np.array([[0, -1.7e7, -2.5e6]]), np.array([[0, -1.3e7, -2.5e6]])
+    _, weights, left, right, slopes = box_escape_pieces(a, b, (0, 1, 0), solids, emitter=0)
+    np.testing.assert_allclose((weights @ (left + right) / 2), [1.5e7], rtol=1e-14)
+    np.testing.assert_allclose(slopes[:, 1], -1, atol=1e-14)
+    # A transverse segment crosses the inner shadow twice. Compare each
+    # affine midpoint with the independent stored-coordinate ray query.
+    a, b = np.array([[-2.2e7, -3e7, 0]]), np.array([[2.2e7, -3e7, 0]])
+    _, weights, left, right = box_escape_pieces(a, b, (0, 1, 0), solids)
+    for t, value in zip(weights.cumsum() - weights / 2, (left + right)[:, 0] / 2, strict=True):
+        point = (a[0] + t * (b[0] - a[0])) / 1e7
+        spans = model._volumes[0].visits_mm(point, (0, 1, 0))
+        assert value == pytest.approx(sum(float(y - x) * 1e7 for x, y in spans), abs=1e-6, rel=0)

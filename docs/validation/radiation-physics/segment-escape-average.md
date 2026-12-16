@@ -571,3 +571,14 @@ a box whose forward column is that radius. For a flight along $y$
 from 0 to 4000 Å viewed along $+x$, the ratio of the spectra is the
 uniform mean of $\exp[\mu(R-\sqrt{R^2-y^2})]$. A 32-node Gauss–Legendre
 integral checks this ratio independently of the panel partition.
+
+## Direct triangle projection
+
+For each [projected triangle](../beam-transport/general-mesh-navigation.md#triangle-shadows)
+with outward normal $n$ through $a$, write $t=n\cdot(a-p)/(n\cdot d)$
+in Å and $s=\operatorname{sign}(n\cdot d)$. The length $L=\sum s t$
+adds exits and subtracts entries. For a convex source this leaves
+one exit. Evaluate the affine sum at each one-sided endpoint before
+rounding and use the same Beer integral as for planes. Independent
+review recovered a mean 1.5 mm for the 33-sided annulus near-wall
+flight. Transverse pieces match direct midpoint queries.
