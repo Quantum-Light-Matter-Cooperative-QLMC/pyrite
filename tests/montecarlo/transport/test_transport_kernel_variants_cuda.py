@@ -177,3 +177,36 @@ def test_variants_separate_precision_and_reject_unknown_precision():
     with pytest.raises(ValueError, match="transport precision must be one of"):
         transport_kernel_variant(switches, "fp32")
     assert transport_kernel_variant.cache_info().currsize == before
+
+
+@pytest.mark.hardware
+@requires_cuda
+def test_search_hints_preserve_knots_clamps_and_stale_layer_indices():
+    import cupy as cp
+
+    from pyrite.montecarlo._cupy_jit import jit
+    from pyrite.montecarlo.transport import _jit_device as dev
+    from pyrite.montecarlo.transport import _jit_shell_device as shell
+
+    @jit.rawkernel()
+    def probe(grid, values, energy, hints, result):
+        i = np.int32(jit.threadIdx.x)
+        row = dev.I32_ONE
+        count = dev.I32_THREE
+        rate, upper = dev._dEds_sbethe(grid, values, row, count, energy[i], hints[i])
+        result[i, 0] = rate
+        result[i, 1] = upper
+        result[i, 2] = shell._elastic_grid_lower(grid, row, count, cp.log(energy[i]), hints[i])
+
+    # At ln E = 0, SBETHE takes the interval ending here, ELSEPA the one starting here.
+    energy = cp.tile(cp.asarray([0.1, 0.75, 1.0, 1.25, 4.0]), 4)
+    hints = cp.repeat(cp.asarray([0, 1, 2, 9], dtype=cp.int32), 5)
+    grid = cp.asarray([99.0, -1.0, 0.0, 1.0])
+    values = cp.asarray([99.0, 0.2, 0.7, -0.5])
+    result = cp.empty((20, 3))
+    probe((1,), (20,), (grid, values, energy, hints, result))
+    runs = cp.asnumpy(result).reshape(4, 5, 3)
+    for run in runs[1:]:
+        np.testing.assert_array_equal(run, runs[0])
+    np.testing.assert_array_equal(runs[0, :, 1], [1, 1, 1, 2, 2])
+    np.testing.assert_array_equal(runs[0, :, 2], [0, 0, 1, 1, 1])

@@ -44,6 +44,7 @@ from pyrite.montecarlo.transport.continuation import (
     _drive_continuation_rounds,
 )
 from pyrite.montecarlo.transport.events import (
+    EVENT_CUTOFF,
     EVENT_HARD_INELASTIC,
     EVENT_HARD_RADIATIVE,
     TransportStepLimitError,
@@ -789,6 +790,7 @@ def test_direct_photon_rows_preserve_discrete_forward_scores():
         continuation=TransportContinuationConfig(
             rows_per_round=31,
             active_histories=29,
+            _photon_tail_rows=512,
             _photon_score_floor_eV=10_000.0,
             _photon_rows_per_history=1,
         ),
@@ -876,3 +878,48 @@ def test_compact_path_statistics_match_full_rows(quantum, lanes, shell):
     if quantum == 1:
         assert any(r["refilled"] > 0 for r in records)
         assert rows.max() > quantum
+
+
+@pytest.mark.parametrize("config", [REFERENCE, _continued(7, 37)])
+@pytest.mark.parametrize("precision, flag", [("fp64", 1), ("mixed", 2)])
+def test_lazy_cutoff_skip_is_bitwise(config, precision, flag, monkeypatch):
+    """The CUDA lazy midpoint cutoff (#2123) skips only solves that cannot truncate."""
+    from pyrite.montecarlo.transport import _jit_launch
+
+    def run():
+        return simulate_trajectories(
+            E0_keV=60.0,
+            Ne=300,
+            thickness_ang=4_000.0,
+            composition=[("Si", 0.05)],
+            E_cut_keV=10.0,
+            seed=42,
+            energy_model="midpoint",
+            max_dE_frac=0.05,
+            stopping_tables=[resolve_catalog_table("silicon").arrays()],
+            radiative_model="bremslib-soft-hard",
+            radiative_cutoff_eV=1_000.0,
+            bremslib_tables={"Si": _table(1e5, atomic_number=14)},
+            transport_core="cuda",
+            transport_precision=precision,
+            transport_lut_config=NO_LUT,
+            per_electron_config=config,
+        )
+
+    flags = []
+    bound_args = _jit_launch._cutoff_bound_args
+
+    def recorded(*args):
+        result = bound_args(*args)
+        flags.append(int(result[0]))
+        return result
+
+    monkeypatch.setattr(_jit_launch, "_cutoff_bound_args", recorded)
+    lazy = run()
+    assert flags and set(flags) == {flag}
+    monkeypatch.setattr(
+        _jit_launch, "_cutoff_bound_args", lambda *args: (np.int32(0), cupy.zeros(1))
+    )
+    eager = run()
+    assert np.count_nonzero(_host(eager["event_kind"]) == EVENT_CUTOFF) > 0
+    _assert_identical(eager, lazy)

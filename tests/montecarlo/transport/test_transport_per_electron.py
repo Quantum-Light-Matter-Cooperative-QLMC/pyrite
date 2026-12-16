@@ -531,6 +531,33 @@ def test_cuda_midpoint_first_flight_agrees_with_the_cpu_reference(use_lut):
 
 
 @pytest.mark.hardware
+@pytest.mark.slow
+@requires_cuda
+def test_cuda_substeps_spend_the_first_flight_optical_depth():
+    """The last substep must consume only the residual of the opening draw."""
+    case = dict(
+        Ne=24,
+        thickness_ang=4_000.0,
+        elastic_model="sr",
+        radiative_model="uncoupled",
+        energy_model="midpoint",
+        max_dE_frac=0.002,
+        transport_lut_config=TransportLUTConfig(enabled=False),
+    )
+    cpu = _run(transport_core="per-electron", **case)
+    gpu = _run(transport_core="cuda", transport_precision="fp64", **case)
+
+    # Compare through the first collision, before rotation roundoff can
+    # accumulate. The fixed seed exercises both split and unsplit flights.
+    first = cpu["flight_id"] == 0
+    actual = gpu["flight_id"] == 0
+    assert cpu["substep_id"][first].max() > 1
+    for key in ("elec_id", "substep_id"):
+        np.testing.assert_array_equal(cpu[key][first], gpu[key][actual])
+    np.testing.assert_allclose(cpu["L_ang"][first], gpu["L_ang"][actual], rtol=1e-12)
+
+
+@pytest.mark.hardware
 @requires_cuda
 def test_cuda_cutoff_crossing_truncates_the_terminal_flight():
     composition = [("C", 0.1136)]

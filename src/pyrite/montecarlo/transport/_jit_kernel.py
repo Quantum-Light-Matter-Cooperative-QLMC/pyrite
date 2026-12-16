@@ -27,11 +27,8 @@ from ._jit_device import (
     F64_TEN,
     F64_TWO,
     F64_ZERO,
-    FACE_NONE,
-    FACE_X_MAX,
     FACE_X_MIN,
     FACE_Y_MAX,
-    FACE_Y_MIN,
     FACE_Z_MAX,
     FACE_Z_MIN,
     I8_BACKSCATTERED,
@@ -52,15 +49,18 @@ from ._jit_device import (
     _advance_groove_surface,
     _alpha_sr_joy,
     _beta_from_keV,
+    _cutoff_solve_idle,
     _dEds_packed,
     _dEds_sbethe,
     _elsepa_quantile_mu,
+    _first_prism_exit,
     _first_surface_event,
     _groove_mul,
     _interp_mott_log_alpha,
     _load_continuation,
     _rate_mott,
     _rate_sr,
+    _remaining_depth,
     _save_continuation,
     _searchsorted_right,
     _smooth_path_increment,
@@ -97,7 +97,7 @@ from ._jit_mixed_device import (
     _mixed_step_end,
     _mixed_step_length,
 )
-from ._jit_moment_lookup_device import _rad_transport_moment
+from ._jit_moment_lookup_device import _rad_transport_moment, _rad_transport_moments
 from ._jit_radiative_device import (
     F64_KEV_PER_EV,
     RAD_HARD_RATE,
@@ -108,6 +108,7 @@ from ._jit_radiative_device import (
 from ._jit_shell_device import (
     I16_NO_CHANNEL,
     I32_POSITRON_BRANCH,
+    _elastic_grid_lower,
     _hard_primary_cosine,
     _hard_secondary_cosine,
     _log_grid_fraction,
@@ -138,6 +139,7 @@ path_statistics_on = I32_ZERO
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 F64_RADIATIVE_SWITCH_KEV = np.float64(1e5)
 table_real = math_real = np.float64
+flight_log = xp.log
 
 
 def _transport_kernel(
@@ -166,6 +168,7 @@ def _transport_kernel(
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
     photon_floor, photon_cap, photon_count,
     path_x, path_y, path_z, path_width, path_sum, path_rows,
+    cut_lazy, cut_bound,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
@@ -214,6 +217,13 @@ def _transport_kernel(
     electron_offset = electron_index * I32_THREE
     elastic_stream_key = stream_key[electron_index]
     elastic_draw_counter = U64_ZERO
+    # Launch-local search hints only. Resuming with cold hints is exact.
+    elastic_lower_index = I32_ZERO
+    sbethe_upper = I32_ONE
+    # Only ELSEPA scattering leaves a reusable endpoint log. A resume,
+    # hard energy debit or any other event starts without a cached value.
+    have_elastic_log = False
+    log_E_eV = table_real(0.0)
     local_segment_count = I32_ZERO
     cutoff_energy_keV = E_cut_by_electrons[electron_index]
     # Per-thread optical-depth budget and flight identity; -1.0 marks "no flight
@@ -264,7 +274,9 @@ def _transport_kernel(
         energy_keV = E_keV[electron_index]
         total_rate = F64_ZERO
         element_index = I32_ZERO
-        log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
+        if not have_elastic_log:
+            log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
+        have_elastic_log = False
         sr_factor = F64_ZERO
         if elastic_model_code == I32_ZERO:
             sr_factor = _sr_energy_factor(energy_keV)
@@ -272,8 +284,8 @@ def _transport_kernel(
             if elastic_model_code == I32_TWO:
                 el_row = el_start[element_row_offset + element_index]
                 elastic_energy_count = el_len[element_row_offset + element_index]
-                elastic_lower_index = _log_grid_lower(
-                    el_logE, el_row, elastic_energy_count, log_E_eV
+                elastic_lower_index = _elastic_grid_lower(
+                    el_logE, el_row, elastic_energy_count, log_E_eV, elastic_lower_index
                 )
                 elastic_fraction = _log_grid_fraction(
                     el_logE, el_row, elastic_energy_count, log_E_eV, elastic_lower_index
@@ -300,7 +312,7 @@ def _transport_kernel(
             element_index += I32_ONE
         mean_free_path_ang = np.float64(1e8) / total_rate
         if elastic_optical_depth < F64_ZERO:
-            elastic_optical_depth = -xp.log(
+            elastic_optical_depth = -flight_log(
                 _stream_uniform(elastic_stream_key, elastic_draw_counter)
             )
             elastic_draw_counter = elastic_draw_counter + U64_ONE
@@ -333,18 +345,16 @@ def _transport_kernel(
         upper_flight = rad_on == I32_TWO and energy_keV > F64_RADIATIVE_SWITCH_KEV
         rad_layer = layer_index + (n_layers if upper_flight else I32_ZERO)
         if rad_on != I32_ZERO:
-            rad_soft = _rad_transport_moment(
-                RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
+            # One table search for both moments; ``log_E_eV`` is this energy's log.
+            rad_soft, mu_rad = _rad_transport_moments(
+                rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
                 rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
-                table_real(rad_cutoff_eV), rad_plasma,
-            )  # fmt: skip
-            mu_rad = _rad_transport_moment(
-                RAD_HARD_RATE, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident, rad_nominal,
-                rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red, table_real(energy_keV * F64_EV_PER_KEV),
-                table_real(rad_cutoff_eV), rad_plasma,
+                log_E_eV, table_real(rad_cutoff_eV), rad_plasma,
             )  # fmt: skip
             if radiative_optical_depth < F64_ZERO:
-                radiative_optical_depth = -xp.log(_stream_uniform(rad_key, radiative_draw_counter))
+                radiative_optical_depth = -flight_log(
+                    _stream_uniform(rad_key, radiative_draw_counter)
+                )
                 radiative_draw_counter = radiative_draw_counter + U64_ONE
             if mu_rad > F64_ZERO and radiative_optical_depth / mu_rad < step_length_ang:
                 step_length_ang = radiative_optical_depth / mu_rad
@@ -395,9 +405,9 @@ def _transport_kernel(
                         mix_radiative = radiative_optical_depth / mix_bound_radiative
                 mix_stopping = F64_ZERO
                 if sbethe_on == I32_ONE:
-                    mix_stopping = _dEds_sbethe(
+                    mix_stopping, sbethe_upper = _dEds_sbethe(
                         L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                        L_sbethe_n[layer_index], table_real(energy_keV),
+                        L_sbethe_n[layer_index], table_real(energy_keV), sbethe_upper,
                     )  # fmt: skip
                 else:
                     mix_stopping = _dEds_packed(
@@ -456,41 +466,11 @@ def _transport_kernel(
         exits_side = False
 
         if finite_footprint == I32_ONE:
-            # Nearest ray/prism intersection, inlined `_first_prism_exit_scalar`.
-            boundary_distance = F64_INF
-            best_face = FACE_NONE
-            half_width_ang = F64_HALF * width_ang
-            half_height_ang = F64_HALF * height_ang
-            if direction_x < F64_ZERO:
-                face_distance = (-half_width_ang - position_x) / direction_x
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_X_MIN
-            if direction_x > F64_ZERO:
-                face_distance = (half_width_ang - position_x) / direction_x
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_X_MAX
-            if direction_y < F64_ZERO:
-                face_distance = (-half_height_ang - position_y) / direction_y
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Y_MIN
-            if direction_y > F64_ZERO:
-                face_distance = (half_height_ang - position_y) / direction_y
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Y_MAX
-            if direction_z < F64_ZERO:
-                face_distance = (layer_top_ang - position_z) / direction_z
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Z_MIN
-            if direction_z > F64_ZERO:
-                face_distance = (layer_bottom_ang - position_z) / direction_z
-                if face_distance > F64_ZERO and face_distance < boundary_distance:
-                    boundary_distance = face_distance
-                    best_face = FACE_Z_MAX
+            boundary_distance, best_face = _first_prism_exit(
+                position_x, position_y, position_z,
+                direction_x, direction_y, direction_z,
+                layer_top_ang, layer_bottom_ang, width_ang, height_ang,
+            )  # fmt: skip
             if step_length_ang > boundary_distance:
                 step_length_ang = boundary_distance
                 crosses_top = best_face == FACE_Z_MIN
@@ -524,18 +504,14 @@ def _transport_kernel(
                 )  # fmt: skip
 
         # 3. Integrate the loss and select the event at the end of this row.
-        reference_dEds = _dEds_packed(
-            L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV
-        )
-        dEds = reference_dEds
+        # The spliced rate only where read: without SBETHE, or as Urban's reference (#2123).
         stopping_scale = F64_ONE
         if sbethe_on == I32_ONE:
-            sbethe_row = layer_index * sbethe_width
-            dEds = _dEds_sbethe(
-                L_sbethe_logE, L_sbethe_logS, sbethe_row, L_sbethe_n[layer_index],
-                table_real(energy_keV),
-            )  # fmt: skip
-            stopping_scale = dEds / reference_dEds
+            dEds, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(energy_keV), sbethe_upper)  # fmt: skip
+            if straggle_on == I32_ONE and inelastic_on == I32_ZERO:
+                stopping_scale = dEds / _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV)  # fmt: skip
+        else:
+            dEds = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, energy_keV)  # fmt: skip
         # Soft radiative stopping joins after the collision-only scale, as a mean.
         rad_dEds = F64_ZERO
         if rad_on != I32_ZERO:
@@ -647,18 +623,20 @@ def _transport_kernel(
         else:
             switch_first = upper_flight and cutoff_energy_keV < F64_RADIATIVE_SWITCH_KEV
             stop_energy = F64_RADIATIVE_SWITCH_KEV if switch_first else cutoff_energy_keV
-            if energy_model_code == I32_ONE:
+            if energy_model_code == I32_ONE and _cutoff_solve_idle(
+                cut_lazy, cut_bound[layer_index], energy_keV, stop_energy, step_length_ang
+            ):
+                # The CPU core's lazy cutoff (#841, #2123): the distance provably
+                # exceeds the step, so the solve cannot truncate this row.
+                cutoff_distance = F64_INF
+            elif energy_model_code == I32_ONE:
                 # The midpoint rule has E_end = E_cut at the cutoff, so the truncation
                 # distance solves the scheme at E_mid = (E_start + E_cut)/2.
                 cutoff_energy = F64_HALF * (energy_keV + stop_energy)
-                cutoff_rate = _dEds_packed(
-                    L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy
-                )
                 if sbethe_on == I32_ONE:
-                    cutoff_rate = _dEds_sbethe(
-                        L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                        L_sbethe_n[layer_index], table_real(cutoff_energy),
-                    )  # fmt: skip
+                    cutoff_rate, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(cutoff_energy), sbethe_upper)  # fmt: skip
+                else:
+                    cutoff_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, cutoff_energy)  # fmt: skip
                 if rad_on != I32_ZERO:
                     cutoff_rate -= _rad_transport_moment(
                         RAD_SOFT, rad_layer, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
@@ -701,15 +679,10 @@ def _transport_kernel(
                     # then evaluate at (E_start + predicted_energy_keV)/2.
                     predicted_energy_keV = energy_keV + dEds * step_length_ang
                     midpoint_energy = F64_HALF * (energy_keV + predicted_energy_keV)
-                    midpoint_rate = _dEds_packed(
-                        L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements,
-                        midpoint_energy,
-                    )  # fmt: skip
                     if sbethe_on == I32_ONE:
-                        midpoint_rate = _dEds_sbethe(
-                            L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width,
-                            L_sbethe_n[layer_index], table_real(midpoint_energy),
-                        )  # fmt: skip
+                        midpoint_rate, sbethe_upper = _dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, L_sbethe_n[layer_index], table_real(midpoint_energy), sbethe_upper)  # fmt: skip
+                    else:
+                        midpoint_rate = _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, midpoint_energy)  # fmt: skip
                     if rad_on != I32_ZERO:
                         rad_mid_energy = (
                             max(midpoint_energy, F64_RADIATIVE_SWITCH_KEV)
@@ -944,17 +917,19 @@ def _transport_kernel(
             pos[electron_offset + I32_TWO] = position_z + step_length_ang * direction_z
         E_keV[electron_index] = end_energy_keV
         clock[electron_index] = end_time_ang
-        elastic_optical_depth -= step_length_ang / mean_free_path_ang
-        if elastic_optical_depth < F64_ZERO:
-            elastic_optical_depth = F64_ZERO
-        if inelastic_on == I32_ONE:
-            hard_optical_depth -= step_length_ang * mu_hard
-            if hard_optical_depth < F64_ZERO:
-                hard_optical_depth = F64_ZERO
-        if rad_on != I32_ZERO:
-            radiative_optical_depth -= step_length_ang * mu_rad
-            if radiative_optical_depth < F64_ZERO:
-                radiative_optical_depth = F64_ZERO
+        # Detailed collisions and surfaces reset every depth, and exits
+        # never suspend. Only numerical substeps reuse the residuals.
+        # Mixed elastic hinges and deltas can also keep hard clocks alive.
+        if mixed_on == I32_ONE or energy_limited:
+            elastic_optical_depth = _remaining_depth(
+                elastic_optical_depth, step_length_ang / mean_free_path_ang
+            )
+            if inelastic_on == I32_ONE:
+                hard_optical_depth = _remaining_depth(hard_optical_depth, step_length_ang * mu_hard)
+            if rad_on != I32_ZERO:
+                radiative_optical_depth = _remaining_depth(
+                    radiative_optical_depth, step_length_ang * mu_rad
+                )
         if mixed_on == I32_ONE:
             if mix_step_open:
                 mix_state[mix_at + I32_MIX_LEFT] = xp.maximum(
@@ -1088,9 +1063,10 @@ def _transport_kernel(
                                 if elastic_model_code == I32_TWO:
                                     el_row = el_start[element_row_offset + k_el]
                                     elastic_energy_count = el_len[element_row_offset + k_el]
-                                    elastic_lower_index = _log_grid_lower(
-                                        el_logE, el_row, elastic_energy_count, log_E_eV
-                                    )
+                                    elastic_lower_index = _elastic_grid_lower(
+                                        el_logE, el_row, elastic_energy_count, log_E_eV,
+                                        elastic_lower_index,
+                                    )  # fmt: skip
                                     elastic_fraction = _log_grid_fraction(
                                         el_logE, el_row, elastic_energy_count, log_E_eV,
                                         elastic_lower_index,
@@ -1153,12 +1129,14 @@ def _transport_kernel(
                             # `_sample_cos_theta_elsepa`.
                             el_row = el_start[element_row_offset + sel]
                             elastic_energy_count = el_len[element_row_offset + sel]
-                            log_E_sel = xp.log(table_real(E_keV[electron_index] * np.float64(1e3)))
-                            elastic_lower_index = _log_grid_lower(
-                                el_logE, el_row, elastic_energy_count, log_E_sel
-                            )
+                            have_elastic_log = True
+                            log_E_eV = xp.log(table_real(E_keV[electron_index] * np.float64(1e3)))
+                            elastic_lower_index = _elastic_grid_lower(
+                                el_logE, el_row, elastic_energy_count, log_E_eV,
+                                elastic_lower_index,
+                            )  # fmt: skip
                             elastic_fraction = _log_grid_fraction(
-                                el_logE, el_row, elastic_energy_count, log_E_sel,
+                                el_logE, el_row, elastic_energy_count, log_E_eV,
                                 elastic_lower_index,
                             )  # fmt: skip
                             if mixed_on == I32_ONE:

@@ -23,7 +23,7 @@ from ..._util.env import env_value
 #: Precision ``auto`` selects on the exact CUDA core.
 DEFAULT_TRANSPORT_PRECISION = "mixed"
 #: Identity marker of the default precision policy.
-TRANSPORT_PRECISION_MODEL = "cuda-exact-mixed-fp32-tables-v2"
+TRANSPORT_PRECISION_MODEL = "cuda-exact-mixed-fp32-tables-v4"
 
 
 def validate_transport_precision(value: object) -> str:

@@ -625,10 +625,47 @@ DEFAULT_FLUSH_MIB = 2048
 CONE_BAND_SCORING_MODEL = "cuda-fp32-packed-source-bands-v2"
 
 
-def resolve_block(args, scene, spec):
-    """Use larger continuation passes when the row sink bounds retained storage."""
+def _direct_block(args, scene, request):
+    """Measured four-slot populations for thin W targets (#2073, #2123).
+
+    The full-row estimate would drain a separate tail every 4210 histories.
+    Keep the ordinary budget outside the measured range. Peak device use
+    was below 5 GiB; require 8 GiB available including pool headroom.
+    """
+    if not (
+        request is not None
+        and args.discrete_direct_rows == 4
+        and args.device_staging
+        and args.transport_precision == "fp64"
+        and args.scratch_mib >= 4096
+        and request["arm"] == "ss"
+        and request["score_floor_keV"] >= 10
+        and scene["material"] == "W"
+        and scene["angle_deg"] == 0
+        and scene["t_over_r"] <= 0.1
+        and scene["energy_keV"] <= 10_000
+    ):
+        return None
+    import cupy as cp
+
+    free, total = cp.cuda.runtime.memGetInfo()
+    if min(free, total * args.pool_fraction) < 8 * 1024**3:
+        return None
+    if scene["energy_keV"] <= 300:
+        return 3_845_091
+    # King 23957: one large pass saved 3.23 s over two half-size passes.
+    # Keep the smaller measured population for the 4 GiB scratch budget.
+    return 1_703_936 if args.scratch_mib >= 8192 else 851_968
+
+
+def resolve_block(args, scene, spec, request=None):
+    """Use larger passes when direct emission or a row sink limits retention."""
     if args.block:
         return args.block
+    if not args.block_rows:
+        direct = _direct_block(args, scene, request)
+        if direct is not None:
+            return direct
     ordinary = scene_block(
         scene, args.block_rows or spec["block_rows"], spec["max_block_histories"]
     )
@@ -656,6 +693,24 @@ def resolve_block(args, scene, spec):
                 return 328_495
             return max(ordinary, scene_block(scene, 42_951 * 8320, 42_951))
     return ordinary
+
+
+def resolve_rounds(args, scene):
+    """Choose physical launch limits independently of the four output slots."""
+    if args.rows_per_round is not None or args.discrete_tail_rows is not None:
+        rows = 256 if args.rows_per_round is None else args.rows_per_round
+        return rows, args.discrete_tail_rows
+    # #2123: on large high-energy passes, reduce synchronizations without
+    # paying the divergence cost of running 4096 steps in the dense rounds.
+    if (
+        args.discrete_direct_rows == 4
+        and args.device_staging
+        and args.transport_precision == "fp64"
+        and min(args.histories, args.block) >= 262_144
+        and scene["energy_keV"] >= 10_000
+    ):
+        return 1024, 4096
+    return 256, None
 
 
 def resolve_device_rows(args):
@@ -1148,13 +1203,17 @@ def main():
         "--block",
         type=int,
         default=0,
-        help="histories per block; 0: memory-checked block for a streaming point cone or "
+        help="histories per block; 0: memory-checked block for direct emission or a streaming point cone, else "
         "block_rows / the scene's rows_per_history, capped at max_block_histories (scenes.json)",
     )
     parser.add_argument(
         "--block-rows", type=int, default=0, help="retained-row budget per block; 0: scenes.json"
     )
-    parser.add_argument("--rows-per-round", type=int, default=256)
+    parser.add_argument(
+        "--rows-per-round",
+        type=int,
+        help="fixed physical quantum (default 256, or 1024 then 4096 for large direct 10 MeV passes)",
+    )
     parser.add_argument("--device-staging", action="store_true")
     parser.add_argument(
         "--device-segments",
@@ -1236,6 +1295,11 @@ def main():
         type=int,
         metavar="SLOTS",
         help="emit photon and terminal rows directly with this many slots per active history",
+    )
+    parser.add_argument(
+        "--discrete-tail-rows",
+        type=int,
+        help="physical row quantum for underfilled direct-emission rounds (#2123)",
     )
     parser.add_argument(
         "--forward-pool",
@@ -1387,6 +1451,14 @@ def main():
     if args.tally == "absorbing" and (args.forward_request or args.forward_rule):
         parser.error(
             "--tally absorbing cannot be combined with --forward-request or --forward-rule"
+        )
+    initial_rows = 256 if args.rows_per_round is None else args.rows_per_round
+    if args.discrete_tail_rows is not None and (
+        args.discrete_direct_rows is None
+        or not args.discrete_direct_rows <= initial_rows <= args.discrete_tail_rows <= 2**31 - 1
+    ):
+        parser.error(
+            "--discrete-tail-rows requires direct slots <= rows per round <= tail <= int32 max"
         )
     if args.discrete_direct_rows is not None and args.discrete_direct_rows <= 0:
         parser.error("--discrete-direct-rows requires a positive capacity")
@@ -1552,7 +1624,8 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
-    args.block = resolve_block(args, scene, spec)
+    args.block = resolve_block(args, scene, spec, forward_request)
+    args.rows_per_round, args.discrete_tail_rows = resolve_rounds(args, scene)
     args.block_rows = args.block_rows or spec["block_rows"]
     args.max_steps = args.max_steps or scene["max_steps"]
     if forward is not None:
@@ -1733,6 +1806,7 @@ def main():
                 discrete.floor_eV if discrete is not None and not args.discrete_retain_all else None
             ),
             _photon_rows_per_history=args.discrete_direct_rows,
+            _photon_tail_rows=args.discrete_tail_rows,
         ),
     )
     log = Messages()
@@ -2199,6 +2273,8 @@ def main():
             estimator="forward-discrete-split" if args.discrete_split_draws else "forward-discrete",
             row_retention=retention,
             direct_rows_per_history=args.discrete_direct_rows,
+            direct_max_batch=config.max_batch,
+            direct_tail_rows=args.discrete_tail_rows,
             purpose="profiling",
             discrete_forward=discrete.record(),
             discrete_scoring_profile=discrete.profile(),

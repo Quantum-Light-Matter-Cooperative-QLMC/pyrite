@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import cupy as xp
 import numpy as np
 
+from . import _jit_cutoff_bound as _cutoff
 from ._continuation_statistics import SMOOTH_PATH_WIDTH
 from ._jit_device import _stage_urban_levels
 from ._jit_kernel import _transport_kernel
@@ -79,6 +80,64 @@ def _float32_table(table, complement=False):
     else:
         _FLOAT32_TABLES.move_to_end(key)
     return entry[1]
+
+
+# Lazy midpoint cutoff bounds (#2123), keyed like the float32 tables by their
+# sources' device pointers; each entry holds its sources.
+_CUTOFF_BOUNDS: OrderedDict = OrderedDict()
+_CUTOFF_BOUND_SLOTS = 16
+
+
+def _cutoff_bound_args(
+    enabled, sbethe_on, L_sbethe_n, L_sbethe_logS, radiative_args, E_cut, mixed_logE
+):
+    """Cache launch bounds by source arrays. Mixed builds also key on the SBETHE grid."""
+    sources = (L_sbethe_n, L_sbethe_logS, E_cut)
+    if mixed_logE is not None:
+        sources += (mixed_logE,)
+    if radiative_args is not None:
+        sources += (radiative_args[2], radiative_args[10])
+    if not (enabled and sbethe_on):
+        return np.int32(0), xp.zeros(L_sbethe_n.size, dtype=xp.float64)
+    key = tuple((int(a.data.ptr), int(a.size), a.dtype.str) for a in sources)
+    entry = _CUTOFF_BOUNDS.get(key)
+    if entry is None:
+        n_layers = int(L_sbethe_n.size)
+        if mixed_logE is not None:
+            packed = None
+            if radiative_args is not None:
+                packed = xp.asnumpy(_float32_table(radiative_args[10]))
+            bound = _cutoff.mixed_cutoff_bound(
+                xp.asnumpy(L_sbethe_n),
+                xp.asnumpy(_float32_table(mixed_logE.reshape(-1))).reshape(n_layers, -1),
+                xp.asnumpy(_float32_table(L_sbethe_logS.reshape(-1))).reshape(n_layers, -1),
+                packed,
+                np.float32(float(E_cut.min()) * 1e3),
+            )
+            entry = (
+                sources,
+                np.int32(2 if bound is not None else 0),
+                xp.zeros(n_layers) if bound is None else xp.asarray(bound),
+            )
+        else:
+            bound = np.zeros(n_layers)
+            log_stopping = xp.asnumpy(L_sbethe_logS).reshape(n_layers, -1)
+            ok = _cutoff.sbethe_cutoff_bound(
+                bound, True, xp.asnumpy(L_sbethe_n).astype(np.int64), log_stopping
+            )
+            if radiative_args is not None:
+                ok = _cutoff.add_soft_moment_bound(
+                    ok, bound, xp.asnumpy(radiative_args[2]), xp.asnumpy(radiative_args[10]),
+                    np.array([float(E_cut.min())]),
+                )  # fmt: skip
+            ok = _cutoff.widen_cutoff_bound(ok, bound)
+            entry = (sources, np.int32(1 if ok else 0), xp.asarray(bound))
+        _CUTOFF_BOUNDS[key] = entry
+        if len(_CUTOFF_BOUNDS) > _CUTOFF_BOUND_SLOTS:
+            _CUTOFF_BOUNDS.popitem(last=False)
+    else:
+        _CUTOFF_BOUNDS.move_to_end(key)
+    return entry[1], entry[2]
 
 
 def _precision_args(args, precision):
@@ -508,6 +567,15 @@ def run_transport_kernel(
                 *_groove_kernel_args(groove_args, E_keV, seg_count),
                 *_photon_row_kernel_args(photon_rows, seg_count),
                 *_path_statistics_kernel_args(path_statistics, E_keV, seg_count),
+                *_cutoff_bound_args(
+                    energy_model_code == 1 and not straggle_on,
+                    sbethe_on,
+                    L_sbethe_n,
+                    L_sbethe_logS,
+                    radiative_args,
+                    E_cut_by_electrons,
+                    L_sbethe_logE if precision == "mixed" else None,
+                ),
             ),
             precision,
         ),

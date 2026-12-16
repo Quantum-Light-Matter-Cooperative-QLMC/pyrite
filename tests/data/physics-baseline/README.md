@@ -729,3 +729,20 @@ case identities advance together so a cached result made with a
 population-wide stream cannot be reused. The four-history fixtures
 still fit in block zero. Only digest and stem pins changed, via
 `pyrite-dev test-suite identity-pins --update-pins`.
+
+## Shared FP64 reciprocal norms in mixed transport (#2123)
+
+The default exact CUDA kernel now normalizes the primary rotation basis and
+outgoing direction by multiplying each component by a shared FP64 reciprocal
+square root. This changes trajectory rounding, so `TRANSPORT_PRECISION_MODEL`
+advances to `cuda-exact-mixed-fp32-tables-v3`. Only identity hashes and stems
+changed in the fixtures. CPU and explicit FP64 transport retain their original
+division order.
+
+## Compensated flight logarithms on HIP (#2123)
+
+The default mixed HIP kernel uses a compensated logarithm for elastic and
+radiative flight depths. An FP32 reciprocal seeds two FP64 corrections.
+The changed rounding advances the shared `TRANSPORT_PRECISION_MODEL` to
+`cuda-exact-mixed-fp32-tables-v4`. CPU, NVIDIA and explicit FP64 transport
+keep their previous arithmetic.

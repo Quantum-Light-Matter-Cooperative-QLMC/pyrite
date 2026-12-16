@@ -115,6 +115,15 @@ def _smooth_path_increment(length, vx, vy, vz, nx, ny, nz, width):
 
 
 @jit.rawkernel(device=True)
+def _remaining_depth(depth, consumed):
+    """Retain the unspent optical depth, clipping negative roundoff at zero."""
+    remaining = depth - consumed
+    if remaining < F64_ZERO:
+        remaining = F64_ZERO
+    return remaining
+
+
+@jit.rawkernel(device=True)
 def _save_continuation(
     offset, integers, counters, depths, step, flight, substep,
     elastic_draw, hard_draw, radiative_draw, elastic_depth, hard_depth, radiative_depth,
@@ -292,12 +301,11 @@ def _first_surface_event(px, pz, dx, dz, spacing, depth, st, ct, transition_code
 
 @jit.rawkernel(device=True)
 def _positive_prism_distance(position, direction, lower, upper):
-    if direction < F64_ZERO:
-        distance = (lower - position) / direction
-    elif direction > F64_ZERO:
-        distance = (upper - position) / direction
-    else:
+    # Select the face first so opposite directions share one FP64 division.
+    if direction == F64_ZERO:
         return F64_INF
+    face = lower if direction < F64_ZERO else upper
+    distance = (face - position) / direction
     return distance if distance > F64_ZERO else F64_INF
 
 
@@ -386,6 +394,20 @@ def _advance_groove_surface(
 
 
 @jit.rawkernel(device=True)
+def _cutoff_solve_idle(lazy, bound, E_keV, E_cut_keV, step_ang):
+    """True when the midpoint cutoff solve provably cannot truncate this row.
+
+    Device twin of ``_jit_cutoff_bound.cutoff_solve_idle`` (#841, #2123); the
+    proof and the per-layer ``bound`` are that module's.
+    """
+    delta = E_keV - E_cut_keV
+    if lazy == I32_TWO:
+        # Mixed tables have a factor-of-two margin for this FP64 product.
+        return delta > bound * step_ang
+    return lazy == I32_ONE and delta > F64_ZERO and delta / bound > step_ang
+
+
+@jit.rawkernel(device=True)
 def _beta_from_keV(E_i):
     lorentz_factor = F64_ONE + E_i * F64_ONE_OVER_511
     inverse_gamma_squared = F64_ONE / (lorentz_factor * lorentz_factor)
@@ -468,7 +490,7 @@ def _dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, row, n_el, E_i):
 
 
 @jit.rawkernel(device=True)
-def _dEds_sbethe(L_logE, L_logS, row, count, E_i):
+def _dEds_sbethe(L_logE, L_logS, row, count, E_i, hint):
     """Log-log interpolate one flattened SBETHE stopping-table row.
 
     The host entry point has already checked the table domain. Endpoint clamps
@@ -477,26 +499,33 @@ def _dEds_sbethe(L_logE, L_logS, row, count, E_i):
     Validation: sbethe-corrected-stopping
     """
     log_e = xp.log(E_i)
-    if log_e <= L_logE[row]:
-        return -xp.exp(L_logS[row])
     last = count - I32_ONE
-    if log_e >= L_logE[row + last]:
-        return -xp.exp(L_logS[row + last])
-
-    lower_idx = I32_ZERO
-    upper_idx = last
-    while lower_idx < upper_idx:
-        mid_idx = (lower_idx + upper_idx) // I32_TWO
-        if L_logE[row + mid_idx] < log_e:
-            lower_idx = mid_idx + I32_ONE
-        else:
-            upper_idx = mid_idx
-    upper = lower_idx
+    # Keep the upper node of the previous query. Recheck against this
+    # layer's grid, including the original left-sided tie rule at knots.
+    upper = hint
+    if not (
+        hint > I32_ZERO
+        and hint <= last
+        and L_logE[row + hint - I32_ONE] < log_e
+        and log_e < L_logE[row + hint]
+    ):
+        if log_e <= L_logE[row]:
+            return -xp.exp(L_logS[row]), I32_ONE
+        if log_e >= L_logE[row + last]:
+            return -xp.exp(L_logS[row + last]), last
+        lower_idx = I32_ZERO
+        upper = last
+        while lower_idx < upper:
+            mid_idx = (lower_idx + upper) // I32_TWO
+            if L_logE[row + mid_idx] < log_e:
+                lower_idx = mid_idx + I32_ONE
+            else:
+                upper = mid_idx
     lower = upper - I32_ONE
     log_e_lower = L_logE[row + lower]
     fraction = (log_e - log_e_lower) / (L_logE[row + upper] - log_e_lower)
     log_stopping = L_logS[row + lower] + fraction * (L_logS[row + upper] - L_logS[row + lower])
-    return -xp.exp(log_stopping)
+    return -xp.exp(log_stopping), upper
 
 
 @jit.rawkernel(device=True)

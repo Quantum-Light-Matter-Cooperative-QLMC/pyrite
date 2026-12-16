@@ -63,6 +63,7 @@ TRANSPORT_READONLY = frozenset(
         "alive",
         "internal_bounds",
         "E_cut_by_electrons",
+        "cut_bound",
         "L_Js",
         "L_urban_levels",
         "L_ks",

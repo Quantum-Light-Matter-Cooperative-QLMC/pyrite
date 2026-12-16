@@ -89,7 +89,7 @@ def _rad_cpu(energy_eV):
 CUDA_PERTURB = "(F64_ONE - np.float64(1e-13) * amp_k)"
 CUDA_SBETHE = (
     "_dEds_sbethe(L_sbethe_logE, L_sbethe_logS, layer_index * sbethe_width, "
-    "L_sbethe_n[layer_index], {energy})"
+    "L_sbethe_n[layer_index], {energy}, sbethe_upper)[0]"
 )
 CUDA_PACKED = (
     "_dEds_packed(L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements, {energy})"

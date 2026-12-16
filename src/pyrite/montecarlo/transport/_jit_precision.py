@@ -19,7 +19,9 @@ bounded sample:
   ELSEPA rate ``exp``, the Mott ``10**log_alpha``, ``sqrt(1 - cos^2)`` and the
   azimuth ``cos``/``sin``.
 
-The free-path draws ``-ln u``, the direction renormalization, the straggling,
+On HIP, elastic and radiative flight logs use an FP32 reciprocal seed
+with two FP64 corrections. The deviate, log series and result stay FP64.
+The hard-inelastic log, the direction renormalization, the straggling,
 shell and stopping-power helpers and every RNG conversion stay FP64.
 
 Like the #827 switches, the precision is a rebinding of module globals, not a
@@ -45,7 +47,9 @@ import types
 from functools import cache
 from typing import Any
 
+import cupy as xp
 import numpy as np
+from cupyx.jit import _cuda_types, _internal_types
 
 from ..._numerics import TRANSPORT_PRECISIONS
 from .._cupy_jit import jit
@@ -61,7 +65,7 @@ from . import (
 # keeps its FP64 constants even when it receives float32 arguments; in
 # particular `_stream_uniform` never narrows a draw.
 MIXED_HELPERS = {
-    _jit_shell_device: ("_log_grid_lower", "_log_grid_fraction"),
+    _jit_shell_device: ("_elastic_grid_lower", "_log_grid_lower", "_log_grid_fraction"),
     _jit_device: (
         "_dEds_sbethe",
         "_interp_mott_log_alpha",
@@ -74,7 +78,7 @@ MIXED_HELPERS = {
         "_mixed_hard_element",
         "_mixed_has_soft_part",
     ),
-    _jit_moment_lookup_device: ("_rad_transport_moment",),
+    _jit_moment_lookup_device: ("_rad_transport_moment", "_rad_transport_moments"),
     _jit_radiative_device: (
         "_rad_row",
         "_rad_fraction",
@@ -176,6 +180,72 @@ def fp32_twins() -> dict[str, Any]:
     return twins
 
 
+@cache
+def _mixed_primary_rotation():
+    """Share one FP64 reciprocal per norm only in the mixed primary rotation.
+
+    The frame axis choice bounds the first norm away from zero for unit
+    inputs, and the rotated direction is unit length up to rounding. Keep
+    the original division order for FP64 and secondary directions.
+    Validation: gpu-mixed-precision-math
+    """
+    func = _jit_shell_device._store_rotated_in_frame._func
+    namespace = {**func.__globals__, "SHARE_ROTATION_RSQRT": True}
+    twin = types.FunctionType(func.__code__, namespace, func.__name__)
+    return jit.rawkernel(device=True)(twin)
+
+
+# Only for _stream_uniform draws. Positive draws are normal multiples of
+# 2**-53. The mantissa carry at approximately sqrt(2) keeps |z| < 0.172.
+# ln(u) = k ln(2) + 2 atanh(z). The omitted tail is bounded by
+# 2 |z|**21 / (21 (1 - z**2)), below 9e-18 before rounding.
+_FLIGHT_LOG_SOURCE = """
+__device__ inline double pyrite_flight_log(double u) {
+    if (u == 0.0) return log(0.0);
+    const long long bits = __double_as_longlong(u);
+    const int k = (int)((bits + 0x95f6200000000LL) >> 52) - 1023;
+    const double m = __longlong_as_double(bits - (long long)k * 0x10000000000000LL);
+    const double a = m - 1.0, b = m + 1.0;
+    const double inv = (double)(1.0f / (float)b);
+    double z = a * inv;
+    z = fma(fma(-b, z, a), inv, z);
+    // Include the rounding residual of m + 1 in the second correction.
+    const double err = a - (b - 2.0);
+    z = fma(fma(-z, err, fma(-b, z, a)), inv, z);
+    const double h = z * z;
+    double q = fma(h, 1.0/19.0, 1.0/17.0);
+    q = fma(h, q, 1.0/15.0);
+    q = fma(h, q, 1.0/13.0);
+    q = fma(h, q, 1.0/11.0);
+    q = fma(h, q, 1.0/9.0);
+    q = fma(h, q, 1.0/7.0);
+    q = fma(h, q, 1.0/5.0);
+    q = fma(h, q, 1.0/3.0);
+    return fma((double)k, 0.69314718055994530942, fma((z + z) * h, q, z + z));
+}
+"""
+
+
+class _FlightLog(_internal_types.BuiltinFunc):
+    """Emit a single definition shared by both flight clocks on HIP.
+
+    Validation: gpu-mixed-precision-math
+    """
+
+    def __call__(self, uniform):
+        return super().__call__()
+
+    def call(self, env, uniform):
+        draw = _internal_types.Data.init(uniform, env)
+        env.generated.add_code(_FLIGHT_LOG_SOURCE)
+        return _internal_types.Data(
+            f"pyrite_flight_log({draw.code})", _cuda_types.Scalar(np.dtype("float64"))
+        )
+
+
+_flight_log = _FlightLog()
+
+
 def precision_globals(precision: str) -> dict[str, Any]:
     """Kernel-template globals that select ``precision`` (empty for ``fp64``).
 
@@ -186,4 +256,10 @@ def precision_globals(precision: str) -> dict[str, Any]:
         return {}
     if precision != "mixed":
         raise ValueError(f"transport precision must be one of {TRANSPORT_PRECISIONS}")
-    return {**fp32_twins(), "table_real": np.float32, "math_real": np.float32}
+    return {
+        **fp32_twins(),
+        "flight_log": _flight_log if xp.cuda.runtime.is_hip else xp.log,
+        "_store_rotated_in_frame": _mixed_primary_rotation(),
+        "table_real": np.float32,
+        "math_real": np.float32,
+    }
