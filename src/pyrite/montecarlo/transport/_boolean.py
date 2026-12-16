@@ -78,7 +78,8 @@ class Program[Leaf]:
 
         A primitive contributes [lo, hi). All changes at an identical endpoint
         are simultaneous. Only a change of final membership creates a boundary.
-        A clipped quadric has at most four endpoints, hence at most 256 events.
+        A clipped quadric has at most four endpoints, hence at most 256 analytic events.
+        A stored triangle shell can contribute more crossings.
         Validation: general-csg-navigation
         """
         events = self.events(clip)
@@ -156,7 +157,11 @@ def _interval(kind, item, pose, origin: np.ndarray, direction: np.ndarray) -> tu
 
 
 def primitive_chords(kind, item, pose, origin, unit):
-    if kind == "quadric":
+    if kind == "triangleshell":
+        from ._mesh_predicates import shell_chords
+
+        yield from shell_chords(item.triangles_mm, pose, origin, unit)
+    elif kind == "quadric":
         from ._quadric import chords
 
         axes = _axes(pose)
@@ -180,7 +185,7 @@ def boolean_filter_region(box, solid):
     leaves = []
     for primitive in rows:
         kind = primitive["kind"]
-        if kind not in ("box", "cylinder", "sphere", "quadric"):
+        if kind not in ("box", "cylinder", "sphere", "quadric", "triangleshell"):
             raise ValueError("unsupported Boolean filter primitive")
         pose = _stored_pose(**primitive["pose"])
         leaves.append((kind, SimpleNamespace(**primitive["shape"]), pose))

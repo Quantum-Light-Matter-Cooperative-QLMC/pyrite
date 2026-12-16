@@ -283,12 +283,19 @@ def _transport_case(
             )
     timed = _pkg._TIMING or record_timing
     t0 = perf_counter() if timed else 0.0
+    from ._case_geometry import transport_source
+    from .case_tables import material_layers
+
+    core = _pkg._case_transport_core(case, transport_core)
+    case, engine_options, source_info = transport_source(
+        case, core, engine_options, trajectory_capture, block_consumer
+    )
     _, _, slab = _case_slab(case)
     beam, n_hat = slab.directions()
     geometry_kw = slab.transport_kwargs()
     # film-on-substrate stack drives multilayer transport too (substrate
     # backscatter / substrate brem); None -> single-material slab (unchanged).
-    layers = case.get("abs_layers")
+    layers = material_layers(case)
     beam_kw = _beam_kwargs(case)
 
     Ne = case["Ne"]
@@ -300,7 +307,6 @@ def _transport_case(
     # shards #1961) slices per block: keep the cutoffs as runs, not N doubles.
     E_cut_by_electrons = electron_cutoffs(case, piecewise=block_electrons is not None)
 
-    core = _pkg._case_transport_core(case, transport_core)
     core, zone_transport = _zone_transport(case, core)
     if core == "cuda":
         # Cap the pool before transport allocates (#1303), at a ceiling above
@@ -451,6 +457,7 @@ def _transport_case(
         )
 
     tp: dict[str, Any] = dict(spectrum_inputs, segs=segs_all, **transport_recovery)
+    tp.update(source_info)
     if channeling:
         tp["channeling_beam_dir"] = beam
     if timed:
@@ -913,6 +920,10 @@ def _spectrum_case(case, tp, record_timing=False):
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
     case = _adaptive.realized_case(case, tp)
+    if "assembly_digest" in tp:
+        if getattr(case.get("abs_layers"), "digest", None) != tp["assembly_digest"]:
+            raise ValueError("prepared source digest mismatch")
+
     if (case.get("transition_radiation") or {}).get("model") == "two-beam" and not tp.get(
         "_dtr_isolation_checked"
     ):
@@ -934,6 +945,8 @@ def _spectrum_case(case, tp, record_timing=False):
     if diagnostics:
         out.update(_stage_counters(tp))
     _adaptive.attach_sampling(case, tp, out)
+    if "assembly_digest" in tp:
+        out["assembly_digest"] = tp["assembly_digest"]
     if case.get("photon_transport") is not None:
         from .photon_aperture import cached_photon_aperture
 

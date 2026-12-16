@@ -605,3 +605,36 @@ centres $(\pm2,\pm2,0)$ mm map to $(4+0.8x,5+y,6-0.6x)$ mm for local
 coordinates $(x,y,0)$. Each cube has side 2 mm and the nearest gap
 is 2 mm. The rotated axial slot test separately compares timed
 histories with two explicit rotated boxes.
+
+## Connected rectilinear occurrences
+
+For a homogeneous occurrence, let $l_i,u_i$ bound a cell in local Å.
+Intersect the forward half-line $p+s v$ with $l_i\le p_i+s v_i<u_i$.
+A parallel axis requires $l_i\le p_i<u_i$. Otherwise sort
+$(l_i-p_i)/v_i$ and $(u_i-p_i)/v_i$ to obtain near and far distances.
+Keep a cell when its smallest far distance exceeds the largest lower
+bound including zero. Extend the earliest interval through every
+overlapping or touching interval, including chains. A shared cut has
+zero vacuum length and leaves the medium unchanged, so it cannot
+restart a flight (PENELOPE-2024 §1.4.4).
+
+At a previous exit discard only the residual interval at the origin.
+A later interval in the same occurrence across a resolved gap $g$
+adds $g/\beta$ to the clock in Å with unchanged energy. Splitting
+a full box leaves its chord unchanged. Reversal swaps the face roles.
+
+Independent review checked 2,000 interval selections against midpoint
+occupancy (seed 2112). A shallow entry lost precision when adding the
+gap in world coordinates. The repaired launch uses local coordinates
+and clips to the selected cell. The regression recovers the exact face
+and the remaining chord of 14,988,437.711247627 Å. The seed 341 silicon
+slot replay compares a connected part with two separated bodies for
+tracks clear of the bridge. The synthetic radiation tables test bookkeeping.
+
+For a saved lab-aligned box program, the sample-to-lab rotation acts
+on position and direction before clipping. The inverse maps outgoing
+rows back. Independent review confirmed this convention in both
+queues. With the filter centred at 100,000 Å and a central slot,
+forward intervals are $[30000,90000)$ and $[110000,170000)$ Å.
+The gap contributes $20000/\beta$ Å to the clock and no energy loss.
+The rotated regression checks both travel directions.

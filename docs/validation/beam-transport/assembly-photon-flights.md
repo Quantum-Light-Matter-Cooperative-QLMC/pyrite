@@ -241,3 +241,14 @@ Independent review recovered the same collision distance in both
 directions. For a synthetic rate of $10^{-7}$ Å$^{-1}$, optical depth
 3 spends 2 mm in the first wall and another 1 mm in the second. The
 collision occurs at $7\times10^7$ Å including vacuum.
+
+## Saved triangle filters
+
+Each surviving mesh interval $[a,b)$ in mm contributes
+$10^7\mu_r(b-a)$ for a rate per Å. Every return retains the same
+occurrence $r$. Independent verification rotated an annulus by 90°
+about z and the sample around y with cosine 0.8. Both visits agreed
+within $9\times10^{-16}$ mm. With depth 1.5 and rate $10^{-7}$ per Å,
+the second arm contains the collision at 45,000,000 Å in either direction.
+The [signed-volume check](general-mesh-navigation.md#saved-triangle-shells)
+covers the placed triangles.

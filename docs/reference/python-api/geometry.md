@@ -236,7 +236,7 @@ tracks scattered and daughter photons. Charged daughters are handed off
 in `result.charged`. This route does not run charged transport, coherent
 emission, the Scene aperture runner or device kernels.
 
-The CPU reference supports charged feedback for boxes, exactly rectangular
+The CPU reference supports charged feedback for boxes, resolved
 Boolean combinations of translated boxes and finite cylinders. A cylinder
 can tilt or reverse. Use the local lower cap as the included end
 to preserve which cap owns a ray travelling in the cap plane. Pass the prepared geometry as `layers` to
@@ -271,7 +271,10 @@ to be at most 476656. Count cells by multiplying the numbers of intervals
 between distinct face coordinates on each axis.
 Each resulting centre and half size must be exactly representable in mm.
 For example, a slot across the entire width and thickness leaves two
-separate bodies. A partial notch leaves a connected body and fails preflight.
+separate bodies. For an axis-aligned partial notch, the CPU per-electron
+core joins touching cells during every flight. A track that crosses the
+void and enters the same part again starts a new material visit. Rotated
+connected grids remain unsupported.
 Supply each table once per path. All components report the same occurrence
 index in the coupled interaction table.
 The charged stage requires orthonormal axes to within $10^{-12}$.
@@ -284,6 +287,17 @@ STL can enter feedback when its six supporting planes bound a local
 axis-aligned box and its local centre and half sizes are exactly
 representable in binary64. The lab placement can rotate the box.
 This interface does not persist a Scene.
+
+For retained CPU runs, a case mapping can supply a prepared geometry
+as `abs_layers` to `pyrite.montecarlo.runner.run_case` with
+`transport_core="per-electron"`. This experimental route accepts one
+crystalline box or cylinder in the sample frame. Centre the entrance
+at the origin, align the axes and match the case crystal, composition
+and thickness. Omit the transverse dimensions or match the full widths
+in mm. The charged boundary, adaptive monitor and final spectra share
+the same occurrence. The output includes `assembly_digest`. Use the
+same geometry for fixed-count replay. Multi-body adaptive transport,
+trajectory capture and streaming are unsupported for this input.
 
 For CPU line spectra, pass `layers=geometry` to `mc_cxr_spectrum` with
 transport boxes, Boolean combinations of boxes, finite cylinders or
@@ -505,6 +519,14 @@ matching sample-frame body. Boxes store `axes` and `half_extent_ang`.
 Cylinders store `frame`, `radius_ang` and `half_length_ang`. Each frame
 lists local x, y and z directions as rows. The centre and lengths are in Å
 and composition uses atoms per cubic Å.
+
+For the CPU continuum, enable charged feedback and primary re-entry on
+a Boolean filter made of translated lab-axis-aligned boxes. Use the
+per-electron core. The same grid budget and resolved-cut checks as
+for prepared box cells apply. Sample tilt rotates the incoming ray
+into this grid. A slot can give several material visits under one
+filter ID. Replaying the saved observation reconstructs the occupied
+cells from its clipping program.
 
 With `Physics.photon_transport` enabled for the CPU continuum and charged
 feedback disabled, `Scene.assembly` also accepts bounded Boolean filters.
@@ -896,12 +918,12 @@ assembly = stl_filter_assembly(reviewed, catalog=catalog)
 ```
 
 Pass `assembly=assembly` to a Scene with CPU photon-only continuum
-transport enabled and omit `filters`. The experimental adapter accepts
-up to 64 distinct supporting planes for a convex shell. A flat face may
+transport enabled and omit `filters`. The adapter tries a compact
+plane representation first. It handles up to 64 distinct supporting
+planes for a convex shell. A flat face may
 contain several outward triangles
 with disjoint interiors. The adapter stores one plane per distinct
-support and rejects reduced integer coefficients that cannot be stored
-exactly. A coplanar ray in local coordinates has zero material length.
+support when the reduced integer coefficients are exactly representable. A coplanar ray in local coordinates has zero material length.
 Keep translations and incidence angles within the resolution of binary64
 arithmetic. Direct mesh transport with `prepare_photon_geometry` also
 accepts triangulated convex faces.
@@ -938,8 +960,8 @@ It rejects self-intersections and
 limits the persisted Boolean program to 64 plane uses. If the sum
 across cells exceeds 64, the compiler stores common initial cuts once.
 Previously accepted programs retain their original form. Triangle
-order can affect this budget. Scene persistence requires exactly
-representable reduced plane coefficients. A cell owns a plane when
+order can affect this budget. The plane representation requires exactly
+representable reduced coefficients. A cell owns a plane when
 the first nonzero component of its outward local normal is negative.
 The same partition supports CPU crystal line escape through repeated
 visits for both tiled and irregular shells. Line escape counts shared
@@ -947,7 +969,19 @@ initial cuts once toward its 64-plane budget. It evaluates the original
 cells and combines their intervals before attenuation. Charged feedback still
 requires a verified cuboid.
 
-The assembly manifest stores the Boolean program of bounded planes.
+When the compiler exceeds its plane, triangle or contact budget, or
+cannot represent a plane exactly, the manifest stores the local triangles
+in mm and the rigid placement. This path validates the entire connected,
+outward shell, including all candidate triangle contacts, on preparation
+and assembly reload. The contact check can take quadratic time. Each
+ray scans every triangle with exact signed-volume predicates. Coplanar
+contacts and ambiguous edge or vertex hits raise an error. Use
+`Assembly.trace` for spans. Surface normals from `Assembly.crossings`
+are unavailable for these filters. This fallback applies to CPU
+photon-only filters. Direct transport and line scoring keep their
+separate budgets.
+
+The assembly manifest stores the plane program or the triangle shell.
 A worker can reload it with `Assembly.from_manifest` without reading
 the STL. Use the original reviewed snapshot for source provenance and
 repeat the review when the part changes. The aperture checkpoint pins

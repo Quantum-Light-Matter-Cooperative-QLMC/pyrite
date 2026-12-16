@@ -20,6 +20,7 @@ from ..campaign.assembly import (
     ProfileSlab,
     Quadric,
     Sphere,
+    TriangleShell,
 )
 
 
@@ -139,6 +140,11 @@ def assembly_meshes(
             faces[:2] = faces[:2, ::-1]
         elif isinstance(item, (Cylinder, Sphere)):
             points, faces = _round_mesh(item, resolution)
+        elif isinstance(item, TriangleShell):
+            points, indices = np.unique(
+                np.asarray(item.triangles_mm).reshape(-1, 3), axis=0, return_inverse=True
+            )
+            faces = indices.reshape(-1, 3)
         elif isinstance(item, ProfileSlab):
             points, faces = _profile_mesh(item)
         elif isinstance(item, (CSG, Quadric)):

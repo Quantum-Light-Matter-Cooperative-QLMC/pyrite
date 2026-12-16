@@ -31,7 +31,7 @@ def _opposite(normal):
     return tuple(-n for n in normal)
 
 
-def _contact_pairs(faces):
+def _contact_pairs(faces, *, bounded=True):
     """Reject pairs only on strict separation of closed coordinate bands.
 
     Triangle coordinates are convex combinations of their vertex values.
@@ -47,19 +47,19 @@ def _contact_pairs(faces):
         overlap = (low[i + 1 :] <= high[i]) & (high[i + 1 :] >= low[i])
         indices = np.flatnonzero(overlap.all(axis=1))
         remaining -= len(indices)
-        if remaining < 0:
-            raise ValueError("STL shell exceeds 4096 candidate face pairs")
+        if bounded and remaining < 0:
+            raise _ContactBudget("STL shell exceeds 4096 candidate face pairs")
         for j in indices:
             yield first, faces[i + 1 + j]
 
 
-def _check_contacts(faces):
+def _check_contacts(faces, *, bounded=True):
     """Intersect two closed triangles by clipping to a plane and three edges.
 
     Only their shared simplex may survive. A manifold edge or vertex
     check alone cannot exclude a piercing. Validation: general-csg-navigation
     """
-    for (first, normal), (second, _) in _contact_pairs(faces):
+    for (first, normal), (second, _) in _contact_pairs(faces, bounded=bounded):
         points = _clip(second, normal, first[0])
         if not points:
             continue
@@ -70,6 +70,10 @@ def _check_contacts(faces):
             points = _clip(points, mesh._cross(mesh._sub(b, a), normal), a)
         if any(p not in first or p not in second for p in points):
             raise ValueError("self-intersecting STL shell")
+
+
+class _ContactBudget(ValueError):
+    """Embeddedness still requires a full exact scan."""
 
 
 class _PlaneBudget(ValueError):
@@ -97,13 +101,13 @@ def _partition(faces, path):
             yield branch
 
 
-def _checked_partition(triangles):
-    """Return convex interiors of a topology-checked shell, in local mm.
+def checked_faces(triangles, *, bounded):
+    """Verify outward winding and embeddedness after manifold checks, in local mm.
 
     Validation: assembly-photon-flights, general-csg-navigation
     """
-    if len(triangles) > 4096:
-        raise ValueError("STL contact scan exceeds 4096 triangles")
+    if bounded and len(triangles) > 4096:
+        raise _ContactBudget("STL contact scan exceeds 4096 triangles")
     faces = []
     for triangle in triangles:
         a, b, c = map(mesh._vector, triangle)
@@ -113,7 +117,13 @@ def _checked_partition(triangles):
         faces.append(((a, b, c), normal, a))
     if sum(mesh._dot(n, a) for _, n, a in faces) <= 0:
         raise ValueError("expected outward STL winding")
-    _check_contacts([(points, n) for points, n, _ in faces])
+    _check_contacts([(points, n) for points, n, _ in faces], bounded=bounded)
+    return faces
+
+
+def _checked_partition(triangles):
+    """Return convex interiors in mm. Validation: assembly-photon-flights, general-csg-navigation"""
+    faces = checked_faces(triangles, bounded=True)
     # Bound recursive depth by the number of distinct oriented planes.
     # Contact checks must finish before direct flights can skip partitioning.
     if len(faces) > 64:
@@ -155,7 +165,7 @@ def _reduced(normal, origin, anchor):
 
 def _plane(size, plane, *, include_surface=False):
     if any(n.bit_length() > 1023 or float(n) != n for n in plane):
-        raise ValueError("STL filter plane requires inexact coefficients")
+        raise _PlaneBudget("STL filter plane requires inexact coefficients")
     return Quadric(size, (0,) * 6 + plane, include_surface=include_surface)
 
 

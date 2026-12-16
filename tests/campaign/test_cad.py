@@ -232,8 +232,7 @@ def test_stl_filter_refusals(part):
     part["nodes"]["/1"]["lab_mm"][0][3] = 1
     assert stl_filter_assembly(reviewed(), catalog=catalog).trace((1.25, 0.25, -1), (0, 0, 1))
     part["definitions"]["part"] = (_TETRA * [1.1, 1.3, 1.7]).tolist()
-    with pytest.raises(ValueError, match="inexact coefficients"):
-        stl_filter_assembly(reviewed(), catalog=catalog)
+    assert stl_filter_assembly(reviewed(), catalog=catalog).trace((1.25, 0.25, -1), (0, 0, 1))
 
 
 def test_stl_filter_dented_panel(part):
@@ -308,10 +307,6 @@ def test_convex_stl_filter_support_limit(part, sides):
     review = binding_template(part)
     review["assignments"]["/1"] = dict(_assignment(), role="filter")
     snapshot = freeze_inspection(part, review, catalog=catalog)
-    if sides == 33:
-        with pytest.raises(ValueError, match="64 distinct supporting planes"):
-            stl_filter_assembly(snapshot, catalog=catalog)
-        return
     assembly = stl_filter_assembly(snapshot, catalog=catalog)
     spans = assembly.trace((0, 0, -2), (0, 0, 1))
     assert sum(s.length_mm for s in spans if s.paths) == pytest.approx(2)

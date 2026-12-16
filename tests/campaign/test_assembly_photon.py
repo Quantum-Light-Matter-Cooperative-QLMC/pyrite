@@ -192,8 +192,32 @@ def test_charged_feedback_resources_and_refusal(scene):
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "route",
-    ["filters", "assembly", "step", "step-assembly", "crop", "join", "trim", "rod", "rim", "stl"],
-    ids=["False", "assembly", "True", "step-assembly", "crop", "join", "trim", "rod", "rim", "stl"],
+    [
+        "filters",
+        "assembly",
+        "step",
+        "step-assembly",
+        "crop",
+        "join",
+        "trim",
+        "rod",
+        "rim",
+        "stl",
+        "notch",
+    ],
+    ids=[
+        "False",
+        "assembly",
+        "True",
+        "step-assembly",
+        "crop",
+        "join",
+        "trim",
+        "rod",
+        "rim",
+        "stl",
+        "notch",
+    ],
 )
 def test_primary_filter_admission(scene, monkeypatch, route, tmp_path):
     from pyrite.config import KernelTuning
@@ -252,6 +276,14 @@ def test_primary_filter_admission(scene, monkeypatch, route, tmp_path):
         enabled = replace(enabled, filters=(), assembly=assembly)
     if route in builds:
         enabled = replace(enabled, filters=(), assembly=builds[route](5))
+    if route == "notch":
+        first, last = _assembly(5).placements
+        shape = CSG(
+            "difference", first.item, Box((0.25, 0.25, 1)), right_pose=PlanarPose((0.25, 0, 0))
+        )
+        enabled = replace(
+            enabled, filters=(), assembly=Assembly((replace(first, item=shape), last))
+        )
     if route in ("rod", "rim"):
         from pyrite.geometry import Cylinder
 
@@ -1076,7 +1108,7 @@ def test_refined_sheared_bore_persistence(tmp_path, scene, monkeypatch):
     assert restored.inspect_photon_scene(enabled).saved_box("/frame", record)["solid"] == body.solid
 
 
-def test_refined_bore_rejects_contact_and_excess_work(tmp_path):
+def test_refined_bore_rejects_contact_and_checks_large_shell(tmp_path):
     from tests.campaign.test_mesh_navigation import _sheared_frame
 
     faces = _subdivide(_sheared_frame())
@@ -1087,5 +1119,50 @@ def test_refined_bore_rejects_contact_and_excess_work(tmp_path):
     faces[point] = (3.5, 1, 0)
     with pytest.raises(ValueError, match="self-intersecting STL"):
         _persist_plate(tmp_path, faces)
+    from pyrite.geometry import prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_mesh_navigation import _snapshot
+
+    refined = _subdivide(_subdivide(_sheared_frame()))
     with pytest.raises(ValueError, match="candidate face pairs"):
-        _persist_plate(tmp_path, _subdivide(_subdivide(_sheared_frame())))
+        prepare_photon_geometry(stl=_snapshot(tmp_path, refined), catalog=CATALOG)
+    shell = _persist_plate(tmp_path, refined)
+    assert [s.length_mm for s in shell.trace((-5, 0, 0), (1, 0, 0)) if s.paths] == [2, 2]
+
+
+def test_triangle_shell_checkpoint(scene, tmp_path, monkeypatch):
+    import json
+
+    from pyrite.geometry import Assembly
+    from pyrite.montecarlo.geometry import sample_to_lab_R
+    from tests.campaign.test_mesh_navigation import _ring
+
+    assembly = _persist_plate(tmp_path, _ring(33), z=4)
+    data = json.loads(json.dumps(assembly.to_manifest()))
+    restored = Assembly.from_manifest(data)
+    from pyrite.plots._assembly_mesh import assembly_meshes
+
+    ((path, _, _, faces),) = assembly_meshes(restored)
+    assert path == "/frame" and len(faces) == 264
+    spans = restored.trace((0, -3, 4), (0, 1, 0))
+    arms = [(s.entry_mm, s.exit_mm) for s in spans if s.paths]
+    assert len(arms) == 2
+    # Intersect the two binary32 vertices bracketing the positive y axis.
+    angles = np.arange(8, 10) * 2 * np.pi / 33
+    x, y = np.asarray([np.cos(angles), np.sin(angles)], np.float32).astype(float)
+    h = y[0] - x[0] * (y[1] - y[0]) / (x[1] - x[0])
+    np.testing.assert_allclose(
+        arms, [(3 - 2 * h, 3 - h), (3 + h, 3 + 2 * h)], rtol=0, atol=8 * np.finfo(float).eps
+    )
+    enabled = replace(scene, filters=(), assembly=restored)
+    case = build_case(enabled)
+    (body,) = photon_aperture.prepare_photon_case(json.loads(json.dumps(dict(case))))["boxes"]
+    record = _checkpoint_record(enabled, case, monkeypatch, tmp_path)
+    assert restored.inspect_photon_scene(enabled).saved_box("/frame", record)["solid"] == body.solid
+    tilt = sample_to_lab_R(np.deg2rad(5))
+    for sign in (-1, 1):
+        visits = list(body.visits_mm((0, -3 * sign, 4) @ tilt, (0, sign, 0) @ tilt))
+        np.testing.assert_allclose(visits, arms, rtol=0, atol=128 * np.finfo(float).eps * 6)
+    data["definitions"]["d1"]["triangles_mm"].pop()
+    with pytest.raises(ValueError, match=r"closed|manifold"):
+        Assembly.from_manifest(data)

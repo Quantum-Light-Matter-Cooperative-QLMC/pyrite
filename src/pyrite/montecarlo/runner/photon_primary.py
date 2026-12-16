@@ -8,7 +8,7 @@ from ..transport.photon_charged_escape import escaped_charged_rows
 from ..transport.photon_coupling import ChargedStageResult, stage_seed
 from ..transport.photon_feedback import _launch_cascade
 from ..transport.photon_histories import ELECTRON
-from ..transport.photon_reentry import _check_visit_balance, _cross_gap
+from ..transport.photon_reentry import _check_visit_balance
 from ..transport.secondaries import secondary_energy_balance
 from .step_budget import retry_step_budget
 
@@ -17,7 +17,7 @@ def continue_primaries(result, scene, seed):
     """Return sample-frame continuum rows and per-original-history energy totals.
 
     PENELOPE-2024 §1.4.4, §7.1. Start with a single slab cascade and
-    continue escaping electrons through disjoint convex regions. Vacuum
+    continue escaping electrons through disjoint regions including repeated visits. Vacuum
     preserves kinetic energy (eV) and direction, advancing position and ct
     (Å). A miss terminates without another material row. Replace each
     intermediate escape once. Validation: photon-primary-charged-reentry, general-scene-coupling
@@ -53,8 +53,7 @@ def continue_primaries(result, scene, seed):
             if not mask.any():
                 continue
             rows = {k: v[mask] for k, v in pending.items()}
-            _cross_gap(rows, distance[mask])
-            local = body.local_rows(rows)
+            local = body.enter(rows, distance[mask], previous[mask] == index)
             cascade = retry_step_budget(_visit, body.stage.base, local, stage_seed(seed, visit))
             balance = secondary_energy_balance(cascade, per_history=True)
             for term, total in totals.items():

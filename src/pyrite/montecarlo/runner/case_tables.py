@@ -44,13 +44,25 @@ _ELASTIC_PREPARERS = MappingProxyType(
 )
 
 
+def material_layers(case):
+    """Prepared single sources use scalar tables and separate escape geometry."""
+    from ..transport._photon_geometry import PhotonGeometry
+
+    layers = case.get("abs_layers")
+    if isinstance(layers, PhotonGeometry):
+        if len(layers.paths) != 1:
+            raise ValueError("prepared transport requires one emitting occurrence")
+        return None
+    return layers
+
+
 def case_shell_materials(case):
     """Catalog key of each transport layer for the shell model, ``None`` where absent.
 
     The case crystal for a single slab or the first layer, a radiator's
     crystal for radiator layers; any other absorber layer has no catalog key.
     """
-    layers = case.get("abs_layers")
+    layers = material_layers(case)
     if layers is None:
         return [str(case["crystal"])]
     radiators = case.get("layer_radiators") or [None] * len(layers)
@@ -104,7 +116,7 @@ def _case_stopping_table_records(case):
     """
     from ...xsgen.sbethe import resolve_composition_table
 
-    layers = case.get("abs_layers")
+    layers = material_layers(case)
     if layers is None:
         return [resolve_composition_table(str(case["crystal"]), case["composition"])]
 
@@ -146,7 +158,7 @@ def _load_case_stopping_tables(case):
 
 
 def _case_layer_compositions(case):
-    layers = case.get("abs_layers")
+    layers = material_layers(case)
     if layers is None:
         return [case["composition"]]
     return [composition for _, _, composition in layers]

@@ -1765,3 +1765,20 @@ absorber with a requested block of 48. Both decisions, population
 assignments and check counts must agree exactly. Means and relative
 errors allow the same binary64 reduction tolerance as saved replay.
 The source remains a slab during charged transport.
+
+## Prepared CPU source
+
+For a fixed prepared body $G$, let $H_i(G)$ be the ordered rows for
+primary $i$. Sum the integrated line weights $\pi w_r/a_r$ over
+$r\in H_i(G)$ to obtain $m_i$ in photons per sr. A missed primary
+contributes zero. With $S=\sum_i m_i>0$ and $Q=\sum_i m_i^2$,
+the squared relative error is $(nQ/S^2-1)/(n-1)$. Per-index streams
+and fixed decision segments preserve the prefix moments. A chunk
+straddling the stop must regenerate its accepted prefix with the
+same charged boundary and escape geometry.
+
+Independent review checked the shared boundary and retained CPU
+prefix rule. Seed 19 HOPG 002 runs use 7 and 13 histories per block
+and compare the realized rows and spectra with fixed counts. The
+oblique cylinder case distinguishes the side escape from slab-only
+attenuation. This comparison makes no finite-sample coverage claim.

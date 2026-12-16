@@ -546,7 +546,9 @@ def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction, tmp
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("construction", ["rod", "slot", "joined", "overlap", "rotated"])
+@pytest.mark.parametrize(
+    "construction", ["rod", "slot", "joined", "overlap", "rotated", "connected"]
+)
 def test_disjoint_union_feedback_keeps_one_occurrence(silicon_stage, construction):
     from pyrite.detectors import PlanarPose
     from pyrite.geometry import (
@@ -586,6 +588,9 @@ def test_disjoint_union_feedback_keeps_one_occurrence(silicon_stage, constructio
             left_pose=PlanarPose((0, 0, 101)),
             right_pose=PlanarPose((0, 0, 1 + thin / 2)),
         )
+        if construction == "connected":
+            # Leave a bridge at x >= 9 mm around the two-mm vacuum slot.
+            solid = replace(solid, right_pose=PlanarPose((-3, 0, 1 + thin / 2)))
         if construction in ("joined", "overlap"):
             # A 200 mm body with a flush join or 20 mm overlap. The
             # internal construction faces must not split a charged flight.
@@ -615,7 +620,10 @@ def test_disjoint_union_feedback_keeps_one_occurrence(silicon_stage, constructio
     for name in ("stopping_tables", "inelastic_materials"):
         options[name] = options[name] * 2
     second = scene_feedback_stage(split, photon_cutoff_eV=1e3, **options)
-    assert first.boxes == second.boxes
+    if construction == "connected":
+        assert len(first.boxes) == 1
+    else:
+        assert first.boxes == second.boxes
     rows = _rows([3e5], ELECTRON, z=0.5)
     rows["time_ang"] = np.array([20.0])
     actual = _closed(first, rows)
@@ -646,7 +654,13 @@ def test_disjoint_union_feedback_keeps_one_occurrence(silicon_stage, constructio
     for table in ("ledger", "interactions", "exits", "charged"):
         for key, values in getattr(separate, table).items():
             expected = np.zeros_like(values) if key == "layer" else values
-            np.testing.assert_array_equal(getattr(pair, table)[key], expected)
+            if construction == "connected" and key in ("position_ang", "time_ang"):
+                # World vs local summation through up to 500k charged steps.
+                np.testing.assert_allclose(
+                    getattr(pair, table)[key], expected, rtol=1e-11, atol=1e-5
+                )
+            else:
+                np.testing.assert_array_equal(getattr(pair, table)[key], expected)
     with pytest.raises(ValueError, match="digest"):
         track(joined, second)
 
@@ -873,3 +887,55 @@ def test_staggered_rod_clearance():
     tilted = _OrientedCylinder(shifted.center_ang, 1, 2, SI, frame)
     with pytest.raises(ValueError, match="overlap"):
         validate_photon_regions((), (origin, tilted))
+
+
+def test_shallow_cell_entry_keeps_local_face():
+    from pyrite.montecarlo.transport._cell_boundary import CellBody, entry_points, first_span
+
+    z = 1e7 * (1 + 3 * 2**-32)
+    box = CellBody(
+        (0, 0, 1.01e9),
+        EYE,
+        (1e7, 1e7, 1e7),
+        SI,
+        (((-1e7, -1e7, 0), (1e7, 1e7, z)), ((0, -1e7, z), (1e7, 1e7, 2e7))),
+    )
+    p = np.array([-5e6, 0, 1e9 + z + 123.12345]) - [0, 0, 1e9]
+    d = np.array([np.sqrt(1 - 0.01**2), 0, -0.01])
+    cells = np.asarray(box.cells)
+    start = first_span(cells, p, d, False)[0]
+    q = entry_points(box, p[None], d[None], np.array([start]), [False])[0]
+    assert q[2] == z
+    assert first_span(cells, q, d, False)[0] == 0
+
+
+def test_rotated_sample_filter_slot_visits():
+    from pyrite.campaign.assembly_photons import _boolean_filter_recipe
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Box, Placement, SubstanceRef
+    from pyrite.montecarlo.transport._boolean import boolean_filter_region
+
+    axes = ((0.8, 0.0, -0.6), (0.0, 1.0, 0.0), (0.6, 0.0, 0.8))
+    axis = np.asarray(axes[2])
+    box = PhotonBox(tuple(axis * 1e5), axes, (1e7, 1e7, 7e4), SI)
+    shape = CSG(
+        "difference", Box((2, 2, 0.014)), Box((1.5, 3, 0.002)), right_pose=PlanarPose((-0.5, 0, 0))
+    )
+    part = Placement(
+        "slot", shape, PlanarPose((0, 0, 0.01)), SubstanceRef("crystal", "silicon"), "filter"
+    )
+    region = boolean_filter_region(box, _boolean_filter_recipe(part))
+    stage = _reference((), boxes=(region,))
+    for sign in (-1, 1):
+        rows = _rows([3e5])
+        rows["direction"][0] = sign * axis
+        rows["position_ang"][0] = (1 - sign) * 1e5 * axis
+        chosen, gap = stage._next(rows)
+        assert chosen[0] == 0
+        np.testing.assert_allclose(gap, [3e4], rtol=0, atol=128 * np.finfo(float).eps * 2e5)
+        rows["position_ang"][0] = (1e5 - sign * 1e4) * axis
+        chosen, gap = stage._next(rows, chosen)
+        np.testing.assert_allclose(gap, [2e4], rtol=0, atol=128 * np.finfo(float).eps * 2e5)
+        local = stage.regions[0].enter(rows, gap, np.array([True]))
+        assert local["position_ang"][0, 2] == pytest.approx(7e4 + sign * 1e4, abs=1e-9)
+        np.testing.assert_allclose(local["direction"], [[0, 0, sign]], atol=1e-15)

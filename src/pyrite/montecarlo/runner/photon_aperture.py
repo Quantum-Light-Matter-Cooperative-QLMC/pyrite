@@ -121,8 +121,14 @@ def _validate_filter_scene(selection, backend, aperture, layers, boxes, width, h
     if backend != "cpu" and any(isinstance(box, PhotonCylinder) for box in boxes):
         raise ValueError("cylinder filters require CPU photon transport")
     if any(isinstance(box, _BooleanRegion) for box in boxes):
-        if backend != "cpu" or selection.charged_feedback or selection.source != "brem":
+        if backend != "cpu" or selection.source != "brem":
             raise ValueError("Boolean filters require CPU photon-only continuum transport")
+        if selection.charged_feedback:
+            from ..transport._cell_grid import filter_cells
+
+            for box in boxes:
+                if isinstance(box, _BooleanRegion):
+                    filter_cells(box)
         validate_photon_regions(
             layers, boxes, width_ang=width, height_ang=height, surfaces=(aperture.region(),)
         )

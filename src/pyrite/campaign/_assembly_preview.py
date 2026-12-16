@@ -10,7 +10,17 @@ from ..montecarlo.transport._boolean import _axes, primitive_chords
 from ..montecarlo.transport._quadric import contains as quadric_contains
 from ..montecarlo.transport.profile_navigation import profile_contains, profile_visits
 from ._assembly_csg import compile_solid, primitive_kind
-from .assembly import Assembly, Box, Cylinder, Placement, ProfileSlab, Quadric, RaySpan, Sphere
+from .assembly import (
+    Assembly,
+    Box,
+    Cylinder,
+    Placement,
+    ProfileSlab,
+    Quadric,
+    RaySpan,
+    Sphere,
+    TriangleShell,
+)
 
 
 def _vector(values: Sequence[float], size: int | None = None) -> np.ndarray:
@@ -111,6 +121,16 @@ def section(
                 hit &= (coordinate >= -size / 2) & (coordinate < size / 2)
             if isinstance(item, Quadric):
                 hit[hit] = quadric_contains(item, a[hit], b[hit], c[hit])
+        elif isinstance(item, TriangleShell):
+            hit = np.zeros(labels.shape, dtype=bool)
+            for i, j in np.ndindex(labels.shape):
+                point = (
+                    np.asarray(plane.center_mm)
+                    + x[j] * np.asarray(plane.x_axis)
+                    + y[i] * np.asarray(plane.y_axis)
+                )
+                first = next(_chords(part, point, np.array([1.0, 0.0, 0.0])), None)
+                hit[i, j] = first is not None and first[0] == 0
         elif isinstance(item, ProfileSlab):
             hit = profile_contains(a, b, c, item.knots_mm, item.height_mm, item.back_mm)
         elif isinstance(item, Cylinder):

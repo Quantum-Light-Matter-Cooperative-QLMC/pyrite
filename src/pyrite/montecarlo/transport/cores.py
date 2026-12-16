@@ -1,10 +1,7 @@
 """Numba transport cores generated from one axis-specialized CPU body.
 
-Validation: energy-controlled-propagation
-Validation: energy-loss-straggling
-Validation: transport-midpoint-stopping
-
-Validation: sbethe-corrected-stopping
+Validation: energy-controlled-propagation, energy-loss-straggling,
+transport-midpoint-stopping, sbethe-corrected-stopping
 """
 
 import numpy as np
@@ -15,6 +12,7 @@ from ..geometry import X_MIN, Y_MAX, Z_MAX, Z_MIN
 from ..groove import _first_surface_event_scalar_numba
 from . import _jit_cutoff_bound as _cutoff
 from . import _jit_moment_lookup as _moments
+from ._cell_boundary import cell_exit
 from ._jit_radiative import _sample_hard_photon, radiative_layer_moments_scalar
 from ._layer_cells import layer_cell as cell
 from ._layer_cells import layer_row as prefix
@@ -108,6 +106,7 @@ def make_cpu_transport_core(
     lazy_cutoff=True,
     cone_split=False,
     mixed=False,
+    cells=False,
 ):
     """Generate one CPU specialization with compile-time-frozen axis flags.
 
@@ -150,6 +149,7 @@ def make_cpu_transport_core(
     Validation: detector-cone-variance-reduction
     """
     validate_core_axes(grooved, per_electron, lut, inelastic, radiative, cone_split, mixed)
+    first_exit = cell_exit if cells else _first_footprint_exit_scalar
 
     @njit(cache=True)
     def body(
@@ -561,7 +561,7 @@ def make_cpu_transport_core(
             px, py, pz = pos[e, 0], pos[e, 1], pos[e, 2]
             cross_up_j = cross_dn_j = exit_side_j = False
             if finite_footprint:
-                exit_distance, exit_face = _first_footprint_exit_scalar(
+                exit_distance, exit_face = first_exit(
                     px, py, pz, dx, dy, dz, z_top_L, z_bot_L, finite_footprint, width_ang, height_ang
                 )  # fmt: skip
                 if step_j > exit_distance:
@@ -1246,5 +1246,5 @@ def make_cpu_transport_core(
         mixed=mixed,
     )
     flags = (grooved, per_electron, lut, inelastic, radiative, lazy_cutoff, cone_split, mixed)
-    stabilize_closure_cache(core, body, f"{__name__}.make_cpu_transport_core{flags}")
+    stabilize_closure_cache(core, body, f"{__name__}.make_cpu_transport_core{flags}{cells}")
     return core

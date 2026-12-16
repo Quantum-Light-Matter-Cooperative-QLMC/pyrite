@@ -131,12 +131,17 @@ def test_catalog_filter_without_shell_data_refuses_before_resource_loading(filte
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("material", "round_filter"),
-    [("silicon", False), ("sio2", False), ("silicon", True)],
-    ids=["silicon", "sio2", "silicon-cylinder"],
+    ("material", "round_filter", "slot"),
+    [
+        ("silicon", False, False),
+        ("sio2", False, False),
+        ("silicon", True, False),
+        ("silicon", False, True),
+    ],
+    ids=["silicon", "sio2", "silicon-cylinder", "slot"],
 )
 def test_primary_reentry_capture_and_replay(
-    filter_case, tmp_path, monkeypatch, material, round_filter
+    filter_case, tmp_path, monkeypatch, material, round_filter, slot
 ):
     import numpy as np
 
@@ -149,6 +154,22 @@ def test_primary_reentry_capture_and_replay(
     base = replace(base, secondary_threshold_eV=5000.0, cascade_rng_model="lineage-addressed-v1")
     config = replace(config, primary_reentry=True)
     box = replace(box, center_ang=(0.0, 0.0, 1e5), half_extent_ang=(1e7, 1e7, 7e4))
+    if slot:
+        from pyrite.campaign.assembly_photons import _boolean_filter_recipe
+        from pyrite.detectors import PlanarPose
+        from pyrite.geometry import CSG, Box, Placement, SubstanceRef
+        from pyrite.montecarlo.transport._boolean import boolean_filter_region
+
+        shape = CSG(
+            "difference",
+            Box((2, 2, 0.014)),
+            Box((1.5, 3, 0.002)),
+            right_pose=PlanarPose((-0.5, 0, -0.00599)),
+        )
+        part = Placement(
+            "slot", shape, PlanarPose((0, 0, 0.01)), SubstanceRef("crystal", "silicon"), "filter"
+        )
+        box = boolean_filter_region(box, _boolean_filter_recipe(part))
     if round_filter:
         from pyrite.montecarlo.transport.photon_navigation import _OrientedCylinder
 
@@ -198,6 +219,9 @@ def test_primary_reentry_capture_and_replay(
     )
     plate = rows["layer"] == 1
     local = (rows["r_mid"][plate] - box.center_ang) @ np.asarray(box.axes).T
+    if slot:
+        assert np.all((abs(local[:, 2] + 59900) >= 1e4) | (local[:, 0] >= 2.5e6))
+        assert np.any((local[:, 2] > -49900) & (rows["visit"][plate] >= 2))
     if round_filter:
         assert np.all(np.hypot(local[:, 0], local[:, 1]) <= box.radius_ang)
     assert np.all(np.abs(local) <= np.asarray(box.half_extent_ang) + 1e-8)

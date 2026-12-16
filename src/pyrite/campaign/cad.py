@@ -17,7 +17,7 @@ import numpy as np
 from .._util.hashing import canonical_json_digest, file_sha256
 from ..bodies import SubstanceRef
 from ._assembly_manifest import _fields
-from ._polyhedral_stl import _plane, _reduced, polyhedral_solid
+from ._polyhedral_stl import _ContactBudget, _plane, _PlaneBudget, _reduced, polyhedral_solid
 from .stl import _check_shell, inspect_stl
 
 if TYPE_CHECKING:
@@ -312,7 +312,7 @@ def step_filter_assembly(snapshot: Record, *, catalog: MaterialCatalog) -> Assem
 def stl_filter_assembly(
     snapshot: Record, *, catalog: MaterialCatalog, as_boxes: bool = False
 ) -> Assembly:
-    """Compile reviewed STL filters to bounded CPU Boolean solids.
+    """Compile reviewed STL filters for CPU photon flights.
 
     Apply the reviewed rigid lab placement in mm. Each convex shell
     may use up to 64 distinct oriented supporting planes.
@@ -325,7 +325,10 @@ def stl_filter_assembly(
     64 distinct oriented planes and 64 plane uses after sharing prefixes.
     At equality a cell owns a plane if the first nonzero component of
     its outward local normal is negative.
-    The returned Assembly stores the planes and bindings. Keep the source
+    If the plane representation or its work budget is exceeded, the
+    assembly retains the original local triangles and checks all candidate
+    contacts. Exact triangle flights reject ambiguous contacts and scan
+    the entire shell per ray. Keep the source
     snapshot separately for CAD provenance.
 
     Set as_boxes=True to require local axis-aligned cuboids and store
@@ -340,7 +343,12 @@ def stl_filter_assembly(
         triangles = data["definitions"][node["definition"]]
         if as_boxes:
             return _stl_box(triangles, node["lab_mm"])
-        return _stl_solid(triangles, node["lab_mm"])
+        try:
+            return _stl_solid(triangles, node["lab_mm"])
+        except (_ContactBudget, _PlaneBudget):
+            from .assembly import TriangleShell
+
+            return TriangleShell(triangles), _stl_pose(node["lab_mm"], np.zeros(3))
 
     return _filter_assembly(snapshot, catalog, "stl", lower)
 
@@ -386,7 +394,7 @@ def _supporting_planes(triangles, origin, *, max_planes=None):
         # before reduction. Every vertex sign is shared within the group.
         if reduced not in groups:
             if max_planes is not None and len(groups) >= max_planes:
-                raise ValueError(f"STL filter exceeds {max_planes} distinct supporting planes")
+                raise _PlaneBudget(f"STL filter exceeds {max_planes} distinct supporting planes")
             signs = [mesh._dot(normal, mesh._sub(v, a)) for v in vertices]
             if max(signs) > 0 or min(signs) == 0:
                 raise _NonConvex("STL requires a convex shell with supporting faces")

@@ -213,8 +213,7 @@ def test_charged_frame_tolerance_does_not_restrict_photon_only_preparation():
         scene_feedback_stage(geometry, photon_cutoff_eV=1e3)
 
 
-def test_unsupported_feedback_names_occurrence():
-    from pyrite.montecarlo.transport.photon_reentry import scene_feedback_stage
+def test_connected_feedback_keeps_the_bore_open():
 
     part = Placement(
         "slotted",
@@ -224,8 +223,15 @@ def test_unsupported_feedback_names_occurrence():
         "transport",
     )
     geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
-    with pytest.raises(ValueError, match=r"/slotted: charged feedback.*nonrectangular"):
-        scene_feedback_stage(geom, photon_cutoff_eV=1e3)
+    (body,) = geom._charged_boxes((), None, None, "cpu")
+    from pyrite.montecarlo.transport._cell_boundary import first_span
+
+    cells = np.asarray(body.cells)
+    assert first_span(cells, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), False)[0] == np.inf
+    assert first_span(cells, (-1e7, 0.0, 1e7), (1.0, 0.0, 0.0), False)[:2] == (0, 5e6)
+    assert first_span(cells, (-5e6, 0.0, 1e7), (1.0, 0.0, 0.0), True)[:2] == (1e7, 1.5e7)
+    # Shared cuts in the unpierced strip never interrupt the charged flight.
+    assert first_span(cells, (-1e7, 8e6, 1e7), (1.0, 0.0, 0.0), False)[:2] == (0, 2e7)
 
 
 def test_only_axial_supports_give_an_exact_local_mesh_box(tmp_path):

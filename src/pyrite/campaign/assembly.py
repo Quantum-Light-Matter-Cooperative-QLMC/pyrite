@@ -206,6 +206,32 @@ class ProfileSlab:
 
 
 @dataclass(frozen=True, slots=True)
+class TriangleShell:
+    """Reviewed direct-flight STL filter in the original local frame, in mm."""
+
+    triangles_mm: tuple
+
+    def __post_init__(self):
+        from ._polyhedral_stl import checked_faces
+        from .stl import _check_shell
+
+        triangles = np.asarray(self.triangles_mm, dtype=float)
+        if (
+            triangles.ndim != 3
+            or triangles.shape[1:] != (3, 3)
+            or not triangles.size
+            or not np.isfinite(triangles).all()
+        ):
+            raise ValueError("expected finite STL triangles")
+        vertices, faces = np.unique(triangles.reshape(-1, 3), axis=0, return_inverse=True)
+        _check_shell(vertices, faces.reshape(-1, 3))
+        checked_faces(triangles, bounded=False)
+        object.__setattr__(
+            self, "triangles_mm", tuple(tuple(map(tuple, tri)) for tri in triangles.tolist())
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Placement:
     """Place a solid or subassembly in its parent's right-handed frame.
 
@@ -217,7 +243,7 @@ class Placement:
     """
 
     key: str
-    item: Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
+    item: TriangleShell | Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
     pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)))
     substance: SubstanceRef | None = None
     role: Literal["filter", "transport"] | None = None
@@ -235,7 +261,11 @@ class Placement:
             if self.role is not None or self.substance is not None:
                 raise ValueError("an assembly cannot carry a substance or role")
             return
-        if not isinstance(self.item, (Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab)):
+        if isinstance(self.item, TriangleShell) and self.role != "filter":
+            raise ValueError("triangle shell requires filter role")
+        if not isinstance(
+            self.item, (TriangleShell, Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab)
+        ):
             raise TypeError(
                 "item must be a Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab or Assembly"
             )
@@ -318,7 +348,14 @@ def _boolean_filter_bounds(part: Placement) -> tuple[Box, PlanarPose]:
     """Conservative lab AABB used for separation and aperture checks."""
     from ._assembly_csg import _bounds
 
-    low, high = _bounds(part.item, part.pose)
+    if isinstance(part.item, TriangleShell):
+        points = np.asarray(part.item.triangles_mm).reshape(-1, 3)
+        axes = np.asarray((part.pose.x_axis, part.pose.y_axis, part.pose.normal))
+        world = points @ axes + part.pose.center_mm
+        error = 8 * np.finfo(float).eps * (abs(points) @ abs(axes) + np.abs(part.pose.center_mm))
+        low, high = (world - error).min(axis=0), (world + error).max(axis=0)
+    else:
+        low, high = _bounds(part.item, part.pose)
     if np.any(low >= high):
         raise ValueError(f"{part.key}: empty or unresolved Boolean filter bounds")
     center = low / 2 + high / 2
@@ -483,7 +520,11 @@ class Assembly:
             try:
                 box, pose = _filter_box(part)
             except ValueError as error:
-                if not (allow_analytic and isinstance(part.item, CSG) and part.role == "filter"):
+                if not (
+                    allow_analytic
+                    and isinstance(part.item, (CSG, TriangleShell))
+                    and part.role == "filter"
+                ):
                     raise ValueError(f"{path}: {error}") from error
                 box, pose = _boolean_filter_bounds(part)
                 analytic[len(filters)] = replace(part, label=None)

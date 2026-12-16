@@ -558,3 +558,14 @@ parallel ray at (0.4, 0.4) mm misses the 0.5 mm radius despite crossing
 the enclosing square. Changing only the saved radius invalidates replay.
 The same geometry reloads from the intersection of two coaxial rods
 when their [membership bands](#common-frame-boolean-cylinders) fill one rod.
+
+## Adaptive source frame
+
+The prepared source uses the same circular exit root as a fixed CPU
+run. With a centred axial cylinder, convert half width $R$ in Å to
+diameter $R/(5\times10^6)$ in mm. The sample front is zero and its
+back is twice the axial half length. At the origin with $R=5$ Å and
+direction $(3/5,0,4/5)$, the side is $25/3$ Å away, before a cap
+at $z=10$ Å. At $y=4$ Å a positive x ray travels 3 Å to the side
+versus 5 Å to the bounding square. Independent review confirmed the
+same dimensions and outgoing root across retained transport blocks.

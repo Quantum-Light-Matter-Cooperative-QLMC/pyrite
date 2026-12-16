@@ -201,8 +201,9 @@ class Scene:
         Experimental lab-frame assembly of filter boxes or rectangular Boolean
         combinations of translated boxes in mm. CPU photon transport also
         accepts finite cylinders and equivalent filled Boolean cylinders. Bounded
-        Boolean filters with holes or multiple visits require CPU photon-only continuum
-        transport. Omit filters when supplying an assembly. Requires a physical planar
+        Boolean filters with holes or multiple visits require CPU continuum
+        transport. Charged feedback through these filters requires translated
+        lab-axis-aligned box operands and the per-electron core. Omit filters when supplying an assembly. Requires a physical planar
         detector.
     physics, numerics, channeling, acquisition
         Legacy composition inputs accepted for compatibility. They are not

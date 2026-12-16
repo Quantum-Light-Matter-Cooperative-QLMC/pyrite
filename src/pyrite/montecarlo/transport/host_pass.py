@@ -22,7 +22,7 @@ from ._continuation_statistics import (
     assemble_path_statistics,
     validate_path_statistics_core,
 )
-from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code
+from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code, footprint_dimensions
 from ._host_array_claims import (
     copy_host_array,
     copy_host_arrays,
@@ -721,7 +721,14 @@ def _launch_config(t):
 def _per_electron_core(t, lut):
     """Per-electron core and its array module; CUDA imports stay lazy."""
     from ._ferrite_electron import selected_core
+    from ._footprint import FOOTPRINT_CELLS
 
+    if t.controls.footprint == FOOTPRINT_CELLS:
+        from .core_specializations import cell_core
+
+        if lut:
+            raise ValueError("cell boundaries require exact charged transport")
+        return cell_core(t.controls.shell_mode, t.controls.radiative_mode), np
     if (ferrite := selected_core(t)) is not None:
         return ferrite, np
     shell_mode = t.controls.shell_mode
@@ -813,8 +820,7 @@ def _run_per_electron(t, *, lut):
         c.max_dE_frac,
         s.z_total,
         c.footprint,
-        0.0 if c.width_ang is None else float(c.width_ang),
-        0.0 if c.height_ang is None else float(c.height_ang),
+        *footprint_dimensions(p, c),
         e.alive,
         e.clock,
         e.pos,

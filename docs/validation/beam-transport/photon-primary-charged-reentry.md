@@ -71,3 +71,20 @@ cancellation as for a planar filter. In `test_primary_filter_admission`
 the tilted silicon rod receives primary rows. Moving it by 0.45 mm on
 each transverse axis leaves no rows in the rod and the downstream plate
 still receives primaries.
+
+## Saved translated box filters
+
+Let $R$ take sample coordinates to lab coordinates and $c$ be the
+front centre in lab Å. Local coordinates are $R x_s-c$ and the
+direction is $R u_s$. The inverse rotation $R^T$ returns material
+exits to the sample frame. Orthogonality preserves chord lengths.
+Both queues use the [same cell union](photon-charged-reentry.md#connected-rectilinear-occurrences).
+Each return keeps the original electron as owner and contributes
+once to its continuum history.
+
+The rotated reference slot at the centre of a 140,000 Å thick
+filter gives two 60,000 Å material spans separated by 20,000 Å.
+The production replay moves that slot toward the entrance, leaving
+100 Å before the gap so primaries reach the far side. The saved
+rows exclude the slot. Per-primary balance, target returns, a
+forced capacity retry and replay without transport are checked.

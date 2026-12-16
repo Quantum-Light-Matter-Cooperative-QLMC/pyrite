@@ -30,7 +30,7 @@ from ._assembly_csg import (
     separated_boxes,
 )
 from ._assembly_preview import _chords
-from .assembly import CSG, Assembly, Box, Cylinder, ProfileSlab
+from .assembly import CSG, Assembly, Box, Cylinder, ProfileSlab, TriangleShell
 from .cad import _mesh_box, _NonConvex, _supporting_planes, freeze_inspection
 
 
@@ -138,13 +138,43 @@ def _disjoint_components(part, program, composition):
         components = _separated_components(program.leaves, composition)
         if components:
             return components
-    components = _separated_components(separated_boxes(program), composition)
+    grid = separated_boxes(program)
+    components = _separated_components(grid, composition)
     if components:
         return components
+    if len(grid) > 1 and (body := _cell_body(grid, composition)) is not None:
+        return (partial(_return_body, body),)
     blocks = local_boxes(part, program)
     if len(blocks) == 1:
         return (partial(_placed_box, blocks[0], composition),)
     return _separated_components(blocks, composition)
+
+
+def _return_body(body):
+    return body
+
+
+def _cell_body(grid, composition):
+    """Represent shared exact cuts once in a front-centred local Å frame.
+
+    ADR-0025. Refuse unresolved distinct faces before clipping. Touching
+    blocks become a single material stage. Validation: photon-charged-reentry
+    """
+    from fractions import Fraction
+
+    from ..montecarlo.transport._cell_grid import cell_body
+
+    bounds = [
+        [
+            [
+                Fraction(x) + sign * Fraction(w) / 2
+                for x, w in zip(b.pose.center_mm, b.item.size_mm, strict=True)
+            ]
+            for sign in (-1, 1)
+        ]
+        for b in grid
+    ]
+    return cell_body(bounds, composition)
 
 
 def _separated_components(leaves, composition):
@@ -208,7 +238,7 @@ def _analytic_visits(program, p, d):
 
 
 def _boolean_filter_recipe(part):
-    if not isinstance(part.item, CSG) or part.role != "filter":
+    if not isinstance(part.item, (CSG, TriangleShell)) or part.role != "filter":
         raise ValueError("expected one bounded Boolean filter occurrence")
     program = compile_solid(part)
     leaves = [
