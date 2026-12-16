@@ -34,14 +34,24 @@ class _Volume:
         default=None, repr=False
     )
     crystal: str | None = None
-    facets: _Facets | None = field(default=None, repr=False, compare=False)
+    facets: _Facets | tuple[tuple[_Facets, ...], Callable] | None = field(
+        default=None, repr=False, compare=False
+    )
     cylinder: Callable[[], PhotonCylinder] | None = field(default=None, repr=False)
+
+    charged_parts: tuple[Callable[[], PhotonBox | PhotonCylinder], ...] = field(
+        default=(), repr=False
+    )
 
     def body(self, purpose, *, charged=False):
         factory = self.cylinder if charged and self.cylinder is not None else self.oriented_box
         if factory is None:
-            allowed = "Box or cylinder" if charged else "Box or convex STL"
-            raise ValueError(f"{self.path}: {purpose} requires {allowed} occurrences")
+            allowed = (
+                "Box or cylinder occurrences"
+                if charged
+                else "a planar escape partition within 64 plane uses"
+            )
+            raise ValueError(f"{self.path}: {purpose} requires {allowed}")
         try:
             return factory()
         except ValueError as error:
@@ -78,14 +88,26 @@ class PhotonGeometry:
         return [v.bounds.composition for v in self._volumes]
 
     def _charged_boxes(self, boxes, width_ang, height_ang, backend):
+        """Physical feedback bodies in queue order. Validation: photon-charged-reentry"""
+        return self._charged_layout(boxes, width_ang, height_ang, backend)[0]
+
+    def _charged_layout(self, boxes, width_ang, height_ang, backend):
         """Use only exact oriented bodies, never their conservative envelopes.
 
-        Validation: photon-charged-reentry
+        Validation: photon-charged-reentry, photon-charged-coupling
         """
         if backend != "cpu" or boxes or width_ang is not None or height_ang is not None:
             raise ValueError("charged assembly requires CPU without extra boxes or footprint")
         self._validate()
-        return tuple(v.body("charged feedback", charged=True) for v in self._volumes)
+        bodies, owners = [], []
+        for index, volume in enumerate(self._volumes):
+            if volume.charged_parts:
+                bodies.extend(factory() for factory in volume.charged_parts)
+                owners.extend([index] * len(volume.charged_parts))
+            else:
+                bodies.append(volume.body("charged feedback", charged=True))
+                owners.append(index)
+        return tuple(bodies), tuple(owners)
 
     def _escape_solids(self, purpose):
         """Planar scoring needs the individual faces, including Boolean cutters."""

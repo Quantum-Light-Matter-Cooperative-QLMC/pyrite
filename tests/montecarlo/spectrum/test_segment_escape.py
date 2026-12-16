@@ -552,10 +552,6 @@ def test_passive_cylinder_field_tangencies():
         box_field_average(
             geom, [[-6, -4, 0]], [[-6, 4, 0]], [1, 0, 0], [[0]], [[1e5]], [[0], [0]], [[0], [1]]
         )
-    with pytest.raises(ValueError, match="nonlinear"):
-        box_field_average(
-            geom, [[0, -1, 0]], [[0, 1, 0]], [1, 0, 0], [[0]], [[1]], [[0], [0]], [[0], [1]]
-        )
 
 
 def test_diagonal_cylinder_shadow_translation():
@@ -585,3 +581,277 @@ def test_diagonal_cylinder_shadow_translation():
         [[0.7]],
     )
     np.testing.assert_allclose(field[0], field[1], atol=3e-14, rtol=0)
+
+
+@pytest.mark.parametrize("shift", [0, 4, 8])
+def test_multiple_cylinder_fields(shift):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum._assembly_escape import box_field_average
+
+    # Oblique ray (4,0,3)/5 lengthens the transverse chords by 5/4.
+    rods = tuple(
+        Placement(
+            name,
+            Cylinder(3e-7, 40e-7),
+            PlanarPose((x, y, 0)),
+            SubstanceRef("crystal", "silicon"),
+            "transport",
+        )
+        for name, x, y in (("first", 0, 0), ("second", 8e-7, shift * 1e-7))
+    )
+    geometry = prepare_photon_geometry(Assembly(rods), catalog=CATALOG)
+    endpoints = [[-6, -4, 0], [-6, 4 + shift, 0]]
+
+    def score(a, b, ray):
+        return box_field_average(
+            geometry,
+            [a],
+            [b],
+            ray,
+            [[0.2 * a[1]]],
+            [[0.2 * b[1]]],
+            [[0.6], [0.4]],
+            [[0.7], [-0.1]],
+        )
+
+    # At z=20 the steeper ray reaches x=9, one Å beyond the
+    # second axis. Integrate in y across both cap/side switches.
+    from scipy.integrate import quad
+
+    def clipped(y):
+        a = np.sqrt(max(0, 9 - y**2))
+        b = np.sqrt(max(0, 9 - (y - shift) ** 2))
+        depth = (0.3 + 0.7j) * 2 * a + (0.2 - 0.1j) * (b + min(b, 1))
+        return np.exp(0.2j * y - depth / 0.6)
+
+    switches = [-3, 3, shift - 3, shift + 3, shift - np.sqrt(8), shift + np.sqrt(8)]
+    integral, error = quad(
+        clipped,
+        -4,
+        4 + shift,
+        points=switches,
+        complex_func=True,
+        epsabs=1e-13,
+        epsrel=0,
+        limit=160,
+    )
+    assert abs(error) / (8 + shift) < 2e-14
+    expected = integral / (8 + shift)
+    for a, b in (endpoints, endpoints[::-1]):
+        np.testing.assert_allclose(score(a, b, [0.6, 0, 0.8]), expected, atol=3e-14, rtol=0)
+
+    if shift == 4:
+
+        def integrand(y):
+            a, b = (np.sqrt(max(0, 9 - (y - c) ** 2)) for c in (0, 4))
+            return np.exp(0.2j * y - 2.5 * ((0.3 + 0.7j) * a + (0.2 - 0.1j) * b))
+
+        expected = (
+            quad(
+                integrand,
+                -4,
+                8,
+                points=[-3, 1, 3, 7],
+                complex_func=True,
+                epsabs=1e-13,
+                epsrel=1e-13,
+            )[0]
+            / 12
+        )
+        for a, b in (endpoints, endpoints[::-1]):
+            ray = [0.8, 0, 0.6]
+            mid = [-6, 2, 0]
+            np.testing.assert_allclose(score(a, b, ray), expected, atol=3e-14, rtol=0)
+            np.testing.assert_allclose(
+                (score(a, mid, ray) + score(mid, b, ray)) / 2, expected, atol=3e-14, rtol=0
+            )
+        return
+
+    # Direct quadrature in y, with y-y_center = 3 cos(theta) between tangencies.
+    nodes, weights = np.polynomial.legendre.leggauss(64)
+    theta = (nodes + 1) * np.pi / 2
+    expected = 0j
+    for center, q in [(0, 0.5 + 0.6j)] if not shift else [(0, 0.3 + 0.7j), (8, 0.2 - 0.1j)]:
+        y = center + 3 * np.cos(theta)
+        expected += weights @ (
+            3 * np.sin(theta) * np.pi / 2 * np.exp(0.2j * y - 7.5 * q * np.sin(theta))
+        )
+        for a, b in ((center - 4, center - 3), (center + 3, center + 4)):
+            expected += (np.exp(0.2j * b) - np.exp(0.2j * a)) / 0.2j
+    for a, b in (endpoints, endpoints[::-1]):
+        field = score(a, b, [0.8, 0, 0.6])
+        np.testing.assert_allclose(field, [[expected / (8 + shift)]], atol=3e-14, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("height", "limit", "dz"),
+    [
+        (None, 2, 0),
+        (None, 3, 0.6),
+        (-2, 3, 0),
+        (2, 0, 0),
+        (-4.5, 3, 0.6),
+        (4.5, 3, -0.6),
+        (-7.25, 3, 0.6),
+        (-1.75, 3, 0.6),
+    ],
+)
+def test_cylinder_cap_crossings(height, limit, dz):
+    from scipy.integrate import quad
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum._assembly_escape import (
+        box_field_average,
+        characteristic_transmission,
+    )
+
+    rod = Placement(
+        "rod",
+        Cylinder(3e-7, 4e-7),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("crystal", "silicon"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((rod,)), catalog=CATALOG)
+    ray = [0.8 if dz else 1, 0, dz]
+    switches = [-limit, limit]
+    if height is None and dz:
+        # z=y at the source. At the upper cap x=-(10+4y)/3.
+        # Both roots of x²+y²=9 are on this same rim.
+        switches.extend([(-8 + sign * 3 * np.sqrt(5)) / 5 for sign in (-1, 1)])
+    elif height in (-7.25, -1.75):
+        # Entry at x=1 or exit at x=-1 leaves the same shortened chord.
+        switches.extend([-np.sqrt(8), np.sqrt(8)])
+    elif dz:
+        # At x=0 the ray has z=0. Caps cut the chord at x=±8/3.
+        rim = np.sqrt(9 - (8 / 3) ** 2)
+        switches.extend([-rim, rim])
+
+    def chord(y):
+        half = np.sqrt(9 - y * y) if abs(y) < limit else 0
+        if not dz:
+            return 2 * half
+        z = y if height is None else height
+        near, far = sorted((cap - z) / dz for cap in (-2, 2))
+        return max(0, min(far, (6 + half) / 0.8) - max(near, (6 - half) / 0.8))
+
+    def mean(f):
+        integral, error = quad(
+            f, -4, 4, points=switches, complex_func=True, epsabs=1.2e-13, epsrel=0
+        )
+        # Bound the quadrature estimate after normalizing by the 8 Å span.
+        assert abs(error) / 8 < 2e-14
+        return integral / 8
+
+    expected = mean(lambda y: np.exp(0.2j * y - (0.3 + 0.7j) * chord(y)))
+    intensity = mean(lambda y: np.exp(-0.6 * chord(y)))
+    for edges in ([-4, 4], [4, 1, -2, -4]):
+        y = np.array(edges)
+        points = np.column_stack(
+            (np.full_like(y, -6), y, y if height is None else np.full(len(y), height))
+        )
+        phase = 0.2 * y[:, None]
+        field = box_field_average(
+            geom, points[:-1], points[1:], ray, phase[:-1], phase[1:], [[0.6]], [[0.7]]
+        )
+        weight = abs(np.diff(y)) / 8
+        np.testing.assert_allclose(weight @ field[:, 0], expected, atol=3e-14, rtol=0)
+        step = np.diff(points, axis=0)
+        lengths = np.linalg.norm(step, axis=1)
+        segments = dict(
+            r_mid=(points[:-1] + points[1:]) / 2, v_hat=step / lengths[:, None], L_ang=lengths
+        )
+        transmit = characteristic_transmission(geom, segments, slice(None), ray)
+        actual = transmit(slice(None), np.array([[0.6]]))
+        np.testing.assert_allclose(weight @ actual[:, 0], intensity, atol=3e-14, rtol=0)
+
+
+@pytest.mark.parametrize("x,dz", [(0, 0), (1, 0), (-1, 0), (4, 0), (0, 0.6), (-1, -0.6)])
+def test_forward_cylinder_field(x, dz):
+    from scipy.integrate import quad
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.spectrum._assembly_escape import (
+        box_field_average,
+        characteristic_transmission,
+    )
+
+    rod = Placement(
+        "rod",
+        Cylinder(3e-7, 4e-7),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("crystal", "silicon"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((rod,)), catalog=CATALOG)
+    dx = 0.8 if dz else 1
+    ray = [dx, 0, dz]
+    # z=y. Split the reference at source, tangent and rim crossings.
+    cuts = [-3, 3]
+    if abs(x) < 3:
+        cuts.extend([-np.sqrt(9 - x * x), np.sqrt(9 - x * x)])
+    if dz:
+        cuts.extend([-2, 2])
+        for cap in (-2, 2):
+            a, b = x + dx * cap / dz, -dx / dz
+            cuts.extend(t.real for t in np.roots([1 + b * b, 2 * a * b, a * a - 9]) if t.imag == 0)
+
+    def length(y):
+        half = np.sqrt(max(0, 9 - y * y))
+        lo, hi = (0, np.inf) if not dz else sorted((z - y) / dz for z in (-2, 2))
+        return max(0, min(hi, (half - x) / dx) - max(0, lo, (-half - x) / dx))
+
+    def mean(f):
+        value, error = quad(f, -4, 4, points=cuts, complex_func=True, epsabs=1.2e-13, epsrel=0)
+        assert abs(error) / 8 < 2e-14
+        return value / 8
+
+    expected = mean(lambda y: np.exp(0.2j * y - (0.3 + 0.7j) * length(y)))
+    intensity = mean(lambda y: np.exp(-0.6 * length(y)))
+    for y in (np.array([-4.0, 4.0]), np.array([4.0, 1.0, -2.0, -4.0])):
+        points = np.column_stack((np.full_like(y, x), y, y if dz else np.zeros_like(y)))
+        phase = 0.2 * y[:, None]
+        field = box_field_average(
+            geom, points[:-1], points[1:], ray, phase[:-1], phase[1:], [[0.6]], [[0.7]]
+        )
+        weight = abs(np.diff(y)) / 8
+        np.testing.assert_allclose(weight @ field[:, 0], expected, atol=3e-14, rtol=0)
+        step = np.diff(points, axis=0)
+        lengths = np.linalg.norm(step, axis=1)
+        rows = dict(
+            r_mid=(points[:-1] + points[1:]) / 2, v_hat=step / lengths[:, None], L_ang=lengths
+        )
+        transmit = characteristic_transmission(geom, rows, slice(None), ray)
+        np.testing.assert_allclose(
+            weight @ transmit(slice(None), np.array([[0.6]]))[:, 0], intensity, atol=3e-14, rtol=0
+        )
+
+
+def test_cylinder_field_short_arc_limit():
+    from pyrite.montecarlo.spectrum._assembly_escape import _side_field
+
+    # The 3-4-5 chord is 8 Å. Moving one binary64 step changes its
+    # length by less than 7e-16 Å, below the quadrature rounding budget.
+    impact = np.array([3.0, np.nextafter(3.0, 4.0)], dtype=np.longdouble)
+    optics = np.array([0.0, 0.1 + 0.2j])
+    zero = np.zeros(2, dtype=complex)
+    for pair in (impact, impact[::-1]):
+        field = _side_field(np.longdouble(5), pair, zero, zero, optics)
+        np.testing.assert_allclose(field, np.exp(-8 * optics), atol=3e-14, rtol=0)
+
+    # On a one-ulp strip next to either tangent, the leading mean
+    # chord is (4/3) sqrt(2 R width). The quadratic attenuation term
+    # is bounded by 4 R width |q|² for these passive coefficients.
+    for r in (-5.0, 5.0):
+        impact = np.array([r, np.nextafter(r, 0.0)], dtype=np.longdouble)
+        width = abs(impact[1] - impact[0])
+        expected = 1 - optics * (4 / 3) * np.sqrt(10 * width)
+        for pair in (impact, impact[::-1]):
+            field = _side_field(np.longdouble(5), pair, zero, zero, optics)
+            np.testing.assert_allclose(field, expected, atol=3e-14, rtol=0)

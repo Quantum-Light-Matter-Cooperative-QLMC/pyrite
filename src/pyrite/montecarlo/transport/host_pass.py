@@ -15,7 +15,7 @@ import numpy as np
 
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
-from ..geometry import validate_transverse_dimensions
+from ..geometry import _slab_dimensions
 from ._continuation_photons import _validate_photon_row_retention
 from ._continuation_statistics import (
     PathStatistics,
@@ -329,8 +329,8 @@ def _validated_controls(p, launch, electron_start):
     if not np.isfinite(p.E0_keV) or p.E0_keV <= 0.0:
         raise ValueError("E0_keV must be finite and strictly positive")
 
-    width_mm, height_mm = validate_transverse_dimensions(
-        p.crystal_width_mm, p.crystal_height_mm, unit="mm"
+    (width_mm, height_mm), (width_ang, height_ang) = _slab_dimensions(
+        p.crystal_width_mm, p.crystal_height_mm
     )
     layers, elastic_tables = resolve_layers_and_elastic(
         p.layers,
@@ -380,8 +380,8 @@ def _validated_controls(p, launch, electron_start):
         raise ValueError("max_dE_frac > 0 requires energy_model='midpoint'")
 
     return _Controls(
-        None if width_mm is None else width_mm * 1.0e7,
-        None if height_mm is None else height_mm * 1.0e7,
+        width_ang,
+        height_ang,
         layers,
         elastic_tables,
         shell_mode,

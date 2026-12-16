@@ -307,7 +307,7 @@ either direction. A second check cuts a rectangular cavity and compares
 the complex field to the weighted sum of two constant optical depths.
 These checks cover CPU escape paths for planar box leaves only.
 
-### Strictly convex STL shells on CPU
+### Convex STL shells on CPU
 
 Each reviewed outward triangle supplies a supporting plane through $a$
 with normal $p=(b-a)\times(c-a)$ in the assembly frame. For an origin
@@ -318,7 +318,10 @@ Clamp entry at zero. A parallel plane gates the ray by the sign of its
 numerator. Reject a segment lying in that plane. The same ordering cuts
 and one-sided affine chords as for boxes now apply. This uses floating
 point plane intersections for scoring, distinct from exact mesh predicates
-in the flight navigator.
+in the flight navigator. Coplanar triangles impose the same inequality.
+Keep one triangle per exact local plane before rotating the normals, so
+a triangulation diagonal never introduces a second exit normal. The
+triangulated box cap reproduces planar coherent and incoherent spectra.
 
 Independent review rederived the downstream chord for the shifted test
 tetrahedron, $1.5\times10^7-3x-1.5y-z$ Å for coordinates in Å. Upstream
@@ -333,7 +336,7 @@ flight validator. Per axis this is 16 machine epsilons times the sum of
 the half size and absolute projected coordinate terms for the endpoint
 and center. Clamp only exterior coordinates within that allowance to
 the face. Convexity then guarantees zero forward entry throughout the
-open flight. This correction leaves passive screens, Boolean leaves,
+open flight. This box correction leaves passive screens, Boolean leaves,
 mesh planes and charged flight clocks unchanged.
 
 ### Finite cylinders on the host
@@ -343,9 +346,34 @@ $d$ the transverse observation direction and $s=|d|$. For $s>0$ the
 signed impact parameter is $b=(d_x p_y-d_y p_x)/s$. At constant $b$
 the side distances $(-p\cdot d/s \pm \sqrt{R^2-b^2})/s$ are affine
 in flight fraction. Clip them against the cap distances and zero.
-When $b$ varies, both cap intersections must stay strictly inside the
-disk. Testing the two endpoints suffices by convexity. This restriction
-avoids approximating a varying square root by a straight line.
+When $b$ varies, put $C=d_x p_y-d_y p_x$. This is affine in flight
+fraction. If its endpoints have the same strict sign, its smallest
+absolute value occurs at an endpoint. Therefore
+
+$$
+C_0 C_1 > 0,\qquad \min(C_0^2,C_1^2) \ge R^2(d_x^2+d_y^2)
+$$
+
+certifies zero radial chord everywhere. The squared comparison uses
+exact ratios of the represented local coordinates before division.
+Equality allows a tangent at one endpoint with zero one-sided length.
+Opposite signs can hide a central crossing. In the remaining cases
+a sufficient condition for affine paths is that both cap tracks
+stay strictly inside the disk. For a source between the caps,
+only the forward cap $c$ is needed. Write $(u,v,w)$ for the local
+unit observation direction with $w\ne0$. Check the source radius
+and its forward projection at each flight endpoint in local Å,
+
+$$
+x^2+y^2<R^2,\qquad
+(wx+u(c-z))^2+(wy+v(c-z))^2 < w^2 R^2.
+$$
+
+The comparison uses exact ratios of the represented local inputs.
+Both tracks are affine, so disk convexity covers every intermediate
+point and the entire chord connecting it to the forward cap.
+At axial incidence the tests coincide. For a source outside the
+axial band, the forward projection alone cannot certify entry.
 
 For $s=0$, clip the source line to the open disk instead. A diameter
 parallel to x at y = 3 in a disk of radius 5 has width 8, covering
@@ -361,10 +389,185 @@ confirmed the interior and exterior limits, 13 tangencies, the moving
 shadow and the cap reconstruction bound in both directions.
 
 The [CPU field reference](coherent-formation-absorption.md#transverse-cylinder-in-the-cpu-field-reference)
-also treats one upstream transverse shadow with varying impact.
-For rays parallel to the caps, $s=1$. Subtracting the two positive
+also treats cylinder shadows with varying impact. Apply the
+[forward clamp](coherent-formation-absorption.md#forward-clipping-from-arbitrary-source-positions)
+before integrating, including for a source inside the cylinder. For an
+oblique view, split at the [cap rims](coherent-formation-absorption.md#oblique-finite-cylinder-shadows)
+and divide the clipped transverse chord by $s$.
+For rays parallel to the caps, $s=1$. Split the source at both cap
+heights and use the lower-inclusive, upper-exclusive height test on
+each open interval. Outside the height range the chord vanishes. For an upstream source, subtracting the two positive
 side distances gives $2\sqrt{R^2-b^2}$ between the tangencies.
 Translating either endpoint along the ray leaves the cross product
 unchanged. The diagonal regression compares offsets of 10 and
 $10^{12}$ Å per coordinate. Computing the determinant before rounding
 prevents the large offset from contaminating the shadow.
+
+The CPU [characteristic scorer](characteristic-radiation.md#assembly-escape)
+uses the joint field integral with zero phase and doubled attenuation
+coefficients for overlapping cylinder shadows and the analytic
+mean on affine intervals. Endpoint-only pruning is bypassed for assembly
+flights because the largest transmission can occur between the endpoints.
+
+## Nonconvex mesh escape
+
+A [partitioned shell](../beam-transport/general-csg-navigation.md#embedded-stl-partitions)
+has one optical column. Transform each cell's anchors from mm to Å and
+rotate its outward normals. For a fixed observation direction each
+plane distance is affine along the source. Split at ordering changes,
+zero crossings and parallel gates. Intersect inside each cell and union
+the forward spans before taking one-sided endpoint lengths.
+
+For a hexagonal annulus of circumradii 1 and 2 mm, a ray parallel to
+positive $y$ at $|x|<0.5$ mm crosses two walls of thickness $\sqrt{3}/2$ mm
+each. With $\mu/2=\delta E/(\hbar c)=10^{-7}$ per Å and zero vacuum phase,
+the mean field is $\exp[-(1+i)\sqrt{3}]$. The fixture has 69 plane uses
+before sharing and 19 after. Allow two parts in ten million for binary32
+STL vertex rounding.
+
+For the square frame and its shear $x'=x+sy$ with $s=1/2$, follow
+$x'=-1+sy$ mm across $-1<y<1$ mm and observe along positive $x'$.
+The remaining path is 1.5 mm inside the bore band and 2.5 mm outside.
+Each occupies half the source. With intensity coefficient $4\times10^{-8}$
+per Å, mean transmission is $(e^{-0.6}+e^{-1})/2$. Setting $s=0$ gives
+the same lengths. Persistent coplanarity and edge ties can still cause
+refusal even on extensions of internal cuts.
+
+### Face-ending mesh flights
+
+A reconstructed endpoint can lie just outside a supporting plane even
+after the original midpoint and both half-flights pass the contiguous
+mesh check. For an emitting shell, use only supports shared by all
+cells up to their first branch. Their negative sides contain the entire
+union. Never adjust a passive plane or an internal cut.
+
+Let $p$ be the outward normal, $a$ a common anchor in Å, $q=p\cdot(r-a)$
+the residual at one endpoint and $q'$ its value at the other. A repair
+requires $q>0>q'$. For displacement $d$ between endpoints and
+componentwise scale $s=\max(|r_0|,|r_1|)+|d|$, impose
+
+$$
+q\le 16\epsilon |p|\cdot(s+|a|),\qquad
+\frac{q}{q-q'}\,d\cdot d\le16\epsilon |d|\cdot s,\qquad
+\frac{q}{q-q'}\le\sqrt{\epsilon}.
+$$
+
+The first allowance covers binary64 endpoint reconstruction and plane
+subtraction, using the same 16-operation margin as the box check.
+The second projects position uncertainty onto the flight. A large
+fixed transverse coordinate cannot hide a long grazing excursion.
+The last requires at least half the binary64 significand in the retained
+fraction. Set only the exterior residual to zero before clipping.
+The limit checks retain resolved overshoots, short ambiguous flights
+and passive shadows. No charged trajectory or phase clock changes.
+
+At seed 19 the saved HOPG histories exposed a roughly
+$1.8\times10^{-12}$ Å overrun at a 10000 Å cap. A dent on the distant
+side leaves the measured chords unchanged. The test compares each
+reflection against the slab for 48 histories and for adaptive replay
+in blocks of 7 and 13.
+
+## Cylinder wall endpoints
+
+For axial photon observation, project the emitting flight onto the
+transverse disk. Let $v$ be its projected displacement in Å, $u=v/|v|$,
+$b$ the signed impact parameter and $h=\sqrt{R^2-b^2}$ the half chord.
+The permitted interval in $s=u\cdot x$ is bounded by $\pm h$.
+For an endpoint beyond this interval the exterior fraction is
+$f=(|s|-h)/|v|$. This measures distance along the flight even at grazing
+incidence, where a small radial error alone provides no such bound.
+
+For a prevalidated emitting cylinder require a positive chord and
+nonzero projected displacement. Bound the excess by the componentwise
+box reconstruction allowance projected onto $|u|$. Apply the same
+flight-length and fractional limits as for mesh endpoints above, with
+$f$ in place of $q/(q-q')$. Clamp only the disk coordinate to the nearest
+wall. Passive shadows, tangencies and stationary projections retain
+their original gate. The cap distance, velocity and phase clock are
+unchanged.
+
+The 30 keV HOPG test uses a 4000 Å radius, 10000 Å height and a 1000 Å
+FWHM incident spot. Some electrons exit through the side. Along the
+positive cylinder axis the escape length from every interior point
+equals the distance to the top cap. The planar reference uses these
+same finite-cylinder electron tracks. At seed 19 the live 002 line
+masses, stopping prefix, mean and relative standard error match the
+fixed population prefix for blocks of 7 and 13 histories.
+
+## Cylinder panels for dispersive lines
+
+Let $q>0$ be the transverse speed of the unit observation ray.
+Along the source flight, the transverse coordinates $p,b$ parallel
+and perpendicular to that projection vary affinely. The radial
+intersections in Å are $(-p\pm s)/q$ with $s=\sqrt{R^2-b^2}$.
+Clip to the forward ray and both caps. Split at every change of
+active bound before interpolating. On each interval the path is
+affine plus $m s/q$ for $m=0,1,2$ active walls. The axial case
+uses disk membership and caps alone.
+
+Since $d^2s/db^2=-R^2/s^3$, the minimum half chord at an endpoint
+sets a curvature bound $M=mR^2/(q s_{\min}^3)$. By the linear
+interpolation remainder the secant underestimates the path by at
+most $M(\Delta b)^2/8$. The slope changes by at most $M|\Delta b|$.
+{source}`src/pyrite/montecarlo/spectrum/_curved_lines.py::_panel_count`
+limits these to 0.01 Å and 0.001 per cylinder. The first bound
+multiplied by each linear attenuation coefficient and summed bounds
+absolute error in mean Beer transmission at fixed energy, since
+$|\partial_\tau e^{-\tau}|\le1$ for nonnegative depth. Constant
+impact and cap-only paths are exact. An active tangent has no finite
+slope bound. The reference refuses that case and limits a curved
+flight to 4096 panels.
+
+Independent review used radius and half-height 10000 Å, endpoints
+$(0,-3000,0)$ and $(0,3000,6000)$ Å and ray $(0.8,0,0.6)$.
+The 363 panels gave a maximum midpoint defect below 0.000865 Å
+against the smaller of the forward cap and wall distances.
+
+When a uniform grid would exhaust more than the remaining flight
+budget, the CPU bisects the interval and recomputes $M$ on each half.
+It repeats until each run needs at most 32 uniform panels. Each run
+takes the largest count required by any cylinder. The open interval
+has fixed contacts, so the same curvature proof applies separately to
+each run. Every pending run needs at least one panel. The algorithm
+refuses a split if that lower bound exceeds the remaining budget or
+the midpoint cannot be represented strictly between its endpoints.
+
+For a transverse ray from impact 0 to 9000 Å with radius 10000 Å,
+the worst curvature over the whole interval would require over 10000
+panels. Independent review found 2140 panels in either direction.
+The maximum path defect was below 0.001212 Å at the points where
+the derivative equals the secant slope. A tangent remains excluded.
+
+## Continuum from one assembly occurrence
+
+For a prepared CPU assembly the attenuation rows follow the occurrence
+order, including passive filters. The emitting composition supplies the
+cross section. Multiply each piece's mean transmission by its fraction
+of the original row length. Sum the contributions before normalizing
+by the original primary count.
+A validated source can use endpoint roundoff
+repair without computing the line dispersion gradient.
+
+For the oblique foil regression the normal component is 0.8, so the
+10000 Å aluminium column gives 12500 Å of path. Reordering the
+occurrences leaves that column unchanged. A source-local stopping
+table still uses row zero even if the emitting occurrence is second.
+For a constant stopping magnitude of 0.2 keV/Å, a frozen 16 keV row
+reaches a 15 keV cutoff after 5 Å. Retain the initial point and move
+the midpoint back by 7.5 Å along a 20 Å flight. The test compares
+against this explicitly shortened stack and checks a grazing endpoint
+one binary64 spacing outside a box face.
+
+For a varying side chord use the same secant panels as for dispersive
+lines, without computing a dispersion gradient. Each secant underestimates
+the path by at most $\epsilon=0.01$ Å per cylinder. For nonnegative
+attenuation coefficients in inverse Å, the relative excess of the mean
+transmission is bounded by $\exp(\epsilon\sum_j\mu_j)-1$ over the
+curved occurrences. This follows pointwise and survives averaging
+with positive weights.
+
+The CPU regression compares a carbon cylinder of radius 10000 Å with
+a box whose forward column is that radius. For a flight along $y$
+from 0 to 4000 Å viewed along $+x$, the ratio of the spectra is the
+uniform mean of $\exp[\mu(R-\sqrt{R^2-y^2})]$. A 32-node Gauss–Legendre
+integral checks this ratio independently of the panel partition.

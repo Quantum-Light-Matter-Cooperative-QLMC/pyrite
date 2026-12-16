@@ -813,6 +813,25 @@ def _accumulate_reflection(
     commit_reflection_lines(st, lines)
 
 
+def _photon_projections(st, idx, om, correction, g_vec_d, n_dot_g):
+    """Magnitude, reciprocal projection and factored transverse correction.
+
+    Keep the scalar route's evaluation order. Mixed paths already supply
+    the complete shift and need no further decrement factor.
+    Validation: xray-in-medium-resonance
+    """
+    if st.escape_gradient.ndim == 3:
+        vector = correction[idx]
+        scale = 1.0
+        magnitude = xp.linalg.norm(st.n_hat_d + vector, axis=1)
+    else:
+        vector = st.escape_gradient[idx]
+        scale = correction[idx]
+        grad2 = (vector**2).sum(axis=1)
+        magnitude = xp.sqrt(xp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * scale + scale**2 * grad2))
+    return om * magnitude, om * (n_dot_g + scale * dot_g(vector, g_vec_d)), scale, vector
+
+
 def _reflection_lines(
     st,
     g_vec_d,
@@ -864,14 +883,19 @@ def _reflection_lines(
     v_dot_g = dot_g(v_all, g_vec_d)
     r_num, r_den, inv_E = _line_recoil_terms(gamma_all, g2, n_dot_g)
     grad = st.escape_gradient
-    denom, delta_seg = _in_medium_kinematics(
-        st.denom_all + r_den,
-        v_dot_g - r_num,
-        delta_tab_g,
-        E_tab_g,
-        (v_all * grad).sum(axis=1),
-        (grad**2).sum(axis=1),
-    )
+    if grad.ndim == 3:
+        from ._mixed_root import mixed_root
+
+        denom, correction, _ = mixed_root(st, grad, v_all, st.denom_all + r_den, v_dot_g - r_num)
+    else:
+        denom, correction = _in_medium_kinematics(
+            st.denom_all + r_den,
+            v_dot_g - r_num,
+            delta_tab_g,
+            E_tab_g,
+            (v_all * grad).sum(axis=1),
+            (grad**2).sum(axis=1),
+        )
     omega_res = (v_dot_g - r_num) / denom
     E_res = HBARC_EV_ANG * omega_res  # -> eV
 
@@ -916,11 +940,8 @@ def _reflection_lines(
     # k_eff = om * (n_hat + delta grad L); every scalar is a dot of this
     # same vector. External polarization is transverse to n_hat, so k_eff.e
     # is retained in the PXR numerator. Validation: xray-in-medium-resonance
-    delta = delta_seg[idx]
-    grad2 = (grad[idx] ** 2).sum(axis=1)
-    k_mag = om * xp.sqrt(xp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * delta + delta**2 * grad2))
+    k_mag, k_dot_g, scale, vector = _photon_projections(st, idx, om, correction, g_vec_d, n_dot_g)
     k_dot_v = om * ((1.0 - dnm) + r_den_i)
-    k_dot_g = om * (n_dot_g + delta * dot_g(grad[idx], g_vec_d))
     detuning = g2 + 2.0 * k_dot_g
 
     # -- 5. Eq. (13)/(14) amplitudes with the exact second-order quantum
@@ -933,7 +954,7 @@ def _reflection_lines(
     pol_A = []  # complex A = A_PXR + A_CBS per polarization (coherent path)
     for e_d, g_dot_e in ((e_s, g_dot_es), (e_p, g_dot_ep)):
         v_dot_e = dot_g(v, e_d)
-        k_dot_e = om * delta * dot_g(grad[idx], e_d)
+        k_dot_e = om * scale * dot_g(vector, e_d)
         if coherent or grouped or polarized:
             # Complex amplitudes retained verbatim -- the phased-field paths
             # (global-coherent and flight-grouped) keep the un-reassociated

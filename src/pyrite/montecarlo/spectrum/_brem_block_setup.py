@@ -9,6 +9,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from time import perf_counter
 from typing import Any
 
@@ -17,6 +18,7 @@ import numpy as np
 from ..._backend import _to_cpu, is_device_array
 from ..._device_constants import active_case_constants
 from ...materials.attenuation import _continuum_mu_rows
+from ..transport._photon_geometry import PhotonGeometry, layer_compositions
 
 
 @dataclass(slots=True)
@@ -83,14 +85,23 @@ def cached_brem_setup(label, evaluate, *args, **kwargs):
     return result
 
 
+def validate_brem_source(layers, segments, comp, xp):
+    """Check the original material chords before population or energy clipping."""
+    if isinstance(layers, PhotonGeometry):
+        from ._assembly_escape import validate_emitting_occurrence
+
+        validate_emitting_occurrence(layers, segments, comp, xp, channel="bremsstrahlung")
+
+
 def stage_brem_grid(grid, comp, layers, *, lookup, xp, real):
     """Stage the photon axis and all absorber rows with one host upload.
 
     Grid identity is by value after the scoring cast. A caller can pass
     equivalent slices or mutate its own axis without changing cached bytes.
     Device inputs keep their axis and need one download for host EPDL.
+    Validation: segment-escape-average
     """
-    absorbers = [comp, *(c for _, _, c in (layers or ()))]
+    absorbers = [comp, *layer_compositions(layers or ())]
     device = is_device_array(grid)
     axis = xp.asarray(grid, dtype=real) if device else np.asarray(grid, dtype=real)
     host = _to_cpu(axis) if device else axis
@@ -169,6 +180,8 @@ def staged_escape_rows(
 
     stage_tables, comp, tables, energy, plasma_eV = stage
     mu, layer_mu = attenuation
+    if isinstance(layers, PhotonGeometry) and len(rows):
+        geometry = partial(geometry, intensity_source=int(segments["layer"][0]))
     owner, fraction, start, end = cached_escape_geometry(
         geometry, segments, rows, n_hat, layers, groove, xp
     )

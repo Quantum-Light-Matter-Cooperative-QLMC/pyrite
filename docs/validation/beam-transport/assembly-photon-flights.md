@@ -51,19 +51,21 @@ For an outward triangle with vertices $a,b,c$, every other vertex $v$
 must satisfy
 
 $$
-[(b-a)\times(c-a)]\cdot(v-a)<0.
+[(b-a)\times(c-a)]\cdot(v-a)\le 0.
 $$
 
 The sign places all remaining vertices inside the supporting plane. The
 determinant scales as length cubed, so a positive unit conversion preserves
-its sign. Each triangle is then a full convex hull facet. Since every edge
-of the reviewed closed manifold has two incident facets, no adjacent hull
-facet can be missing. A tetrahedron needs only the opposite vertex test
-on each face. Coplanar subdivisions fail the strict inequality.
+its sign. At least one vertex must lie strictly inside each support.
+On a shared support the [coplanar separation test](general-csg-navigation.md#convex-stl-filter-planes)
+excludes overlapping triangle interiors. Closure then forces the triangles
+to tile the hull. A transverse diagonal crossing produces two coincident
+events of the same sign, counted once. A tetrahedron recovers the strict
+opposite-vertex test.
 
 ## Comparison and numerical check
 
-`_check_convex` rejects nonnegative determinants for nonincident vertices.
+`_supporting_planes` rejects positive determinants and groups exact plane ties.
 `prepare_photon_geometry` checks the bounding boxes and distinct occurrence
 paths. `first_interactions` divides origins by $10^7$ for the intersection
 queries and `_distances` multiplies endpoints by $10^7$ on return. Each
@@ -113,3 +115,129 @@ regression, an axial bore ray escapes while the lateral ray samples the
 second rim. The slab, filter envelopes and detector must pass the inherited
 separation check, including its floating-point contact allowance. This
 verification concerns geometry and optical-depth bookkeeping.
+
+## Reviewed STL filter replay
+
+For a closed convex shell with triangulated supporting faces, the
+[plane intersection](general-csg-navigation.md#convex-stl-filter-planes)
+gives the material chord in lab mm. No change to the optical-depth draw
+is needed. For the test tetrahedron the lower face is at $z=2$ mm.
+At $y=0$ the upper face is at $z=3.5-3x$ mm. A forward axial ray from
+$z=0$ traverses 1.5, 0.75 and 0 mm at $x=0,0.25,0.625$ mm respectively.
+The third ray crosses the bounding box. Its zero length checks that
+the restored filter uses the planes. The regression compares transverse
+mesh probes and restored chords at a 5° sample tilt, the central pixel
+path and the clipping program selected by checkpoint occurrence path.
+
+The placed panel regression maps both 12 and 192 triangles to the
+same six planes. Two rounds of midpoint subdivision preserve face
+order and the persisted manifest. The CAD bindings are renewed for
+the refined mesh. Rotate
+about y with cosine 0.8 and sine 0.6, placing the centre at $(0,0,4)$ mm.
+An axial lab ray at $y=0$ has local coordinates
+$x'=0.8x-0.6(z-4)$ and $z'=0.6x+0.8(z-4)$. Intersecting
+$|x'|<1$ and $|z'|<0.25$ gives lengths 0.625, 0.3125 and 0 mm
+at $x=0,0.8,1.1$ mm. A rigid rotation preserves length, so the
+optical depth is $10^7\mu L$ for $L$ in mm and $\mu$ in inverse Å.
+The comparison allows 128 binary64 epsilons at the 5 mm coordinate
+scale for the pose, sample tilt and well-conditioned plane divisions.
+
+## Rectilinear STL filter replay
+
+The [three directional sweeps](general-csg-navigation.md#rectilinear-stl-cells)
+check a tiled shell for the grid route. Direct flights
+intersect the original triangles and refuse coplanar ambiguity. Scene
+replay uses half-open cells and retains one occurrence across the
+entire union. A concavity supplies no single convex envelope or
+charged box. The grid conversion allows ten rectangular blocks or
+a factored program of repeated sections. Independent verification
+recovered four visits for a seven-by-seven plate with nine bores.
+From $x=\mp4$ mm along $\pm x$ at the central row, visit $k$ starts
+at $0.5+2k$ mm and ends at $1.5+2k$ mm for $k=0,1,2,3$.
+The total optical depth is $4\times10^7\mu$ for $\mu$ in Å$^{-1}$.
+The replay check allows 128 machine epsilons at 8 mm for rotations
+and plane divisions.
+Independent verification rederived the merged intervals for a four-bore
+plate. After checkpoint preparation, a ray from $(-3,1,4)$ mm along
+positive x enters at 0.5, 2.5 and 4.5 mm and travels 1 mm in each arm.
+The 128-epsilon allowance at 6 mm covers rotation into the sample frame
+and back and the plane divisions. This checks geometry only.
+Subdividing the 64-triangle frame into 256 triangles gives the same
+persisted program. The fine grid has 7 × 7 × 3 points and the reduced
+grid has 4 × 4 × 2 points. The eight occupied cells retain the same
+optical lengths. Direct concave mesh flights use the
+[closed triangle bounds](general-csg-navigation.md#embedded-stl-partitions)
+for contact checks.
+
+Independent verification recovered the square frame visits from a ray
+starting at $x=-2$ mm. The material spans are $[0.5,1.5)$ and $[2.5,3.5)$
+mm in forward distance. With $\mu=10^{-7}$ Å$^{-1}$ and sampled depth
+1.5 the first arm spends one unit. The gap spends none. Both direct
+triangles and the persisted filter place the collision at $3\times10^7$
+Å. The test also checks reverse traversal, a clear bore and a continuous
+chord across three neighbouring cells.
+
+## Sheared frame replay
+
+The [plane partition](general-csg-navigation.md#embedded-stl-partitions)
+retains the same occurrence across the two arms. Under the local shear
+$x'=x+y/2$, the central horizontal ray is unchanged. At fixed $y$ the
+launch point and both walls translate by the same amount. Thus forward
+and reverse lengths and the second-arm interaction above are unchanged.
+Direct triangle traversal and the saved tilted Scene both reproduce them.
+A separate verification with $x'=x+3y/4$ used the unit direction
+$(0.6,0.8,0)$ from $-2.5$ times that direction in mm. Each arm spans
+$1/0.8=1.25$ mm. At the same rate, depth 1.75 puts the collision at
+$3.125+0.5=3.625$ mm in either direction, within one binary64 ulp in Å.
+
+## Array interval comparison
+
+For the internal [array qualification](general-csg-navigation.md#array-first-flight-qualification),
+repeat the same occurrence index for all of its padded columns.
+After global ordering the first cumulative depth strictly exceeding
+$-\log(1-U)$ selects the collision. With unit rate per Å and visits
+$[1,2)$ and $[4,6)$ Å, depths 1 and 2 give distances 4 and 5 Å.
+Depth 3 escapes. Padding and holes add no optical depth. The second
+uniform selects the channel from that occurrence's partial rates.
+
+Independent review confirmed the mapping in
+{source}`src/pyrite/montecarlo/transport/_assembly_intervals.py::assembly_intervals`.
+The seed 2111 regression compares 128 forward and reverse 30 keV rays
+in batches of 31 and 128 with direct visits to a slotted plate and
+either a tetrahedron or a hollow hexagonal STL. It compares distances
+within 64 binary64 epsilons relative for these well-conditioned rays
+and checks discrete outcomes exactly. Both paths use host optical
+tables. This exercises geometry and packing only. General prepared
+assembly queues retain their CPU restriction.
+
+## Flight through repeated webs
+
+Taking the preimage under the ray preserves the [void difference](general-csg-navigation.md#repeated-void-sections).
+Subtract all void intervals from the envelope chord, retaining the
+original occurrence and resolving simultaneous switches together.
+A normal ray through a hole accumulates zero depth. At a transverse
+crossing the optical clock resumes after each gap.
+
+In the 196-hole regression a ray starts at $x=-16$ mm. The fifteen
+unit webs start at $-14.5+2j$ mm for $0\le j<15$. At a test rate
+of $10^{-8}$ per Å, optical depth 1.45 spends 1.4 in the first
+fourteen webs and reaches $x=14$ mm in the last. The expected
+distance is $3\times10^8$ Å. Independent review confirmed the
+ordered intervals under subtraction.
+
+### Refined concave frame
+
+In the sheared square frame, subtract $y/2$ from $x$ to recover the
+unsheared coordinate in mm. At $y=0.5$ mm and $z=0.125$ mm the material
+bands have endpoints $-3,-1,1,3$ in that coordinate. Starting at
+either $-5$ or $5$ and looking inward gives two visits at distances
+$[2,4)$ and $[6,8)$ mm. Subdividing each face triangle into four
+leaves these distances unchanged. The 128-triangle shell has 1196
+pairs of overlapping closed bounds. Its persisted filter and direct
+mesh agree in both directions, and the saved aperture record recovers
+the same solid.
+
+Independent review recovered the same collision distance in both
+directions. For a synthetic rate of $10^{-7}$ Å$^{-1}$, optical depth
+3 spends 2 mm in the first wall and another 1 mm in the second. The
+collision occurs at $7\times10^7$ Å including vacuum.

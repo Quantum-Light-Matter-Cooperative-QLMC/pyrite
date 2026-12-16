@@ -181,3 +181,47 @@ def test_timed_aperture_replay_through_tilted_filter(backend, request):
         actual = sum(histories.detected_spectrum(part, edges, n) for part in parts)
         # Only the order of additions of positive binary64 weights changes.
         np.testing.assert_allclose(actual, expected, rtol=16 * np.finfo(float).eps, atol=0)
+
+
+@pytest.mark.parametrize("backend", ["cpu", "cuda"])
+def test_reduced_boolean_and_stl_history_parity(tmp_path, backend, request):
+    """Compare exact box reductions to direct solid visits, preserving occurrence IDs."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_mesh_navigation import _cube, _snapshot
+
+    if backend == "cuda":
+        request.getfixturevalue("cp")
+    slots = CSG("union", Box((2, 8, 4)), Box((8, 2, 4)))
+    plate = Placement(
+        "corners",
+        CSG("difference", Box((6, 6, 2)), slots),
+        PlanarPose((0, 0, 2)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    mesh = _snapshot(tmp_path, _cube() * [3, 3, 0.5] + [0, 0, 5])
+    geom = prepare_photon_geometry(Assembly((plate,)), stl=mesh, catalog=CATALOG)
+    boxes, owners = geom._charged_layout((), None, None, "cpu")
+    assert owners == (0, 0, 0, 0, 1)
+    batch = _batch(96, 30000.0)
+    # Four corners, the through slot and an unobstructed miss.
+    batch[0][:, :2] = 1e7 * np.tile([(-2, -2), (2, -2), (-2, 2), (2, 2), (0, 0), (4, 0)], (16, 1))
+    aperture = histories.PhotonAperture((0, 0, 7e7), (1, 0, 0), (0, 1, 0), 5e7, 5e7)
+    expected = _run(batch, geom, aperture=aperture)
+    assert set(expected.interactions["layer"]) == {0, 1}
+    edges = np.array([1000.0, 5000.0, 15000.0, 31000.0])
+    tally = histories.detected_spectrum(expected, edges, 96)
+    assert tally.sum() > 0
+    for size in (7, 96) if backend == "cuda" else (96,):
+        result = _run(
+            batch, (), boxes=boxes, backend=backend, aperture=aperture, cuda_batch_size=size
+        )
+        layers = result.interactions["layer"]
+        assert set(layers) == set(range(5))
+        layers[:] = np.asarray(owners)[layers]
+        _compare(expected, result)
+        np.testing.assert_allclose(
+            histories.detected_spectrum(result, edges, 96), tally, rtol=1e-12, atol=0
+        )

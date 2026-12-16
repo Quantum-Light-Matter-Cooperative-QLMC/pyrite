@@ -25,9 +25,23 @@ def _ring(n):
     loops = [
         np.column_stack((r * xy, np.full(n, z))) for r, z in ((1, -1), (2, -1), (2, 1), (1, 1))
     ]
+    return _join_loops(loops)
+
+
+def _sheared_frame():
+    # Four loops through a square annulus, with x shifted by y/2.
+    corners = np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]])
+    loops = []
+    for radius, z in ((1, -1), (3, -1), (3, 1), (1, 1)):
+        x, y = radius * corners.T
+        loops.append(np.column_stack((x + y / 2, y, np.full(4, z))))
+    return _join_loops(loops)
+
+
+def _join_loops(loops):
     triangles = []
     for bottom, top in zip(loops, loops[1:] + loops[:1], strict=True):
-        for i in range(n):
+        for i in range(len(bottom)):
             a, b, c, d = bottom[i - 1], bottom[i], top[i], top[i - 1]
             triangles.extend(((a, b, c), (a, c, d)))
     return np.asarray(triangles)
@@ -48,10 +62,10 @@ def _cube():
     return v[faces]
 
 
-def _snapshot(tmp_path, triangles, offset=None):
+def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1):
     path = tmp_path / "body.stl"
     path.write_bytes(_binary(triangles))
-    data = inspect_stl_part(path, mm_per_unit=1)
+    data = inspect_stl_part(path, mm_per_unit=mm_per_unit)
     if offset is not None:
         data["nodes"]["/2"] = deepcopy(data["nodes"]["/1"])
         data["nodes"]["/2"]["lab_mm"][0][3] = offset

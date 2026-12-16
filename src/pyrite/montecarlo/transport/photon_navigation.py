@@ -183,8 +183,9 @@ class PhotonCylinder:
     ``half_length_ang`` half the axial length [Å]; ``composition`` as for
     :class:`PhotonBox`. Scene ``boxes`` sequences accept it. Its ``axes`` and
     ``half_extent_ang`` describe the bounding box, so
-    :func:`validate_photon_regions` refuses any overlap of that box
-    (conservative near the rim). Host navigation only.
+    :func:`validate_photon_regions` checks that envelope first. Two
+    cylinders can also prove separation by their projected radii.
+    Host navigation only.
 
     Validation: cylinder-scene-boundary
     """
@@ -582,6 +583,45 @@ def _overlap(first, second) -> bool:
     return True
 
 
+def _cylinder_gap(first, second, *, cylinders):
+    """Certify a strict gap for a cylinder paired with a rod or box.
+
+    Maximize the projection on the disk by Cauchy-Schwarz and add
+    the axial half-length projection. A box contributes the sum of
+    absolute half-edge projections in the same units. Parallel rods at equal height
+    reduce to the sum of their radii along the line of centres.
+    Validation: cylinder-scene-boundary, photon-scene-navigation, photon-charged-reentry
+    """
+    a, axes, half = first
+    b, other, extent = second
+    delta = a - b
+    scale = sum(np.hypot.reduce(v) for v in (a, b, half, extent))
+
+    def support(frame, sizes, direction, circular):
+        if not circular:
+            return abs(frame @ direction) @ sizes
+        x, y, z = frame @ direction
+        return sizes[0] * np.hypot(x, y) + sizes[2] * abs(z)
+
+    # A witness direction need not be optimal. Also try removing
+    # each axial component for staggered rods.
+    for candidate in (
+        delta,
+        delta - (delta @ axes[2]) * axes[2],
+        delta - (delta @ other[2]) * other[2],
+    ):
+        length = np.hypot.reduce(candidate)
+        if not 0 < length < np.inf:
+            continue
+        direction = candidate / length
+        radii = support(axes, half, direction, cylinders[0]) + support(
+            other, extent, direction, cylinders[1]
+        )
+        if abs(delta @ direction) - radii > 1e-10 * scale:
+            return True
+    return False
+
+
 def validate_photon_regions(
     layers: Sequence,
     boxes: Sequence[PhotonBox] = (),
@@ -604,7 +644,14 @@ def validate_photon_regions(
         for b in boxes
     ]
     for i, box in enumerate(solids):
-        if any(_overlap(box, other) for other in stack + solids[:i]):
+        if any(_overlap(box, other) for other in stack):
+            raise ValueError("photon boxes must not overlap the target stack or each other")
+        for j, other in enumerate(solids[:i]):
+            if not _overlap(box, other):
+                continue
+            cylinders = isinstance(boxes[i], PhotonCylinder), isinstance(boxes[j], PhotonCylinder)
+            if any(cylinders) and _cylinder_gap(box, other, cylinders=cylinders):
+                continue
             raise ValueError("photon boxes must not overlap the target stack or each other")
     for surface in surfaces:
         if any(_overlap(surface, other) for other in stack + solids):

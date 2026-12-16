@@ -170,8 +170,12 @@ def _rectangular_box(solid: CSG):
         right = tuple(child_bounds(item.right, item.right_pose))
         yield from _rectangular_bands(item.operation, left, right)
 
+    return _exact_box(intervals(solid, (0, 0, 0)))
+
+
+def _exact_box(intervals):
     sizes, centers = [], []
-    for low, high in intervals(solid, (0, 0, 0)):
+    for low, high in intervals:
         middle = (low + high) / 2
         try:
             width, center = float(high - low), float(middle)
@@ -195,3 +199,114 @@ def rectangular_placement(part: Placement) -> tuple[Box, PlanarPose]:
         raise ValueError("expected a box or rectangular Boolean solid")
     box, center = _rectangular_box(part.item)
     return box, _compose(part.pose, PlanarPose(center))
+
+
+def local_boxes(part, program):
+    """Reduce translated leaves before rotating a filled component into place.
+
+    Common rigid motion preserves half-open membership. Sum translations as
+    exact fractions in mm. Refuse a different composed world frame or an inexact local
+    offset. Identity placement recovers the original axis-aligned grid.
+    Validation: general-csg-navigation, photon-charged-reentry, photon-charged-coupling
+    """
+    from fractions import Fraction
+
+    if not all(isinstance(leaf.item, Box) for leaf in program.leaves):
+        return ()
+
+    def centers(item, offset):
+        if isinstance(item, Box):
+            yield offset
+            return
+        for child, pose in ((item.left, item.left_pose), (item.right, item.right_pose)):
+            if pose.normal != (0, 0, 1) or pose.x_axis != (1, 0, 0):
+                raise ValueError("expected translated leaves")
+            yield from centers(
+                child, tuple(a + Fraction(b) for a, b in zip(offset, pose.center_mm, strict=True))
+            )
+
+    leaves = []
+    try:
+        for leaf, center in zip(program.leaves, centers(part.item, (0, 0, 0)), strict=True):
+            x, y, z = map(float, center)
+            pose = PlanarPose((x, y, z))
+            if pose.center_mm != center or _compose(part.pose, pose) != leaf.pose:
+                return ()
+            leaves.append(replace(leaf, pose=pose))
+    except (ValueError, OverflowError):
+        return ()
+    blocks = separated_boxes(Program(tuple(leaves), program.code))
+    return tuple(replace(block, pose=_compose(part.pose, block.pose)) for block in blocks)
+
+
+def separated_boxes(program):
+    """Recognize disjoint filled orthotopes in a translated box program (mm).
+
+    Every face is a grid cut. Half-open membership is constant on each
+    cell, so a filled block equals its enclosing box. The caller must
+    prove positive pairwise gaps before using any blocks as visits.
+    Validation: general-csg-navigation, photon-charged-reentry
+    """
+    from fractions import Fraction
+
+    if any(
+        not isinstance(p.item, Box) or p.pose.normal != (0, 0, 1) or p.pose.x_axis != (1, 0, 0)
+        for p in program.leaves
+    ):
+        return ()
+
+    def band(center, width):
+        x, h = Fraction(center), Fraction(width) / 2
+        return x - h, x + h
+
+    bounds = [
+        tuple(band(c, w) for c, w in zip(p.pose.center_mm, p.item.size_mm, strict=True))
+        for p in program.leaves
+    ]
+    cuts = [sorted({v for pair in axis for v in pair}) for axis in zip(*bounds, strict=True)]
+    shape = tuple(len(axis) - 1 for axis in cuts)
+    # Bound the full mask stack by the previous worst case of 16
+    # leaves with 32 distinct cuts on each axis. Shared cuts cost less.
+    if len(bounds) * np.prod(shape) > 16 * 31**3:
+        return ()
+
+    def mask(box):
+        cells = np.zeros(shape, dtype=bool)
+        cells[
+            tuple(
+                slice(axis.index(a), axis.index(b)) for axis, (a, b) in zip(cuts, box, strict=True)
+            )
+        ] = True
+        return cells
+
+    occupied = program.evaluate(mask(box) for box in bounds)
+    parts = []
+    for block in _filled_blocks(occupied):
+        if len(parts) == 64:
+            return ()
+        intervals = [(axis[s.start], axis[s.stop]) for axis, s in zip(cuts, block, strict=True)]
+        try:
+            item, center = _exact_box(intervals)
+        except ValueError:
+            return ()
+        parts.append(replace(program.leaves[0], item=item, pose=PlanarPose(center)))
+    return tuple(parts)
+
+
+def _filled_blocks(occupied):
+    """Grow from the first remaining cell along each axis without crossing a void.
+
+    Validation: photon-charged-reentry, general-csg-navigation
+    """
+    while occupied.any():
+        start = np.unravel_index(occupied.argmax(), occupied.shape)
+        block = [slice(i, i + 1) for i in start]
+        for axis, i in enumerate(start):
+            for j in range(i + 1, occupied.shape[axis]):
+                block[axis] = slice(j, j + 1)
+                if not occupied[tuple(block)].all():
+                    block[axis] = slice(i, j)
+                    break
+                block[axis] = slice(i, j + 1)
+        occupied[tuple(block)] = False
+        yield block

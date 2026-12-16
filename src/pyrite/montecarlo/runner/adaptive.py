@@ -786,8 +786,14 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     Validation: adaptive-sample-size-stopping
     """
     from ..._cone_splitting import sampled_cone_split
+    from ..transport._photon_geometry import PhotonGeometry
     from .emission_adapters import EmissionBatch, select_emission
 
+    abs_layers = case.get("abs_layers")
+    if isinstance(abs_layers, PhotonGeometry):
+        # A prepared escape scene may include passive filters. Only the
+        # selected source needs charged tables and emission data.
+        case = dict(case, abs_layers=None)
     emission = select_emission(case)
     characteristic = characteristic or "characteristic" in settings.observables
     observables = settings.observables
@@ -796,7 +802,6 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     emission.preflight(case, adaptive_observables=observables)
     E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
-    abs_layers = case.get("abs_layers")
     from ._spectral_measure import spectral_measurement
 
     spectral = spectral_measurement(case, settings, start_eV, stop_eV)

@@ -49,7 +49,7 @@ from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
 from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
-from ._case_geometry import _case_geometry
+from ._case_geometry import _case_geometry, _case_slab
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
 from .block_transport import guard_transport_phase, transport_case_blocks
 from .case_tables import (
@@ -283,9 +283,9 @@ def _transport_case(
             )
     timed = _pkg._TIMING or record_timing
     t0 = perf_counter() if timed else 0.0
-    _, _, beam, n_hat, groove = _case_geometry(case)
-    tilt_polar_rad = np.deg2rad(case.get("tilt_deg", 0.0))
-    tilt_azim_rad = np.deg2rad(case.get("tilt_azim_deg", 0.0))
+    _, _, slab = _case_slab(case)
+    beam, n_hat = slab.directions()
+    geometry_kw = slab.transport_kwargs()
     # film-on-substrate stack drives multilayer transport too (substrate
     # backscatter / substrate brem); None -> single-material slab (unchanged).
     layers = case.get("abs_layers")
@@ -351,17 +351,13 @@ def _transport_case(
         return simulate_trajectories(
             case["E0_keV"],
             stop - start,
-            case["thickness_ang"],
+            slab.thickness_ang,
             E_cut_by_electrons=E_cut_by_electrons[start:stop] if cut is None else cut,
             composition=case["composition"],
             seed=case["seed"],
             beam_dir=beam,
             layers=layers,
-            crystal_width_mm=case.get("crystal_width_mm"),
-            crystal_height_mm=case.get("crystal_height_mm"),
-            tilt_polar_rad=tilt_polar_rad,
-            tilt_azim_rad=tilt_azim_rad,
-            groove=groove,
+            **geometry_kw,
             transport_core=core,
             keep_segments_on_device=keep,
             max_steps=max_steps,
@@ -389,8 +385,8 @@ def _transport_case(
             E_cut_by_electrons=E_cut_by_electrons,
             beam_dir=beam,
             beam_kw=beam_kw,
-            tilt_polar_rad=tilt_polar_rad,
-            tilt_azim_rad=tilt_azim_rad,
+            tilt_polar_rad=slab.polar_rad,
+            tilt_azim_rad=slab.azimuth_rad,
             stopping_tables=stopping_tables,
         )
     if block_electrons is not None:

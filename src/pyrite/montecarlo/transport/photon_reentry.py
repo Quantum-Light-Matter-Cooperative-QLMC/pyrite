@@ -252,13 +252,25 @@ def _check_visit_balance(result: ChargedStageResult, rows):
 
 
 def _scene_inputs(layers, boxes, width_ang, height_ang, backend, transport):
-    """Resolve one ordered geometry and normalize the single-material shorthand."""
+    """Resolve one ordered geometry and normalize the single-material shorthand.
+
+    Validation: photon-charged-reentry, photon-charged-coupling
+    """
     if isinstance(transport.get("inelastic_materials"), str):
         transport["inelastic_materials"] = [transport["inelastic_materials"]]
     if not isinstance(layers, PhotonGeometry):
         return layers, boxes, None
-    bodies = layers._charged_boxes(boxes, width_ang, height_ang, backend)
+    bodies, owners = layers._charged_layout(boxes, width_ang, height_ang, backend)
     layers._check_materials(transport.get("inelastic_materials"))
+    if len(bodies) != len(layers.paths):
+        # The caller supplies resources in occurrence order. Components
+        # retain references to those tables, not independent material pins.
+        for name in _PER_LAYER:
+            values = transport.get(name)
+            if values is not None:
+                if len(values) != len(layers.paths):
+                    raise ValueError(f"{name} must cover each assembly occurrence once")
+                transport[name] = [values[i] for i in owners]
     return (), bodies, layers.digest
 
 
@@ -276,8 +288,13 @@ def scene_feedback_stage(
     """Build explicit reference stages for every non-vacuum slab and box.
 
     A prepared CPU assembly replaces layers and boxes. It can contain
-    transport boxes, exact rectangular Boolean combinations of boxes
-    and rigidly placed finite cylinders. Common-frame Boolean cylinders
+    transport boxes (including verified STL cuboids), Boolean combinations of translated boxes
+    that reduce to one or more separated filled boxes in a common rigid frame,
+    and rigidly placed finite cylinders, including unions separated by
+    resolved gaps along lab axes, local bounding box normals or cross
+    products of box edges. Two rods may also clear one another by
+    projected disk and cap supports.
+    Other common-frame Boolean cylinders
     must reduce to a single filled cylinder.
     Supply materials and tables in occurrence order and pass the same
     geometry to track_coupled_histories.

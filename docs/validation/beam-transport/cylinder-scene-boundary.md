@@ -36,12 +36,48 @@ Sources:
 Assumptions taken from the row:
 
 - The cylinder axis is parallel to sample z, and the material is homogeneous.
-- Bodies are disjoint, which is tested conservatively on bounding boxes.
+- Bodies are disjoint. Two cylinders can also use the
+  [projected clearance check](#projected-cylinder-clearance) below.
 - Tangent rays carry zero path.
 - Charged transport runs only on the CPU lockstep and per-electron cores.
   CUDA, Ferrite, grooves and in-stack pair conversion refuse the cylinder.
 - Lengths are in Å. The private transport API boundary is the only place that
   uses mm.
+
+## Projected cylinder clearance
+
+Independent verification rederived this clearance test.
+For a unit direction $n$ in the common frame, write $u_i=n\cdot e_i$
+for the components in a cylinder's local orthonormal frame. The support
+radius of a disk of radius $R$ times the interval $[-h,h]$ is
+
+$$
+s(n) = R\sqrt{u_x^2+u_y^2} + h |u_z|.
+$$
+
+Cauchy–Schwarz bounds the transverse term, attained at the rim in
+the transverse direction. The sign of $u_z$ selects the cap. An axial
+projection returns $h$ and a transverse projection returns $R$.
+The support radius and centre projection are lengths, both in mm
+during assembly compilation or both in Å during queue validation.
+
+For a box with half lengths $a_i$, independent choice of the sign of
+each local coordinate gives $s(n)=\sum_i a_i |n\cdot e_i|$. The
+two bodies can use different support functions on the same axis.
+A transverse unit direction $(0.6,0.8,0)$ gives 0.5 mm for box half
+lengths $(0.3,0.4,2)$ mm. A parallel cylinder of radius 1 mm with
+its centre 1.52 mm away along that direction leaves a 0.02 mm gap.
+Swapping the two bodies reverses the direction and preserves both
+absolute projections.
+
+Try the centre difference and its projections onto both local xy planes.
+Normalize each nonzero candidate. A gap on any one direction exceeding
+the [frame and cancellation margin](photon-charged-reentry.md#separated-union-components)
+proves separation. The finite set can miss other separating directions.
+For two parallel unit-radius rods at relative offset $(1.26,1.68,1)$ Å,
+the transverse distance is 2.1 Å. Turning the second axis along
+$(0.6,0.8,0)$ puts the centre of its near cap at $(0.06,0.08,1)$ Å,
+inside the first rod of half-length 2 Å. The rotated pair must fail.
 
 ## Independent derivation (before implementation inspection)
 

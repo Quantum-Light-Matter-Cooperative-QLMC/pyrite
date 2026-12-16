@@ -197,3 +197,9 @@ along positive x, the drilled plate contributes $[-2,-1]$ and $[1,3]$ mm.
 The tetrahedron adds $1-0.5/2-0.75/3=0.5$ mm. A synthetic attenuation
 coefficient of $10^{-7}$ Å$^{-1}$ gives transmission $e^{-3.5}$ relative
 to the transparent case. This checks geometry and weighting only.
+
+The [sheared frame](../beam-transport/shell-visit-flight.md#sheared-frame-backscatter)
+alone gives the same two arms without the extra tetrahedron. Its hard
+spectrum is the transparent result times $e^{-3}$.
+`test_assembly_cascade_backscatter_across_bore` also checks the 2 mm
+remaining path for an event exactly at the outgoing inner wall.

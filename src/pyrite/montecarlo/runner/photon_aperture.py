@@ -15,6 +15,7 @@ from ..._photon_support import (
     _event_identity,
     _event_sources,
     _identity,
+    _photon_target,
     _sample_segments,
     _scene_feedback,
 )
@@ -133,15 +134,9 @@ def prepare_source(
     """Prepare enabled resources before primary transport; never transports."""
     n = validate_photon_source(case, selection, transport_core)
     backend = _backend_for_core(transport_core)
-    dimensions = tuple(
-        None if case.get(key) is None else float(case[key]) * 1e7
-        for key in ("crystal_width_mm", "crystal_height_mm")
-    )
+    layers, dimensions = _photon_target(case)
     if (width, height) != dimensions:
         raise ValueError("photon target footprint disagrees with the resolved source Case")
-    layers = case.get("abs_layers")
-    if layers is None:
-        layers = [(0.0, float(case["thickness_ang"]), case["composition"])]
     _validate_filter_scene(selection, backend, aperture, layers, boxes, width, height)
     if selection.primary_reentry:
         from .photon_primary import target_crystal_frame, validate_primary

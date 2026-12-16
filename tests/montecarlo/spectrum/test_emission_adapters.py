@@ -325,7 +325,7 @@ def test_adaptive_observable_uses_selected_producer_and_refuses_unsupported(monk
 
 def test_invalid_continuum_is_refused_before_transport_or_capture(monkeypatch):
     monkeypatch.setattr(
-        runner.case_driver, "_case_geometry", lambda case: pytest.fail("must preflight first")
+        runner.case_driver, "_case_slab", lambda case: pytest.fail("must preflight first")
     )
     with pytest.raises(ValueError, match="coupled radiative scoring requires"):
         runner._transport_case({"radiative_model": "bremslib-soft-hard"})

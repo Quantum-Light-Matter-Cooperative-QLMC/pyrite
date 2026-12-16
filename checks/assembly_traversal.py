@@ -1,12 +1,18 @@
-"""CPU broad-phase experiment for a single layer of solid or drilled plates (#2111).
+"""Photon queue experiment for a single layer of solid or drilled plates (#2111).
 
 Run python -m checks.assembly_traversal on a pinned CPU deployment.
-No production index. Both candidates retain the exact binary64 narrow phase.
+Add --device on a GPU allocation to compare solid plates with the existing
+analytic CPU and device box queues. Use --irregular to run only the
+nonuniform box array with the same incident batch. Use --planar for a
+Boolean plate and STL ring with array flights and CPU collision sampling. The CPU grid and BVH retain
+the exact binary64 narrow phase. No production index.
 """
 
+import argparse
 import json
 import resource
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from time import perf_counter
 
 import numpy as np
@@ -172,18 +178,20 @@ def _replay(geom, batch, seed, reference):
 
 
 def _track(geom, batch, seed):
-    side = geom.side
-    aperture = PhotonAperture(
-        (side * 5e6, side * 5e6, 1e7), (1, 0, 0), (0, 1, 0), side * 5e6, side * 5e6
-    )
     return track_photon_histories(
         *batch,
         geom,
         seed=seed,
         photon_cutoff_eV=1000.0,
         electron_cutoff_eV=1000.0,
-        aperture=aperture,
+        aperture=_aperture(geom.side),
         source_time_ang=batch[4].astype(float),
+    )
+
+
+def _aperture(side):
+    return PhotonAperture(
+        (side * 5e6, side * 5e6, 1e7), (1, 0, 0), (0, 1, 0), side * 5e6, side * 5e6
     )
 
 
@@ -195,16 +203,84 @@ def _compare_histories(reference, result):
             np.testing.assert_array_equal(actual[key], expected[key])
 
 
-def _measure(side, n, repeats, drilled, mode):
+def _analytic(model, batch, side, seed, repeats, mode):
+    """Time the same solid plates as ordinary boxes, without a target slab."""
+    from checks.photon_cuda.benchmark import _profile_history
+
+    start = perf_counter()
+    boxes = tuple(v.oriented_box() for v in model._volumes)
+    build = perf_counter() - start
+    backend = "cpu" if mode == "analytic" else "cuda"
+    run = partial(
+        track_photon_histories,
+        *batch,
+        (),
+        boxes=boxes,
+        backend=backend,
+        seed=seed,
+        photon_cutoff_eV=1000.0,
+        electron_cutoff_eV=1000.0,
+    )
+    times = []
+    start = perf_counter()
+    reference = run()
+    first = perf_counter() - start
+    for _ in range(1 + repeats):
+        start = perf_counter()
+        result = run()
+        times.append(perf_counter() - start)
+        _compare_histories(reference, result)
+    report = dict(
+        mode=mode,
+        shape="solid",
+        seed=seed,
+        n=len(batch[0]),
+        bodies=len(boxes),
+        build_s=build,
+        first_queue_s=first,
+        queue_s=times[1:],
+        peak_process_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        profile=_profile_history(
+            run, "cuda_first_flights" if backend == "cuda" else "scene_first_interactions"
+        ),
+    )
+    if backend == "cuda":
+        from checks.characteristic_device_memory_1455 import AllocationPeak
+        from pyrite._backend import select_cupy_backend
+
+        cp = select_cupy_backend().xp
+        cp.get_default_memory_pool().free_all_blocks()
+        memory = AllocationPeak(cp)
+        with memory.track(), memory.span("queue"):
+            run()
+        report["pool"] = memory.spans["queue"]
+    aperture = run(aperture=_aperture(side), source_time_ang=batch[4].astype(float))
+    return report, reference, aperture
+
+
+def _measure(side, n, repeats, drilled, mode, irregular=False):
     seed = 2111
     rng = np.random.default_rng(seed)
     points = np.array([(i + 0.5, j + 0.5, 0.0) for i in range(side) for j in range(side)])
     solid = Box((0.9, 0.9, 0.4))
     if drilled:
         solid = CSG("difference", solid, Cylinder(0.15, 1.0))
+    shapes = [solid] * len(points)
+    if irregular:
+        if drilled:
+            raise ValueError("irregular benchmark requires solid boxes")
+        # Keep the incident RNG stream unchanged. Each box stays inside
+        # its own unit cell and the common z slab used by both indices.
+        layout = np.random.default_rng(19)
+        points += layout.uniform(-0.1, 0.1, points.shape)
+        shapes = [Box(tuple(size)) for size in layout.uniform(0.2, 0.78, points.shape)]
     pieces = tuple(
         Placement(
-            f"cell{i}", solid, PlanarPose(tuple(p)), SubstanceRef("medium", "aluminum"), "transport"
+            f"cell{i}",
+            shapes[i],
+            PlanarPose(tuple(p)),
+            SubstanceRef("medium", "aluminum"),
+            "transport",
         )
         for i, p in enumerate(points)
     )
@@ -216,6 +292,11 @@ def _measure(side, n, repeats, drilled, mode):
     directions = np.column_stack((rng.uniform(-0.2, 0.2, (n, 2)), np.ones(n)))
     directions /= np.linalg.norm(directions, axis=1)[:, None]
     batch = origins, directions, np.full(n, 3e4), np.ones(n), np.arange(n), np.zeros(n, dtype=int)
+    if mode in ("analytic", "device"):
+        assert not drilled
+        report, result, aperture = _analytic(model, batch, side, seed, repeats, mode)
+        report["prep_s"] = prep
+        return report, result, aperture
     reference = None
     start = perf_counter()
     geom = _Probe(model._volumes, model.digest)
@@ -248,6 +329,7 @@ def _measure(side, n, repeats, drilled, mode):
         bodies=side**2,
         prep_s=prep,
         build_s=build,
+        first_queue_s=times[0][0],
         total_and_intervals_s=times[2:],
         interval_scope="candidate selection and chords, excluding caller packing",
         traversal_fraction=[elapsed / total for total, elapsed in times[2:]],
@@ -258,22 +340,149 @@ def _measure(side, n, repeats, drilled, mode):
     return report, reference, aperture
 
 
-def benchmark(side, n, repeats, *, drilled=True):
+def benchmark(side, n, repeats, *, drilled=True, device=False, irregular=False):
     """Isolate each arm's Linux peak RSS, including imports, prep and warmups."""
     baseline = None
-    for mode in ("flat", "grid", "bvh"):
+    modes = ["flat", "grid", "bvh"]
+    if device and not drilled:
+        modes.extend(("analytic", "device"))
+    for mode in modes:
         with ProcessPoolExecutor(max_workers=1, max_tasks_per_child=1) as worker:
             report, result, aperture = worker.submit(
-                _measure, side, n, repeats, drilled, mode
+                _measure, side, n, repeats, drilled, mode, irregular
             ).result()
         if baseline is None:
             baseline = result, aperture
         for expected, actual in zip(baseline, (result, aperture), strict=True):
-            _compare_histories(expected, actual)
+            if mode in ("analytic", "device"):
+                from checks.photon_cuda.benchmark import _compare_histories as compare_boxes
+
+                compare_boxes(expected, actual)
+            else:
+                _compare_histories(expected, actual)
+        if mode in ("analytic", "device"):
+            edges = np.array([1000.0, 5000.0, 15000.0, 25000.0, 31000.0])
+            tally = detected_spectrum(aperture, edges, n)
+            np.testing.assert_allclose(
+                tally, detected_spectrum(baseline[1], edges, n), rtol=1e-12, atol=0
+            )
+            report["detected_per_primary_per_eV"] = tally.tolist()
+        if irregular:
+            report.update(shape="irregular", layout_seed=19)
         print(json.dumps(report), flush=True)
 
 
+def planar_queue(xp, host, n, repeats):
+    """Compare complete CPU photon queues with only flight navigation replaced.
+
+    Validation: assembly-photon-flights, photon-history-queue
+    """
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from checks.photon_cuda.benchmark import _compare_histories as compare
+    from checks.photon_cuda.benchmark import _profile_history, _time_histories
+    from pyrite.montecarlo.transport import photon_navigation as nav
+    from pyrite.montecarlo.transport._assembly_intervals import assembly_intervals
+    from tests.campaign.test_mesh_navigation import _ring, _snapshot
+
+    class ArrayFlights(PhotonGeometry):
+        def first_interactions(self, origins, directions, energies_eV, uniforms):
+            p, d, energy, u = nav._validate_flights(origins, directions, energies_eV, uniforms)
+            lo, hi, owners = assembly_intervals(self, p, d, xp=xp)
+            hits = nav._interval_first_interactions(
+                lo, hi, compositions, energy, u, xp=xp, visit_regions=owners
+            )
+            return {name: host(values) for name, values in hits.items()}
+
+    start = perf_counter()
+    plate = Placement(
+        "slots",
+        CSG("difference", Box((4, 4, 2)), Box((2, 2, 4))),
+        PlanarPose((0, 6, 0)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    with TemporaryDirectory() as folder:
+        snapshot = _snapshot(Path(folder), _ring(6))
+        model = prepare_photon_geometry(Assembly((plate,)), stl=snapshot, catalog=CATALOG)
+    compositions = model._validate()
+    candidate = ArrayFlights(model._volumes, model.digest)
+    prep = perf_counter() - start
+    seed = 2111
+    rng = np.random.default_rng(seed)
+    p = np.column_stack((rng.uniform(-1.5, 1.5, n), np.full(n, -4), rng.uniform(-0.8, 0.8, n)))
+    d = np.column_stack((rng.uniform(-0.05, 0.05, n), np.ones(n), rng.uniform(-0.05, 0.05, n)))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    track = partial(
+        track_photon_histories,
+        p * 1e7,
+        d,
+        np.full(n, 30000.0),
+        np.ones(n),
+        np.arange(n),
+        np.zeros(n, dtype=int),
+        seed=seed,
+        photon_cutoff_eV=1000.0,
+        electron_cutoff_eV=1000.0,
+        aperture=PhotonAperture((0, 1e8, 0), (1, 0, 0), (0, 0, -1), 3e7, 3e7),
+        source_time_ang=np.arange(n, dtype=float),
+    )
+    arms = {"reference": partial(track, model), "array": partial(track, candidate)}
+    edges = np.array([1000.0, 5000.0, 15000.0, 25000.0, 31000.0])
+    # First invocation per workload. Both arms share a process and table caches.
+    first = {}
+    for _ in range(2):
+        start = perf_counter()
+        expected = arms["reference"]()
+        first.setdefault("reference", perf_counter() - start)
+        start = perf_counter()
+        actual = arms["array"]()
+        first.setdefault("array", perf_counter() - start)
+        compare(expected, actual)
+        assert set(actual.interactions["layer"]) == {0, 1}
+        assert actual.ledger["complete"].all()
+        tally = detected_spectrum(actual, edges, n)
+        np.testing.assert_allclose(tally, detected_spectrum(expected, edges, n), rtol=1e-12, atol=0)
+    report = dict(
+        seed=seed,
+        n=n,
+        prep_s=prep,
+        navigation=xp.__name__,
+        interactions=len(actual.interactions["layer"]),
+        tally=tally.tolist(),
+        first_queue_s=first,
+        queue_s=_time_histories(arms, repeats),
+        profile={name: _profile_history(run, "first_interactions") for name, run in arms.items()},
+        peak_process_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    )
+    if xp is not np:
+        from checks.characteristic_device_memory_1455 import AllocationPeak
+
+        xp.get_default_memory_pool().free_all_blocks()
+        memory = AllocationPeak(xp)
+        with memory.track(), memory.span("queue"):
+            arms["array"]()
+        report["pool"] = memory.spans["queue"]
+    return report
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--device", action="store_true")
+    parser.add_argument("--irregular", action="store_true")
+    parser.add_argument("--planar", action="store_true")
+    args = parser.parse_args()
+    if args.planar:
+        from pyrite._backend import select_cupy_backend
+
+        xp = select_cupy_backend().xp if args.device else np
+        for n in (256, 1024):
+            print(
+                json.dumps(planar_queue(xp, xp.asnumpy if args.device else np.asarray, n, 5)),
+                flush=True,
+            )
+        raise SystemExit
     for side in (2, 8):
-        for drilled in (False, True):
-            benchmark(side, 256, 5, drilled=drilled)
+        for drilled in (False,) if args.irregular else (False, True):
+            benchmark(side, 256, 5, drilled=drilled, device=args.device, irregular=args.irregular)

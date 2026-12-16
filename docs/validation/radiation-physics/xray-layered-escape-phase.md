@@ -241,7 +241,7 @@ Evaluate occupancy immediately before and after each positive crossing.
 An exit adds its distance to total length and an entry subtracts it.
 The derivative of either distance is $-p/(p\cdot n)$ for face normal $p$.
 Group parallel faces up to sign and sum the signed counts in each group.
-For a different composition from the emitter, every group must cancel
+The single-decrement reduction applies when every passive group cancels
 across the occurrences of that composition.
 Normals can differ between groups. A partially overlapping tilted cutter
 can leave an unmatched face, which still invalidates this reduction.
@@ -273,7 +273,18 @@ the sign and the remaining face gradient.
 The [cylinder chords](segment-escape-average.md#finite-cylinders-on-the-host)
 enter the same phase sum in Å. Parallel passive caps give constant
 thickness divided by the absolute axial direction cosine, so their
-phase gradient vanishes. A wide cylinder reproduces the box spectrum
+phase gradient vanishes. A cylinder missed by every ray has zero
+phase and attenuation contributions. With transverse electron direction
+component $10^{-5}$, a screen offset by 0.03 mm and radius 0.01 mm
+reproduces the missed box spectrum exactly in both coherence modes.
+For an interior source the rear cap contributes no forward distance.
+With the detector at 119 degrees and the flight tilted toward y,
+the 30000 Å radius emitter in `test_emitter_forward_cap_and_side` has
+the same front exit as a box. Both coherent and incoherent spectra
+agree. Reducing the radius to 10000 Å exposes a varying side exit
+and both spectra agree with fourfold slope refinement within $10^{-5}$ of peak.
+
+A wide cylinder reproduces the box spectrum
 for coherent and incoherent emission in
 `test_assembly_cylinder_cap_spectrum`. For 48 saved HOPG histories
 (seed 19), the cylinder and one-layer stack agree on per-reflection
@@ -302,7 +313,7 @@ $x=0.0045$ mm and moving one piece 0.01 mm along the observation ray
 leaves every total path unchanged. Rays crossing the split have a side
 exit in one part and a side entry in the other. Both line estimators
 reproduce the unsplit spectrum. Substituting silicon for one half
-requires a material-dependent gradient and is refused.
+uses the [mixed material root](xray-in-medium-resonance.md#mixed-material-escape).
 
 The starting clamp has zero derivative. After summing by composition,
 the emitting material must retain one net exit. This sufficient condition
@@ -321,3 +332,73 @@ $(1.143354,0,4.125331)$ and endpoint paths of 34,125.33 and 67,127.98 Å.
 A single tilted plane with the same affine path reproduces the coherent
 and incoherent spectra. Both use the
 [residual face bound](xray-in-medium-resonance.md#shared-composition-across-occurrences).
+
+### Axial mesh normals in live stopping
+
+A triangle supplies a normal proportional to its area. For any nonzero
+scale $s$, the dimensionless slope $-sp/(sp\cdot n)$ equals
+$-p/(p\cdot n)$. Represent a normal with exactly one nonzero component
+by the corresponding positive unit axis. Entry and exit signs still
+come from the crossing order. No angular tolerance merges distinct faces.
+
+At seed 19 a HOPG source and a downstream triangulated HOPG screen
+share a decrement. The origin ray enters the screen through its x face
+and exits through z. Other starting points can change the active faces.
+A separate test uses aluminium for both bodies and selects a z entry
+and x exit. The source exit and screen entry cancel on parallel planes.
+The screen exit sets the remaining slope. For a HOPG source and an
+aluminium screen the two material columns stay separate. For both screens,
+blocks of 7 and 13 histories reproduce the analytic screen's fixed
+48-history reference up to the stopping prefix, including per-history
+mass, mean and relative standard error. Only the escape leg uses the mesh.
+
+### Concave mesh visits
+
+For the [sheared frame](segment-escape-average.md#nonconvex-mesh-escape)
+the two arms share one decrement. Add their lengths before evaluating
+the phase. At zero vacuum phase and $\omega\delta=7\times10^{-8}$ per Å
+the average field is
+$(\exp[(-0.2-0.7i)1.5]+\exp[(-0.2-0.7i)2.5])/2$.
+The real term uses half the intensity coefficient. The absolute tolerance
+of $2\times10^{-14}$ allows binary64 summation over the bounded cuts.
+No vacuum gap restarts the field.
+
+The seed 19 adaptive comparison above also passes for HOPG and aluminium
+screens with a pyramidal indentation on the distant positive $y$ face.
+The indentation leaves the observed wedge unchanged. With blocks of
+7 and 13 histories the live prefix, mean and relative standard error
+match the analytic reference. Primary transport still uses the slab.
+
+### Secant formation on a cylinder
+
+For a [curved path](segment-escape-average.md#cylinder-panels-for-dispersive-lines),
+put $C_l=\mu_l/2+i E\delta_l/(\hbar c)$ in inverse Å. The half
+accounts for field amplitude and the imaginary sign follows from
+$\mathrm{Re}\,n_l-1=-\delta_l$. For panel fraction $h$ interpolate
+$L_l=\bar L_l+x\Delta L_l/2$ on $-1\le x\le1$. With vacuum phase
+$\Phi_c+xv_{\rm vac}$ the normalized field contribution becomes
+
+$$
+h\exp\left(i\Phi_c-\sum_l C_l\bar L_l\right)\frac{\sinh z}{z},
+\qquad z=i v_{\rm vac}-\sum_l C_l\Delta L_l/2.
+$$
+
+Retain the panel clock and sum complex fields before squaring.
+Zero optical coefficients give the vacuum sinc. Interpolating
+between actual and secant lengths keeps the exponential modulus
+at most one, so at fixed coefficients the absolute panel error is
+bounded by $h\sum_l |C_l|\sup |L_l-L_{l,\rm sec}|$. This does
+not bound relative error at a zero or the effect of freezing
+amplitudes at the [panel root](xray-in-medium-resonance.md#curved-cylinder-panels).
+Independent review found agreement between projected mean gradients
+and endpoint differences within $1.77\times10^{-12}$ Å.
+The live HOPG 002 check uses seed 19, radius 16000 Å, 48 fixed
+histories and a 3% relative standard error target. Blocks of 7 and
+13 histories reproduced the stopping prefix and its statistics.
+
+For [locally subdivided runs](segment-escape-average.md#cylinder-panels-for-dispersive-lines)
+the weights $h$ are successive endpoint differences. They telescope to
+the original interval fraction. Each material uses the same edges and
+the same clock. Independent review found agreement of projected
+gradients with length changes within $1.82\times10^{-12}$ Å across
+2140 nonuniform panels in both directions.

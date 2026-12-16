@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .montecarlo.geometry import project_beam_entry, sample_to_lab_R
-from .montecarlo.groove import GrooveSpec, SlabGeometry, surface_depth_ang
+from .montecarlo.groove import GrooveSpec, SlabGeometry, _blaze_cell_ang, surface_depth_ang
 
 _IDENTITY_R = np.eye(3)
 _GROOVE_MAX_PERIODS = 200
@@ -60,7 +60,7 @@ def groove_profile_knots(
     k1 = int(np.ceil(x_hi_ang / lam))
     if k1 - k0 > max_periods:
         return None
-    x_valley = spec.depth_ang * np.tan(spec.tilt_polar_rad)
+    x_valley = _blaze_cell_ang(spec)[1][0]
     xs = np.empty(2 * (k1 - k0 + 1))
     ks = np.arange(k0, k1 + 1)
     xs[0::2] = ks * lam  # apexes (z = 0)

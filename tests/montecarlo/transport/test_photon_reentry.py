@@ -432,9 +432,9 @@ def test_faddegon_stack_couples_charged_and_photon_histories(species):
 
 
 @pytest.mark.parametrize(
-    "construction", ["plain", "intersection", "union", "difference", "cylinder"]
+    "construction", ["plain", "intersection", "union", "difference", "restored", "cylinder", "stl"]
 )
-def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction):
+def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction, tmp_path):
     from pyrite.detectors import PlanarPose
     from pyrite.geometry import (
         CSG,
@@ -484,6 +484,10 @@ def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction):
             right_pose=PlanarPose((0.75, 0, 0)),
         )
         foil = replace(foil, item=trimmed)
+    elif construction == "restored":
+        plug = Box((0.5, 1, 0.01))
+        pierced = CSG("difference", foil.item, plug)
+        foil = replace(foil, item=CSG("union", pierced, plug))
     elif construction == "intersection":
         # Local [-0.25, 0.75] along x, then recenter in the tilted mount.
         blank = Box((1.5, 2, 0.01))
@@ -492,6 +496,21 @@ def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction):
     pose = PlanarPose((0, 0, 0.5), (0.6, 0, 0.8), (0.8, 0, -0.6))
     assembly = Assembly((rear, Placement("mount", Assembly((foil,)), pose)))
     geometry = prepare_photon_geometry(assembly, catalog=CATALOG)
+    if construction == "stl":
+        from pyrite.campaign.cad import binding_template, freeze_inspection, inspect_stl_part
+        from tests.campaign.test_mesh_navigation import _cube
+        from tests.campaign.test_stl import _binary
+
+        path = tmp_path / "foil.stl"
+        path.write_bytes(_binary(_cube() * [100, 200, 1]))
+        data = inspect_stl_part(path, mm_per_unit=0.005)
+        data["nodes"]["/1"]["lab_mm"] = [[0.8, 0, 0.6, 0], [0, 1, 0, 0], [-0.6, 0, 0.8, 0.5]]
+        bindings = binding_template(data)
+        bindings["assignments"]["/1"] = dict(
+            path="/mount/foil", role="transport", substance=dict(kind="crystal", key="silicon")
+        )
+        snapshot = freeze_inspection(data, bindings, catalog=CATALOG)
+        geometry = prepare_photon_geometry(Assembly((rear,)), stl=snapshot, catalog=CATALOG)
     composition = base.transport["layers"][0][2]
     axes = ((0.8, 0, -0.6), (0, 1, 0), (0.6, 0, 0.8))
     boxes = (
@@ -524,3 +543,333 @@ def test_prepared_boxes_reproduce_coupled_queue(silicon_stage, construction):
         )
     with pytest.raises(ValueError, match="boxes"):
         track_coupled_histories(*rays, geometry, boxes=boxes, **options)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("construction", ["rod", "slot", "joined", "overlap", "rotated"])
+def test_disjoint_union_feedback_keeps_one_occurrence(silicon_stage, construction):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        CSG,
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from tests.montecarlo.transport.test_photon_coupling import _beam
+
+    _, base = silicon_stage
+    options = {
+        key: value
+        for key, value in base.transport.items()
+        if key not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    si = SubstanceRef("crystal", "silicon")
+    foil = Placement("foil", Box((20, 20, 1e-7)), PlanarPose((0, 0, 5e-8)), si, "transport")
+    rod = Placement("rod", Cylinder(75, 200), PlanarPose((0, 0, 102)), si, "transport")
+    solid = CSG("union", foil.item, rod.item, left_pose=foil.pose, right_pose=rod.pose)
+    if construction != "rod":
+        thin = 2**-23
+        foil = Placement("foil", Box((20, 20, thin)), PlanarPose((0, 0, thin / 2)), si, "transport")
+        rod = Placement("rod", Box((20, 20, 200)), PlanarPose((0, 0, 102)), si, "transport")
+        solid = CSG(
+            "difference",
+            Box((20, 20, 202)),
+            Box((24, 24, 2 - thin)),
+            left_pose=PlanarPose((0, 0, 101)),
+            right_pose=PlanarPose((0, 0, 1 + thin / 2)),
+        )
+        if construction in ("joined", "overlap"):
+            # A 200 mm body with a flush join or 20 mm overlap. The
+            # internal construction faces must not split a charged flight.
+            depth = 100 if construction == "joined" else 110
+            body = CSG(
+                "union",
+                Box((20, 20, depth)),
+                Box((20, 20, depth)),
+                left_pose=PlanarPose((0, 0, 2 + depth / 2)),
+                right_pose=PlanarPose((0, 0, 202 - depth / 2)),
+            )
+            solid = CSG("union", foil.item, body, left_pose=foil.pose)
+    mount = PlanarPose((0, 0, 0))
+    if construction == "rotated":
+        mount = PlanarPose((0, 0, 0), x_axis=(0.8, 0.6, 0))
+        foil = replace(foil, pose=replace(foil.pose, x_axis=mount.x_axis))
+        rod = replace(rod, pose=replace(rod.pose, x_axis=mount.x_axis))
+    split = prepare_photon_geometry(Assembly((foil, rod)), catalog=CATALOG)
+    joined = prepare_photon_geometry(
+        Assembly((Placement("pair", solid, mount, si, "transport"),)),
+        catalog=CATALOG,
+    )
+    assert joined.paths == ("/pair",)
+    with pytest.raises(ValueError, match="stopping_tables"):
+        scene_feedback_stage(joined, photon_cutoff_eV=1e3, **dict(options, stopping_tables=[]))
+    first = scene_feedback_stage(joined, photon_cutoff_eV=1e3, **options)
+    for name in ("stopping_tables", "inelastic_materials"):
+        options[name] = options[name] * 2
+    second = scene_feedback_stage(split, photon_cutoff_eV=1e3, **options)
+    assert first.boxes == second.boxes
+    rows = _rows([3e5], ELECTRON, z=0.5)
+    rows["time_ang"] = np.array([20.0])
+    actual = _closed(first, rows)
+    reference = _closed(second, rows)
+    assert actual.deposited_eV[0] > 100.0
+    for field in ("photons", "escaped_particles"):
+        for key, values in getattr(reference, field).items():
+            np.testing.assert_array_equal(getattr(actual, field)[key], values)
+    rays = _beam(8, 1.5e6)
+
+    def track(geometry, stage):
+        return track_coupled_histories(
+            *rays,
+            geometry,
+            seed=341,
+            photon_cutoff_eV=1e3,
+            charged_stage=stage,
+            source_time_ang=np.arange(8, dtype=float),
+        )
+
+    pair = track(joined, first)
+    separate = track(split, second)
+    assert (pair.interactions["round"] > 0).any()
+    assert (separate.interactions["layer"] == 1).any()
+    assert (pair.charged["fate"] == "launched").any()
+    assert pair.ledger["complete"].all()
+    np.testing.assert_allclose(coupled_ledger_residual_eV(pair.ledger), 0, atol=1e-7)
+    for table in ("ledger", "interactions", "exits", "charged"):
+        for key, values in getattr(separate, table).items():
+            expected = np.zeros_like(values) if key == "layer" else values
+            np.testing.assert_array_equal(getattr(pair, table)[key], expected)
+    with pytest.raises(ValueError, match="digest"):
+        track(joined, second)
+
+
+@pytest.mark.parametrize("gap", [0, 1e-14, 2])
+@pytest.mark.parametrize("circular", [False, True])
+def test_tilted_union_feedback_gap(silicon_stage, gap, circular):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        CSG,
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.transport.photon_navigation import _OrientedCylinder
+
+    # The world envelopes overlap. Along (3, 0, 4)/5 the two 20 mm
+    # plates have a gap of exactly gap mm before rounding.
+    axes = ((0.8, 0, -0.6), (0, 1, 0), (0.6, 0, 0.8))
+    z = (20 + gap) / 0.8
+    slab = Cylinder(50, 20) if circular else Box((100, 100, 20))
+    pair = CSG(
+        "union",
+        slab,
+        slab,
+        left_pose=PlanarPose((0, 0, 0), axes[2], axes[0]),
+        right_pose=PlanarPose((0, 0, z), axes[2], axes[0]),
+    )
+    si = SubstanceRef("crystal", "silicon")
+    geometry = prepare_photon_geometry(
+        Assembly((Placement("pair", pair, PlanarPose((0, 0, 0)), si, "transport"),)),
+        catalog=CATALOG,
+    )
+    _, base = silicon_stage
+    options = {
+        k: v
+        for k, v in base.transport.items()
+        if k not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    if gap < 1:
+        with pytest.raises(ValueError, match="charged feedback"):
+            scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+        return
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+    composition = base.transport["layers"][0][2]
+    boxes = tuple(
+        _OrientedCylinder((0, 0, height), 5e8, 1e8, composition, axes)
+        if circular
+        else PhotonBox((0, 0, height), axes, (5e8, 5e8, 1e8), composition)
+        for height in (0, z * 1e7)
+    )
+    assert stage.boxes == boxes
+    for key in ("stopping_tables", "inelastic_materials"):
+        options[key] = options[key] * 2
+    reference = scene_feedback_stage((), boxes=boxes, photon_cutoff_eV=1e3, **options)
+    # Launch just inside the first exit, travelling along lab z.
+    rows = _rows([3e5], ELECTRON, z=1.25e8 - 1)
+    rows["time_ang"] = np.array([20.0])
+    actual = _closed(stage, rows)
+    expected = _closed(reference, rows)
+    assert actual.deposited_eV[0] > 100
+    for field in ("deposited_eV", "escaped_eV"):
+        np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
+    for field in ("photons", "escaped_particles"):
+        for key, values in getattr(expected, field).items():
+            np.testing.assert_array_equal(getattr(actual, field)[key], values)
+
+
+@pytest.mark.parametrize("gap", [0.0, 1e-14, 0.02])
+def test_skew_union_feedback_gap(silicon_stage, gap):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    # Long edges along x and (1,1,1) have common normal (0,-1,1).
+    # Both transverse half sizes are 0.1 mm. All face projections overlap.
+    radius = 0.1 * np.sqrt(2) + 0.05 * (1 + np.sqrt(3))
+    offset = (radius + gap) / np.sqrt(2)
+    bar = Box((4, 0.2, 0.2))
+    pose = PlanarPose(
+        (0.7, -offset, offset),
+        tuple(np.array([1, 1, -2]) / np.sqrt(6)),
+        tuple(np.ones(3) / np.sqrt(3)),
+    )
+    pair = CSG("union", bar, bar, right_pose=pose)
+    si = SubstanceRef("crystal", "silicon")
+    geometry = prepare_photon_geometry(
+        Assembly((Placement("pair", pair, PlanarPose((0, 0, 0)), si, "transport"),)),
+        catalog=CATALOG,
+    )
+    _, base = silicon_stage
+    options = {
+        k: v
+        for k, v in base.transport.items()
+        if k not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    if gap < 1e-10:
+        with pytest.raises(ValueError, match="charged feedback"):
+            scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+        return
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+    assert geometry.paths == ("/pair",)
+    assert len(stage.boxes) == 2
+    np.testing.assert_allclose(stage.boxes[1].center_ang, np.array(pose.center_mm) * 1e7)
+    for key in ("stopping_tables", "inelastic_materials"):
+        options[key] = options[key] * 2
+    composition = base.transport["layers"][0][2]
+    half = (2e7, 1e6, 1e6)
+    boxes = (
+        PhotonBox((0, 0, 0), EYE, half, composition),
+        PhotonBox(
+            tuple(np.array(pose.center_mm) * 1e7),
+            (pose.x_axis, pose.y_axis, pose.normal),
+            half,
+            composition,
+        ),
+    )
+    reference = scene_feedback_stage((), boxes=boxes, photon_cutoff_eV=1e3, **options)
+    rows = _rows([3e5], ELECTRON, z=1e6 - 1)
+    rows["position_ang"][0, :2] = [7e6, -9e5]
+    rows["time_ang"] = np.array([20.0])
+    actual = _closed(stage, rows)
+    assert actual.deposited_eV[0] > 100
+    expected = _closed(reference, rows)
+    for field in ("deposited_eV", "escaped_eV"):
+        np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
+    for field in ("photons", "escaped_particles"):
+        for key, values in getattr(expected, field).items():
+            np.testing.assert_array_equal(getattr(actual, field)[key], values)
+
+
+@pytest.mark.parametrize("gap", [-0.01, 0.0, 1e-14, 0.02])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_diagonal_rod_feedback(silicon_stage, gap, mixed):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        CSG,
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.transport.photon_navigation import (
+        PhotonBox,
+        PhotonCylinder,
+        validate_photon_regions,
+    )
+
+    # The box corner lies on the same 3:4 diagonal at a distance
+    # 0.5 mm from its centre. Both square envelopes overlap.
+    direction = np.array([0.6, 0.8, 0.0])
+    offset = direction * ((1.5 if mixed else 2) + gap)
+    rod = Cylinder(1, 4)
+    partner = Box((0.6, 0.8, 4)) if mixed else rod
+    pair = CSG("union", rod, partner, right_pose=PlanarPose(tuple(offset)))
+    si = SubstanceRef("crystal", "silicon")
+    geometry = prepare_photon_geometry(
+        Assembly((Placement("pair", pair, PlanarPose((0, 0, 0)), si, "transport"),)),
+        catalog=CATALOG,
+    )
+    _, base = silicon_stage
+    options = {
+        k: v
+        for k, v in base.transport.items()
+        if k not in ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm")
+    }
+    composition = base.transport["layers"][0][2]
+    center = tuple(offset * 1e7)
+    bodies = (
+        PhotonCylinder((0, 0, 0), 1e7, 2e7, composition),
+        PhotonBox(center, tuple(map(tuple, np.eye(3))), (3e6, 4e6, 2e7), composition)
+        if mixed
+        else PhotonCylinder(center, 1e7, 2e7, composition),
+    )
+    if gap < 1e-10:
+        with pytest.raises(ValueError, match="charged feedback"):
+            scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+        for order in (bodies, bodies[::-1]):
+            with pytest.raises(ValueError, match="overlap"):
+                validate_photon_regions((), order)
+        return
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **options)
+    assert stage.boxes == bodies
+    validate_photon_regions((), bodies[::-1])
+    for key in ("stopping_tables", "inelastic_materials"):
+        options[key] = options[key] * 2
+    reference = scene_feedback_stage((), boxes=bodies, photon_cutoff_eV=1e3, **options)
+    rows = _rows([3e5], ELECTRON, z=0.0)
+    rows["position_ang"][0] = direction * (1e7 - 1)
+    rows["direction"][0] = direction
+    rows["time_ang"] = np.array([20.0])
+    actual = _closed(stage, rows)
+    assert actual.deposited_eV[0] > 100
+    expected = _closed(reference, rows)
+    for field in ("deposited_eV", "escaped_eV"):
+        np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
+    for field in ("photons", "escaped_particles"):
+        for key, values in getattr(expected, field).items():
+            np.testing.assert_array_equal(getattr(actual, field)[key], values)
+
+
+def test_staggered_rod_clearance():
+    from pyrite.montecarlo.transport.photon_navigation import (
+        PhotonCylinder,
+        _OrientedCylinder,
+        validate_photon_regions,
+    )
+
+    origin = PhotonCylinder((0, 0, 0), 1, 2, SI)
+    shifted = PhotonCylinder((1.26, 1.68, 1), 1, 2, SI)
+    # The centre line misses the 0.1 Å radial clearance because of the
+    # axial stagger. The transverse projection alone proves separation.
+    for pair in [(origin, shifted), (shifted, origin)]:
+        validate_photon_regions((), pair)
+    # Pointing the second axis toward the first puts its cap inside.
+    frame = ((0, 0, 1), (0.8, -0.6, 0), (0.6, 0.8, 0))
+    tilted = _OrientedCylinder(shifted.center_ang, 1, 2, SI, frame)
+    with pytest.raises(ValueError, match="overlap"):
+        validate_photon_regions((), (origin, tilted))

@@ -146,5 +146,23 @@ assign that aggregate loss to an individual volume.
 
 The seeded mesh test (2112) suppresses hard events in silicon, then
 tracks a 100 eV daughter in aluminum to its 90 eV cutoff. The reversal
-test forces backscatter after 3 mm of silicon. Crossing the bore twice
+test forces backscatter after 3 mm in a synthetic aluminium model. Crossing the bore twice
 costs no energy, so the final energy is $16-6(0.125)=15.25$ keV.
+
+### Sheared frame backscatter
+
+In local mm a shear $x'=x+y/2$ preserves the two arms along $y=z=0$.
+The electron starts at $x'=-4$, reverses at $2$ and escapes at $-3$.
+Its clock accumulates $10^7\sum_j d_j/\beta(E_j)$ Å over lengths
+$(1,2,2,1,1,2,2)$ mm. Use the midpoint energy in material and the
+unchanged energy in each gap. Independent calculation gives
+$454503735.499$ Å to the digits shown. A hard photon directed along
+positive $x'$ from $-2$ mm sees 3 mm of material. At the outgoing
+inner wall at $-1$ mm the upstream arm owns the event and only the
+far arm contributes 2 mm.
+
+With the frame displaced from a second plate, the internal nonradiative
+electron stage preserves six weighted 7500 eV histories under input
+reversal. The largest absolute energy residual is below $10^{-12}$ eV.
+This check uses synthetic shell rates and stopping. It does not cover
+radiative return or positrons in a concave mesh.

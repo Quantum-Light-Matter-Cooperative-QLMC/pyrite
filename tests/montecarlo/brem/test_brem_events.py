@@ -507,18 +507,22 @@ def test_periodic_hard_event_attenuation_matches_complete_endpoint_chord(monkeyp
     )
 
 
-def test_assembly_hard_escape_counts_return_and_mesh(tmp_path, monkeypatch):
+@pytest.mark.parametrize("concave", [False, True])
+def test_assembly_hard_escape_counts_return_and_mesh(tmp_path, monkeypatch, concave):
     from pyrite.geometry import Assembly, prepare_photon_geometry
     from pyrite.materials import CATALOG
     from tests.campaign.test_geometry_photons import _plate
-    from tests.campaign.test_mesh_navigation import _snapshot
+    from tests.campaign.test_mesh_navigation import _sheared_frame, _snapshot
     from tests.campaign.test_stl import _TETRA
 
-    geom = prepare_photon_geometry(
-        Assembly((_plate(),)),
-        catalog=CATALOG,
-        stl=_snapshot(tmp_path, _TETRA + [4, -0.5, -0.75]),
-    )
+    if concave:
+        geom = prepare_photon_geometry(catalog=CATALOG, stl=_snapshot(tmp_path, _sheared_frame()))
+    else:
+        geom = prepare_photon_geometry(
+            Assembly((_plate(),)),
+            catalog=CATALOG,
+            stl=_snapshot(tmp_path, _TETRA + [4, -0.5, -0.75]),
+        )
     rows = _segments()
     del rows["thickness_ang"]
     rows["hard_radiative_Z"][0] = 13
@@ -536,10 +540,10 @@ def test_assembly_hard_escape_counts_return_and_mesh(tmp_path, monkeypatch):
             n_hat=[1.0, 0.0, 0.0],
         )
 
-    # Endpoint (-2,0,0) mm. Plate [-2,-1], [1,3], tetrahedron [4,4.5].
+    # Both cover [-2,-1] and [1,3] mm. Only the plate also has a tetrahedron at [4,4.5].
     vacuum = score(0.0)
     assert vacuum[1] > 0
-    np.testing.assert_allclose(score(1e-7), vacuum * np.exp(-3.5), rtol=1e-12)
+    np.testing.assert_allclose(score(1e-7), vacuum * np.exp(-3 if concave else -3.5), rtol=1e-12)
     rows["r_mid"][0, 0] = 0
     with pytest.raises(ValueError, match="outside"):
         score(1e-7)

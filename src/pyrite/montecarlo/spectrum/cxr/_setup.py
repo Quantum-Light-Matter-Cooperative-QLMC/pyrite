@@ -1000,12 +1000,15 @@ def _prepare_spectrum(request):
     # fraction-weighted transmission; layered attenuation is evaluated below.
     # Validation: coherent-formation-absorption
     escape_ends = None
+    expanded = None
     if n_rows:
         segments, piece_owner, esc_start, esc_end = expand_escape_pieces(
             segments, n_hat, layers=layers, groove=groove, keep_f64=grouped, xp=xp
         )
         if coherent or grouped:
             escape_ends = (esc_start, esc_end)
+        else:
+            expanded = (esc_start, esc_end)
         if gid_all is not None:
             gid_all = gid_all[piece_owner]
 
@@ -1147,16 +1150,13 @@ def _prepare_spectrum(request):
         segments.get("crystal_width_ang") is not None
         and segments.get("crystal_height_ang") is not None
     )
-    # Incoherent emission scores the segment mean of exp(-tau), not its
-    # midpoint value (issue #181, as #176 did for characteristic lines). The
-    # escape pieces are g-independent, so both routes share one pass; mu
-    # varies per (segment, reflection) and is applied by the route. The
-    # coherent route and the flight-grouped reduction -- a coherent sum per
-    # flight -- instead carry ``escape_ends`` on their piece rows (above).
+    # Phased fields use escape_ends. Incoherent lines integrate transmission.
     escape_pieces = (
         None
         if coherent or grouped
-        else segment_escape_pieces(segments, n_hat, layers=layers, groove=groove, xp=xp)
+        else segment_escape_pieces(
+            segments, n_hat, layers=layers, groove=groove, xp=xp, expanded=expanded
+        )
     )
 
     seg_r_geom, d_all_geom = offsets.seg_r_geom, offsets.d_all_geom

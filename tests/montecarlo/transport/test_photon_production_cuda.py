@@ -327,9 +327,20 @@ def test_cuda_pair_electron_positron_feedback_closes_rest_reservoir(cuda, monkey
 
 
 def test_assembly_filter_preflight_and_saved_cuda_box(cuda, tmp_path):
-    """Two placed copies with one definition, one real aperture run."""
+    """Match a reviewed STL cuboid pair to the authored device aperture."""
+    from copy import deepcopy
+
+    from pyrite.campaign.cad import (
+        binding_template,
+        freeze_inspection,
+        inspect_stl_part,
+        stl_filter_assembly,
+    )
     from pyrite.checkpoints import _checkpoint_store as store
+    from pyrite.materials import CATALOG
     from pyrite.results.store import store_result
+    from tests.campaign.test_mesh_navigation import _cube
+    from tests.campaign.test_stl import _binary
 
     plate = geometry.Box((0.5, 0.5, 0.001))
     assembly = geometry.Assembly(
@@ -345,10 +356,32 @@ def test_assembly_filter_preflight_and_saved_cuda_box(cuda, tmp_path):
         )
     )
     scene = replace(_scene(), filters=assembly.to_filters())
-    report = assembly.inspect_photon_scene(scene)
+    authored = api.build_case(scene)
+    path = tmp_path / "plate.stl"
+    path.write_bytes(_binary(_cube() * [500, 500, 1]))
+    data = inspect_stl_part(path, mm_per_unit=0.0005)
+    data["nodes"]["/2"] = deepcopy(data["nodes"]["/1"])
+    data["nodes"]["/1"]["lab_mm"][2][3] = 0.25
+    data["nodes"]["/2"]["lab_mm"][2][3] = 0.75
+    review = binding_template(data)
+    for key, name in (("/1", "/front"), ("/2", "/rear")):
+        review["assignments"][key] = dict(
+            path=name, role="filter", substance=dict(kind="crystal", key="silicon")
+        )
+    snapshot = freeze_inspection(data, review, catalog=CATALOG)
+    imported = stl_filter_assembly(snapshot, catalog=CATALOG, as_boxes=True)
+    assert imported.digest() == assembly.digest()
+    scene = replace(_scene(), assembly=imported)
+    report = imported.inspect_photon_scene(scene)
     assert report.backend == "cuda"
     case = api.build_case(scene)
     output = runner.run_case(case, transport_core="cuda")
+    reference = runner.run_case(authored, transport_core="cuda")
+    actual = output["photon_aperture"]["arrays"]
+    expected = reference["photon_aperture"]["arrays"]
+    assert actual.keys() == expected.keys()
+    for key, values in actual.items():
+        np.testing.assert_array_equal(values, expected[key], strict=True)
     records = {}
     store_result(records, case, output)
     store.save("plates", tmp_path, records)

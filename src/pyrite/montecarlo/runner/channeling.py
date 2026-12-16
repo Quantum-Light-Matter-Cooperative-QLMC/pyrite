@@ -32,6 +32,7 @@ from ..channeling.handoff import (
     solve_zone,
     warn_overflow,
 )
+from ..groove import case_footprint_ang
 from ..transport.events import (
     EVENT_CUTOFF,
     EVENT_DECHANNEL,
@@ -220,10 +221,7 @@ def transport_channeling_case(
     S = -float(sbethe_stopping_keV_per_ang(log_energy, log_stopping, E0))
     ensemble = solve_zone(case, np.asarray(beam_dir, dtype=float), v0, S)
     warn_overflow(ensemble, str(case.get("name", "case")))
-    width = case.get("crystal_width_mm")
-    height = case.get("crystal_height_mm")
-    width_ang = None if width is None else float(width) * 1e7
-    height_ang = None if height is None else float(height) * 1e7
+    width_ang, height_ang = case_footprint_ang(case)
     ids = np.arange(Ne)
     if source_bins is None:
         sample = sample_handoffs(ensemble, seed, ids)

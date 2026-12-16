@@ -76,8 +76,34 @@ def test_refuse_unsupported_geometry(tmp_path):
         prepare_photon_geometry(
             Assembly((_plate(),)), catalog=CATALOG, stl=_snapshot(tmp_path, _TETRA)
         )
-    with pytest.raises(ValueError, match="convex"):
-        prepare_photon_geometry(catalog=CATALOG, stl=_snapshot(tmp_path, _ring(6)))
+
+
+def test_hexagonal_bore_line_escape(tmp_path):
+    from pyrite.montecarlo.spectrum._assembly_escape import box_escape_pieces, box_field_average
+    from pyrite.montecarlo.spectrum.segment_escape import piece_mean_transmission
+
+    # Two walls have constant total length sqrt(3) mm in the central band.
+    geom = prepare_photon_geometry(catalog=CATALOG, stl=_snapshot(tmp_path, _ring(6)))
+    field = box_field_average(
+        geom,
+        [[-0.25e7, -3e7, 0]],
+        [[0.25e7, -3e7, 0]],
+        [0, 1, 0],
+        [[0]],
+        [[0]],
+        [[2e-7]],
+        [[1e-7]],
+    )
+    # STL vertices were rounded to binary32.
+    np.testing.assert_allclose(field, [[np.exp(-(1 + 1j) * np.sqrt(3))]], rtol=2e-7)
+    _, fraction, lo, hi = box_escape_pieces(
+        [[-0.25e7, -3e7, 0]], [[0.25e7, -3e7, 0]], [0, 1, 0], geom._escape_solids("CXR")
+    )
+    intensity = piece_mean_transmission(fraction[None], lo[None], hi[None], np.array([[[2e-7]]]))
+    np.testing.assert_allclose(intensity, [[np.exp(-2 * np.sqrt(3))]], rtol=2e-7)
+    visits = list(geom._volumes[0].visits_mm((0.25, -3, 0), (0, 1, 0)))
+    assert len(visits) == 2
+    np.testing.assert_allclose([float(b - a) for a, b in visits], np.sqrt(3) / 2, rtol=1e-7)
 
 
 def test_prepared_stack_matches_legacy_and_refuses_aperture():
@@ -192,7 +218,7 @@ def test_unsupported_feedback_names_occurrence():
 
     part = Placement(
         "slotted",
-        CSG("difference", Box((2, 2, 2)), Box((1, 3, 3))),
+        CSG("difference", Box((2, 2, 2)), Box((1, 1, 3))),
         PlanarPose((0, 0, 0)),
         SubstanceRef("medium", "aluminum"),
         "transport",
@@ -200,3 +226,100 @@ def test_unsupported_feedback_names_occurrence():
     geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
     with pytest.raises(ValueError, match=r"/slotted: charged feedback.*nonrectangular"):
         scene_feedback_stage(geom, photon_cutoff_eV=1e3)
+
+
+def test_only_axial_supports_give_an_exact_local_mesh_box(tmp_path):
+    from tests.campaign.test_mesh_navigation import _cube
+
+    # Off-centre local coordinates and unequal widths catch frame swaps.
+    triangles = _cube() * [1, 2, 3] + [3, -1, 2]
+    geometry = prepare_photon_geometry(stl=_snapshot(tmp_path, triangles), catalog=CATALOG)
+    (body,) = geometry._charged_boxes((), None, None, "cpu")
+    assert body.center_ang == (3e7, -1e7, 2e7)
+    assert body.half_extent_ang == (1e7, 2e7, 3e7)
+    # A sheared parallelepiped still has six supporting planes.
+    triangles[:, :, 0] += triangles[:, :, 2]
+    geometry = prepare_photon_geometry(stl=_snapshot(tmp_path, triangles), catalog=CATALOG)
+    with pytest.raises(ValueError, match="charged feedback"):
+        geometry._charged_boxes((), None, None, "cpu")
+
+
+def test_crossed_slots_keep_four_separated_feedback_boxes():
+    cuts = CSG("union", Box((2, 8, 4)), Box((8, 2, 4)))
+    part = Placement(
+        "corners",
+        CSG("difference", Box((6, 6, 2)), cuts),
+        PlanarPose((4, 5, 6)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    boxes, owners = geom._charged_layout((), None, None, "cpu")
+    assert owners == (0, 0, 0, 0)
+    assert {b.center_ang for b in boxes} == {
+        (x * 1e7, y * 1e7, 6e7) for x in (2, 6) for y in (3, 7)
+    }
+    assert all(b.half_extent_ang == (1e7,) * 3 for b in boxes)
+
+
+def test_unresolved_feedback_slot_stays_unsupported():
+    part = Placement(
+        "thin",
+        CSG("difference", Box((2, 2, 2)), Box((2**-48, 3, 3))),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    with pytest.raises(ValueError, match="nonrectangular"):
+        geom._charged_layout((), None, None, "cpu")
+
+
+def test_many_transverse_slots_share_grid_cuts():
+    """63 cuts leave 64 physical bars, all with the same table owner."""
+    solid = Box((127, 1, 1))
+    for x in range(-62, 63, 2):
+        solid = CSG("difference", solid, Box((1, 2, 2)), right_pose=PlanarPose((x, 0, 0)))
+    part = Placement(
+        "comb", solid, PlanarPose((0, 0, 0)), SubstanceRef("medium", "aluminum"), "transport"
+    )
+    geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    boxes, owners = geom._charged_layout((), None, None, "cpu")
+    assert owners == (0,) * 64
+    assert [b.center_ang[0] for b in boxes] == [x * 1e7 for x in range(-63, 64, 2)]
+    assert all(b.half_extent_ang == (5e6,) * 3 for b in boxes)
+
+
+def test_rotated_crossed_slots_feedback():
+    cuts = CSG("union", Box((2, 8, 4)), Box((8, 2, 4)))
+    pose = PlanarPose((4, 5, 6), (0.6, 0, 0.8), (0.8, 0, -0.6))
+    part = Placement(
+        "corners",
+        CSG("difference", Box((6, 6, 2)), cuts),
+        pose,
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    boxes, owners = geom._charged_layout((), None, None, "cpu")
+    assert owners == (0, 0, 0, 0)
+    for box, (x, y) in zip(boxes, [(-2, -2), (-2, 2), (2, -2), (2, 2)], strict=True):
+        assert box.axes == (pose.x_axis, pose.y_axis, pose.normal)
+        np.testing.assert_allclose(
+            box.center_ang, np.array([4 + 0.8 * x, 5 + y, 6 - 0.6 * x]) * 1e7, rtol=1e-15
+        )
+        assert box.half_extent_ang == (1e7,) * 3
+
+
+def test_many_plane_bore_keeps_direct_photon_flights(tmp_path):
+    # 33 outer walls, 33 inner walls and two caps. The inner and outer
+    # walls are still traversable when the line partition cannot fit.
+    model = prepare_photon_geometry(stl=_snapshot(tmp_path, _ring(33)), catalog=CATALOG)
+    visits = list(model._volumes[0].visits_mm((0, 0, -0.25), (0, 1, 0)))
+    assert len(visits) == 1
+    start, end = visits[0]
+    # The inner polygon lies between its apothem and unit radius.
+    assert np.cos(np.pi / 33) - np.finfo(np.float32).eps <= start <= 1
+    assert end == 2 * start
+    with pytest.raises(ValueError, match="64 plane uses"):
+        model._escape_solids("CXR")

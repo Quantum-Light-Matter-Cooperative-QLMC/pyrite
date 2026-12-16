@@ -27,7 +27,10 @@ Experimental [single-shell STL inspection](../reference/python-api/geometry.md#i
 
 ### `campaign/assembly.py`
 
-`campaign/assembly_photons.py` prepares bounded analytic and reviewed convex STL occurrences for [CPU photon histories](../reference/python-api/geometry.md#track-photons-through-an-assembly).
+`campaign/assembly_photons.py` prepares bounded analytic and reviewed polyhedral STL occurrences for [CPU photon histories](../reference/python-api/geometry.md#track-photons-through-an-assembly).
+`campaign/cad.py` lowers reviewed STEP boxes and small polyhedral STL shells to portable filter assemblies.
+`campaign/_rectilinear_stl.py` checks directional winding and compiles half-open cells.
+`campaign/_polyhedral_stl.py` checks triangle contacts and partitions embedded shells for saved filters and CPU line escape.
 
 Experimental primitive solids, placement composition, path lookup and explicit
 filter lowering live here. `campaign/photon_cases.py` checks ordered assembly filters through production

@@ -477,7 +477,7 @@ def test_components_use_their_live_populations_and_slots(monkeypatch):
         ),
     )
     values, _ = owner.source_outputs(
-        {"E_grid": np.array([100.0, 200.0]), "crystal_width_mm": 5.0},
+        {"E_grid": np.array([100.0, 200.0]), "crystal_width_mm": 5.0, "crystal_height_mm": 5.0},
         [[0.0, 0.0, 1.0]],
         components=("characteristic", "bremsstrahlung"),
     )
@@ -570,3 +570,17 @@ def test_explicit_grid_overrides_a_grouped_radiation_policy(inputs):
     assert controls.radiation.cxr_reflections == reflections
     np.testing.assert_array_equal(controls.radiation.energy_bins.cxr, grid)
     assert controls.radiation.energy_bins is controls.radiation.energy_bins
+
+
+@pytest.mark.parametrize("width,height", [(None, 2), (2, None), (0, 2), (2, np.inf)])
+def test_directional_invalid_footprint_stops_before_transport(width, height, monkeypatch):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.directional_source import source_outputs
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid slab reached transport")
+
+    monkeypatch.setattr(runner, "_transport_case", forbidden)
+    case = dict(crystal_width_mm=width, crystal_height_mm=height)
+    with pytest.raises(ValueError, match="footprint"):
+        source_outputs(case, [[1, 0, 0]])

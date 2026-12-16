@@ -274,6 +274,7 @@ def _validate_pair_model(kw):
 def _stack_geometry(kw):
     """Layer stack and finite footprint [Angstrom] the photons cross."""
     from ...materials.attenuation import _normalize_composition
+    from ..groove import case_footprint_ang
 
     layers = kw["layers"]
     if layers is None:
@@ -284,12 +285,7 @@ def _stack_geometry(kw):
                 _normalize_composition(kw["element"], kw["n_atoms_per_ang3"], kw["composition"]),
             )
         ]
-    width, height = kw["crystal_width_mm"], kw["crystal_height_mm"]
-    return (
-        layers,
-        None if width is None else float(width) * 1.0e7,
-        None if height is None else float(height) * 1.0e7,
-    )
+    return layers, *case_footprint_ang(kw)
 
 
 def _positron_overrides(kw, layers):

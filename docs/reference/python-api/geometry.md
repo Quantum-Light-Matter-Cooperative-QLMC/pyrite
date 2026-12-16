@@ -245,22 +245,68 @@ to preserve which cap owns a ray travelling in the cap plane. Pass the prepared 
 Use the returned stage as `charged_stage`. Supply the shell material keys
 and per-body tables to the stage in `geometry.paths` order. The caller
 owns table provenance. Omit extra boxes and footprint dimensions.
+A pure union of boxes and cylinders can share one path when every pair
+has a resolved gap along a lab axis, a local face normal or a direction
+perpendicular to an edge from each bounding box. For example, two
+parallel tilted plates can share a path
+even if their lab-axis bounds overlap. Touching plates do not qualify
+as separate visits.
+For a cylinder paired with a box or another cylinder the CPU also
+checks the centre line and its projections onto the two local xy planes.
+It uses the circular cross section for each cylinder and the actual
+half lengths for each box. For example, two parallel
+rods of radius 1 mm with centres 2.02 mm apart along a transverse
+diagonal qualify even when their bounding boxes overlap. These checks
+can miss a gap along another direction.
+For Boolean combinations of up to 64 translated box
+leaves, the CPU reference also recognizes up to 64 separated boxes.
+The whole occurrence can rotate. The local grid requires exact sums of
+child translations and agreement with the composed world poses. Keep
+face separations resolvable at the scale of the scene. A plug that
+exactly refills a cut restores a single charged visit through that box.
+A union can join touching or overlapping pieces into one filled box
+per separated component. Its internal faces do not restart transport.
+The grid reduction requires the leaf count times the number of cells
+to be at most 476656. Count cells by multiplying the numbers of intervals
+between distinct face coordinates on each axis.
+Each resulting centre and half size must be exactly representable in mm.
+For example, a slot across the entire width and thickness leaves two
+separate bodies. A partial notch leaves a connected body and fails preflight.
+Supply each table once per path. All components report the same occurrence
+index in the coupled interaction table.
 The charged stage requires orthonormal axes to within $10^{-12}$.
 Boolean cylinders with the same resolved centre and axes can also enter
 feedback and line scoring when the entire expression fills one cylinder.
 For example, intersecting a long narrow rod and a short wide rod keeps
 the smaller radius and shorter length. A hollow tube, a stepped shaft,
-the drilled plate above and imported shells cannot enter feedback.
+and the drilled plate above cannot enter feedback. A reviewed transport
+STL can enter feedback when its six supporting planes bound a local
+axis-aligned box and its local centre and half sizes are exactly
+representable in binary64. The lab placement can rotate the box.
 This interface does not persist a Scene.
 
 For CPU line spectra, pass `layers=geometry` to `mc_cxr_spectrum` with
-transport boxes, Boolean combinations of boxes, finite cylinders or strictly convex
-STL shells with triangular facets.
+transport boxes, Boolean combinations of boxes, finite cylinders or
+convex and partitionable STL shells. A ray that stays on an edge or in
+a facet plane can be refused even on an extension of an internal cut.
 For a cylinder, observe along the axis for a circular shadow. Oblique
 views work when the signed transverse offset of the ray from the axis
 is constant along the flight, or when the extended rays cross both cap
-disks strictly inside their rims for the whole flight. Other side paths
-are refused because their lengths can vary nonlinearly.
+disks strictly inside their rims for the whole flight. For a flight
+inside the cylinder, only the forward cap matters if the source and
+the forward exit stay strictly inside the disk. A passive
+cylinder also contributes zero when both endpoint rays pass on the
+same side of its axis at least one radius away.
+
+For varying side normals, the CPU line scorer splits flights at changes
+of face and approximates each curved length by straight sections. It
+uses a [mean gradient](../../validation/radiation-physics/xray-in-medium-resonance.md#curved-cylinder-panels)
+for the dispersive root on each section. The geometric bounds per cylinder
+are 0.01 Å in path length and 0.001 in gradient variation. These bounds
+do not set a relative error on spectral bins. If uniform spacing exceeds
+the remaining budget, the CPU retries that interval with shorter sections
+where curvature is higher. A side contact reaching
+tangency or a flight requiring over 4096 sections raises `ValueError`.
 
 Each call scores one crystal occurrence. Set the
 integer `layer` on each flight to its zero-based index in `geometry.paths`.
@@ -271,13 +317,16 @@ material interval. A Boolean crystal uses one lattice origin and orientation
 across all visits. Split a track at gaps and retain its clock and ID.
 On each open piece, the CPU scorer cancels parallel entries and exits
 across all occurrences with identical ordered element densities, including
-Boolean solids. For the emitting composition it adds the remaining signed
-path gradients. If any residual face has a larger gradient magnitude than
+Boolean solids. If only the emitting material has unmatched crossings, the scorer
+adds its remaining signed path gradients. If any residual face has a larger gradient magnitude than
 the sum, the scorer refuses the piece to preserve the critical-angle check.
 For example, a second piece of the same crystal can intercept the ray
 through a face parallel to the first exit. Its side face can then set the
-line energy. A wedge of a different material with unmatched faces is
-unsupported. Avoid persistent edge hits and rays in a
+line energy. For a wedge of another material, the CPU scores each
+reflection separately. Each material contributes its own refractive
+decrement times its path gradient. The scorer rejects roots near critical
+incidence using a [conservative bound](../../validation/radiation-physics/xray-in-medium-resonance.md#mixed-material-escape).
+Avoid persistent edge hits and rays in a
 mesh supporting plane. The CPU reference partitions at pairwise changes
 of face order, so use small meshes.
 
@@ -289,18 +338,47 @@ such as `initial_t0_ang` do not set row phases. Omit `longitudinal_rms_fs`
 for physical pairs. Assembly scoring retains the correlation between
 position, delay and the material crossed.
 
+For characteristic radiation on CPU, pass `layers=geometry` to
+`pyrite.montecarlo.mc_characteristic_spectrum`. Select rows from one
+emitting occurrence and retain the original `Ne`. Set `layer` to its
+index and supply its ordered `composition` in atoms per cubic Å.
+A cylindrical emitter contributes only the forward distance from each
+source point to its exit. The same ray can cross several passive
+cylinders. Material behind the source contributes nothing. For oblique
+views each ray can enter or leave through a cap. For rays
+parallel to the caps the source can cross either cap height. The
+lower cap includes the chord and the upper cap excludes it. Overlapping
+shadows can have different radii and offsets. The scorer sums their
+optical depths along each ray before averaging transmission.
+This route integrates the
+[nonlinear intensity](../../validation/radiation-physics/characteristic-radiation.md#assembly-escape)
+without pruning. It refuses unresolved tangencies and requests beyond
+the quadrature budget. These conditions apply to characteristic lines.
+
+For continuous bremsstrahlung on CPU, pass `layers=geometry` to
+`pyrite.montecarlo.mc_brem_spectrum`. Select one emitting occurrence
+as for characteristic radiation. Keep the original occurrence index in
+`layer`, even if a passive absorber comes first. When applying a new
+electron cutoff, supply either a single source stopping table or one
+table per occurrence in geometry order. For a varying cylinder side
+path, the CPU uses [bounded secant panels](../../validation/radiation-physics/segment-escape-average.md#continuum-from-one-assembly-occurrence)
+with a path error limit of 0.01 Å per cylinder. Active tangencies and
+flights requiring more than 4096 panels are refused.
+
 For sampled hard bremsstrahlung events, pass the same `layers=geometry`
 to `mc_hard_brem_event_spectrum` with host segment rows in the assembly
 frame (Å). Include the emitter in the assembly. The scorer checks material
 immediately upstream of each endpoint and counts all forward visits.
-This option applies only to the hard-event scorer.
+This endpoint rule applies only to the hard-event scorer.
 
 Supply an assembly, a reviewed `stl=` snapshot from `freeze_inspection`, or
 both. Use explicit `transport` roles. Place all solids in the same mm frame
 with disjoint bounding boxes and keep any aperture outside those boxes.
 Analytic occurrences come first in declaration order, then included STL
-occurrences sorted by source path. Each STL triangle must be a full convex
-hull facet. Coplanar subdivisions, concave shells, STEP display triangles
+occurrences sorted by source path. Use a convex shell or an embedded
+shell with at most 4096 triangles and 4096 pairs of overlapping closed
+triangle bounding boxes. Direct flights need no partition.
+Triangles may tile a face. STEP display triangles
 and cropped periodic profiles are refused. Ambiguous mesh contacts raise
 during tracing. Exact mesh predicates scan every triangle on every flight.
 
@@ -791,6 +869,97 @@ Older snapshots without analytic bounds remain usable for inspection.
 Reconvert them before lowering. STL, curved solids and bores cannot use
 this route. The [placement check](../../validation/beam-transport/step-box-lowering.md)
 describes the strict face and edge requirements.
+
+### Use a reviewed STL filter in a CPU photon Scene
+
+For a small insert, assign the inspected STL occurrence a filter
+role, a unique path and an explicit catalog substance. The initial placement is the identity. If the part is in a local frame,
+set `data["nodes"]["/1"]["lab_mm"]` before creating the binding template.
+Its three rows store a right-handed rotation followed by a translation
+column in lab mm. A changed placement requires fresh bindings.
+
+```python
+from pyrite.campaign.cad import (
+    binding_template,
+    freeze_inspection,
+    inspect_stl_part,
+    stl_filter_assembly,
+)
+
+data = inspect_stl_part("insert.stl", mm_per_unit=1.0)
+bindings = binding_template(data)
+bindings["assignments"]["/1"] = dict(
+    path="/mount/insert", role="filter", substance=dict(kind="crystal", key="silicon")
+)
+reviewed = freeze_inspection(data, bindings, catalog=catalog)
+assembly = stl_filter_assembly(reviewed, catalog=catalog)
+```
+
+Pass `assembly=assembly` to a Scene with CPU photon-only continuum
+transport enabled and omit `filters`. The experimental adapter accepts
+up to 64 distinct supporting planes for a convex shell. A flat face may
+contain several outward triangles
+with disjoint interiors. The adapter stores one plane per distinct
+support and rejects reduced integer coefficients that cannot be stored
+exactly. A coplanar ray in local coordinates has zero material length.
+Keep translations and incidence angles within the resolution of binary64
+arithmetic. Direct mesh transport with `prepare_photon_geometry` also
+accepts triangulated convex faces.
+
+A concave filter can use rectangular tiles aligned with the local axes.
+Split each rectangle into two triangles sharing a diagonal. The product
+of the distinct coordinate counts along the three axes must be at most
+one million. Above 64 triangles the adapter validates the full grid,
+then drops planes that contain no tile. This removes extra cuts from
+subdividing a face. If more than ten occupied cells remain above 64
+triangles, the compiler combines them into rectangular blocks. It starts
+at the first remaining cell in coordinate order and extends along x,
+then y, then z while every added cell contains material. This greedy
+cover can use up to ten blocks. If it needs more, the compiler tries
+each axis order to group identical cross sections. A perforated plate
+can store the same row of holes once for several strips. If grouping
+occupied cells fails, the compiler tries subtracting grouped voids
+from a six-plane envelope. A 14 by 14 array of identical square
+through holes fits this way. The resulting
+expression must fit in 64 plane uses. The searches do not guarantee a
+minimal expression.
+All stored centred cuts must be exactly representable. Each block owns its
+lower faces and excludes its upper faces. A square frame can therefore
+produce two visits under one path. Direct CPU photon flights also accept
+these tiled shells within the triangle and pair limits below.
+Direct triangle probes still refuse ambiguous coplanar contacts.
+
+For other concave shapes the adapter partitions an outward closed
+surface along its face planes. Direct concave flights and the partitioner
+check at most 4096 triangles and 4096 pairs whose closed axis-aligned
+bounds overlap in local coordinates. Even a single point of contact
+counts. The partitioner accepts up to 64 distinct oriented face planes.
+It rejects self-intersections and
+limits the persisted Boolean program to 64 plane uses. If the sum
+across cells exceeds 64, the compiler stores common initial cuts once.
+Previously accepted programs retain their original form. Triangle
+order can affect this budget. Scene persistence requires exactly
+representable reduced plane coefficients. A cell owns a plane when
+the first nonzero component of its outward local normal is negative.
+The same partition supports CPU crystal line escape through repeated
+visits for both tiled and irregular shells. Line escape counts shared
+initial cuts once toward its 64-plane budget. It evaluates the original
+cells and combines their intervals before attenuation. Charged feedback still
+requires a verified cuboid.
+
+The assembly manifest stores the Boolean program of bounded planes.
+A worker can reload it with `Assembly.from_manifest` without reading
+the STL. Use the original reviewed snapshot for source provenance and
+repeat the review when the part changes. The aperture checkpoint pins
+the clipping program and composition. Charged feedback and device
+transport remain unsupported for these plane intersections.
+
+For charged feedback with rectangular STL filters, use
+`stl_filter_assembly(reviewed, catalog=catalog, as_boxes=True)`. Each included
+shell must meet the local cuboid conditions above. This option stores
+ordinary `Box` placements with analytic boundary ownership and the same
+identity as equivalent authored boxes. Other shapes raise an error.
+
 
 ### Trace a reviewed mesh alongside analytic solids
 

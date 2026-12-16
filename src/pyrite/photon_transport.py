@@ -23,6 +23,7 @@ from ._photon_support import (
 from ._photon_support import (
     _identity as _identity,
 )
+from ._photon_support import _photon_target
 from ._photon_support import (
     _sample_segments as _sample_segments,
 )
@@ -109,22 +110,8 @@ def _scene_geometry(case, detector, plates):
     )
     aperture = PhotonAperture.from_pose(detector.pose, detector.size_mm, R)
     boxes = tuple(_photon_region(plate, R) for plate in plates)
-    layers = case.get("abs_layers")
-    if layers is None:
-        layers = [(0.0, float(case["thickness_ang"]), case["composition"])]
-    width = case.get("crystal_width_mm")
-    height = case.get("crystal_height_mm")
-    if (width is None) != (height is None):
-        raise ValueError("target footprint width and height must both be present or absent")
-    return (
-        layers,
-        aperture,
-        boxes,
-        (
-            None if width is None else float(width) * 1.0e7,
-            None if height is None else float(height) * 1.0e7,
-        ),
-    )
+    layers, footprint = _photon_target(case)
+    return layers, aperture, boxes, footprint
 
 
 def _photon_detector(scene, *, production):

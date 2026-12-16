@@ -108,6 +108,48 @@ def profile_visits(origins, directions, knots, height, back, *, xp=np, limits=No
     return xp.where(xp.isfinite(start), start, 0.0), xp.where(xp.isfinite(end), end, 0.0)
 
 
+def _depth_entry(origins, directions, near, stop, front, back, pitch, xp):
+    """Advance through vacuum to the enclosing depth band, in Å.
+
+    For the unbounded slab, entry is at the front minimum for positive
+    dz or at the back for negative dz. A launch inside needs no shift.
+    Fold the launch and displacement separately to preserve phase.
+    Validation: periodic-profile-flights
+    """
+    offset = xp.where(stop > near, near, 0.0)
+    duration = stop - offset
+    dx, dz = directions[:, :1], directions[:, 2:3]
+    depth = xp.where(dz > 0, front, back)
+    # Use the same entry plane for x and z. In particular, rounding
+    # distance first can move a collinear 45 degree ray off its facet.
+    regular = (offset > 0) & (xp.abs(dz) >= np.finfo(float).tiny)
+    slope = dx / xp.where(regular, dz, 1.0)
+    shift = xp.where(regular, (depth - origins[:, 2:3]) * slope, dx * offset)
+    reach = xp.abs(directions[:, :1]) * duration
+    span = float(reach.max()) / pitch + 1 if reach.size else 0.0
+    if bool((xp.abs(shift) >= 2**50 * pitch).any()):
+        raise ValueError("unresolved periodic displacement before depth entry")
+    local = xp.asarray(origins, dtype=float).copy()
+    local[:, :1] = (local[:, :1] % pitch + shift % pitch) % pitch
+    local[:, 2:3] = xp.where(offset > 0, depth, local[:, 2:3])
+    return local, span, offset, (0.0, duration)
+
+
+def _restore_clock(lo, hi, offset, xp):
+    """Restore absolute distances without losing a positive chord or gap.
+
+    The launch clock is unchanged for zero offset.
+    Validation: periodic-profile-flights
+    """
+    hit = hi > lo
+    start = xp.where(hit, lo + offset, 0.0)
+    end = xp.where(hit, hi + offset, 0.0)
+    lost_gap = hit[:, 1:] & (start[:, 1:] <= end[:, :-1])
+    if bool((hit & (end <= start)).any() | lost_gap.any()):
+        raise ValueError("unresolved periodic visit after depth entry")
+    return start, end
+
+
 @dataclass(frozen=True, slots=True)
 class PeriodicProfile:
     """One continuous repeating cell in sample-frame Å, with optional real sides.
@@ -144,15 +186,20 @@ class PeriodicProfile:
     @classmethod
     def from_case(cls, case):
         """Lower a resolved legacy blaze without an inspection window."""
-        from ..groove import SlabGeometry, _blaze_cell_ang
+        from ..groove import SlabGeometry
 
-        cell = _blaze_cell_ang(SlabGeometry.blaze_from_case(case))
-        width, height = case.get("crystal_width_mm"), case.get("crystal_height_mm")
+        return cls.from_slab(SlabGeometry.from_case(case))
+
+    @classmethod
+    def from_slab(cls, slab):
+        """Reuse the runner's physical footprint and exact groove parameters."""
+        from ..groove import _blaze_cell_ang
+
+        if slab.groove is None:
+            raise ValueError("a grooved case requires groove_spacing_ang")
+        width, height = slab.footprint_ang()
         return cls(
-            cell,
-            case["thickness_ang"],
-            width_ang=None if width is None else width * 1e7,
-            height_ang=None if height is None else height * 1e7,
+            _blaze_cell_ang(slab.groove), slab.thickness_ang, width_ang=width, height_ang=height
         )
 
     def visits(self, origins, directions, distance_ang, *, xp=np):
@@ -165,19 +212,10 @@ class PeriodicProfile:
         """
         if not math.isfinite(distance_ang) or distance_ang <= 0:
             raise ValueError("flight distance must be finite and positive")
+        # Promote before side clipping. FP32 can collapse both faces to one distance.
+        origins = xp.asarray(origins, dtype=float)
+        directions = xp.asarray(directions, dtype=float)
         pitch = self.knots_ang[-1][0]
-        count = math.ceil(distance_ang / pitch)
-        # Dense reference scratch scales with rays times reachable facets.
-        # Refuse oversize requests before allocating. Split rays or flight length.
-        if (2 * count + 1) * (len(self.knots_ang) - 1) * max(1, len(origins)) > 2**22:
-            raise ValueError("periodic batch too large, split rays or shorten the flight")
-        cell = xp.asarray(self.knots_ang[:-1])
-        offsets = xp.arange(-count, count + 1) * pitch
-        x = (offsets[:, None] + cell[:, 0]).ravel()
-        z = xp.tile(cell[:, 1], len(offsets))
-        knots = xp.stack((xp.append(x, (count + 1) * pitch), xp.append(z, cell[0, 1])), axis=1)
-        local = xp.asarray(origins, dtype=float).copy()
-        local[:, 0] = (local[:, 0] - self.phase_ang) % pitch
         limits = (0.0, distance_ang)
         if self.width_ang is not None and self.height_ang is not None:
             bounds = [
@@ -186,6 +224,53 @@ class PeriodicProfile:
             ]
             start, end = _clip_axes(origins, directions, bounds, 1, xp=xp)
             limits = (start, xp.minimum(end, distance_ang))
-        return profile_visits(
+        # Preserve the usual layout without synchronizing device rays.
+        # On overflow only, reduce to the furthest reachable x displacement
+        # from launch, including any vacuum before entering the footprint.
+        pairs = (len(self.knots_ang) - 1) * max(1, len(origins))
+        capacity = ((2**22 // pairs) - 1) // 2
+        span = distance_ang / pitch
+        anchored = False
+        offset = None
+        if span > capacity:
+            # Every facet lies within the global depth band. Its far
+            # endpoint bounds x travel even without a lateral footprint.
+            front = min(z for _, z in self.knots_ang)
+            near, far = _clip_axes(origins, directions, [(2, front, self.back_ang)], 1, xp=xp)
+            stop = xp.minimum(far, limits[1])
+            stop = xp.where(stop > xp.maximum(near, limits[0]), stop, 0.0)
+            reach = xp.abs(directions[:, :1]) * stop
+            span = float(reach.max()) / pitch if reach.size else 0.0
+            # One guard cell covers product/division and folded seam rounding
+            # for resolved knots within the 2**22 ray-facet budget.
+            span += 1
+            if span > capacity and self.width_ang is not None:
+                # Enumerate around physical x=0 instead of the launch. A
+                # centered phase shifts the cells by at most half a pitch.
+                # Absolute times retain all vacuum before the side entry.
+                span = (self.width_ang / 2) / pitch + 1
+                anchored = True
+            if span > capacity and self.width_ang is None:
+                origins, span, offset, limits = _depth_entry(
+                    origins, directions, near, stop, front, self.back_ang, pitch, xp
+                )
+            if not span <= capacity:
+                raise ValueError("periodic batch too large, split rays or shorten the flight")
+        count = math.ceil(span)
+        cell = xp.asarray(self.knots_ang[:-1])
+        offsets = xp.arange(-count, count + 1) * pitch
+        x = (offsets[:, None] + cell[:, 0]).ravel()
+        z = xp.tile(cell[:, 1], len(offsets))
+        knots = xp.stack((xp.append(x, (count + 1) * pitch), xp.append(z, cell[0, 1])), axis=1)
+        local = xp.asarray(origins, dtype=float).copy()
+        phase = math.remainder(self.phase_ang, pitch)
+        if anchored:
+            knots[:, 0] += phase
+        else:
+            local[:, 0] %= pitch
+            if phase:
+                local[:, 0] = (local[:, 0] - phase) % pitch
+        lo, hi = profile_visits(
             local, directions, knots, math.inf, self.back_ang, xp=xp, limits=limits
         )
+        return (lo, hi) if offset is None else _restore_clock(lo, hi, offset, xp)

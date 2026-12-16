@@ -129,8 +129,56 @@ original history. There are no returned photons. Subthreshold electrons
 remain local in the photon queue and positrons remain pending.
 
 The seeded test uses 12 photons at 5 keV across a drilled aluminum plate
-and a reviewed aluminum tetrahedron. Each history has weights 0.5 and 1,
+and either a reviewed aluminum tetrahedron or a
+[sheared frame](shell-visit-flight.md#sheared-frame-backscatter). Each history has weights 0.5 and 1,
 giving 7500 eV incident. Synthetic electron rates isolate the handoff.
 The test checks the weighted residual at relative scale $10^{-12}$,
 reverse batch order, zero-round truncation and device refusal. It does
 not qualify radiative feedback or production material tables.
+
+## Radiative feedback across a separated union
+
+Both queues use the same [ordered components](photon-charged-reentry.md#separated-union-components).
+Each component inherits its occurrence's material. Relabelling interactions
+after the final round leaves all secondary energies and weights unchanged
+(PENELOPE-2024 §7.1). For one component per occurrence the mapping is
+the identity.
+
+At seed 341, eight 1.5 MeV incident photons produced 30 initial and 11
+returned-photon interactions in the independent silicon replay. The
+maximum absolute ledger residual was below $1.8\times10^{-8}$ eV.
+The regression compares the timed histories column by column against
+separate placements after mapping both component indices to occurrence zero.
+
+### Triangulated cuboid feedback
+
+For a reviewed cuboid, [the exact local box reduction](photon-charged-reentry.md)
+gives both queues the same oriented body. The rotated foil at seed 341
+reproduces every charged, interaction, exit and ledger column of the
+explicit boxes. The opt-in Scene conversion stores an ordinary box in the
+manifest. The primary re-entry test checks its digest, visit index and
+four-primary normalization after scoring. These checks use synthetic
+radiation tables and establish accounting only.
+
+### Internal joins inside one component
+
+Independent review confirmed that the [filled ranges](general-csg-navigation.md#grid-cost-for-feedback)
+each have one material owner and distinct navigation indices.
+A birth in the overlap of the original leaves therefore launches
+one charged particle. The timed silicon regression at seed 341
+builds the downstream 200 mm body from two 100 mm pieces meeting
+at a face or two 110 mm pieces overlapping by 20 mm. After mapping
+indices, both reproduce the explicit two-body ledger, interactions,
+charged rows and exits exactly.
+
+### Restored foil
+
+For a plug $B$ contained in foil $A$, $(A\setminus B)\cup B=A$.
+The [common rigid placement](photon-charged-reentry.md#common-rigid-placement)
+preserves this equality. The inner faces cause no handoff, so the
+secondary stack has exactly the same energy terms as for the intact
+foil. Independent review confirmed this limit for a tilted silicon
+foil 0.01 mm thick with a 0.5 mm by 1 mm plug. Eight 300 keV histories
+at seed 341 reproduced every ledger, interaction, charged and exit
+column of the explicit box run. The absolute energy residual was
+at most $10^{-7}$ eV per history.

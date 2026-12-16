@@ -426,14 +426,27 @@ def test_assembly_cascade_tracks_mesh_daughters_and_escape(tables, tmp_path):
         shoot(max_steps=len(rows) - 1)
 
 
-def test_assembly_cascade_backscatter_across_bore(tables):
+@pytest.mark.parametrize("mesh", [False, True])
+def test_assembly_cascade_backscatter_across_bore(tables, tmp_path, mesh):
     from pyrite.geometry import Assembly, prepare_photon_geometry
     from pyrite.materials import CATALOG
     from pyrite.montecarlo.transport._shell_cascade import cascade
     from pyrite.montecarlo.transport.lineage import keyed_uniforms
     from tests.campaign.test_geometry_photons import _plate
 
-    geometry = prepare_photon_geometry(Assembly((_plate(),)), catalog=CATALOG)
+    if mesh:
+        from tests.campaign.test_mesh_navigation import _sheared_frame, _snapshot
+
+        geometry = prepare_photon_geometry(
+            stl=_snapshot(tmp_path, _sheared_frame()), catalog=CATALOG
+        )
+    else:
+        geometry = prepare_photon_geometry(Assembly((_plate(),)), catalog=CATALOG)
+    # At the inner wall, the upstream side still owns the event.
+    incident = np.array([[1.0, 0, 0], [1.0, 0, 0]])
+    points = np.array([[-2e7, 0, 0], [-1e7, 0, 0]])
+    paths = geometry._event_paths(points, incident, incident[0])
+    np.testing.assert_array_equal(paths[:, 0], [3e7, 2e7])
     grid, stopping = tables.soft_stopping_tables[0]
     inert = replace(
         tables,
@@ -461,9 +474,15 @@ def test_assembly_cascade_backscatter_across_bore(tables):
     assert exit_row.event is None
     assert exit_row.position_ang[0] == pytest.approx(-3e7, rel=1e-14)
     assert exit_row.escape_keV == pytest.approx(16 - 6 * 0.125, rel=1e-14)
+    # Drift uses the previous energy, material uses the midpoint energy.
+    lengths = (1, 2, 2, 1, 1, 2, 2)
+    energies = (16, 15.875, 15.75, 15.6875, 15.5625, 15.5, 15.375)
+    clock = sum(d * 1e7 / beta_from_keV_scalar(e) for d, e in zip(lengths, energies, strict=True))
+    assert exit_row.clock_ang == pytest.approx(clock, rel=1e-14)
 
 
-def test_weighted_photon_handoff_in_boolean_and_mesh(tables, tmp_path):
+@pytest.mark.parametrize("concave", [False, True])
+def test_weighted_photon_handoff_in_boolean_and_mesh(tables, tmp_path, concave):
     from pyrite.geometry import Assembly, prepare_photon_geometry
     from pyrite.materials import CATALOG
     from pyrite.montecarlo.transport._shell_cascade import AssemblyShellStage
@@ -472,12 +491,13 @@ def test_weighted_photon_handoff_in_boolean_and_mesh(tables, tmp_path):
         track_coupled_histories,
     )
     from tests.campaign.test_geometry_photons import _plate
-    from tests.campaign.test_mesh_navigation import _snapshot
+    from tests.campaign.test_mesh_navigation import _sheared_frame, _snapshot
     from tests.campaign.test_stl import _TETRA
     from tests.montecarlo.transport.test_photon_histories import _beam
 
+    triangles = _sheared_frame() - [4, 0, 0] if concave else _TETRA
     geom = prepare_photon_geometry(
-        Assembly((_plate(6),)), catalog=CATALOG, stl=_snapshot(tmp_path, _TETRA)
+        Assembly((_plate(6),)), catalog=CATALOG, stl=_snapshot(tmp_path, triangles)
     )
     model = replace(
         tables,
@@ -488,6 +508,8 @@ def test_weighted_photon_handoff_in_boolean_and_mesh(tables, tmp_path):
     )
     stage = AssemblyShellStage(geom, model, 1000.0, lambda r, e: 0.0, None)
     rays = _beam(12, 5000, (0.2e7, 0.2e7, -1e7))
+    if concave:
+        rays[0][:6] = [-2e7, 0, -2e7]
     rays[0][6:, 0] = 2e7
     rays[3][:6] = 0.5
     rays[4][:] %= 6

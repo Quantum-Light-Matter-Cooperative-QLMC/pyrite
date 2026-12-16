@@ -49,6 +49,21 @@ def validate_transverse_dimensions(width, height, *, unit) -> tuple[float | None
     return width, height
 
 
+def _slab_dimensions(width_mm, height_mm):
+    """Resolve the same full footprint in mm and Å for transport and replay."""
+    width, height = validate_transverse_dimensions(
+        width_mm, height_mm, unit="mm (target footprint)"
+    )
+    if width is None or height is None:
+        return (None, None), (None, None)
+    ang = width * 1e7, height * 1e7
+    if not all(value < np.inf for value in ang):
+        raise ValueError(
+            "target footprint width and height overflow when converting dimensions in mm to Å"
+        )
+    return (width, height), ang
+
+
 @njit(cache=True)
 def _first_prism_exit_numba(
     r,

@@ -441,8 +441,15 @@ still supplies the matching transport tables.
 inside a group, declares a downstream silicon block first, and compares
 eight 300 keV photons at seed 341 against explicit boxes. The ledger,
 interactions, charged rows and exits agree exactly. Synthetic BremsLib
-tables exercise accounting only. No mesh or device cascade is
-covered by this comparison.
+tables exercise accounting only.
+
+The same test replaces the foil with a reviewed STL. Six distinct axial
+supports on a bounded convex shell imply one lower and one upper bound
+per axis. For local bounds $l,u$ in mm, require binary64-exact local
+centre $(l+u)/2$ and half sizes $(u-l)/2$. Apply the reviewed transform
+to the centre and use the rotation columns as axes before converting
+lengths to Å. The tilted mesh gives the same histories as the explicit
+boxes. A sheared box fails this reduction even with six supports.
 
 The same comparison also runs with a foil formed by the
 [intersection of two translated boxes](general-csg-navigation.md#rectangular-scene-filters).
@@ -490,3 +497,111 @@ charged transition. Intersecting cylinders with radius and length in mm
 of $(10,250)$ and $(15,200)$ gives $(10,200)$. The timed silicon replay
 at seed 341 compares all ledger, interaction, exit and charged columns
 against that explicit cylinder, including four bounding-square misses.
+
+## Separated union components
+
+For a pure union of boxes and cylinders, first check each pair of
+world bounds. A gap along any lab axis exceeding 64 machine epsilons
+times the largest absolute endpoint on that axis suffices.
+
+If the lab bounds overlap, try the six face normals and the nine
+edge cross products from the two local
+bounding boxes. For a unit direction $n$, centre $c$, local axes $e_i$
+and half sizes $h_i$ in mm, the projected interval has centre $n\cdot c$
+and radius $r=\sum_i h_i |n\cdot e_i|$. This follows by choosing each
+corner sign to maximize its contribution. A cylinder lies inside the
+box with transverse half sizes equal to its radius. Require
+
+$$
+|n\cdot(c_1-c_2)|-r_1-r_2 >
+10^{-10}(\|c_1\|+\|c_2\|+\|h_1\|+\|h_2\|).
+$$
+
+The guard covers cancellation in projected coordinates and deviations
+from orthogonality. Each admitted frame has Gram matrix entries within
+$10^{-12}$ of identity, hence operator error at most $3\times10^{-12}$.
+The larger margin can reject very small gaps or distant placements.
+Normalize each cross product longer than 64 binary64 epsilons.
+Skipping nearly parallel edges can only remove a candidate. Even if
+the computed direction has angular error, a positive projection gap
+on that direction suffices. The box bound is conservative for cylinders.
+For a rod beside a box or a second rod the same margin applies to the
+[projected circular supports](cylinder-scene-boundary.md#projected-cylinder-clearance).
+A 300 keV electron starts one Å inside the first wall along the
+$(0.6,0.8,0)$ direction. Across a 0.02 mm gap, timed feedback through
+one union agrees with two explicit cylinders for deposition, escaped
+energy, photon and escaped particle rows. Replacing the second rod
+with a box whose nearest corner lies on the same ray preserves agreement
+between the union and the explicit mixed pair. The union refuses a 0.01 mm
+overlap, contact and a $10^{-14}$ mm gap.
+Touching pieces could introduce a false scattering boundary if tracked
+separately.
+
+For two parallel plates of thickness 20 mm with normal $(3,0,4)/5$,
+a lab $z$ displacement of 27.5 mm gives $22-20=2$ mm clearance.
+The lab envelopes overlap. A timed 300 keV electron launched 1 Å
+before the first exit reproduces the separate-body energy ledger and
+returned particles for both rectangular and circular plates. Zero and
+$10^{-14}$ mm gaps fail component admission.
+
+With certified gaps, the next entry is the minimum positive component
+entry distance (PENELOPE-2024 §1.4.4). Each crossing therefore agrees
+with a scene of separate bodies sharing the same material tables.
+The timed silicon test sends a 300 keV electron through a thin box
+toward a cylinder across roughly 2 mm of vacuum. It compares all returned
+photon and escaped track columns against the separate placements.
+
+## Separated Boolean boxes
+
+For up to 64 translated axis-aligned boxes, sort the exact endpoints
+$c_i \pm w_i/2$ in mm on each axis. Every leaf indicator is constant on
+each product of half-open intervals between consecutive endpoints.
+The Boolean expression therefore has one value per cell. Growing a
+filled block from the first occupied cell and clearing just that block
+preserves the union of the remaining cells and the blocks already taken.
+
+Accept up to 64 blocks with exactly representable centres and half sizes
+and the same pairwise gap test as for pure unions. A connected notch
+would require touching blocks and fails this test. A full transverse
+cut removing $[2^{-23},2)$ mm from $[0,202)$ mm leaves two visits for an
+axial ray. The timed silicon comparison uses seed 341 and checks the
+coupled ledger, exits, interactions and charged rows against two explicit
+boxes after mapping both components back to one occurrence.
+
+For the skew-bar test, two bars of half sizes $(2,0.1,0.1)$ mm
+have long axes along $x$ and $(1,1,1)/\sqrt{3}$. The common normal
+$n=(0,-1,1)/\sqrt{2}$ gives support radii $0.1\sqrt{2}$ and
+$0.05(1+\sqrt{3})$ mm. Translate the second bar by 0.7 mm along
+$x$ and by the sum of the radii plus the test gap along $n$.
+All six face projections overlap. A 0.02 mm gap permits separate
+visits while contact and a $10^{-14}$ mm gap fail. The timed
+300 keV replay compares the energy balance and returned particles
+against two explicitly placed boxes.
+
+This reduction also applies to a union when direct pairwise separation
+fails. Interior joins inside a filled box do not interrupt charged motion.
+The clock advances through a gap of length $s$ by $s/(\beta c)$ with
+unchanged kinetic energy. A residual seam between blocks fails the
+clearance test. Independent review confirmed a 2 mm gap after combining
+20 touching or overlapping cubes and refusal of a touching L-shaped
+cluster. See the [grid allocation bound](general-csg-navigation.md#grid-cost-for-feedback).
+
+### Common rigid placement
+
+For translated box operands, reduce the local grid before applying the
+occurrence rotation $R$ and translation $t$. A filled block with centre
+$c$ and full lengths $L$ in mm has world centre $10^7(t+Rc)$ and local
+half sizes $5\times10^6 L$ in Å. Orthogonality preserves distances,
+so the vacuum clock and pairwise clearance test still use physical
+lengths. A common rotation leaves each block with the original table
+owner. Child offsets must sum exactly in binary64 and composing each
+local leaf with the occurrence must reproduce its prepared world pose.
+Both calculations can lose the same detail at extreme translations.
+The derivation assumes resolved world coordinates.
+
+Independent review rederived this mapping for the four surviving
+corners of a 6 mm square with two perpendicular 2 mm slots. The local
+centres $(\pm2,\pm2,0)$ mm map to $(4+0.8x,5+y,6-0.6x)$ mm for local
+coordinates $(x,y,0)$. Each cube has side 2 mm and the nearest gap
+is 2 mm. The rotated axial slot test separately compares timed
+histories with two explicit rotated boxes.

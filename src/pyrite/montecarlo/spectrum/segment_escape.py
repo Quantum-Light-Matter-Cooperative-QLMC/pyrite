@@ -328,7 +328,9 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
     return owner, fraction, path0, path1
 
 
-def segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp=np, emitter=None):
+def segment_escape_paths(
+    segments, index, n_hat, *, layers=None, groove=None, xp=np, emitter=None, intensity_source=None
+):
     """Escape pieces, optionally using the streamed caller's scratch recovery.
 
     The private runtime callback returns the same ordered geometry arrays;
@@ -350,6 +352,7 @@ def segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp
             n_hat,
             layers._escape_solids("segment escape"),
             emitter=emitter,
+            intensity_source=intensity_source,
             compositions=tuple(v.bounds.composition for v in layers._volumes),
         )
     evaluate = segments.get("_stream_escape_recovery", _segment_escape_paths)
@@ -382,7 +385,7 @@ def _identity_box_pieces(segments, n_hat, layers, groove, xp, owner, n_rows):
     )
 
 
-def segment_escape_pieces(segments, n_hat, *, layers=None, groove=None, xp=np):
+def segment_escape_pieces(segments, n_hat, *, layers=None, groove=None, xp=np, expanded=None):
     """Linear escape pieces of every segment, padded to one row per segment.
 
     Returns ``(fraction, path_start, path_end)`` with shapes ``(N, P)``,
@@ -394,6 +397,15 @@ def segment_escape_pieces(segments, n_hat, *, layers=None, groove=None, xp=np):
     of :func:`segment_escape_paths`. Validation: segment-escape-average
     """
     n_rows = int(xp.asarray(segments["L_ang"]).shape[0])
+    if (
+        expanded is not None
+        and isinstance(layers, PhotonGeometry)
+        and segments["_assembly_gradient"].ndim == 3
+    ):
+        # Preserve one-sided panel endpoints instead of tracing again from
+        # rounded midpoints. The parent fraction already weights each line.
+        start, end = expanded
+        return xp.ones((n_rows, 1), dtype=REAL), start[:, None, :], end[:, None, :]
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp
     )

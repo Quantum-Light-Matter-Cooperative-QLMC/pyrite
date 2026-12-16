@@ -765,7 +765,10 @@ def _production_case(kind, tmp_path, monkeypatch):
 
 
 def _assert_same_output(actual, expected):
-    assert set(actual) == set(expected)
+    # Replay skips live transport and its private scheduling/recovery telemetry.
+    assert {k for k in actual if not k.startswith("_")} == {
+        k for k in expected if not k.startswith("_")
+    }
     for key, value in expected.items():
         if key.startswith("_"):
             continue

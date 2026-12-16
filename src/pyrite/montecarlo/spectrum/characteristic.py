@@ -53,8 +53,10 @@ from ..eedl_ionization import (
 )
 from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
+from ..transport._photon_geometry import PhotonGeometry, layer_compositions
 from . import _characteristic_chunk_kernel, _characteristic_fused
 from ._brem_block_setup import prepare_brem_rows
+from ._characteristic_escape import prepare_escape, weighted_lines
 from ._characteristic_levels import _expand_levels
 from ._characteristic_profiles import (
     _energy_bin_edges_and_widths as _energy_bin_edges_and_widths,
@@ -68,7 +70,7 @@ from .cxr import (
     _scored_population,
     _validate_groove_escape_direction,
 )
-from .segment_escape import mean_transmission, segment_escape_paths
+from .segment_escape import segment_escape_paths
 
 FluorescenceYieldSource = Literal["eadl", "elam"]
 _FLUORESCENCE_YIELD_SOURCES = ("eadl", "elam")
@@ -789,6 +791,7 @@ def _accumulate_line_yields(
     packed_shells=None,
     shell_weight=None,
     history_band=None,
+    assembly_transmission=None,
 ):
     """Segment-summed yield of every characteristic line (#872).
 
@@ -813,14 +816,15 @@ def _accumulate_line_yields(
         mu_by_line=mu_by_line,
         shell_weight=shell_weight,
     )
-    if history_band is None:
-        fused = _characteristic_chunk_kernel.chunk_line_yields(*arrays, **kernel_inputs)
-        if fused is not None:
-            return fused
-    elif _characteristic_chunk_kernel.accumulate_band_yields(
-        table.element, *arrays, **kernel_inputs, history_band=history_band
-    ):
-        return xp.zeros(int(response.shape[1]), dtype=xp.float64)
+    if assembly_transmission is None:
+        if history_band is None:
+            fused = _characteristic_chunk_kernel.chunk_line_yields(*arrays, **kernel_inputs)
+            if fused is not None:
+                return fused
+        elif _characteristic_chunk_kernel.accumulate_band_yields(
+            table.element, *arrays, **kernel_inputs, history_band=history_band
+        ):
+            return xp.zeros(int(response.shape[1]), dtype=xp.float64)
     n_lines = int(response.shape[1])
     # FP64 across chunks, so the chunk split changes only FP64 order (#1313).
     line_yields = xp.zeros(n_lines, dtype=xp.float64)
@@ -837,14 +841,11 @@ def _accumulate_line_yields(
         for first in range(0, n_lines, group):
             lines = slice(first, min(first + group, n_lines))
             mu = mu_by_line[:, lines]
-            tau_start, tau_end = path_start[sl] @ mu, path_end[sl] @ mu
-            effective_line_sigma_cm2 = shell_sigma_cm2 @ response[:, lines]
-            weighted = _characteristic_fused.weighted_transmission(
-                tau_start, tau_end, path_cm, effective_line_sigma_cm2
-            )
-            if weighted is None:
-                transmission = mean_transmission(tau_start, tau_end, xp=xp)
-                weighted = path_cm[:, None] * effective_line_sigma_cm2 * transmission
+            sigma = shell_sigma_cm2 @ response[:, lines]
+            if assembly_transmission is not None:
+                weighted = path_cm[:, None] * sigma * assembly_transmission(sl, mu)
+            else:
+                weighted = weighted_lines(path_start[sl], path_end[sl], mu, path_cm, sigma, xp)
             if history_band is None:
                 summed = _characteristic_fused.segment_sum(weighted)
                 line_yields[lines] += xp.sum(weighted, axis=0) if summed is None else summed
@@ -919,7 +920,7 @@ def _prepare_lines(table, comp, layers, edges, bin_widths, relaxation_cutoff):
     # Cast to the scoring dtype first, as the per-line grids were, so the EPDL
     # lookup sees the same energies.
     cxr_grid = np.asarray(table.line_energy_eV[kept], dtype=REAL)
-    absorbers = [comp] if layers is None else [c for _z_top, _z_bot, c in layers]
+    absorbers = [comp] if layers is None else layer_compositions(layers)
     rows = _continuum_mu_rows(
         absorbers, cxr_grid, "characteristic line energy", lookup=_mu_total_inv_ang, real=REAL
     )
@@ -949,7 +950,7 @@ def _prepared_lines_cached(cache, key_parts, table, comp, layers, edges, widths,
         *key_parts,
         float(cutoff),
         tuple(comp),
-        None if layers is None else tuple(tuple(c) for _z_top, _z_bot, c in layers),
+        None if layers is None else tuple(tuple(c) for c in layer_compositions(layers)),
         edges.shape,
         hashlib.blake2b(edges.tobytes(), digest_size=16).hexdigest(),
         getattr(xp, "__name__", str(xp)),
@@ -1050,7 +1051,9 @@ def mc_characteristic_spectrum(
     composition
         Compound ``(element, number_density)`` pairs in atoms per cubic angstrom.
     layers
-        Optional film-first absorber stack.
+        Optional film-first absorber stack or prepared CPU photon geometry.
+        Select one emitting occurrence in layer with matching composition.
+        Supply positions in assembly Å and retain the original incident count.
     groove
         Optional supported blazed-groove escape geometry.
     electron_limit
@@ -1100,6 +1103,10 @@ def mc_characteristic_spectrum(
     chunk = int(chunk)
     characteristic_cutoff_keV = _characteristic_transport_cutoff_keV(E_cut_keV)
     comp = _normalize_composition(element, n_atoms_per_ang3, composition)
+    if isinstance(layers, PhotonGeometry):
+        from ._assembly_escape import validate_emitting_occurrence
+
+        validate_emitting_occurrence(layers, segments, comp, xp, channel="characteristic")
     all_tables, relaxation_cutoff = _scoring_tables_and_cutoff(
         comp, data_dir, fluorescence_yields, ionization_model, relaxation_cutoff_eV
     )
@@ -1133,15 +1140,10 @@ def mc_characteristic_spectrum(
     if int(seg_E.size) == 0:
         return _to_cpu(spec)
 
-    # Escape paths from both segment ends: the yield carries the segment mean
-    # of exp(-tau), not its midpoint value (issue #176).
-    owner, fraction, path_start, path_end = segment_escape_paths(
-        segments, segment_index, n_hat, layers=layers, groove=groove, xp=xp
+    flux_rows, seg_L, seg_E, path_start, path_end, escape_options = prepare_escape(
+        segments, segment_index, seg_L, seg_E, n_hat, layers, groove, segment_escape_paths, xp
     )
-    seg_L = seg_L[owner] * fraction
-    seg_E = seg_E[owner]
     severe_truncation: list[tuple[str, str, float]] = []
-    flux_rows = segment_index[owner]
 
     for el, number_density_ang3 in comp:
         table = all_tables[el]
@@ -1189,6 +1191,7 @@ def mc_characteristic_spectrum(
             packed_shells=prepared.packed_shells,
             shell_weight=_shell_flux_weight(segments, table, flux_rows),
             **history_options,
+            **escape_options,
         )
         if not measure_histories:
             for profile, line_yield in zip(prepared.profiles, line_yields, strict=True):

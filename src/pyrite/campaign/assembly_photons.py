@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict
 from functools import partial
+from itertools import combinations
 from typing import Any
 
 import numpy as np
@@ -10,10 +11,12 @@ import numpy as np
 from .._util.hashing import canonical_json_bytes, canonical_json_digest
 from ..bodies import SubstanceRef
 from ..materials.catalog import MaterialCatalog
+from ..montecarlo.transport._boolean import _UNION
 from ..montecarlo.transport._photon_geometry import PhotonGeometry, _Facets, _Volume
 from ..montecarlo.transport.photon_navigation import (
     PhotonBox,
     PhotonCylinder,
+    _cylinder_gap,
     _OrientedCylinder,
 )
 from . import _mesh_navigation as mesh
@@ -21,15 +24,19 @@ from ._assembly_csg import (
     _bounds,
     _single_cylinder,
     compile_solid,
+    local_boxes,
     primitive_kind,
     rectangular_placement,
+    separated_boxes,
 )
 from ._assembly_preview import _chords
-from .assembly import CSG, Assembly, Box, ProfileSlab
-from .cad import freeze_inspection
+from .assembly import CSG, Assembly, Box, Cylinder, ProfileSlab
+from .cad import _mesh_box, _NonConvex, _supporting_planes, freeze_inspection
 
 
-def _volume(path, low, high, substance, catalog, visits, analytic=None, *, facets=None):
+def _volume(
+    path, low, high, substance, catalog, visits, analytic=None, *, facets=None, mesh_box=None
+):
     """Retain exact box faces separately from the conservative overlap envelope.
 
     Rigid placement in mm gives center × 1e7 and full lengths × 5e6 for
@@ -59,6 +66,11 @@ def _volume(path, low, high, substance, catalog, visits, analytic=None, *, facet
         rod = _single_cylinder(analytic[1])
         if rod is not None:
             cylinder = partial(_placed_cylinder, rod, box.composition)
+    components = ()
+    if analytic is not None:
+        components = _disjoint_components(*analytic, box.composition)
+    elif mesh_box is not None:
+        components = (partial(PhotonBox, *mesh_box, box.composition),)
     return bounds_mm, _Volume(
         path,
         box,
@@ -69,6 +81,89 @@ def _volume(path, low, high, substance, catalog, visits, analytic=None, *, facet
         substance.key if substance.kind == "crystal" else None,
         facets,
         cylinder,
+        components,
+    )
+
+
+def _projection_gap(first, second):
+    """Certify a strict gap using circular supports or enclosing boxes.
+
+    Eberly, stationary support projection (1). Contact fails this test.
+    Project the two supports in mm. Include frame error and cancellation
+    at the full scene scale. Each rod uses its circular support.
+    Validation: photon-charged-reentry, photon-scene-navigation
+    """
+
+    def frame(leaf):
+        item, pose = leaf.item, leaf.pose
+        size = (
+            item.size_mm
+            if isinstance(item, Box)
+            else (2 * item.radius_mm, 2 * item.radius_mm, item.length_mm)
+        )
+        return (
+            np.asarray(pose.center_mm),
+            np.array((pose.x_axis, pose.y_axis, pose.normal)),
+            np.asarray(size) / 2,
+        )
+
+    a, axes, half = frame(first)
+    b, other, extent = frame(second)
+    cylinders = isinstance(first.item, Cylinder), isinstance(second.item, Cylinder)
+    if any(cylinders) and _cylinder_gap((a, axes, half), (b, other, extent), cylinders=cylinders):
+        return True
+    # Tiny cross products need no normalization. Dropping one may
+    # refuse a gap but cannot falsely certify separation.
+    cross = np.cross(axes[:, None, :], other).reshape(-1, 3)
+    length = np.linalg.norm(cross, axis=1)
+    keep = length > 64 * np.finfo(float).eps
+    normals = np.vstack((axes, other, cross[keep] / length[keep, None]))
+    distance = abs(normals @ (a - b))
+    radii = abs(normals @ axes.T) @ half + abs(normals @ other.T) @ extent
+    scale = sum(np.linalg.norm(v) for v in (a, b, half, extent))
+    return bool(np.any(distance - radii > 1e-10 * scale))
+
+
+def _disjoint_components(part, program, composition):
+    """Prove separate convex visits for a Boolean solid in the assembly frame.
+
+    A strictly positive resolved gap on any tested axis suffices per pair.
+    Reject ambiguous separation here and defer to the single-body reducer.
+    Never split touching material into artificial scattering visits.
+    Validation: photon-charged-reentry, photon-charged-coupling
+    """
+    if len(program.leaves) == 1:
+        return ()
+    if all(op >= 0 or op == _UNION for op in program.code):
+        components = _separated_components(program.leaves, composition)
+        if components:
+            return components
+    components = _separated_components(separated_boxes(program), composition)
+    if components:
+        return components
+    blocks = local_boxes(part, program)
+    if len(blocks) == 1:
+        return (partial(_placed_box, blocks[0], composition),)
+    return _separated_components(blocks, composition)
+
+
+def _separated_components(leaves, composition):
+    """Require strict pairwise clearance. Validation: photon-charged-reentry, photon-charged-coupling"""
+    if len(leaves) < 2:
+        return ()
+    if not all(isinstance(leaf.item, (Box, Cylinder)) for leaf in leaves):
+        return ()
+    bounds = [_bounds(leaf.item, leaf.pose) for leaf in leaves]
+    for i, j in combinations(range(len(leaves)), 2):
+        (a, b), (c, d) = bounds[i], bounds[j]
+        scale = np.maximum.reduce([abs(a), abs(b), abs(c), abs(d)])
+        if np.any(np.maximum(a - d, c - b) > 64 * np.finfo(float).eps * scale):
+            continue
+        if not _projection_gap(leaves[i], leaves[j]):
+            return ()
+    return tuple(
+        partial(_placed_box if isinstance(leaf.item, Box) else _placed_cylinder, leaf, composition)
+        for leaf in leaves
     )
 
 
@@ -145,22 +240,6 @@ def _analytic(assembly, catalog):
         )
 
 
-def _check_convex(triangles):
-    """Require each outward triangle to be an exposed facet of the convex hull.
-
-    The checked closed manifold has each edge paired. With all other
-    vertices strictly inside each oriented supporting half-space, every
-    triangle is a hull facet. A tetrahedron needs one sign per facet.
-    Validation: assembly-photon-flights
-    """
-    vertices = {mesh._vector(p) for tri in triangles for p in tri}
-    for tri in triangles:
-        a, b, c = map(mesh._vector, tri)
-        n = mesh._cross(mesh._sub(b, a), mesh._sub(c, a))
-        if any(mesh._dot(n, mesh._sub(p, a)) >= 0 for p in vertices - {a, b, c}):
-            raise ValueError("STL must be convex with triangular facets and no coplanar neighbors")
-
-
 def _mesh_visits(triangles, pose, p, d):
     return mesh._chords(triangles, pose, mesh._vector(p), mesh._vector(d))
 
@@ -178,6 +257,56 @@ def _facets(triangles, pose):
     return _Facets(anchors, normals)
 
 
+def _cell_faces(cells, pose):
+    """Union convex cells within one optical column, preserving face signs.
+
+    Opposite sides of a cut use the same anchor. The union cancels
+    artificial crossings before computing the Snell gradient.
+    Validation: segment-escape-average, xray-layered-escape-phase, xray-in-medium-resonance
+    """
+    rotation = np.asarray(pose[:, :3].T, dtype=np.longdouble)
+    leaves = []
+    for cell in cells:
+        normals, anchors = zip(*cell, strict=True)
+        leaves.append(
+            _Facets(
+                (np.asarray(anchors, dtype=np.longdouble) @ rotation + pose[:, 3]) * 1e7,
+                np.asarray(normals, dtype=np.longdouble) @ rotation,
+            )
+        )
+    return tuple(leaves), any
+
+
+def _shell_geometry(triangles, pose):
+    """Keep one occurrence even for repeated visits to a concave shell.
+
+    Validation: assembly-photon-flights, segment-escape-average
+    Validation: xray-in-medium-resonance, xray-layered-escape-phase
+    """
+    try:
+        planes = _supporting_planes(triangles, mesh._vector((0, 0, 0)))
+    except _NonConvex:
+        from ._polyhedral_stl import _PlaneBudget, checked_cells
+
+        try:
+            cells = checked_cells(triangles)
+        except _PlaneBudget:
+            # Embeddedness is proven before partitioning. Direct flights use triangles.
+            return None, None
+        return None, _cell_faces(cells, pose)
+    facets = _facets([faces[0] for faces in planes.values()], pose)
+    box = _mesh_box(triangles, planes)
+    if box is None:
+        return None, facets
+    center, half = box
+    frame = (
+        tuple((pose[:, :3] @ center + pose[:, 3]) * 1e7),
+        tuple(map(tuple, pose[:, :3].T)),
+        tuple(half * 1e7),
+    )
+    return frame, facets
+
+
 def _shells(snapshot, catalog):
     data = snapshot["geometry"]
     for key, row in sorted(snapshot["bindings"]["assignments"].items()):
@@ -187,9 +316,9 @@ def _shells(snapshot, catalog):
             raise ValueError(f"{key}: expected transport role")
         node = data["nodes"][key]
         triangles = data["definitions"][node["definition"]]
-        _check_convex(triangles)
         pose = np.asarray(node["lab_mm"], dtype=float)
         points = np.asarray(triangles, dtype=float).reshape(-1, 3) @ pose[:, :3].T + pose[:, 3]
+        frame, facets = _shell_geometry(triangles, pose)
         yield _volume(
             row["path"],
             points.min(axis=0),
@@ -197,7 +326,8 @@ def _shells(snapshot, catalog):
             SubstanceRef(**row["substance"]),
             catalog,
             partial(_mesh_visits, triangles, pose),
-            facets=_facets(triangles, pose),
+            mesh_box=frame,
+            facets=facets,
         )
 
 
@@ -206,9 +336,13 @@ def prepare_photon_geometry(
 ) -> PhotonGeometry:
     """Compile a CPU photon geometry from an assembly and/or reviewed STL snapshot.
 
-    Use transport roles in one common frame (mm). Each STL facet must be
-    triangular and strictly support the convex hull. Conservative bounding
-    boxes must be disjoint. Reject STEP display triangles and profile windows.
+    Use transport roles in one common frame (mm). STL shells must be
+    convex or embedded with at most 4096 triangles and 4096 pairs of
+    overlapping closed triangle bounds. Concave line escape needs at
+    most 64 distinct oriented planes and 64 partition plane uses
+    after sharing common prefixes.
+    Conservative bounding boxes must be disjoint.
+    Reject STEP display triangles and profile windows.
     Pass the result as layers to track_photon_histories with rays in Å.
     Validation: assembly-photon-flights
     """

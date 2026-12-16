@@ -1749,3 +1749,19 @@ minimum of 24 require later decisions. Blocks of 7 and 13 straddle the
 first decision. A relative tolerance of $10^{-12}$ allows binary64
 reduction roundoff. This exercises saved-track scoring and the stopping
 rule independently of live assembly transport.
+
+### Independent prefixes with assembly escape
+
+The charged case supplies the source tables. The prepared geometry
+supplies only the ordered optical columns. For each primary integrate
+the attenuated continuum yield over the band before updating the
+moments. Freezing that population leaves the line population free to
+advance. Characteristic diagnostics use the continuum prefix.
+
+The CPU HOPG 002 test uses seed 19, a budget of 48, line and continuum
+relative error targets of 2.5% and 10%, and minima of 24 and 12.
+Compare live blocks of 7 and 13 against an explicit single-layer
+absorber with a requested block of 48. Both decisions, population
+assignments and check counts must agree exactly. Means and relative
+errors allow the same binary64 reduction tolerance as saved replay.
+The source remains a slab during charged transport.

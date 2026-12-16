@@ -12,8 +12,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from ..montecarlo.transport import _simulate_trajectories
 from ..montecarlo.transport.lut import TransportLUTConfig
 from .trajectory_product import Trajectories
@@ -266,7 +264,7 @@ def trajectory_request(
 
 def case_transport_kwargs(case) -> dict[str, Any]:
     """Share production geometry, source and identity-matched table adapters."""
-    from ..montecarlo.runner.artifacts import _case_geometry
+    from ..montecarlo.runner._case_geometry import _case_slab
     from ..montecarlo.runner.case_tables import (
         _case_elastic_kwargs,
         _case_inelastic_kwargs,
@@ -275,9 +273,8 @@ def case_transport_kwargs(case) -> dict[str, Any]:
     )
     from ..montecarlo.runner.transport_options import _beam_kwargs
 
-    polar = np.deg2rad(case.get("tilt_deg", 0.0))
-    azimuth = np.deg2rad(case.get("tilt_azim_deg", 0.0))
-    _, _, direction, _, groove = _case_geometry(case)
+    _, _, slab = _case_slab(case)
+    direction, _ = slab.directions()
     return dict(
         E0_keV=case["E0_keV"],
         Ne=max(case["Ne"], case["Ne_brem"]),
@@ -286,11 +283,7 @@ def case_transport_kwargs(case) -> dict[str, Any]:
         layers=case.get("abs_layers"),
         seed=case["seed"],
         beam_dir=direction,
-        crystal_width_mm=case.get("crystal_width_mm"),
-        crystal_height_mm=case.get("crystal_height_mm"),
-        tilt_polar_rad=polar,
-        tilt_azim_rad=azimuth,
-        groove=groove,
+        **slab.transport_kwargs(),
         energy_model=case.get("energy_model", "frozen"),
         max_dE_frac=case.get("max_dE_frac", 0.0),
         straggling=bool(case.get("straggling", False)),
