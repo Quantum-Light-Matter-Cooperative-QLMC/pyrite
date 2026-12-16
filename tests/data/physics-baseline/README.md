@@ -738,3 +738,11 @@ square root. This changes trajectory rounding, so `TRANSPORT_PRECISION_MODEL`
 advances to `cuda-exact-mixed-fp32-tables-v3`. Only identity hashes and stems
 changed in the fixtures. CPU and explicit FP64 transport retain their original
 division order.
+
+## Compensated flight logarithms on HIP (#2123)
+
+The default mixed HIP kernel uses a compensated logarithm for elastic and
+radiative flight depths. An FP32 reciprocal seeds two FP64 corrections.
+The changed rounding advances the shared `TRANSPORT_PRECISION_MODEL` to
+`cuda-exact-mixed-fp32-tables-v4`. CPU, NVIDIA and explicit FP64 transport
+keep their previous arithmetic.
