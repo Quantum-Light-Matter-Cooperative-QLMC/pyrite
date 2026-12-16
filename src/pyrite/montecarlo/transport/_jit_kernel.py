@@ -60,6 +60,7 @@ from ._jit_device import (
     _load_continuation,
     _rate_mott,
     _rate_sr,
+    _remaining_depth,
     _save_continuation,
     _searchsorted_right,
     _smooth_path_increment,
@@ -913,17 +914,19 @@ def _transport_kernel(
             pos[electron_offset + I32_TWO] = position_z + step_length_ang * direction_z
         E_keV[electron_index] = end_energy_keV
         clock[electron_index] = end_time_ang
-        elastic_optical_depth -= step_length_ang / mean_free_path_ang
-        if elastic_optical_depth < F64_ZERO:
-            elastic_optical_depth = F64_ZERO
-        if inelastic_on == I32_ONE:
-            hard_optical_depth -= step_length_ang * mu_hard
-            if hard_optical_depth < F64_ZERO:
-                hard_optical_depth = F64_ZERO
-        if rad_on != I32_ZERO:
-            radiative_optical_depth -= step_length_ang * mu_rad
-            if radiative_optical_depth < F64_ZERO:
-                radiative_optical_depth = F64_ZERO
+        # Detailed collisions and surfaces reset every depth, and exits
+        # never suspend. Only numerical substeps reuse the residuals.
+        # Mixed elastic hinges and deltas can also keep hard clocks alive.
+        if mixed_on == I32_ONE or energy_limited:
+            elastic_optical_depth = _remaining_depth(
+                elastic_optical_depth, step_length_ang / mean_free_path_ang
+            )
+            if inelastic_on == I32_ONE:
+                hard_optical_depth = _remaining_depth(hard_optical_depth, step_length_ang * mu_hard)
+            if rad_on != I32_ZERO:
+                radiative_optical_depth = _remaining_depth(
+                    radiative_optical_depth, step_length_ang * mu_rad
+                )
         if mixed_on == I32_ONE:
             if mix_step_open:
                 mix_state[mix_at + I32_MIX_LEFT] = xp.maximum(

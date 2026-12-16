@@ -115,6 +115,15 @@ def _smooth_path_increment(length, vx, vy, vz, nx, ny, nz, width):
 
 
 @jit.rawkernel(device=True)
+def _remaining_depth(depth, consumed):
+    """Retain the unspent optical depth, clipping negative roundoff at zero."""
+    remaining = depth - consumed
+    if remaining < F64_ZERO:
+        remaining = F64_ZERO
+    return remaining
+
+
+@jit.rawkernel(device=True)
 def _save_continuation(
     offset, integers, counters, depths, step, flight, substep,
     elastic_draw, hard_draw, radiative_draw, elastic_depth, hard_depth, radiative_depth,
