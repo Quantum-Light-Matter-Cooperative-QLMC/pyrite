@@ -720,3 +720,42 @@ and no raw dollar delimiters. This appended section uses the same math syntax.
 - **Suggested ledger change:** task owner changes the claim to `rederived`,
   links this repair verification and retains all historical discrepancy evidence;
   never `signed-off`.
+
+### Circular Scene filters
+
+For a CPU cylinder the plate frame sets the cap order and the diameter
+sets the conservative overlap envelope. The actual material interval uses
+the [circular side and both caps](cylinder-scene-boundary.md#scene-filter-replay).
+The tilted replay and bounding-square miss were independently rederived.
+
+## Flat flight budget
+
+For the flat branch of the resolved slab reference, intersect the
+forward z band $[0,T)$ with any physical footprint bands and the
+flight interval $[0,D)$ in Å. A full width of $w$ mm gives sides
+at $\pm 5\times10^6 w$ Å. For a parallel axis include the lower
+face and exclude the upper. For other directions sort the two
+crossing distances. Intersect by taking the largest entry and
+smallest exit, discarding empty and zero-length intersections.
+
+The [lateral regression](periodic-profile-flights.md#resolved-slab-visits)
+gives a single flat visit $[2,19)$ Å. With no footprint, a ray
+parallel to the front and inside the slab travels the full budget
+without a side exit, even for a billion Å. This reference covers a
+single rectangular slab. Production multilayer ownership remains
+with the individual layer intervals.
+
+### Separation inside a union
+
+The [charged component check](photon-charged-reentry.md#separated-union-components)
+uses the same support projection but requires a resolved positive gap.
+Scene validation permits face contact between separate occurrences.
+Within a union, splitting at a contact can create an artificial
+scattering boundary. When lab bounds overlap, the component test
+checks local face normals and resolved edge cross products with a
+strict clearance margin. The skew-bar regression separates only on
+a cross product. The downstream scene check still applies.
+For a cylinder paired with a box or another cylinder, both stages can
+also certify a strict gap using
+[projected disk and cap supports](cylinder-scene-boundary.md#projected-cylinder-clearance).
+Stack and scoring surface checks retain the enclosing boxes.

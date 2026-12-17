@@ -149,3 +149,34 @@ pyrite_rocm_provision() {
       "$(printf '%s\ncupy=%s\n' "$toolchain" "$(_pyrite_rocm_cupy_lock "$checkout")")"
   ) 9>"$cache/pyrite-cupy-hip.lock"
 }
+
+# After provisioning the amd developer environment, use the same locked
+# gfx1151 userspace SDK as the packed runtime for this test process only.
+pyrite_rocm_test() (
+  [[ $# -ge 3 ]] || { _pyrite_rocm_fail "expected pixi, SDK prefix and test selection"; return 1; }
+  local pixi=${1:?pixi executable} prefix=${2:?wheel SDK environment prefix} runtime
+  shift 2
+  # shellcheck source=src/pyrite/remote/rocm_wheel_env.sh
+  . "$_PYRITE_PROVISION_DIR/rocm_wheel_env.sh" || return 1
+  _pyrite_rocm_activate_wheels "$prefix" || return 1
+  export CUPY_CACHE_DIR="${PYRITE_CACHE_DIR:-$HOME/.cache/pyrite}/cupy-714"
+  export PYRITE_TEST_BACKEND=rocm PYRITE_MC_BACKEND=rocm
+  runtime=$("$pixi" run --as-is -e amd python -c '
+import cupy as cp
+r = cp.cuda.runtime
+if not r.is_hip:
+    raise SystemExit("expected a CuPy HIP build")
+arch = r.getDeviceProperties(0)["gcnArchName"]
+if isinstance(arch, bytes):
+    arch = arch.decode()
+if arch.partition(":")[0] != "gfx1151":
+    raise SystemExit(f"expected gfx1151, got {arch}")
+print(r.runtimeGetVersion())
+') || return 1
+  if [[ "$ROCM_SDK_TARGET_FAMILY" != gfx1151 || "$runtime" != 71460850 ]]; then
+    _pyrite_rocm_fail "expected gfx1151 HIP 71460850, got $ROCM_SDK_TARGET_FAMILY HIP $runtime"
+    return 1
+  fi
+  echo "rocm-test: $ROCM_SDK_TARGET_FAMILY HIP $runtime" >&2
+  "$pixi" run --as-is -e amd pyrite-dev test "$@"
+)

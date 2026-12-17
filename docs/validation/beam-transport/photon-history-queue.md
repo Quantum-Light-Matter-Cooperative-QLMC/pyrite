@@ -429,3 +429,140 @@ the reviewed bin-tally and identifier-range repairs; the bounded changed
 in-scope discrepancy was found. The source/model, finite-RNG and numerical
 limits recorded above still apply. The task owner applies ledger changes
 and owns the final build/render check; no human sign-off is asserted.
+
+## Resident stack qualification
+
+A fresh reviewer derived the energy balance and aperture rule from
+the sources above before inspecting `checks/photon_cuda/resident.py`
+at `0997e1f88366`. The scope is one unit-weight source per history,
+1 keV electron and photon cutoffs, and an Al ring followed by three
+staggered plates. The light stack uses Si, GaAs and Cu at 30 keV.
+The heavy stack uses GaAs, Au and Pb at 100 keV. Neither admits pairs.
+
+Rayleigh scattering retains the incident energy. Compton scattering
+replaces it with $E'+T+B$ and photoabsorption with $T+B$. Substituting
+$B=\sum E_{\rm emitted}+\sum B_{\rm daughter}+\delta_t$ at each
+vacancy leaves the emitted energies, terminal bindings and signed
+defects. Each product at or below cutoff deposits its energy once.
+The resident queue hands off electrons above cutoff. It orders children
+by parent and birth ordinal, including ordinals spent on discarded
+products. The first two Philox uniforms select flight and channel.
+Retries replay the same stream prefix. The host verifies each wave's
+keys before accumulating the ledger.
+
+An aperture hit requires positive facing, a point inside the closed
+rectangle and $0<t_{\rm ap}<s_{\rm coll}$. The reviewed sweeps recorded
+1,678 light and 3,047 heavy hits in the highest energy bins, with none
+in lower bins. The separate NumPy regression `test_resident_cascade`
+forces a Ge K photon across 1 mm of vacuum to a facing aperture.
+One primary gives $10^{-4}$ hits per primary per eV in the 5–15 keV
+bin and zero elsewhere. This tests the aperture and bin arithmetic
+with a prescribed cascade.
+
+### Device comparisons
+
+Jobs 24093 (CUDA) and 24094 (ROCm) replayed the same 60 cases per
+device against scalar histories. Both passed. Discrete fields and
+weights matched exactly. The largest absolute direction component
+difference was $2.29\times10^{-14}$ or less, within the existing
+relative precision budget of $3\times10^{-11}$ applied to a unit
+vector. The largest energy difference across all fields was below
+$4\times10^{-9}$ eV. Each field had to fit the per-history closure
+budget of $10^{-12}E_0$. Positions and light-travel clocks retained
+the original relative tolerance of $3\times10^{-11}$ and absolute
+floor of $10^{-5}$ Å. The aperture density comparison used relative
+tolerance $10^{-12}$ with no absolute floor. The review rederived the
+queue for these stacks. Shared cross sections and samplers limit
+what agreement can establish about the underlying physics.
+
+### Recurring timing evidence
+
+The {download}`per-case timings and parity errors <resident-stack.csv>`
+combine five trials in seconds from jobs 24090 (CUDA), 24091 (batched
+CPU) and 24092 (ROCm) with maximum absolute errors from the two
+separate parity runs. The timing jobs used FP64, persistent caches
+primed in a separate process, two untimed calls per size and one
+process per stack and seed. The first untimed call was compared
+against scalar histories. Every timed call prepared geometry from
+the frozen mesh, generated sources and ran through host replay.
+Startup, file import and spectrum scoring were excluded.
+
+The independent audit matched all 180 rows by stack, energy, size and
+seed and checked layer counts and recorded reference bins. For each
+seed the slowest device trial had to beat the fastest CPU trial at
+the selected size and every larger sampled size through 4,096, with
+at least two qualifying sizes. The table uses the most conservative
+threshold over seeds 2111–2114. Seed 2117 passed each threshold.
+Ratios at threshold divide the fastest CPU time by the slowest device
+time for a matched seed. The last column divides pooled medians over
+25 calls on each platform.
+
+| Device and stack | Photons | Weakest training ratio | Holdout ratio | Speedup at 4,096 |
+| --- | ---: | ---: | ---: | ---: |
+| CUDA light | 2,048 | 1.022 | 1.093 | 1.94 |
+| CUDA heavy | 2,048 | 1.170 | 1.243 | 2.27 |
+| ROCm light | 1,024 | 1.394 | 1.543 | 4.09 |
+| ROCm heavy | 512 | 1.069 | 1.174 | 5.01 |
+
+The devices ran on different hosts from the CPU baseline. Sizes ran
+in descending order. CUDA light at 2,048 has overlapping ranges when
+seeds are pooled. These observations support only the tested workloads
+and informed the broader qualification below.
+
+### Automatic selection for prepared assemblies
+
+The direct prepared photon tracker uses one floor of 4,096 roots on
+configured CUDA and ROCm devices. [Eligibility and overrides](../../reference/python-api/geometry.md#track-photons-through-an-assembly)
+describe the scope. At 1,024 roots the earlier warm light stack took
+250 ms on CUDA versus 171 ms on the batched CPU. This difference
+persists after initialization.
+
+Jobs 24095–24097 at `e894ed314e74` measured the
+{download}`integrated stack queues <resident-production.csv>` on an
+RTX 5080, Ryzen 9 9950X3D and AMD gfx1151 respectively. For each
+stack, seeds 2118–2120 covered both the original geometry and a wider
+beam with irregular slots, thicknesses and spacing. Each process
+primed both stacks. Each case then had two untimed calls and three
+timed calls including geometry reconstruction, source generation and
+host replay. The batched NumPy flight path was the timed CPU baseline.
+All 36 cases matched the scalar reference within the tolerances above,
+including layer counts and aperture spectra. The two device pool
+columns report reserved bytes after each case, not peak live storage.
+
+| Roots | CUDA speedup range | ROCm speedup range |
+| ---: | ---: | ---: |
+| 4,096 | 1.09–2.19× | 2.29–4.61× |
+| 8,192 | 1.98–3.81× | 4.17–7.90× |
+| 16,384 | 2.19–4.22× | 4.75–8.74× |
+
+Each range covers four ratios of medians over nine calls per platform.
+The smallest matched fastest-CPU to slowest-device ratio was 1.002
+on the wide light stack. Treat that as a tie for planning purposes.
+These measurements compare hosts and cannot guarantee a speedup on
+other hardware or geometries.
+
+Jobs 24098–24100 compared the {download}`foil queues <resident-foil.csv>`
+on CPU, CUDA and ROCm in that order. Each call built a 12 × 12 mm,
+20 µm Al foil at the origin and sent 30 keV photons along positive z
+from −1 mm, uniformly over a centered 10 × 10 mm square. A matching
+aperture sat at +10 mm. The CPU arm used the direct tracker. The
+warmup and repeat counts were unchanged. All 19 cases matched in
+hits and interaction counts. At 256 roots both devices lost to CPU.
+At 4,096 roots the three per-seed medians were 56–57 ms on CPU,
+16–19 ms on CUDA and 9–10 ms on ROCm. Only seed 2120 ran at 65,536.
+
+Independent review rederived generation truncation and ordered replay.
+A root and all its descendants stay in one chunk. Stable sorting by
+generation restores parent and birth order across adjacent chunks.
+At the generation limit each surviving photon contributes its full
+energy to its root's unresolved balance before another flight. Only
+zero unresolved energy gives a complete history. Tests exercise caps
+of 1 and 1,000, nonconsecutive labels, reduced chunks after allocation
+failure and rejection of early termination.
+
+Jobs 24101 (CUDA) and 24102 (ROCm) exercise the default at
+`cd57cfc8a62f`. The boundary test requires no device calls at 4,095
+or with an explicit CPU override, then checks device execution and
+reference parity at 4,096. With automatic backend discovery and seed
+2121 the irregular light stack requests 4,096 roots and the irregular
+heavy stack requests 8,193 to exercise a one-root tail.

@@ -5,8 +5,6 @@ from fractions import Fraction
 
 import numpy as np
 
-from .assembly import Quadric
-
 
 def _value(coefficients, x, y, z):
     a, b, c, xy, xz, yz, u, v, w, k = coefficients
@@ -22,7 +20,7 @@ def _gradient(coefficients, x, y, z):
     )
 
 
-def contains(shape: Quadric, x, y, z):
+def contains(shape, x, y, z):
     """Evaluate section samples inside the clip box. Validation: bounded-quadric-navigation."""
     # At most ten rounded operations along a term's path. Bound their
     # accumulated error by 16 eps times the sum of absolute terms.
@@ -104,7 +102,7 @@ def _clip(size, p, d):
     return start, end
 
 
-def chords(shape: Quadric, p, d):
+def chords(shape, p, d):
     """Intersect a local unit ray with a bounded polynomial in mm.
 
     For F(x)=xᵀQx+uᵀx+k use F(p+td)=F(p)+t∇F(p)·d+t²dᵀQd.
@@ -126,7 +124,7 @@ def chords(shape: Quadric, p, d):
             previous = right
 
 
-def normal_at(shape: Quadric, p, d, distance):
+def normal_at(shape, p, d, distance):
     """Orient ∇F toward travel, reducing to a constant for a plane.
 
     Reject a root whose distance rounding can change the gradient appreciably.

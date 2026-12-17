@@ -15,14 +15,14 @@ import numpy as np
 
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
-from ..geometry import validate_transverse_dimensions
+from ..geometry import _slab_dimensions
 from ._continuation_photons import _validate_photon_row_retention
 from ._continuation_statistics import (
     PathStatistics,
     assemble_path_statistics,
     validate_path_statistics_core,
 )
-from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code
+from ._footprint import FOOTPRINT_CYLINDER, footprint_alive, footprint_code, footprint_dimensions
 from ._host_array_claims import (
     copy_host_array,
     copy_host_arrays,
@@ -329,8 +329,8 @@ def _validated_controls(p, launch, electron_start):
     if not np.isfinite(p.E0_keV) or p.E0_keV <= 0.0:
         raise ValueError("E0_keV must be finite and strictly positive")
 
-    width_mm, height_mm = validate_transverse_dimensions(
-        p.crystal_width_mm, p.crystal_height_mm, unit="mm"
+    (width_mm, height_mm), (width_ang, height_ang) = _slab_dimensions(
+        p.crystal_width_mm, p.crystal_height_mm
     )
     layers, elastic_tables = resolve_layers_and_elastic(
         p.layers,
@@ -380,8 +380,8 @@ def _validated_controls(p, launch, electron_start):
         raise ValueError("max_dE_frac > 0 requires energy_model='midpoint'")
 
     return _Controls(
-        None if width_mm is None else width_mm * 1.0e7,
-        None if height_mm is None else height_mm * 1.0e7,
+        width_ang,
+        height_ang,
         layers,
         elastic_tables,
         shell_mode,
@@ -517,7 +517,11 @@ def _sample_entry(p, c, stack, launch, electron_start):
         )
         if launch is not None:
             radiative_args = (launch.radiative_keys,) + radiative_args[1:]
+    from ._scene_boundary import SceneBoundary
+
     alive = footprint_alive(pos, c)
+    if isinstance(p._crystal_shape, SceneBoundary):
+        alive = p._crystal_shape.entered(pos, dirs)
     n_missed = int((~alive).sum())
     # per-electron clock: cumulative flight "time" sum(L/beta) [Ang, c=1], the
     # same unit as the radiation interaction time t_L. Recorded at each segment's
@@ -721,7 +725,21 @@ def _launch_config(t):
 def _per_electron_core(t, lut):
     """Per-electron core and its array module; CUDA imports stay lazy."""
     from ._ferrite_electron import selected_core
+    from ._footprint import FOOTPRINT_CELLS
 
+    if t.controls.footprint == FOOTPRINT_CELLS:
+        from ._cell_boundary import RayBody
+        from ._scene_boundary import SceneBoundary
+        from .core_specializations import cell_core
+
+        if lut:
+            raise ValueError("cell boundaries require exact charged transport")
+        return cell_core(
+            t.controls.shell_mode,
+            t.controls.radiative_mode,
+            ray=isinstance(t.inputs._crystal_shape, RayBody),
+            scene=isinstance(t.inputs._crystal_shape, SceneBoundary),
+        ), np
     if (ferrite := selected_core(t)) is not None:
         return ferrite, np
     shell_mode = t.controls.shell_mode
@@ -813,8 +831,7 @@ def _run_per_electron(t, *, lut):
         c.max_dE_frac,
         s.z_total,
         c.footprint,
-        0.0 if c.width_ang is None else float(c.width_ang),
-        0.0 if c.height_ang is None else float(c.height_ang),
+        *footprint_dimensions(p, c),
         e.alive,
         e.clock,
         e.pos,

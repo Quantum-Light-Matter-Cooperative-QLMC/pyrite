@@ -200,16 +200,22 @@ def _block_counts(st, block, rows_dev, normal, domain):
     denom_vac = st.denom_all[block][:, None] + r_den
     vg = xp.sum(velocity[:, None, :] * rows[None, :, :], axis=2) - r_num
     gradient = st.escape_gradient[block]
-    vg_escape = xp.sum(velocity * gradient, axis=1)[:, None]
-    grad2 = xp.sum(gradient * gradient, axis=1)[:, None]
     eligible = st.cxr_electron[block] & xp.isfinite(st.t_L_all[block])
     eligible &= st.t_L_all[block] > 0
     eligible = xp.broadcast_to(eligible[:, None], vg.shape)
     with np.errstate(divide="ignore", invalid="ignore"):
         seed = HBARC_EV_ANG * vg / denom_vac
-        denom, delta = _in_medium_kinematics(
-            denom_vac, vg, st.delta_tab_g, st.E_tab_g, vg_escape, grad2
-        )
+        if gradient.ndim == 3:
+            from ._mixed_root import mixed_root
+
+            denom, _, risk = mixed_root(st, gradient, velocity, denom_vac, vg)
+        else:
+            vg_escape = xp.sum(velocity * gradient, axis=1)[:, None]
+            grad2 = xp.sum(gradient * gradient, axis=1)[:, None]
+            denom, delta = _in_medium_kinematics(
+                denom_vac, vg, st.delta_tab_g, st.E_tab_g, vg_escape, grad2
+            )
+            risk = 2.0 * xp.abs(delta) * grad2
         root = HBARC_EV_ANG * vg / denom
         # A forbidden exact vacuum root (negative-energy branch) is no
         # positive seed; a forbidden in-medium root is a rejected root.
@@ -220,9 +226,9 @@ def _block_counts(st, block, rows_dev, normal, domain):
     seed_miss = positive & ((seed <= lower) | (seed >= upper))
     pending = positive & ~seed_miss
     optical_miss = pending & (
-        ~xp.isfinite(delta) | (xp.isfinite(root) & ((root <= lower) | (root >= upper)))
+        ~xp.isfinite(risk) | (xp.isfinite(root) & ((root <= lower) | (root >= upper)))
     )
-    critical = pending & ~optical_miss & (2.0 * xp.abs(delta) * grad2 >= 1)
+    critical = pending & ~optical_miss & (risk >= 1)
     rejected = pending & ~optical_miss & ~critical & ~xp.isfinite(root)
     solved = pending & ~optical_miss & ~critical & ~rejected
     finite = solved & (root > MIN_RESONANCE_EV)

@@ -47,9 +47,10 @@ from ..spectrum.cxr._temporal import case_temporal_profiles, temporal_outputs
 from ..trajectories import TrajectoryCapture
 from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
+from ..transport._photon_geometry import layer_composition
 from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
-from ._case_geometry import _case_geometry
+from ._case_geometry import _case_geometry, _case_slab
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
 from .block_transport import guard_transport_phase, transport_case_blocks
 from .case_tables import (
@@ -89,6 +90,7 @@ from .transport_options import (
     _spectrum_stage_done,
     _spectrum_stage_start,
     _zone_transport,
+    attach_primary_visits,
     report_transport_finished,
     tuned_transport_kwargs,
 )
@@ -282,12 +284,19 @@ def _transport_case(
             )
     timed = _pkg._TIMING or record_timing
     t0 = perf_counter() if timed else 0.0
-    _, _, beam, n_hat, groove = _case_geometry(case)
-    tilt_polar_rad = np.deg2rad(case.get("tilt_deg", 0.0))
-    tilt_azim_rad = np.deg2rad(case.get("tilt_azim_deg", 0.0))
+    from ._case_geometry import transport_source
+    from .case_tables import material_layers
+
+    core = _pkg._case_transport_core(case, transport_core)
+    case, engine_options, source_info = transport_source(
+        case, core, engine_options, trajectory_capture, block_consumer
+    )
+    _, _, slab = _case_slab(case)
+    beam, n_hat = slab.directions()
+    geometry_kw = slab.transport_kwargs()
     # film-on-substrate stack drives multilayer transport too (substrate
     # backscatter / substrate brem); None -> single-material slab (unchanged).
-    layers = case.get("abs_layers")
+    layers = material_layers(case)
     beam_kw = _beam_kwargs(case)
 
     Ne = case["Ne"]
@@ -299,7 +308,6 @@ def _transport_case(
     # shards #1961) slices per block: keep the cutoffs as runs, not N doubles.
     E_cut_by_electrons = electron_cutoffs(case, piecewise=block_electrons is not None)
 
-    core = _pkg._case_transport_core(case, transport_core)
     core, zone_transport = _zone_transport(case, core)
     if core == "cuda":
         # Cap the pool before transport allocates (#1303), at a ceiling above
@@ -350,17 +358,13 @@ def _transport_case(
         return simulate_trajectories(
             case["E0_keV"],
             stop - start,
-            case["thickness_ang"],
+            slab.thickness_ang,
             E_cut_by_electrons=E_cut_by_electrons[start:stop] if cut is None else cut,
             composition=case["composition"],
             seed=case["seed"],
             beam_dir=beam,
             layers=layers,
-            crystal_width_mm=case.get("crystal_width_mm"),
-            crystal_height_mm=case.get("crystal_height_mm"),
-            tilt_polar_rad=tilt_polar_rad,
-            tilt_azim_rad=tilt_azim_rad,
-            groove=groove,
+            **geometry_kw,
             transport_core=core,
             keep_segments_on_device=keep,
             max_steps=max_steps,
@@ -388,8 +392,8 @@ def _transport_case(
             E_cut_by_electrons=E_cut_by_electrons,
             beam_dir=beam,
             beam_kw=beam_kw,
-            tilt_polar_rad=tilt_polar_rad,
-            tilt_azim_rad=tilt_azim_rad,
+            tilt_polar_rad=slab.polar_rad,
+            tilt_azim_rad=slab.azimuth_rad,
             stopping_tables=stopping_tables,
         )
     if block_electrons is not None:
@@ -417,6 +421,7 @@ def _transport_case(
         # Line cutoffs past the brem prefix: the realized pair's own runs.
         E_cut_by_electrons = electron_cutoffs(case, piecewise=True)
 
+    attach_primary_visits(case, segs_all)
     report_transport_finished(transport_progress, Ne_transport)
 
     # Line resolution needs the transport distribution, so it is chosen after
@@ -453,6 +458,7 @@ def _transport_case(
         )
 
     tp: dict[str, Any] = dict(spectrum_inputs, segs=segs_all, **transport_recovery)
+    tp.update(source_info)
     if channeling:
         tp["channeling_beam_dir"] = beam
     if timed:
@@ -749,7 +755,7 @@ def _cxr_for_segments_once(
             hkl_list=rad["hkl_list"],
             n_hat=n_hat,
             B_ang2=rad["B_ang2"],
-            composition=abs_layers[L][2],
+            composition=layer_composition(abs_layers, L),
             beam_uvw=rad.get("beam_uvw"),
             surface_hkl=rad.get("surface_hkl"),
             azimuth_rad=rad.get("azimuth_rad", case.get("azimuth_rad", 0.0)),
@@ -915,6 +921,10 @@ def _spectrum_case(case, tp, record_timing=False):
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
     case = _adaptive.realized_case(case, tp)
+    if "assembly_digest" in tp:
+        if getattr(case.get("abs_layers"), "digest", None) != tp["assembly_digest"]:
+            raise ValueError("prepared source digest mismatch")
+
     if (case.get("transition_radiation") or {}).get("model") == "two-beam" and not tp.get(
         "_dtr_isolation_checked"
     ):
@@ -936,6 +946,8 @@ def _spectrum_case(case, tp, record_timing=False):
     if diagnostics:
         out.update(_stage_counters(tp))
     _adaptive.attach_sampling(case, tp, out)
+    if "assembly_digest" in tp:
+        out["assembly_digest"] = tp["assembly_digest"]
     if case.get("photon_transport") is not None:
         from .photon_aperture import cached_photon_aperture
 

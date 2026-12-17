@@ -743,3 +743,18 @@ def test_changed_photon_data_pin_refuses_execution(selected):
     record["identity"]["data_sha256"]["epdl_integrated"] = "f" * 64
     with pytest.raises(ValueError, match="identity or data pins changed"):
         photon.prepare_photon_case(replace(selected.case, photon_transport=record))
+
+
+def test_partial_footprint_rejected_even_when_replay_agrees(selected):
+    # A corrupt snapshot can agree with its source and still lack one side.
+    case = dict(selected.base, crystal_height_mm=None)
+    with pytest.raises(ValueError, match="width and height"):
+        photon.prepare_source(
+            case,
+            selected.config,
+            selected.context["aperture"],
+            (),
+            selected.context["width"],
+            None,
+            "lockstep",
+        )

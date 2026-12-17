@@ -1,4 +1,4 @@
-"""Experimental CAD inspection and reviewed analytical STEP filter boxes."""
+"""Experimental CAD inspection and reviewed STEP and STL filter lowering."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import numpy as np
 from .._util.hashing import canonical_json_digest, file_sha256
 from ..bodies import SubstanceRef
 from ._assembly_manifest import _fields
+from ._polyhedral_stl import _ContactBudget, _plane, _PlaneBudget, _reduced, polyhedral_solid
 from .stl import _check_shell, inspect_stl
 
 if TYPE_CHECKING:
@@ -291,19 +292,9 @@ def step_filter_assembly(snapshot: Record, *, catalog: MaterialCatalog) -> Assem
     Validation: step-box-lowering
     """
     from .._planar_geometry import PlanarPose
-    from .assembly import Assembly, Box, Placement
+    from .assembly import Box
 
-    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
-        raise ValueError("expected a CAD inspection snapshot")
-    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
-    data = checked["geometry"]
-    if data["format"] != "step":
-        raise ValueError("requires STEP with analytic box records")
-    tree: Record = {}
-    for source, node in sorted(_leaves(data).items()):
-        row = checked["bindings"]["assignments"][source]
-        if "exclude" in row:
-            continue
+    def lower(data, source, node, row):
         bounds = data.get("box_bounds_mm", {}).get(node["definition"])
         if row["role"] != "filter" or bounds is None:
             raise ValueError(f"{source}: requires analytic STEP box with filter role")
@@ -313,6 +304,199 @@ def step_filter_assembly(snapshot: Record, *, catalog: MaterialCatalog) -> Assem
         size = upper - lower
         center = axes @ (lower + size / 2) + transform[:, 3]
         pose = PlanarPose(tuple(center), tuple(axes[:, 2]), tuple(axes[:, 0]))
+        return Box(tuple(size)), pose
+
+    return _filter_assembly(snapshot, catalog, "step", lower)
+
+
+def stl_filter_assembly(
+    snapshot: Record, *, catalog: MaterialCatalog, as_boxes: bool = False
+) -> Assembly:
+    """Compile reviewed STL filters for CPU photon flights.
+
+    Apply the reviewed rigid lab placement in mm. Each convex shell
+    may use up to 64 distinct oriented supporting planes.
+    Coefficients must be exactly representable. Coplanar rays
+    are excluded. Rectangular tiles allow up to one million grid points
+    and ten occupied half-open blocks. Above 64 triangles the compiler
+    removes subdivision planes, merges cells and can factor repeated
+    material or void sections within 64 plane uses. Other concave shells allow
+    up to 4096 triangles, 4096 overlapping pairs of closed triangle bounds,
+    64 distinct oriented planes and 64 plane uses after sharing prefixes.
+    At equality a cell owns a plane if the first nonzero component of
+    its outward local normal is negative.
+    If the plane representation or its work budget is exceeded, the
+    assembly retains the original local triangles and checks all candidate
+    contacts. Exact triangle flights reject ambiguous contacts and scan
+    the entire shell per ray. Keep the source
+    snapshot separately for CAD provenance.
+
+    Set as_boxes=True to require local axis-aligned cuboids and store
+    ordinary Box placements for charged feedback. This preserves the
+    analytic box boundary convention and identity.
+    Validation: assembly-photon-flights, general-csg-navigation
+    """
+
+    def lower(data, source, node, row):
+        if row["role"] != "filter":
+            raise ValueError(f"{source}: requires STL filter role")
+        triangles = data["definitions"][node["definition"]]
+        if as_boxes:
+            return _stl_box(triangles, node["lab_mm"])
+        try:
+            return _stl_solid(triangles, node["lab_mm"])
+        except (_ContactBudget, _PlaneBudget):
+            from .assembly import TriangleShell
+
+            return TriangleShell(triangles), _stl_pose(node["lab_mm"], np.zeros(3))
+
+    return _filter_assembly(snapshot, catalog, "stl", lower)
+
+
+def _separated(first, second, normal):
+    """A separating edge permits boundary contact but no shared interior.
+
+    Both triangles wind with the same outward normal. Its cross product
+    with a directed edge points inward. Validation: general-csg-navigation, assembly-photon-flights
+    """
+    from . import _mesh_navigation as mesh
+
+    for a, b in zip(first, first[1:] + first[:1], strict=True):
+        inward = mesh._cross(normal, mesh._sub(b, a))
+        if all(mesh._dot(inward, mesh._sub(p, a)) <= 0 for p in second):
+            return True
+    return False
+
+
+class _NonConvex(ValueError):
+    """A vertex lies outside an oriented facet."""
+
+
+def _supporting_planes(triangles, origin, *, max_planes=None):
+    """Group exact local planes, retaining only convex triangulations.
+
+    Every vertex must lie on or behind every outward plane. Disjoint
+    interiors on a shared support exclude multiple coverage.
+    Validation: assembly-photon-flights, general-csg-navigation
+    """
+    from . import _mesh_navigation as mesh
+
+    faces = [tuple(map(mesh._vector, tri)) for tri in triangles]
+    vertices = {v for face in faces for v in face}
+    groups = {}
+    for face in faces:
+        a, b, c = face
+        normal = mesh._cross(mesh._sub(b, a), mesh._sub(c, a))
+        if not any(normal):
+            raise _NonConvex("STL requires nondegenerate supporting faces")
+        reduced = _reduced(normal, origin, a)
+        # Equal primitive integer tuples differ only by positive scaling
+        # before reduction. Every vertex sign is shared within the group.
+        if reduced not in groups:
+            if max_planes is not None and len(groups) >= max_planes:
+                raise _PlaneBudget(f"STL filter exceeds {max_planes} distinct supporting planes")
+            signs = [mesh._dot(normal, mesh._sub(v, a)) for v in vertices]
+            if max(signs) > 0 or min(signs) == 0:
+                raise _NonConvex("STL requires a convex shell with supporting faces")
+            groups[reduced] = []
+        group = groups[reduced]
+        for other in group:
+            if not (_separated(face, other, normal) or _separated(other, face, normal)):
+                raise ValueError("STL filter has overlapping coplanar triangles")
+        group.append(face)
+    return groups
+
+
+def _mesh_box(triangles, planes):
+    """Six distinct axial supports of a closed convex shell define a box.
+
+    Derive local limits before placement. Only reuse the charged core if
+    both local faces reconstruct exactly from centre and half width.
+    Validation: photon-charged-reentry, photon-charged-coupling, assembly-photon-flights
+    """
+    from . import _mesh_navigation as mesh
+
+    if len(planes) != 6 or any(sum(n != 0 for n in plane[:3]) != 1 for plane in planes):
+        return None
+    points = np.asarray(triangles).reshape(-1, 3)
+    low, high = mesh._vector(points.min(axis=0)), mesh._vector(points.max(axis=0))
+    center = tuple((a + b) / 2 for a, b in zip(low, high, strict=True))
+    half = tuple((b - a) / 2 for a, b in zip(low, high, strict=True))
+    if any(float(x) != x for x in (*center, *half)):
+        return None
+    return np.asarray(center, dtype=float), np.asarray(half, dtype=float)
+
+
+def _stl_box(triangles, lab_mm):
+    """Lower only a verified cuboid. Validation: photon-charged-reentry"""
+    from . import _mesh_navigation as mesh
+    from .assembly import Box
+
+    box = _mesh_box(triangles, _supporting_planes(triangles, mesh._vector((0, 0, 0))))
+    if box is None:
+        raise ValueError("STL filter requires an exactly representable local cuboid")
+    center, half = box
+    return Box(tuple(2 * half)), _stl_pose(lab_mm, center)
+
+
+def _stl_solid(triangles, lab_mm):
+    """Compile facet interiors or convex cells in a shared clip box.
+
+    For x measured from the box centre c, retain n·x + n·(c-a) < 0.
+    All convex combinations of vertices fit inside the clip bounds.
+    Validation: assembly-photon-flights, general-csg-navigation
+    """
+    from . import _mesh_navigation as mesh
+    from .assembly import CSG
+
+    points = np.asarray(triangles, dtype=float).reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    center = low / 2 + high / 2
+    size = tuple(2 * np.nextafter(np.maximum(center - low, high - center), np.inf))
+    origin = mesh._vector(center)
+    planes = []
+    try:
+        supports = _supporting_planes(triangles, origin, max_planes=64)
+    except _NonConvex:
+        from ._rectilinear_stl import rectilinear_solid
+
+        try:
+            solid = rectilinear_solid(triangles, origin, size)
+        except ValueError:
+            solid = polyhedral_solid(triangles, origin, size)
+        return solid, _stl_pose(lab_mm, center)
+    for plane in supports:
+        planes.append(_plane(size, plane))
+    solid = planes[0]
+    for plane in planes[1:]:
+        solid = CSG("intersection", solid, plane)
+    return solid, _stl_pose(lab_mm, center)
+
+
+def _stl_pose(lab_mm, center):
+    from .._planar_geometry import PlanarPose
+
+    transform = np.asarray(lab_mm, dtype=float)
+    axes = transform[:, :3]
+    lab_center = axes @ center + transform[:, 3]
+    return PlanarPose(tuple(lab_center), tuple(axes[:, 2]), tuple(axes[:, 0]))
+
+
+def _filter_assembly(snapshot, catalog, kind, lower):
+    from .assembly import Assembly, Placement
+
+    if snapshot.get("schema") != "pyrite.cad-inspection.v1":
+        raise ValueError("expected a CAD inspection snapshot")
+    checked = freeze_inspection(snapshot["geometry"], snapshot["bindings"], catalog=catalog)
+    data = checked["geometry"]
+    if data["format"] != kind:
+        raise ValueError(f"requires {kind.upper()} geometry")
+    tree: Record = {}
+    for source, node in sorted(_leaves(data).items()):
+        row = checked["bindings"]["assignments"][source]
+        if "exclude" in row:
+            continue
+        solid, pose = lower(data, source, node, row)
         *groups, key = row["path"][1:].split("/")
         parent = tree
         for group in groups:
@@ -321,9 +505,7 @@ def step_filter_assembly(snapshot: Record, *, catalog: MaterialCatalog) -> Assem
                 raise ValueError("a filter path cannot also name a group")
         if key in parent:
             raise ValueError("a filter path cannot also name a group")
-        parent[key] = Placement(
-            key, Box(tuple(size)), pose, SubstanceRef(**row["substance"]), "filter"
-        )
+        parent[key] = Placement(key, solid, pose, SubstanceRef(**row["substance"]), "filter")
 
     def assemble(items):
         return Assembly(

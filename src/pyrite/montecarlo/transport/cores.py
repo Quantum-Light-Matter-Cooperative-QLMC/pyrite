@@ -1,25 +1,22 @@
 """Numba transport cores generated from one axis-specialized CPU body.
 
-Validation: energy-controlled-propagation
-Validation: energy-loss-straggling
-Validation: transport-midpoint-stopping
-
-Validation: sbethe-corrected-stopping
+Validation: energy-controlled-propagation, energy-loss-straggling,
+transport-midpoint-stopping, sbethe-corrected-stopping
 """
 
 import numpy as np
 from numba import njit
 
-from ..._jit_cache import stabilize_closure_cache
 from ..geometry import X_MIN, Y_MAX, Z_MAX, Z_MIN
 from ..groove import _first_surface_event_scalar_numba
 from . import _jit_cutoff_bound as _cutoff
 from . import _jit_moment_lookup as _moments
+from ._cell_boundary import cell_exit, ray_exit
 from ._jit_radiative import _sample_hard_photon, radiative_layer_moments_scalar
 from ._layer_cells import layer_cell as cell
 from ._layer_cells import layer_row as prefix
 from .cone_split import EXIT_CONE_SPLIT, _event_key, cone_split_event
-from .core_adapters import adapt_cpu_transport_core, validate_core_axes
+from .core_adapters import finish_cpu_core, validate_core_axes
 from .core_geometry import (
     _first_footprint_exit_scalar,
     _groove_reentry_scalar,
@@ -108,48 +105,41 @@ def make_cpu_transport_core(
     lazy_cutoff=True,
     cone_split=False,
     mixed=False,
+    cells=False,
 ):
     """Generate one CPU specialization with compile-time-frozen axis flags.
 
-    The shared row body preserves the transport invariants derived in
-    ``docs/repo-design/compute/straggled-transport-integration.md``: collision
-    optical depth survives numerical substeps; sampled loss is keyed by
-    ``(electron, flight, substep)`` without consuming transport draws; sampled
-    cutoff uses ``loss >= E_start - E_cut`` with geometry winning an exact tie;
-    its location is the row-length fraction ``delta/loss``; and the deterministic
-    ``max_dE_frac`` cap is applied before sampling. With straggling disabled that
-    entire path is unreachable and transport remains bit-for-bit identical.
+    See docs/repo-design/compute/straggled-transport-integration.md.
+    Numerical substeps preserve optical depth. Apply max_dE_frac before
+    sampling loss keyed by (electron, flight, substep) independently of
+    transport draws. At loss >= E_start - E_cut, truncate by delta/loss,
+    with geometry winning ties. Lazy cutoff (#841) skips idle solves.
+    Lockstep shares a step-major stream. Per-electron cores use counter
+    draws and electron-major output slots as on CUDA.
 
-    Lockstep uses a shared step-major RNG stream. The per-electron cores use
-    counter-addressed electron-major draws and output slots, as on CUDA.
+    Inelastic mode requires flat midpoint transport. It uses soft tables,
+    PENELOPE two-moment fluctuations and a separate hard-event clock
+    (docs/physics/beam-transport/shell-soft-hard-transport.md).
+    Exact per-electron ELSEPA supports detector-cone splitting (#203)
+    or mixed transport (#894). Cone splitting records a weighted copy
+    on independent keys and ends analog tracks entering the cone.
+    Mixed transport uses thinned hard rates and one random hinge.
+    C1 = 0 preserves all detailed draws and results.
 
-    ``inelastic=True`` compiles the opt-in shell soft/hard mode
-    (``docs/physics/beam-transport/shell-soft-hard-transport.md``): the
-    stopping tables it receives are the soft tables, a second optical depth
-    schedules hard events on its own counter stream, and soft fluctuations
-    use PENELOPE's two-moment sampler instead of Urban's. It is a separate
-    specialization, so the ``inelastic=False`` cores are the unchanged
-    historical ones; it requires the midpoint row schema and is not
-    available for grooved transport.
-
-    ``lazy_cutoff`` (#841) skips idle midpoint cutoff solves with identical output.
-    ``cone_split=True`` compiles the opt-in detector-cone splitting prototype
-    (#203, :mod:`.cone_split`) into the exact per-electron core: each ELSEPA
-    elastic event may record one weighted in-cone copy, from draws on a
-    separate split-key domain, and a primary whose analog outgoing direction
-    enters the cone ends after that event. Without it the cores are the
-    unchanged historical ones. ``mixed=True`` enables the exact per-electron
-    ELSEPA scheme (#894), with thinned hard-rate bounds and one random hinge.
-    With ``C1 = 0`` it consumes no extra draws and matches the detailed core bit for bit.
+    Prepared scenes (PENELOPE §1.4.4) use each chord's material. A vacuum
+    gap adds g/beta to ct in Å at fixed energy. Contact adds no delay.
 
     Validation: gpu-transport-core, blazed-groove-geometry, bremslib-radiative-partition
-    Validation: mixed-elastic-split
-    Validation: mixed-elastic-hinge
-    Validation: shell-secondary-transport
-    Validation: shell-soft-hard-transport
+    Validation: mixed-elastic-split, mixed-elastic-hinge
+    Validation: shell-secondary-transport, shell-soft-hard-transport
+    Validation: general-scene-coupling, adaptive-sample-size-stopping
     Validation: detector-cone-variance-reduction
     """
     validate_core_axes(grooved, per_electron, lut, inelastic, radiative, cone_split, mixed)
+    scene = cells == "scene"
+    first_exit = (
+        ray_exit if cells == "ray" else cell_exit if cells else _first_footprint_exit_scalar
+    )
 
     @njit(cache=True)
     def body(
@@ -355,6 +345,7 @@ def make_cpu_transport_core(
             cut_lazy = _cutoff.widen_cutoff_bound(cut_lazy, cut_bound)
         nseg = nvac = n_back = n_trans = n_side = n_cutoff = 0
         n_eligible = n_alive
+        pending = None
         cursor = base
         stop = e_start + e_count if per_electron else Ne
         round_step = 0
@@ -394,6 +385,7 @@ def make_cpu_transport_core(
             k = e - base
             if per_electron:
                 if not alive[e] or material_steps[k] >= max_steps:
+                    pending = None
                     seg_count[e - e_start] = local_nseg[k]
                     cursor += 1
                     continue
@@ -407,7 +399,12 @@ def make_cpu_transport_core(
                     continue
 
             E_cut_e = E_cut_by_electrons[e]
-            if n_layers == 1:
+            if scene:
+                L, chord, following = width_ang.advance(
+                    pos[e], dirs[e], clock, e, E_keV[e], pending
+                )
+                pending = None
+            elif n_layers == 1:
                 L = 0
             elif per_electron:
                 L = _searchsorted_right_scalar(internal_bounds, pos[e, 2], n_layers - 1)
@@ -561,9 +558,14 @@ def make_cpu_transport_core(
             px, py, pz = pos[e, 0], pos[e, 1], pos[e, 2]
             cross_up_j = cross_dn_j = exit_side_j = False
             if finite_footprint:
-                exit_distance, exit_face = _first_footprint_exit_scalar(
-                    px, py, pz, dx, dy, dz, z_top_L, z_bot_L, finite_footprint, width_ang, height_ang
-                )  # fmt: skip
+                if scene:
+                    exit_distance, exit_face, z_top_L, z_bot_L = width_ang.boundary(
+                        chord, following, pz, dz, z_total
+                    )
+                else:
+                    exit_distance, exit_face = first_exit(
+                        px, py, pz, dx, dy, dz, z_top_L, z_bot_L, finite_footprint, width_ang, height_ang
+                    )  # fmt: skip
                 if step_j > exit_distance:
                     step_j = exit_distance
                     cross_up_j = exit_face == Z_MIN
@@ -640,7 +642,9 @@ def make_cpu_transport_core(
                 urban_key = _urban_stream_key_scalar(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
-                flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
+                flight_key = np.uint64(
+                    _urban_flight_key_scalar(np.uint64(urban_key), flight_id[k], substep_id[k])
+                )
                 omega2 = il_omega2[L, il_lo] + il_f * (
                     il_omega2[L, il_lo + 1] - il_omega2[L, il_lo]
                 )
@@ -675,7 +679,9 @@ def make_cpu_transport_core(
                 urban_key = _urban_stream_key_scalar(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
-                flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
+                flight_key = np.uint64(
+                    _urban_flight_key_scalar(np.uint64(urban_key), flight_id[k], substep_id[k])
+                )
                 # Lockstep layer tables are unpadded, so ``[:n_el]`` is their full row.
                 stragg_loss, _ = _urban_sample_compound_staged_keV(
                     urban_levels[table_L, :n_el],
@@ -1076,7 +1082,10 @@ def make_cpu_transport_core(
                 if radiative:
                     tau_rad[k] = -1.0
                 if cross_up_j or cross_dn_j:
-                    pos[e, 2] += (1.0 if dirs[e, 2] > 0.0 else -1.0) * EPS
+                    if scene:
+                        pending = following
+                    else:
+                        pos[e, 2] += (1.0 if dirs[e, 2] > 0.0 else -1.0) * EPS
                     if per_electron:
                         material_steps[k] += 1
                     continue
@@ -1237,14 +1246,5 @@ def make_cpu_transport_core(
             return nseg, nvac, n_back, n_trans, n_side, n_cutoff, int(alive.sum())
         return nseg, n_back, n_trans, n_side, n_cutoff, int(alive.sum())
 
-    core = adapt_cpu_transport_core(
-        body,
-        per_electron=per_electron,
-        lut=lut,
-        grooved=grooved,
-        cone_split=cone_split,
-        mixed=mixed,
-    )
     flags = (grooved, per_electron, lut, inelastic, radiative, lazy_cutoff, cone_split, mixed)
-    stabilize_closure_cache(core, body, f"{__name__}.make_cpu_transport_core{flags}")
-    return core
+    return finish_cpu_core(body, flags, cells, f"{__name__}.make_cpu_transport_core{flags}{cells}")

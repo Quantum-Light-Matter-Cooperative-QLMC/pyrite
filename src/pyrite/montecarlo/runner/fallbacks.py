@@ -16,11 +16,9 @@ def _radiative_fallback_rows(audit, case, transport):
     field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
     energies = xp.asarray(segments[field])
     layers = xp.asarray(segments.get("layer", xp.zeros(energies.shape, dtype=int)))
-    compositions = (
-        [layer[2] for layer in case["abs_layers"]]
-        if case.get("abs_layers")
-        else [case["composition"]]
-    )
+    from .case_tables import _case_layer_compositions
+
+    compositions = _case_layer_compositions(case)
     for event in events:
         for element in event["elements"]:
             mask = xp.zeros(energies.shape, dtype=bool)

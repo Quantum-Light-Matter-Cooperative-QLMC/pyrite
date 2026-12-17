@@ -98,6 +98,11 @@ def sample_photon_scattering_cuda(
     from ..._backend import select_cupy_backend
 
     cp = select_cupy_backend().xp
+    return _scatter(cp, element, energy, ray, draws, channel, require_complete)
+
+
+def _scatter(cp, element, energy, ray, draws, channel, require_complete):
+    """Launch with validated contiguous host or resident inputs."""
     n = energy.size
     packed, used, status = (
         cp.empty((n, 11)),

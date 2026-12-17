@@ -12,7 +12,7 @@ from .photon_histories import ELECTRON, daughter_stream_key
 _ESCAPE_SALT = np.uint64(0xCBBB9D5DC1059ED8)
 
 
-def escaped_charged_rows(result, rows):
+def escaped_charged_rows(result, rows, *, use_lineage=False):
     """Terminal exit rows in Å/eV, owned by the original charged launch.
 
     Exit events have no collision: the recorded segment direction is the
@@ -21,6 +21,7 @@ def escaped_charged_rows(result, rows):
     Generation-zero tracks retain their launch species; shell daughters are
     electrons (primary pair conversion is owned by the photon queue). Keys
     derive from the input lineage and track ID under a separate salt.
+    Primary continuation uses the persistent track lineage key instead.
 
     Source: the shell-secondary-transport terminal-row energy partition and
     PENELOPE-2024 §1.4.4 interface continuation. An empty cascade has no exits;
@@ -44,13 +45,17 @@ def escaped_charged_rows(result, rows):
     species = np.where(primary, rows["species"][owner], ELECTRON)
     direction = _host(result["v_hat"])[end]
     position = _host(result["r_mid"])[end] + 0.5 * _host(result["L_ang"])[end, None] * direction
-    keys = np.array(
-        [
-            daughter_stream_key(rows["key"][p] ^ _ESCAPE_SALT, int(t))
-            for p, t in zip(owner, track[end], strict=True)
-        ],
-        dtype=np.uint64,
-    )
+    if use_lineage:
+        # Primary visits have persistent per-track lineage, independent of batch IDs.
+        keys = tracks["lineage_key"][track[end]] ^ _ESCAPE_SALT
+    else:
+        keys = np.array(
+            [
+                daughter_stream_key(rows["key"][p] ^ _ESCAPE_SALT, int(t))
+                for p, t in zip(owner, track[end], strict=True)
+            ],
+            dtype=np.uint64,
+        )
     clock = {}
     if "time_ang" in rows:
         from .photon_coupling import _end_clock

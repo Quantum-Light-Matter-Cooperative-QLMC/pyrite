@@ -22,7 +22,8 @@ class PhotonTransport:
 
     CPU/CUDA, ideal physical detectors and fixed populations only.
     Charged feedback follows target and named catalog filter materials across
-    vacuum gaps and re-entry; source primary transport stays target-only.
+    vacuum gaps and re-entry; set ``primary_reentry=True`` to continue escaping
+    target electrons and their shell descendants for CPU continuum scoring.
     Pixel acquisition uses the ideal photon counter. Full-track MeV
     validation remains open.
     """
@@ -36,6 +37,7 @@ class PhotonTransport:
     seed: int | None = None
     charged_feedback: bool = False
     time_edges_s: tuple[float, ...] | None = None
+    primary_reentry: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "edges_eV", _histogram_edges(self.edges_eV))
@@ -54,12 +56,19 @@ class PhotonTransport:
             raise ValueError("source_ceiling_eV must exceed photon_cutoff_eV")
         if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed < 2**64):
             raise ValueError("seed must be an unsigned 64-bit integer or None")
-        if type(self.charged_feedback) is not bool:
-            raise TypeError("charged_feedback must be a bool")
+        self._validate_charged_options()
         if self.time_edges_s is not None:
             object.__setattr__(
                 self, "time_edges_s", _arrival_edges(self.time_edges_s, len(self.edges_eV) - 1)
             )
+
+    def _validate_charged_options(self) -> None:
+        if type(self.charged_feedback) is not bool:
+            raise TypeError("charged_feedback must be a bool")
+        if type(self.primary_reentry) is not bool:
+            raise TypeError("primary_reentry must be a bool")
+        if self.primary_reentry and (not self.charged_feedback or self.source != "brem"):
+            raise ValueError("primary re-entry requires brem and charged_feedback")
 
 
 def _arrival_edges(values, n_energy_bins):

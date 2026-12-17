@@ -212,7 +212,7 @@ def test_live_app_runs_production_and_preserves_signed_components():
 def test_reference_scene_is_independent_of_transition_model():
     scene = reference_scene(DemoConfig(), "history")
     assert scene == reference_scene(DemoConfig(), "bunch")
-    assert set(scene.__dict__) == {"beam", "target", "detector", "filters"}
+    assert set(scene.__dict__) == {"beam", "target", "detector", "filters", "assembly"}
     assert scene.physics.transition_radiation == "none"
     assert reference_physics("history").transition_radiation == "history"
     assert reference_physics("bunch").transition_radiation == "bunch"

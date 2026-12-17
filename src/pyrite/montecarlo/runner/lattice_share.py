@@ -30,6 +30,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..transport._photon_geometry import layer_composition
+
 #: Private case key: ``False`` scores the uncorrected (double-counting)
 #: continuum, for validation harnesses that compare the two.
 LATTICE_SHARE_CASE_KEY = "_brem_lattice_share"
@@ -532,7 +534,7 @@ class SelectionContinuum:
         segments, _, abs_layers, _, _ = self._scene
         if int(segments.get("n_layers", 1)) == 1:
             return [(str(el), float(n)) for el, n in self.case["composition"]]
-        return [(str(el), float(n)) for el, n in abs_layers[layer][2]]
+        return [(str(el), float(n)) for el, n in layer_composition(abs_layers, layer)]
 
     def _yield(self, layer, tables, tabled_only):
         from functools import partial
@@ -664,7 +666,9 @@ def lattice_share_record(case: Mapping[str, Any], n_layers: int) -> dict | None:
     if int(n_layers) == 1:
         views = [(None, case["composition"])]
     else:
-        views = [(layer, case["abs_layers"][layer][2]) for layer in range(int(n_layers))]
+        views = [
+            (layer, layer_composition(case["abs_layers"], layer)) for layer in range(int(n_layers))
+        ]
 
     def record(layer, composition):
         if tables is None:

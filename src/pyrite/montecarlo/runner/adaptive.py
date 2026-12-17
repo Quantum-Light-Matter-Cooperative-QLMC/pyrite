@@ -786,17 +786,23 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     Validation: adaptive-sample-size-stopping
     """
     from ..._cone_splitting import sampled_cone_split
+    from ..transport._photon_geometry import PhotonGeometry
     from .emission_adapters import EmissionBatch, select_emission
 
+    geometry_case = case
+    abs_layers = case.get("abs_layers")
+    if isinstance(abs_layers, PhotonGeometry) and case.get("layer_radiators") is None:
+        # A prepared escape scene may include passive filters. Only the
+        # selected source needs charged tables and emission data.
+        case = dict(case, abs_layers=None)
     emission = select_emission(case)
     characteristic = characteristic or "characteristic" in settings.observables
     observables = settings.observables
     if characteristic and "characteristic" not in observables:
         observables = (*observables, "characteristic")
     emission.preflight(case, adaptive_observables=observables)
-    E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
+    E_grid, E_brem, _beam, n_hat, groove = _case_geometry(geometry_case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
-    abs_layers = case.get("abs_layers")
     from ._spectral_measure import spectral_measurement
 
     spectral = spectral_measurement(case, settings, start_eV, stop_eV)
@@ -941,6 +947,8 @@ def adaptive_transport_core(case, settings: AdaptiveSettings, requested: str = "
             "adaptive electron counts need the per-electron or CUDA transport core; "
             f"{requested!r} resolved to 'lockstep'"
         )
+    if case.get("groove_spacing_ang") is not None and core != "per-electron":
+        raise ValueError("adaptive grooves require per-electron CPU transport")
     return core
 
 

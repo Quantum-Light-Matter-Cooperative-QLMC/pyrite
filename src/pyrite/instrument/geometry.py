@@ -1,9 +1,79 @@
 """Analytic point-source geometry for bounded downstream photon objects."""
 
+from dataclasses import dataclass, field
+
 import numpy as np
 
 from .._planar_geometry import PixelRays, planar_rays, solid_angle_sr
 from .model import FilterPlate, PlanarDetector
+
+
+@dataclass(frozen=True)
+class _BooleanPlate(FilterPlate):
+    """Lab-frame validation envelope paired with the exact authored solid."""
+
+    solid: dict = field(kw_only=True)
+
+
+class _CylinderPlate(FilterPlate):
+    """Private Scene envelope. Diameter in both transverse dimensions."""
+
+    __slots__ = ()
+
+
+def _round_filter(box):
+    """Pull back a circular footprint using the plate's sample frame in Å.
+
+    Orthogonal rotation preserves radius and axial length. An axial ray
+    through the centre crosses twice the local z half extent.
+    Validation: cylinder-scene-boundary, photon-scene-navigation
+    Validation: photon-charged-reentry, photon-primary-charged-reentry
+    """
+    from ..montecarlo.transport.photon_navigation import _OrientedCylinder
+
+    radius, _, half = box.half_extent_ang
+    return _OrientedCylinder(box.center_ang, radius, half, box.composition, box.axes)
+
+
+def _photon_region(plate, rotation):
+    from ..montecarlo.transport.photon_histories import photon_box_from_pose
+
+    box = photon_box_from_pose(
+        plate.pose, plate.size_mm, plate.thickness_mm, plate.material, rotation
+    )
+    if isinstance(plate, _BooleanPlate):
+        from ..montecarlo.transport._boolean import boolean_filter_region
+
+        return boolean_filter_region(box, plate.solid)
+    return _round_filter(box) if isinstance(plate, _CylinderPlate) else box
+
+
+def _round_paths(rays, plate):
+    """Clip the lab cylinder chord to the source–pixel segment.
+
+    Beer–Lambert uses the material length in mm. A miss contributes zero
+    optical depth. Validation: positioned-filter-attenuation, cylinder-scene-boundary
+    """
+    from ..montecarlo.transport.photon_navigation import ray_box_intervals
+
+    directions = rays.directions_lab.reshape(-1, 3)
+    region = _photon_region(plate, np.eye(3))
+    lo, hi = ray_box_intervals(np.zeros_like(directions), directions, [region])
+    stop = np.minimum(hi[:, 0], rays.distance_mm.reshape(-1) * 1e7)
+    return (np.maximum(stop - lo[:, 0], 0) / 1e7).reshape(rays.shape)
+
+
+def _boolean_paths(rays, plate):
+    """Sum the lengths of all solid spans clipped to each finite pixel ray.
+
+    A completely open bore contributes zero. Validation: positioned-filter-attenuation
+    """
+    region = _photon_region(plate, np.eye(3))
+    paths = []
+    for ray, stop in zip(rays.directions_lab.reshape(-1, 3), rays.distance_mm.flat, strict=True):
+        spans = region.visits_mm(np.zeros(3), ray)
+        paths.append(sum(max(0, min(hi, stop) - lo) for lo, hi in spans))
+    return np.asarray(paths).reshape(rays.shape)
 
 
 def planar_detector_rays(detector: PlanarDetector) -> PixelRays:
@@ -32,6 +102,10 @@ def ray_box_path_lengths(rays: PixelRays, plate: FilterPlate) -> np.ndarray:
         raise TypeError("rays must be PixelRays")
     if not isinstance(plate, FilterPlate):
         raise TypeError("plate must be a FilterPlate")
+    if isinstance(plate, _CylinderPlate):
+        return _round_paths(rays, plate)
+    if isinstance(plate, _BooleanPlate):
+        return _boolean_paths(rays, plate)
     directions = rays.directions_lab.reshape(-1, 3)
     distance = rays.distance_mm.reshape(-1)
     center = np.asarray(plate.pose.center_mm)

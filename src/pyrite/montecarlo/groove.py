@@ -52,6 +52,117 @@ class GrooveSpec:
     tilt_polar_rad: float
 
 
+def _blaze_cell_ang(spec: GrooveSpec):
+    """Apex, valley, then next apex in sample Å.
+
+    The working facet has z = x cot(tilt), so z = depth at
+    x = depth tan(tilt). The next apex is one pitch from the first.
+    Validation: periodic-profile-flights, general-profile-navigation
+    """
+    valley = spec.depth_ang * np.tan(spec.tilt_polar_rad)
+    return (0.0, 0.0), (valley, spec.depth_ang), (spec.spacing_ang, 0.0)
+
+
+def _footprint_ang(width_mm, height_mm):
+    from .geometry import _slab_dimensions
+
+    _, dimensions = _slab_dimensions(width_mm, height_mm)
+    return dimensions
+
+
+def case_footprint_ang(case):
+    """Physical target dimensions in Å, independent of observation or preview."""
+    return _footprint_ang(case.get("crystal_width_mm"), case.get("crystal_height_mm"))
+
+
+@dataclass(frozen=True, slots=True)
+class SlabGeometry:
+    """Sample frame shared by fixed transport, replay and finite-ray probes.
+
+    The production kernels consume the exact legacy GrooveSpec or None.
+    Only the ordered ray reference expands periodic cells. The physical
+    footprint is independent of any finite display window.
+    Validation: periodic-profile-flights
+    """
+
+    theta_obs_rad: float
+    polar_rad: float
+    azimuth_rad: float
+    groove: GrooveSpec | None
+    thickness_ang: float | None = None
+    width_mm: float | None = None
+    height_mm: float | None = None
+
+    @classmethod
+    def from_case(cls, case):
+        theta = case["theta_obs_rad"]
+        polar = np.deg2rad(case.get("tilt_deg", 0.0))
+        azimuth = np.deg2rad(case.get("tilt_azim_deg", 0.0))
+        pitch = case.get("groove_spacing_ang")
+        groove = None if pitch is None else blazed_groove_spec(pitch, theta, polar, azimuth)
+        return cls(
+            theta,
+            polar,
+            azimuth,
+            groove,
+            case.get("thickness_ang"),
+            case.get("crystal_width_mm"),
+            case.get("crystal_height_mm"),
+        )
+
+    def transport_kwargs(self):
+        """Keep kernel footprint inputs in their original mm representation."""
+        return dict(
+            crystal_width_mm=self.width_mm,
+            crystal_height_mm=self.height_mm,
+            tilt_polar_rad=self.polar_rad,
+            tilt_azim_rad=self.azimuth_rad,
+            groove=self.groove,
+        )
+
+    def footprint_ang(self):
+        return _footprint_ang(self.width_mm, self.height_mm)
+
+    def visits(self, origins, directions, distance_ang, *, xp=np):
+        """Ordered sample-frame material intervals through a finite budget in Å.
+
+        Unit rays see the physical half-open footprint before periodic folding.
+        Flat targets have one z band and need no artificial repetition length.
+        Validation: periodic-profile-flights, photon-scene-navigation
+        """
+        from .transport.photon_navigation import _layer_intervals
+        from .transport.profile_navigation import PeriodicProfile
+
+        if self.thickness_ang is None or not 0 < self.thickness_ang < np.inf:
+            raise ValueError("a finite positive slab thickness is required")
+        if self.groove is not None:
+            return PeriodicProfile.from_slab(self).visits(origins, directions, distance_ang, xp=xp)
+        if not 0 < distance_ang < np.inf:
+            raise ValueError("flight distance must be finite and positive")
+        width, height = self.footprint_ang()
+        origins = xp.asarray(origins, dtype=float)
+        directions = xp.asarray(directions, dtype=float)
+        lo, hi = _layer_intervals(
+            origins, directions, [(0.0, self.thickness_ang, ())], width, height, xp=xp
+        )
+        hi = xp.minimum(hi, distance_ang)
+        hit = hi > lo
+        return xp.where(hit, lo, 0.0), xp.where(hit, hi, 0.0)
+
+    @classmethod
+    def blaze_from_case(cls, case) -> GrooveSpec:
+        if case.get("groove_spacing_ang") is None:
+            raise ValueError("a grooved case requires groove_spacing_ang")
+        spec = cls.from_case(case).groove
+        assert spec is not None
+        return spec
+
+    def directions(self):
+        from .geometry import tilted_geometry
+
+        return tilted_geometry(self.theta_obs_rad, self.polar_rad, self.azimuth_rad)
+
+
 def blazed_groove_spec(spacing_ang, theta_obs_rad, tilt_polar_rad, tilt_azim_rad):
     """
     Construct the blazed GrooveSpec for the restricted geometry, deriving the

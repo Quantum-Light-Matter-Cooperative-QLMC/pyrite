@@ -396,3 +396,20 @@ preserves negative results and requires a positive complete row floor before
 acceptance. Centroid audits retain their convex restriction. The linked fresh-context derivation returns **rederived** for this exact
 stored-input yield extension. This separately scoped verdict does not validate
 Monte Carlo convergence, the production envelope or signed first moments.
+
+## Prepared CPU assembly
+
+For a finite box near a screen edge, displacing the electron can change
+both the magnitude and the phase of its field. The distinct-pair
+derivation still holds for iid complete fields with $F=1$. In particular,
+do not also apply a transverse characteristic function. Use the sampled
+row delay $ct_0$ and position in Å. Misses remain in $M$ with zero field.
+
+The screen-edge check uses two parallel HOPG flights and one miss.
+Only the first flight sees an aluminium path $L$. The second flight
+moves by $4$ Å along x and arrives $2$ Å of light travel later.
+With $g_x=g_y=n_y=0$, the second phase minus the first is
+$E(2-4n_x+\delta_{\mathrm{Al}} L)/(\hbar c)$ in radians. The positive
+material term removes the first flight's negative phase. The cross term
+is twice the geometric mean of the separate powers times the cosine
+of this phase. Independent review confirmed the sign and normalization.

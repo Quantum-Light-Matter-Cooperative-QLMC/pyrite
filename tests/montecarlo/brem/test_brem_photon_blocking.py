@@ -255,3 +255,121 @@ def test_mev_wide_grid_staging_stays_inside_the_budget(monkeypatch):
         tracemalloc.stop()
     assert spectrum.shape == grid.shape and np.all(np.isfinite(spectrum))
     assert peak < 2 * budget_mb * 1_000_000
+
+
+@pytest.mark.skipif(not _HOST, reason="prepared assembly escape uses CPU")
+def test_assembly_continuum_foil():
+    """A displaced Al foil has the same forward column as a flat stack."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    carbon = SubstanceRef("crystal", "hopg")
+    aluminum = SubstanceRef("medium", "aluminum")
+    comp = carbon.composition(catalog=CATALOG)
+    foil = aluminum.composition(catalog=CATALOG)
+    source = Placement(
+        "source", Box((1, 1, 0.0002)), PlanarPose((0, 0, 0.0001)), carbon, "transport"
+    )
+    screen = Placement(
+        "screen", Box((1, 1, 0.001)), PlanarPose((0, 0, 0.0015)), aluminum, "transport"
+    )
+    # Put the passive occurrence first to expose any ordering assumption.
+    geometry = prepare_photon_geometry(Assembly((screen, source)), catalog=CATALOG)
+    rows = _segments()
+    rows["layer"][:] = 1
+    stack_rows = dict(rows, layer=np.zeros_like(rows["layer"]), thickness_ang=20000.0)
+    stack = [(0, 2000, comp), (10000, 20000, foil)]
+    kwargs = dict(
+        composition=comp, n_hat=np.array([0.6, 0, 0.8]), cross_section_model="eedl", E_cut_keV=15
+    )
+    expected = brem.mc_brem_spectrum(stack_rows, _GRID, layers=stack, **kwargs)
+    bare = brem.mc_brem_spectrum(stack_rows, _GRID, layers=stack[:1], **kwargs)
+    assert np.any((expected > 0) & (expected < bare))
+    for block in (None, 7):
+        actual = brem.mc_brem_spectrum(rows, _GRID, layers=geometry, photon_block=block, **kwargs)
+        _assert_same(actual, expected)
+    # A source-local table shortens each 20 Å row to 5 Å. The
+    # occurrence id still selects the second optical column.
+    table = (np.log([10.0, 100.0]), np.log([0.2, 0.2]))
+    short = dict(rows, stopping_tables=(table,), E_keV=np.full(41, 16.0), L_ang=np.full(41, 20.0))
+    clipped = dict(
+        stack_rows,
+        E_keV=short["E_keV"],
+        L_ang=np.full(41, 5.0),
+        r_mid=rows["r_mid"] - 7.5 * rows["v_hat"],
+    )
+    reference = brem.mc_brem_spectrum(clipped, _GRID, layers=stack, **dict(kwargs, E_cut_keV=None))
+    _assert_same(brem.mc_brem_spectrum(short, _GRID, layers=geometry, **kwargs), reference)
+    # A one-ulp overshoot at the upper face should not suppress the
+    # last quarter of a nearly parallel flight viewed along x.
+    z = 2000.0
+    step = np.spacing(z)
+    tangent = dict(
+        rows,
+        r_mid=np.tile([0.0, 0.0, z - 2 * step], (41, 1)),
+        L_ang=np.full(41, 20.0),
+        v_hat=np.tile([0.0, 1.0, 0.0], (41, 1)),
+    )
+    grazing = dict(tangent, v_hat=np.tile([0.0, 1.0, 3 * step / 10], (41, 1)))
+    side = dict(kwargs, E_cut_keV=None, n_hat=np.array([1.0, 0.0, 0.0]), layers=geometry)
+    _assert_same(
+        brem.mc_brem_spectrum(grazing, _GRID, **side), brem.mc_brem_spectrum(tangent, _GRID, **side)
+    )
+    with pytest.raises(ValueError, match="composition must match"):
+        brem.mc_brem_spectrum(rows, _GRID, layers=geometry, **dict(kwargs, composition=foil))
+    rows["layer"][0] = 0
+    with pytest.raises(ValueError, match="one emitting occurrence"):
+        brem.mc_brem_spectrum(rows, _GRID, layers=geometry, **kwargs)
+
+
+@pytest.mark.skipif(not _HOST, reason="prepared assembly escape uses CPU")
+def test_assembly_continuum_cylinder():
+    """Compare curved escape to a constant column times the exact Beer ratio."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.materials.attenuation import _mu_total_inv_ang
+
+    carbon = SubstanceRef("crystal", "hopg")
+    comp = carbon.composition(catalog=CATALOG)
+    rows = _segments(1, n_electrons=1)
+    rows.update(
+        r_mid=np.array([[0.0, 2000.0, 0.0]]),
+        v_hat=np.array([[0.0, 1.0, 0.0]]),
+        L_ang=np.array([4000.0]),
+        layer=np.array([0]),
+        E_keV=np.array([180.0]),
+    )
+
+    def score(shape, block=None):
+        source = Placement("rod", shape, PlanarPose((0, 0, 0)), carbon, "transport")
+        geometry = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+        return brem.mc_brem_spectrum(
+            rows,
+            _GRID,
+            composition=comp,
+            layers=geometry,
+            n_hat=np.array([1.0, 0.0, 0.0]),
+            cross_section_model="eedl",
+            photon_block=block,
+        )
+
+    flat = score(Box((0.002, 0.002, 0.002)))
+    nodes, weights = np.polynomial.legendre.leggauss(32)
+    gain = 10000 - np.sqrt(10000**2 - (2000 * (1 + nodes)) ** 2)
+    mu = _mu_total_inv_ang(comp, _GRID)
+    expected = flat * (weights @ np.exp(gain[:, None] * mu) / 2)
+    assert np.any(expected > flat)
+    # Secant path deficit <= 0.01 Å, plus binary64 reduction error.
+    rod = Cylinder(0.001, 0.002)
+    actual = score(rod)
+    assert np.all(np.abs(actual - expected) <= expected * (np.expm1(0.01 * mu) + 1e-12))
+    np.testing.assert_allclose(score(rod, 7), actual, rtol=1e-12)

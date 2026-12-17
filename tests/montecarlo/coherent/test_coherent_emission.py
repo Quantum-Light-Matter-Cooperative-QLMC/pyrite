@@ -835,3 +835,86 @@ def test_store_result_omits_spec_coherent_for_incoherent_run():
     store_result(results, _store_case(), _store_out())
 
     assert "spec_coherent" not in results["coh"][30.0]
+
+
+@pytest.mark.parametrize("hkl", [(0, 0, 2), (0, 0, 4)])
+def test_periodic_coherent_line_retains_phase_across_artificial_split(hkl):
+    """A second, intact electron exposes even a common phase reset on the split one."""
+    from pyrite.montecarlo.groove import blazed_groove_spec
+
+    angle = np.pi / 4
+    groove = blazed_groove_spec(100.0, np.pi / 2, angle, np.pi)
+    direction = np.array([np.cos(angle), 0.0, -np.sin(angle)])
+    grid = np.arange(500.0, 3200.0, 2.0)
+
+    def spectrum(split, cutoff):
+        rows = _straight_flight_segments(split=split, reference=True, length=235.0)
+        rows.update(crystal_width_ang=None, crystal_height_ang=None, thickness_ang=500.0)
+        # Start below the deepest groove. Separate the two emission paths
+        # so the second electron supplies an independent phase reference.
+        rows["r_mid"][:, 2] += 100.0
+        rows["r_mid"][:, 0] = np.where(rows["elec_id"] == 0, -17.0, 31.0)
+        return mc_cxr_spectrum(
+            rows,
+            grid,
+            coherent=True,
+            crystal="hopg",
+            hkl_list=[hkl],
+            B_ang2=0.8,
+            n_hat=direction,
+            theta_obs_rad=np.pi / 2,
+            groove=groove,
+            sinc_cutoff=cutoff,
+        )
+
+    # A huge finite cutoff uses the per-reflection path without trimming the grid.
+    # Compare implementations bin by bin on identical rows. Subdivision
+    # changes the rounded phase at each piece, so use the straight-flight
+    # peak-relative residual above for that separate comparison.
+    whole = spectrum(False, 1e6), spectrum(False, None)
+    halves = spectrum(True, 1e6), spectrum(True, None)
+    for legacy, batched in (whole, halves):
+        _assert_batch_close(batched, legacy)
+    for original, split in zip(whole, halves, strict=True):
+        peak = max(np.max(np.abs(original)), np.max(np.abs(split)))
+        residual = np.max(np.abs(original - split)) / peak
+        assert residual < SPLIT_RESIDUAL_TOL
+
+
+@pytest.mark.parametrize("hkl", [(0, 0, 2), (0, 0, 4)])
+def test_coherent_layer_gap_preserves_reference_phase(hkl):
+    """A side exit sweeps both edges of a gap while emission stays in the film."""
+    info = CRYSTALS["hopg"]
+    layers = [
+        (0.0, 70.0, [("C", len(info["basis"]) / info["V_cell"])]),
+        (80.0, 110.0, [("Si", 0.04994)]),
+    ]
+    direction = np.array([1.0, 0.0, 1.0]) / np.sqrt(2)
+    grid = np.arange(500.0, 3200.0, 2.0)
+
+    def spectrum(split, cutoff):
+        rows = _straight_flight_segments(split=split, reference=True)
+        rows.update(thickness_ang=110.0, crystal_width_ang=80.0, crystal_height_ang=80.0)
+        # Electron zero spans z=10..50. Side exit z=50..90 reaches
+        # the first gap face at the artificial split and the second later.
+        rows["r_mid"][:, 0] = np.where(rows["elec_id"] == 0, 0.0, 15.0)
+        return mc_cxr_spectrum(
+            rows,
+            grid,
+            coherent=True,
+            crystal="hopg",
+            hkl_list=[hkl],
+            B_ang2=0.8,
+            n_hat=direction,
+            theta_obs_rad=np.pi / 2,
+            layers=layers,
+            sinc_cutoff=cutoff,
+        )
+
+    whole = spectrum(False, 1e6), spectrum(False, None)
+    halves = spectrum(True, 1e6), spectrum(True, None)
+    for individual, batched in (whole, halves):
+        _assert_batch_close(batched, individual)
+    for original, split in zip(whole, halves, strict=True):
+        peak = max(np.max(np.abs(original)), np.max(np.abs(split)))
+        assert np.max(np.abs(original - split)) / peak < SPLIT_RESIDUAL_TOL

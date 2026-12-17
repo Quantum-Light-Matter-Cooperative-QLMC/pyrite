@@ -284,6 +284,9 @@ def prune_brem_pieces(
 def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start, end, **kwargs):
     """Prune per elemental line group, preserving line order and normalization."""
     policy = _policy_for("characteristic")
+    if policy is not None and kwargs.get("assembly_transmission") is not None:
+        policy.bypass("characteristic:assembly")
+        policy = None
     if policy is None:
         return score(table, response, mu, seg_e, seg_l, start, end, **kwargs)
     n = int(response.shape[1])

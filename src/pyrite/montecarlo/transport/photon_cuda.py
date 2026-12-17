@@ -61,6 +61,8 @@ def scene_first_interactions_cuda(
     width_ang, height_ang = validate_transverse_dimensions(width_ang, height_ang, unit="Ang")
     if any(isinstance(box, nav.PhotonCylinder) for box in boxes):
         raise ValueError("cylindrical photon bodies are host-only")
+    if any(isinstance(box, nav._BooleanRegion) for box in boxes):
+        raise ValueError("Boolean filters require CPU photon transport")
     if implementation not in ("array", "fused"):
         raise ValueError("implementation must be 'array' or 'fused'")
     if (

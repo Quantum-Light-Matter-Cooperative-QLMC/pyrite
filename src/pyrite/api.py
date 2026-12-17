@@ -118,14 +118,18 @@ def _observation_provenance(
             }
         ),
     }
+    from .instrument.geometry import _BooleanPlate, _CylinderPlate
+
     filters_payload = [
         {
             "composition": _canonical_value(_resolved_composition(plate.material)),
             "thickness_mm": plate.thickness_mm,
             "size_mm": list(plate.size_mm),
+            **({"shape": "cylinder"} if isinstance(plate, _CylinderPlate) else {}),
+            **({"solid": plate.solid} if isinstance(plate, _BooleanPlate) else {}),
             "pose": _canonical_value(plate.pose),
         }
-        for plate in scene.filter_plates
+        for plate in scene._photon_plates()
     ]
     payload = {
         "schema": "pyrite.observation.v1",
@@ -729,7 +733,7 @@ def _simulate_planar(
         spatial = sampling.spatial(
             output,
             detector=detector,
-            filters=scene.filter_plates,
+            filters=scene._photon_plates(),
             brem_source=cast(str, scene.physics.brem_source),
             reconstruction=scorer.reconstruction,
             line_quadrature=case.get("line_quadrature"),

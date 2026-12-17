@@ -24,6 +24,7 @@ from ....materials.crystal import (
 )
 from ...geometry import _orientation_R
 from ...transport import C_ANG_PER_FS, beta_from_keV
+from ...transport._photon_geometry import PhotonGeometry, layer_compositions
 from ..coherent_population import pair_scale
 from ..coherent_transverse import require_footprint_support, transverse_spot
 from ..segment_escape import segment_escape_gradient, segment_escape_pieces
@@ -492,6 +493,10 @@ def _refuse_incompatible_request(request):
             "coherent sum runs within one electron_id, which would make a whole "
             "shower one emitter (see shell-soft-hard-transport.md)"
         )
+    if isinstance(request.layers, PhotonGeometry):
+        from .._assembly_escape import validate_cxr_assembly
+
+        validate_cxr_assembly(request, xp)
     _refuse_mosaic_sampling(request)
     _refuse_node_support_cutoff(request)
 
@@ -578,7 +583,12 @@ def _layer_delta_omega(layers, E_grid_eV, omega_grid, use_henke):
     if layers is None:
         return None
     E = np.asarray(E_grid_eV, dtype=np.float64)
-    deltas = np.stack([composition_refractive_decrement(comp, E, use_henke) for *_, comp in layers])
+    deltas = np.stack(
+        [
+            composition_refractive_decrement(comp, E, use_henke)
+            for comp in layer_compositions(layers)
+        ]
+    )
     return xp.asarray(deltas, dtype=REAL) * omega_grid[None, :]
 
 
@@ -782,6 +792,9 @@ def _coherent_offsets(
     longitudinal_rms_fs = _longitudinal_rms_fs(request.longitudinal_rms_fs, segments)
     seg_r_geom = seg_r
     d_all_geom = seg_t_mid - _matvec3(seg_r, n_hat_d)
+    if isinstance(request.layers, PhotonGeometry) and request.physical_electrons is not None:
+        # Pair complete sampled fields below. Validation: coherent-physical-bunch-population
+        return _CoherentOffsets(seg_r, d_all_geom)
     t0_pop = xp.asarray(segments.get("initial_t0_ang", np.zeros(0)), dtype=REAL)[:Ne]
     xy0_pop = xp.asarray(
         np.asarray(segments.get("initial_r_ang", np.zeros((0, 3))))[:, :2], dtype=REAL
@@ -987,12 +1000,15 @@ def _prepare_spectrum(request):
     # fraction-weighted transmission; layered attenuation is evaluated below.
     # Validation: coherent-formation-absorption
     escape_ends = None
+    expanded = None
     if n_rows:
         segments, piece_owner, esc_start, esc_end = expand_escape_pieces(
             segments, n_hat, layers=layers, groove=groove, keep_f64=grouped, xp=xp
         )
         if coherent or grouped:
             escape_ends = (esc_start, esc_end)
+        else:
+            expanded = (esc_start, esc_end)
         if gid_all is not None:
             gid_all = gid_all[piece_owner]
 
@@ -1066,7 +1082,7 @@ def _prepare_spectrum(request):
     # On each affine piece L(r), grad L = -e/(e.n_hat). Tangential
     # continuity then gives k_eff/omega = n_hat + delta grad L.
     # Validation: xray-in-medium-resonance
-    escape_gradient = segment_escape_gradient(segments, n_hat, groove=groove, xp=xp)
+    escape_gradient = segment_escape_gradient(segments, n_hat, layers=layers, groove=groove, xp=xp)
 
     # coherent (phased) sum precompute: the per-segment retardation scalar
     # d_j = t_abs,j - n_hat.r_j [Ang, c=1] (emission-time phase minus far-field
@@ -1134,16 +1150,13 @@ def _prepare_spectrum(request):
         segments.get("crystal_width_ang") is not None
         and segments.get("crystal_height_ang") is not None
     )
-    # Incoherent emission scores the segment mean of exp(-tau), not its
-    # midpoint value (issue #181, as #176 did for characteristic lines). The
-    # escape pieces are g-independent, so both routes share one pass; mu
-    # varies per (segment, reflection) and is applied by the route. The
-    # coherent route and the flight-grouped reduction -- a coherent sum per
-    # flight -- instead carry ``escape_ends`` on their piece rows (above).
+    # Phased fields use escape_ends. Incoherent lines integrate transmission.
     escape_pieces = (
         None
         if coherent or grouped
-        else segment_escape_pieces(segments, n_hat, layers=layers, groove=groove, xp=xp)
+        else segment_escape_pieces(
+            segments, n_hat, layers=layers, groove=groove, xp=xp, expanded=expanded
+        )
     )
 
     seg_r_geom, d_all_geom = offsets.seg_r_geom, offsets.d_all_geom

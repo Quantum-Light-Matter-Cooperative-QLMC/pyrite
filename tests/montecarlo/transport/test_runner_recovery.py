@@ -191,17 +191,6 @@ def test_cuda_resident_transport_recovery(monkeypatch, failure):
             raise BackendResourceError("cannot admit host segments")
 
     monkeypatch.setattr(pool, "_admit_host_segments", admit)
-    monkeypatch.setattr(
-        runner.case_driver,
-        "_case_geometry",
-        lambda case: (
-            np.arange(2),
-            np.arange(2),
-            np.array([0.0, 0.0, 1.0]),
-            np.array([1.0, 0.0, 0.0]),
-            None,
-        ),
-    )
     monkeypatch.setattr(runner, "_case_transport_core", lambda *_: "cuda")
     monkeypatch.setattr(runner.case_driver, "_case_stopping_tables", lambda case: None)
     monkeypatch.setattr(runner.case_driver, "resolve_cxr_grid", lambda *args: (np.arange(2), None))
@@ -225,6 +214,8 @@ def test_cuda_resident_transport_recovery(monkeypatch, failure):
         "Ne_brem": 2,
         "seed": 42,
         "E0_keV": 30.0,
+        "theta_obs_rad": np.pi / 2,
+        "E_grid": np.arange(2),
         "thickness_ang": 10.0,
         "composition": [],
     }

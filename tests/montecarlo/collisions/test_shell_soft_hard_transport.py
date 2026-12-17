@@ -270,3 +270,83 @@ def test_mode_rejects_invalid_configuration():
         simulate_trajectories(
             20.0, 4, 2.0e4, element="Si", n_atoms_per_ang3=0.05, inelastic_model="x"
         )
+
+
+@pytest.mark.slow
+def test_shared_shell_flight_matches_first_silicon_events():
+    """Same primary keys, first two hazard draws and hard-event draws as the CPU core."""
+    from pyrite.montecarlo.transport._shell_flight import FlightState, advance, collide
+    from pyrite.montecarlo.transport.layer_tables import build_layer_tables
+    from pyrite.montecarlo.transport.lineage import keyed_uniforms
+    from pyrite.montecarlo.transport.scattering import _scatter_rates_sr_scalar
+
+    seed, n = 2112, 32
+    legacy = _run(
+        seed=seed,
+        Ne=n,
+        transport_core="per-electron",
+        straggling=False,
+        radiative_model="uncoupled",
+        max_dE_frac=0.05,
+        transport_lut_config=TransportLUTConfig(enabled=False),
+    )
+    prepared = prepare_sbethe_stopping_table(_table("silicon"))
+    tables = build_shell_inelastic_tables(["silicon"], 50.0, [prepared], 10.0, 20.0)
+    packed = build_layer_tables([(0.0, 2e4, _composition("silicon"))], "sr", None)
+
+    def elastic(region, energy):
+        return 1e-8 * _scatter_rates_sr_scalar(energy, packed[7][region][0], packed[11][region][0])
+
+    keys = stream_keys(seed, n)
+    tau = -np.log(keyed_uniforms(keys, 1)[:, 0])
+    hard = -np.log(keyed_uniforms(hard_stream_keys(seed, n), 1)[:, 0])
+    rows = np.flatnonzero((legacy["flight_id"] == 0) & (legacy["substep_id"] == 0))
+    assert len(rows) == n
+    assert {HARD, int(SegmentEvent.ELASTIC)} <= set(legacy["event_kind"][rows])
+    for i in rows:
+        e = legacy["electron_id"][i]
+        end = advance(
+            FlightState(20.0, 0.0, tau[e], hard[e]),
+            [(0.0, 2e4, 0)],
+            2e4,
+            tables,
+            elastic_rate=elastic,
+            cutoff_keV=10.0,
+        )
+        assert end.event == legacy["event_kind"][i]
+        # Analytic and factored SR rates differ by a few ulps.
+        np.testing.assert_allclose(
+            [end.distance_ang, end.state.energy_keV, end.state.clock_ang],
+            [legacy["L_ang"][i], legacy["E_end_keV"][i], legacy["t_end_ang"][i]],
+            rtol=1e-13,
+        )
+        if end.event == HARD:
+            event = collide(
+                end,
+                tables,
+                [0, 0, 0],
+                legacy["v_hat"][i],
+                parent_key=keys[e],
+                ordinal=0,
+                hard_counter=1,
+                cutoff_keV=10.0,
+                threshold_keV=1.0,
+            )
+            assert event.channel == legacy["hard_channel"][i]
+            assert event.transfer_keV == pytest.approx(legacy["hard_W_keV"][i], rel=1e-13)
+            following = np.flatnonzero(
+                (legacy["electron_id"] == e)
+                & (legacy["flight_id"] == 1)
+                & (legacy["substep_id"] == 0)
+            )
+            assert following.size == 1
+            next_row = following[0]
+            np.testing.assert_allclose(
+                event.direction, legacy["v_hat"][next_row], atol=1e-13, rtol=1e-13
+            )
+            assert event.energy_keV == pytest.approx(legacy["E_start_keV"][next_row], rel=1e-13)
+            launched = 0.0 if event.secondary is None else event.secondary.E_keV[0]
+            assert (
+                event.energy_keV + event.deposit_keV + event.binding_keV + launched
+                == pytest.approx(end.state.energy_keV, rel=1e-13)
+            )

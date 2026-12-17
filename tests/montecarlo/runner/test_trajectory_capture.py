@@ -765,7 +765,10 @@ def _production_case(kind, tmp_path, monkeypatch):
 
 
 def _assert_same_output(actual, expected):
-    assert set(actual) == set(expected)
+    # Replay skips live transport and its private scheduling/recovery telemetry.
+    assert {k for k in actual if not k.startswith("_")} == {
+        k for k in expected if not k.startswith("_")
+    }
     for key, value in expected.items():
         if key.startswith("_"):
             continue
@@ -1304,3 +1307,31 @@ def test_legacy_mott_snapshot_replays_after_explicit_decoding(tmp_path, monkeypa
     decoded = read_trajectory_artifact(path, load_transport=False)
     case, _ = artifacts._checked_case_and_inputs(decoded, None)
     assert case["elastic_model"] == "mott"
+
+
+@pytest.mark.slow
+def test_periodic_coherent_replay_preserves_complete_histories(tmp_path, monkeypatch):
+    grid = (700.0, 1500.0, 5.0)
+    case = dict(
+        _case(),
+        coherent_emission=True,
+        E_grid=grid,
+        E_grid_line=grid,
+        groove_spacing_ang=2000.0,
+        tilt_deg=45.0,
+        tilt_azim_deg=180.0,
+        straggling=False,
+    )
+    capture = TrajectoryCapture(root=str(tmp_path))
+    live = runner.run_case(case, transport_core="lockstep", trajectory_capture=capture)
+    assert np.max(live["spec_coherent"]) > 0
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("replay reran transport")
+
+    monkeypatch.setattr(runner, "_transport_case", forbidden)
+    path = capture.path_for(case)
+    replay = runner.spectrum_from_artifact(read_trajectory_artifact(path))
+    _assert_same_output(replay, live)
+    with pytest.raises(TrajectoryArtifactError, match="coherent_emission needs every segment"):
+        runner.stream_spectrum_from_artifact(path, max_segments=1)

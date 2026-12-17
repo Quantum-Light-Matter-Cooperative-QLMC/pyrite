@@ -25,6 +25,7 @@ _BEAM_OWNERS = {
     "TransverseSpot": "pyrite.campaign.beam",
 }
 _GEOMETRY_OWNERS = {
+    "prepare_photon_geometry": "pyrite.campaign.assembly_photons",
     "Assembly": "pyrite.campaign.assembly",
     "Box": "pyrite.campaign.assembly",
     "CSG": "pyrite.campaign.assembly",

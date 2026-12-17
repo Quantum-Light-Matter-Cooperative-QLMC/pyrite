@@ -175,6 +175,14 @@ def mc_cxr_spectrum(
     layers, groove
         Optional film-first absorber stack, and optional blazed-groove escape
         geometry for the beam-entrance face.
+        On CPU, layers also accepts prepared boxes, Boolean box solids and
+        strictly convex triangular-facet STL shells with one
+        emitting crystal occurrence per call. Supply occurrence indices in
+        segment layer and crystal orientation in the assembly frame.
+        Cylinder side paths with varying normals use bounded secant panels.
+        These panels and paths with different material gradients use a
+        per-reflection CPU root. For transverse offsets supply physical_electrons and sampled
+        per-row t0_ang (zero by default), without longitudinal_rms_fs.
     coherent
         Sum segment fields coherently instead of segment intensities.
     electron_limit, E_cut_keV
@@ -456,7 +464,7 @@ def _mc_spectrum(request):
         )
     coverage = line_data_coverage(st) if line_data_coverage_enabled() else None
     try:
-        if _needs_per_hkl_route(st):
+        if st.escape_gradient.ndim == 3 or _needs_per_hkl_route(st):
             _accumulate_per_hkl(st)
         else:
             _accumulate_batched(st)

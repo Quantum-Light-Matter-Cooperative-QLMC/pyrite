@@ -435,6 +435,7 @@ def test_omitted_footprint_is_bitwise_legacy_transport():
         (1.0, None, "must both be specified"),
         (0.0, 1.0, "must be finite and strictly positive"),
         (-1.0, 1.0, "must be finite and strictly positive"),
+        (1e302, 1.0, "overflow when converting dimensions"),
     ],
 )
 def test_finite_footprint_rejects_invalid_dimension_pairs(width_mm, height_mm, message):

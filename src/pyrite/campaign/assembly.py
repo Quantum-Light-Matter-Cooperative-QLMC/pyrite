@@ -108,14 +108,15 @@ def _validate_pose(pose: PlanarPose) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CSG:
-    """Bounded Boolean solid for CPU assembly inspection (experimental).
+    """Bounded Boolean solid for CPU inspection and photon histories (experimental).
 
     Combine two boxes, cylinders, spheres, bounded quadrics or nested CSG solids. Both optional
     poses map operand-local coordinates to this solid's frame (identity by
     default, translations in mm). Difference removes the right operand
     from the left. A single placement binds the entire result to a substance.
     Up to 64 primitive uses are supported, counting repeats. This shape
-    cannot lower to a Scene filter or a production transport region.
+    can enter prepare_photon_geometry with a transport role or CPU
+    continuum transport with a filter role.
 
     Validation: general-csg-navigation
     """
@@ -186,29 +187,48 @@ class ProfileSlab:
         The first apex has index -(periods // 2). Preserve the apex at
         x=0 and the legacy phase. Width and height here are inspection
         limits independent of the macroscopic footprint. Tilt sets facet
-        slopes, never a second rotation. Validation: general-profile-navigation
+        slopes in the shared sample-frame cell. Validation: general-profile-navigation
         """
-        from ..montecarlo.groove import blazed_groove_spec
+        from ..montecarlo.groove import SlabGeometry, _blaze_cell_ang
 
         if not isinstance(periods, int) or isinstance(periods, bool) or periods < 1:
             raise ValueError("periods must be a positive integer")
-        if case.get("groove_spacing_ang") is None:
-            raise ValueError("a grooved case requires groove_spacing_ang")
-        spec = blazed_groove_spec(
-            case["groove_spacing_ang"],
-            case["theta_obs_rad"],
-            np.deg2rad(case["tilt_deg"]),
-            np.deg2rad(case["tilt_azim_deg"]),
+        _, (valley_ang, depth_ang), (pitch_ang, _) = _blaze_cell_ang(
+            SlabGeometry.blaze_from_case(case)
         )
-        pitch = spec.spacing_ang / 1e7
-        depth = spec.depth_ang / 1e7
-        valley = depth * math.tan(spec.tilt_polar_rad)
+        pitch, valley, depth = pitch_ang / 1e7, valley_ang / 1e7, depth_ang / 1e7
         start = -(periods // 2)
         knots = []
         for i in range(start, start + periods):
             knots.extend(((i * pitch, 0.0), (i * pitch + valley, depth)))
         knots.append(((start + periods) * pitch, 0.0))
         return cls(tuple(knots), height_mm, case["thickness_ang"] / 1e7)
+
+
+@dataclass(frozen=True, slots=True)
+class TriangleShell:
+    """Reviewed direct-flight STL filter in the original local frame, in mm."""
+
+    triangles_mm: tuple
+
+    def __post_init__(self):
+        from ._polyhedral_stl import checked_faces
+        from .stl import _check_shell
+
+        triangles = np.asarray(self.triangles_mm, dtype=float)
+        if (
+            triangles.ndim != 3
+            or triangles.shape[1:] != (3, 3)
+            or not triangles.size
+            or not np.isfinite(triangles).all()
+        ):
+            raise ValueError("expected finite STL triangles")
+        vertices, faces = np.unique(triangles.reshape(-1, 3), axis=0, return_inverse=True)
+        _check_shell(vertices, faces.reshape(-1, 3))
+        checked_faces(triangles, bounded=False)
+        object.__setattr__(
+            self, "triangles_mm", tuple(tuple(map(tuple, tri)) for tri in triangles.tolist())
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +243,7 @@ class Placement:
     """
 
     key: str
-    item: Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
+    item: TriangleShell | Box | Cylinder | Sphere | Quadric | CSG | ProfileSlab | Assembly
     pose: PlanarPose = field(default_factory=lambda: PlanarPose((0.0, 0.0, 0.0)))
     substance: SubstanceRef | None = None
     role: Literal["filter", "transport"] | None = None
@@ -241,7 +261,11 @@ class Placement:
             if self.role is not None or self.substance is not None:
                 raise ValueError("an assembly cannot carry a substance or role")
             return
-        if not isinstance(self.item, (Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab)):
+        if isinstance(self.item, TriangleShell) and self.role != "filter":
+            raise ValueError("triangle shell requires filter role")
+        if not isinstance(
+            self.item, (TriangleShell, Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab)
+        ):
             raise TypeError(
                 "item must be a Box, Cylinder, Sphere, Quadric, CSG, ProfileSlab or Assembly"
             )
@@ -304,10 +328,39 @@ class RaySpan:
         return self.exit_mm - self.entry_mm
 
 
-def _filter_issue(part: Placement) -> str | None:
-    if part.role != "filter" or not isinstance(part.item, Box):
-        return f"only Box placements with filter role can lower to filters, got {type(part.item).__name__} with {part.role} role"
-    return None
+def _filter_box(part: Placement) -> tuple[Box, PlanarPose]:
+    """Return one equivalent rectangular filter, preserving the occurrence frame.
+
+    Reduce translated boxes in local mm only when each Boolean operation
+    yields one nonempty box. Reject holes and rotated operands.
+    Validation: general-csg-navigation
+    """
+    if part.role != "filter":
+        raise ValueError(f"expected filter role, got {part.role}")
+    if not isinstance(part.item, (Box, CSG)):
+        raise ValueError(f"expected Box filter, got {type(part.item).__name__}")
+    from ._assembly_csg import rectangular_placement
+
+    return rectangular_placement(part)
+
+
+def _boolean_filter_bounds(part: Placement) -> tuple[Box, PlanarPose]:
+    """Conservative lab AABB used for separation and aperture checks."""
+    from ._assembly_csg import _bounds
+
+    if isinstance(part.item, TriangleShell):
+        points = np.asarray(part.item.triangles_mm).reshape(-1, 3)
+        axes = np.asarray((part.pose.x_axis, part.pose.y_axis, part.pose.normal))
+        world = points @ axes + part.pose.center_mm
+        error = 8 * np.finfo(float).eps * (abs(points) @ abs(axes) + np.abs(part.pose.center_mm))
+        low, high = (world - error).min(axis=0), (world + error).max(axis=0)
+    else:
+        low, high = _bounds(part.item, part.pose)
+    if np.any(low >= high):
+        raise ValueError(f"{part.key}: empty or unresolved Boolean filter bounds")
+    center = low / 2 + high / 2
+    half = np.maximum(center - low, high - center)
+    return Box(tuple(2 * half)), PlanarPose(tuple(center))
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,22 +383,41 @@ class Assembly:
         object.__setattr__(self, "placements", children)
 
     @classmethod
-    def from_slab(cls, slab: Slab, *, periods: int, height_mm: float) -> Assembly:
-        """Inspect a finite window of one legacy blazed target in its sample frame.
+    def from_slab(
+        cls, slab: Slab, *, periods: int | None = None, height_mm: float | None = None
+    ) -> Assembly:
+        """Bind a single legacy slab as /target in its sample frame.
 
-        Bind the slab crystal key to /target. Use the legacy orthogonal
-        observation direction. For sweeps, select a case first and use
-        ProfileSlab.from_case. Does not change the original target or
-        transfer diffraction, lattice orientation or transport settings.
-        Validation: general-profile-navigation
+        A finite flat slab spans z=0 to thickness_ang / 1e7 in mm. Its
+        physical footprint sets the box width and height. For BlazedGrooves
+        supply periods and height_mm to inspect a finite profile window at
+        the legacy orthogonal observation direction. Tilt is already part
+        of that profile. Neither adapter transfers the lattice orientation,
+        beam or run settings. Validation: general-profile-navigation
         """
         from .geometry import Slab
 
-        if not isinstance(slab, Slab) or slab.entrance_face is None:
-            raise ValueError("expected a Slab with BlazedGrooves")
+        if not isinstance(slab, Slab):
+            raise ValueError("expected a Slab")
         values = (slab.thickness_ang, slab.tilt_deg, slab.tilt_azim_deg)
         if any(np.ndim(v) != 0 for v in values):
-            raise ValueError("select a single geometry with ProfileSlab.from_case")
+            raise ValueError("select a single slab geometry")
+        substance = SubstanceRef("crystal", slab.material)
+        if slab.entrance_face is None:
+            if periods is not None or height_mm is not None:
+                raise ValueError("periods and height_mm require BlazedGrooves")
+            if slab.footprint is None:
+                raise ValueError("a flat assembly requires a finite footprint")
+            width, height = slab.footprint.width_mm, slab.footprint.height_mm
+            if np.ndim(width) or np.ndim(height):
+                raise ValueError("select a single slab footprint")
+            depth = np.asarray(slab.thickness_ang).item() / 1e7
+            box = Box((np.asarray(width).item(), np.asarray(height).item(), depth))
+            pose = PlanarPose((0, 0, depth / 2))
+            return cls((Placement("target", box, pose, substance, "transport"),))
+
+        if periods is None or height_mm is None:
+            raise ValueError("BlazedGrooves inspection requires periods and height_mm")
         case = dict(
             thickness_ang=slab.thickness_ang,
             tilt_deg=slab.tilt_deg,
@@ -354,16 +426,7 @@ class Assembly:
             groove_spacing_ang=slab.entrance_face.spacing_ang,
         )
         solid = ProfileSlab.from_case(case, periods=periods, height_mm=height_mm)
-        return cls(
-            (
-                Placement(
-                    "target",
-                    solid,
-                    substance=SubstanceRef("crystal", slab.material),
-                    role="transport",
-                ),
-            )
-        )
+        return cls((Placement("target", solid, substance=substance, role="transport"),))
 
     def occurrences(self) -> dict[str, Placement]:
         """Return leaves in declaration order with absolute paths and composed poses."""
@@ -425,35 +488,59 @@ class Assembly:
         This checks role and shape only. Backend selection, catalog lookup
         and full scene validation remain separate.
         """
-        return {
-            path: issue
-            for path, part in self.occurrences().items()
-            if (issue := _filter_issue(part))
-        }
+        issues = {}
+        for path, part in self.occurrences().items():
+            try:
+                _filter_box(part)
+            except ValueError as error:
+                issues[path] = str(error)
+        return issues
 
     def to_filters(self) -> tuple[Filter, ...]:
-        """Lower a lab-frame assembly of filter boxes to ordered Scene filters.
+        """Lower boxes and exactly rectangular Boolean solids to Scene filters.
 
-        Refuse any other role or shape. Existing Scene validation checks
+        The whole placement may rotate. Existing Scene validation checks
         placement against the detector, other filters and catalog data.
         """
+        return self._filter_envelopes(allow_analytic=False)[0]
+
+    def _filter_envelopes(self, *, allow_analytic: bool):
+        """Return filter plates and exact clipping overrides by occurrence index."""
+        from ._assembly_csg import _single_cylinder, compile_solid
+
         filters = []
+        analytic = {}
         for path, part in self.occurrences().items():
-            if issue := _filter_issue(part):
-                raise ValueError(f"{path}: {issue}")
-            assert isinstance(part.item, Box)
+            if allow_analytic and isinstance(part.item, CSG):
+                part = _single_cylinder(compile_solid(part)) or part
+            if allow_analytic and isinstance(part.item, Cylinder):
+                analytic[len(filters)] = replace(part, label=None)
+                diameter = 2 * part.item.radius_mm
+                part = replace(part, item=Box((diameter, diameter, part.item.length_mm)))
+            try:
+                box, pose = _filter_box(part)
+            except ValueError as error:
+                if not (
+                    allow_analytic
+                    and isinstance(part.item, (CSG, TriangleShell))
+                    and part.role == "filter"
+                ):
+                    raise ValueError(f"{path}: {error}") from error
+                box, pose = _boolean_filter_bounds(part)
+                analytic[len(filters)] = replace(part, label=None)
             assert part.substance is not None
-            x, y, z = part.item.size_mm
+            x, y, z = box.size_mm
             body = RectangularBody(part.substance, (x, y), z)
-            filters.append(Filter(body, part.pose, name=path))
-        return tuple(filters)
+            filters.append(Filter(body, pose, name=path))
+        return tuple(filters), analytic
 
     def inspect_photon_scene(self, scene: Scene) -> PhotonSceneInspection:
         """Check this assembly's ordered filters through production photon lowering.
 
-        Requires exactly the filters from to_filters() and an enabled photon
-        selection. Resolves catalog and transport resources without sampling.
-        Propagates production refusals. Primary charges remain target-only.
+        Requires a matching Scene assembly or its explicit rectangular
+        filters and an enabled photon selection. Resolves catalog and
+        transport resources without sampling.
+        Propagates production refusals, including primary re-entry constraints.
         """
         from .photon_cases import inspect_filters
 
@@ -509,10 +596,13 @@ class PhotonSceneInspection:
     observation_identity_digest: str
 
     def saved_box(self, path: str, record: Mapping[str, Any]) -> dict[str, Any]:
-        """Select sample-frame box provenance from a checked aperture checkpoint.
+        """Select sample-frame filter provenance from a checked aperture checkpoint.
 
-        The returned copy contains center_ang, axes, half_extent_ang and
-        composition (atoms/Å³). The tally itself integrates the full aperture.
+        The copy contains center_ang and composition (atoms/Å³). Boxes
+        have axes and half_extent_ang. Cylinders have frame, radius_ang
+        and half_length_ang. Boolean filters include a lab-frame clipping
+        program alongside their sample-frame envelope. The tally integrates
+        the full aperture.
         """
         from copy import deepcopy
 

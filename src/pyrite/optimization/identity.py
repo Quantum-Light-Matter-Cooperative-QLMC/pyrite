@@ -25,7 +25,7 @@ SCHEMA_VERSION = 1
 
 # Optional dataclass fields added after studies were persisted. Their inactive
 # ``None`` default is omitted so existing study digests (and resume) survive.
-_OMIT_WHEN_NONE = frozenset({"mosaic_grade", "mosaic_fwhm_deg"})
+_OMIT_WHEN_NONE = frozenset({"assembly", "mosaic_grade", "mosaic_fwhm_deg"})
 
 
 def _canonical(value: Any) -> Any:

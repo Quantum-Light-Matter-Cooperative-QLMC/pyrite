@@ -9,6 +9,9 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ._cell_boundary import RayBody, SpanBody, entry_points, first_span
+from ._cell_grid import filter_cells
+from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV
 from .photon_charged_escape import join_charged_exits
 from .photon_coupling import ChargedStageResult, stage_seed
@@ -16,6 +19,8 @@ from .photon_feedback import _charged_rows, _join_emissions, cascade_feedback_st
 from .photon_histories import POSITRON
 from .photon_navigation import (
     PhotonCylinder,
+    _BooleanRegion,
+    _cylinder_local,
     _scene_intervals,
     validate_photon_regions,
 )
@@ -31,6 +36,7 @@ class _Region:
     lower: np.ndarray
     upper: np.ndarray
     radius: float | None = None
+    cells: SpanBody | None = None
 
     def local_rows(self, rows):
         """Body-local rows clipped into the box, and radially into a cylinder.
@@ -40,12 +46,36 @@ class _Region:
         # The navigator already selected a nonempty material interval.
         # Roundoff in a rotated boundary transform must not make that
         # entry miss the kernel's exact local footprint admission.
-        position = np.clip(
-            (rows["position_ang"] - self.origin) @ self.axes.T, self.lower, self.upper
-        )
-        if self.radius is not None:
+        offset = rows["position_ang"] - self.origin
+        if self.radius is None:
+            position = np.clip(offset @ self.axes.T, self.lower, self.upper)
+            direction = rows["direction"] @ self.axes.T
+        else:
+            position = np.clip(_cylinder_local(self.axes, offset), self.lower, self.upper)
+            direction = _cylinder_local(self.axes, rows["direction"])
             _clip_radially(position, self.radius)
-        return {**rows, "position_ang": position, "direction": rows["direction"] @ self.axes.T}
+        return {**rows, "position_ang": position, "direction": direction}
+
+    def cell_ray(self, position, direction):
+        """Identical reduction order for full queues and launch subsets.
+
+        ADR-0025. Orthogonal projection preserves the chord in Å.
+        Identity axes leave directions unchanged. Validation: photon-charged-reentry
+        """
+        return (
+            np.einsum("ij,kj->ik", position - self.origin, self.axes),
+            np.einsum("ij,kj->ik", direction, self.axes),
+        )
+
+    def enter(self, rows, distance, previous):
+        shape = self.cells
+        if isinstance(shape, SpanBody):
+            p, d = self.cell_ray(rows["position_ang"], rows["direction"])
+            position = entry_points(shape, p, d, distance, previous)
+            _cross_gap(rows, distance)
+            return {**rows, "position_ang": position, "direction": d}
+        _cross_gap(rows, distance)
+        return self.local_rows(rows)
 
     def world_rows(self, rows):
         return {
@@ -87,7 +117,9 @@ class SceneFeedbackStage:
     height_ang: float | None
     max_crossings: int = 64
     backend: str = "cpu"
+    assembly_digest: str | None = None
     transports_positrons = True
+    navigation_boxes: tuple | None = None
 
     @property
     def photon_cutoff_eV(self):
@@ -98,6 +130,11 @@ class SceneFeedbackStage:
         return self.regions[0].stage.threshold_eV
 
     def validate_geometry(self, layers, boxes, width_ang, height_ang):
+        if isinstance(layers, PhotonGeometry):
+            if layers.digest != self.assembly_digest:
+                raise ValueError("charged stage must match the prepared assembly digest")
+            boxes = layers._charged_boxes(boxes, width_ang, height_ang, self.backend)
+            layers = ()
         if (
             tuple(layers) != self.layers
             or tuple(boxes) != self.boxes
@@ -114,9 +151,32 @@ class SceneFeedbackStage:
             xp = select_cupy_backend().xp
         position, direction = xp.asarray(rows["position_ang"]), xp.asarray(rows["direction"])
         rays = _scene_intervals(
-            position, direction, self.layers, self.boxes, self.width_ang, self.height_ang, xp=xp
+            position,
+            direction,
+            self.layers,
+            self.navigation_boxes or self.boxes,
+            self.width_ang,
+            self.height_ang,
+            xp=xp,
         )
+        for j, box in enumerate(self.navigation_boxes or self.boxes):
+            if isinstance(box, SpanBody):
+                rays.end[:, len(self.layers) + j] = 0
         chosen, distance = rays.next_material(self.material_indices, previous)
+        for index, region in enumerate(self.regions):
+            if region.cells is None:
+                continue
+            body = region.cells
+            cells = None if isinstance(body, RayBody) else np.asarray(body.cells)
+            origins, directions = region.cell_ray(position, direction)
+            for row, p in enumerate(origins):
+                past = previous is not None and previous[row] == index
+                if isinstance(body, RayBody):
+                    start, _ = body.span(p, directions[row], past)
+                else:
+                    start, _, _ = first_span(cells, p, directions[row], past)
+                if start < distance[row]:
+                    chosen[row], distance[row] = index, start
         from .secondaries import _host
 
         return _host(chosen), _host(distance)
@@ -168,8 +228,7 @@ class SceneFeedbackStage:
                 if not len(select):
                     continue
                 part = {k: v[select].copy() for k, v in pending.items()}
-                _cross_gap(part, distance[select])
-                local = body.local_rows(part)
+                local = body.enter(part, distance[select], previous[select] == index)
                 result = body.stage(local, stage_seed(seed, visit))
                 _check_visit_balance(result, local)
                 owner = owners[select]
@@ -244,6 +303,29 @@ def _check_visit_balance(result: ChargedStageResult, rows):
         raise RuntimeError("charged material escape phase space failed energy closure")
 
 
+def _scene_inputs(layers, boxes, width_ang, height_ang, backend, transport):
+    """Resolve one ordered geometry and normalize the single-material shorthand.
+
+    Validation: photon-charged-reentry, photon-charged-coupling
+    """
+    if isinstance(transport.get("inelastic_materials"), str):
+        transport["inelastic_materials"] = [transport["inelastic_materials"]]
+    if not isinstance(layers, PhotonGeometry):
+        return layers, boxes, None
+    bodies, owners = layers._charged_layout(boxes, width_ang, height_ang, backend)
+    layers._check_materials(transport.get("inelastic_materials"))
+    if len(bodies) != len(layers.paths):
+        # The caller supplies resources in occurrence order. Components
+        # retain references to those tables, not independent material pins.
+        for name in _PER_LAYER:
+            values = transport.get(name)
+            if values is not None:
+                if len(values) != len(layers.paths):
+                    raise ValueError(f"{name} must cover each assembly occurrence once")
+                transport[name] = [values[i] for i in owners]
+    return (), bodies, layers.digest
+
+
 def scene_feedback_stage(
     layers,
     *,
@@ -257,6 +339,19 @@ def scene_feedback_stage(
 ):
     """Build explicit reference stages for every non-vacuum slab and box.
 
+    A prepared CPU assembly replaces layers and boxes. It can contain
+    transport boxes (including verified STL cuboids), Boolean combinations of translated boxes
+    that form separated boxes in a common rigid frame or connected
+    axis-aligned cells, reviewed STL shells, spheres, quadrics and
+    curved differences on the CPU per-electron core,
+    and rigidly placed finite cylinders, including unions separated by
+    resolved gaps along lab axes, local bounding box normals or cross
+    products of box edges. Two rods may also clear one another by
+    projected disk and cap supports.
+    General ray queries run the event loop in Python. A filled
+    common-frame cylinder keeps its specialized compiled boundary.
+    Supply materials and tables in occurrence order and pass the same
+    geometry to track_coupled_histories.
     Per-layer table/material lists cover all target layers (including empty
     ones), followed by all boxes. Each material body gets its own local
     contiguous stage, preserving its composition and table ownership. No
@@ -266,13 +361,12 @@ def scene_feedback_stage(
     an omitted or ``"auto"`` ``transport_core`` runs it per-electron.
     Validation: photon-charged-reentry, cylinder-scene-boundary
     """
-    _admit_scene_backend(backend, transport, boxes)
+    layers, boxes, digest = _scene_inputs(layers, boxes, width_ang, height_ang, backend, transport)
+    navigation = _admit_scene_backend(backend, transport, boxes)
     owned = ("layers", "thickness_ang", "crystal_width_mm", "crystal_height_mm", "groove")
     for name in (*owned, "_crystal_shape"):
         if transport.get(name) is not None:
             raise ValueError(f"{name} is owned by the charged scene geometry")
-    if isinstance(transport.get("inelastic_materials"), str):
-        transport["inelastic_materials"] = [transport["inelastic_materials"]]
     validate_photon_regions(layers, boxes, width_ang=width_ang, height_ang=height_ang)
     if type(max_crossings) is not int or max_crossings < 1:
         raise ValueError("max_crossings must be a positive integer")
@@ -281,8 +375,8 @@ def scene_feedback_stage(
         if transport.get(name) is not None and len(transport[name]) != count:
             raise ValueError(f"{name} must cover target layers followed by boxes")
     regions, indices = [], []
-    for index, spec in enumerate(_body_specs(layers, boxes, width_ang, height_ang)):
-        origin, axes, thickness, width, height, composition, radius = spec
+    for index, spec in enumerate(_body_specs(layers, navigation, width_ang, height_ang)):
+        origin, axes, thickness, width, height, composition, radius, cell_body = spec
         if not composition:
             continue
         kw = dict(transport)
@@ -296,14 +390,8 @@ def scene_feedback_stage(
             height_ang=height,
             **kw,
         )
-        if radius is not None:
-            # The cascade factory refuses the private shape; this owner sets it.
-            transport_kw = {**stage.base.transport, "_crystal_shape": "cylinder"}
-            # Photon-born launches do not resolve "auto", and no device core
-            # has the cylinder, so the default selects the CPU core here.
-            if transport_kw.get("transport_core", "auto") == "auto":
-                transport_kw["transport_core"] = "per-electron"
-            stage = replace(stage, base=replace(stage.base, transport=transport_kw))
+        if cell_body is not None or radius is not None:
+            stage = _shaped_stage(stage, cell_body)
         sizes = [stage.base.transport[f"crystal_{axis}_mm"] for axis in ("width", "height")]
         half = [np.inf if size is None else size * 1e7 / 2 for size in sizes]
         regions.append(
@@ -314,6 +402,7 @@ def scene_feedback_stage(
                 np.array([-half[0], -half[1], 0.0]),
                 np.array([half[0], half[1], thickness]),
                 None if radius is None else half[0],  # the kernel's admitted radius
+                cell_body,
             )
         )
         indices.append(index)
@@ -328,7 +417,19 @@ def scene_feedback_stage(
         height_ang,
         max_crossings,
         backend,
+        digest,
+        navigation,
     )
+
+
+def _shaped_stage(stage, cell_body):
+    """Only this owner supplies the validated private CPU footprint."""
+    kw = dict(stage.base.transport, _crystal_shape=cell_body or "cylinder")
+    if kw.get("transport_core", "auto") == "auto":
+        kw["transport_core"] = "per-electron"
+    if cell_body is not None and kw["transport_core"] != "per-electron":
+        raise ValueError("cell boundaries require CPU per-electron transport")
+    return replace(stage, base=replace(stage.base, transport=kw))
 
 
 def _body_specs(layers, boxes, width_ang, height_ang):
@@ -337,14 +438,34 @@ def _body_specs(layers, boxes, width_ang, height_ang):
     Validation: cylinder-scene-boundary
     """
     specs = [
-        (np.array([0.0, 0.0, top]), np.eye(3), bottom - top, width_ang, height_ang, comp, None)
+        (
+            np.array([0.0, 0.0, top]),
+            np.eye(3),
+            bottom - top,
+            width_ang,
+            height_ang,
+            comp,
+            None,
+            None,
+        )
         for top, bottom, comp in layers
     ]
     for box in boxes:
         axes, half = np.asarray(box.axes), np.asarray(box.half_extent_ang)
         origin = np.asarray(box.center_ang) - half[2] * axes[2]
         radius = box.radius_ang if isinstance(box, PhotonCylinder) else None
-        specs.append((origin, axes, 2 * half[2], 2 * half[0], 2 * half[1], box.composition, radius))
+        specs.append(
+            (
+                origin,
+                axes,
+                2 * half[2],
+                2 * half[0],
+                2 * half[1],
+                box.composition,
+                radius,
+                box if isinstance(box, SpanBody) else None,
+            )
+        )
     return specs
 
 
@@ -352,6 +473,8 @@ def _admit_scene_backend(backend, transport, boxes=()):
     """Require the requested device and matching charged core before geometry setup."""
     if backend not in ("cpu", "cuda"):
         raise ValueError("charged scene backend must be cpu or cuda")
+    if backend == "cuda" and any(isinstance(box, (_BooleanRegion, SpanBody)) for box in boxes):
+        raise ValueError("Boolean filters require CPU charged feedback")
     if backend == "cuda" and any(isinstance(box, PhotonCylinder) for box in boxes):
         raise ValueError("charged transport through cylindrical bodies is CPU-only")
     if backend == "cuda":
@@ -361,3 +484,4 @@ def _admit_scene_backend(backend, transport, boxes=()):
         transport["transport_core"] = "cuda"
     elif transport.get("transport_core") == "cuda":
         raise ValueError("CUDA charged core requires backend='cuda'")
+    return tuple(filter_cells(box) if isinstance(box, _BooleanRegion) else box for box in boxes)

@@ -251,7 +251,8 @@ def test_cylinder_scene_runs_with_the_default_core(silicon_stage, core):
 
 
 @pytest.mark.parametrize("species", [ELECTRON, POSITRON])
-def test_side_entry_crosses_the_chord_and_replays(silicon_stage, species):
+@pytest.mark.parametrize("distance", [30.0, 1e10])
+def test_side_entry_crosses_the_chord_and_replays(silicon_stage, species, distance):
     _, base = silicon_stage
     composition = base.transport["layers"][0][2]
     cylinder = PhotonCylinder((0.0, 0.0, 30.0), 10.0, 5.0, composition)
@@ -261,7 +262,7 @@ def test_side_entry_crosses_the_chord_and_replays(silicon_stage, species):
     assert stage.regions[0].stage.base.transport["_crystal_shape"] == "cylinder"
     rows = _rows([3e5], species)
     offset = 6.0  # chord half length 8 at this impact parameter
-    rows["position_ang"][:] = [-30.0, offset, 30.0]
+    rows["position_ang"][:] = [-distance, offset, 30.0]
     rows["direction"][:] = [1.0, 0.0, 0.0]
     rows["key"][:] = 1
     result = _closed(stage, rows)
@@ -455,3 +456,229 @@ def test_cylinder_refuses_in_stack_pair_conversion_and_standalone_cascades():
             secondary_threshold_eV=1e4,
             _crystal_shape="cylinder",
         )
+
+
+def _decimal_chord(origin, direction, radius):
+    """Independent 100-digit direct quadratic roots for the side in Å."""
+    from decimal import Decimal, localcontext
+
+    with localcontext() as context:
+        context.prec = 100
+        x, y = map(Decimal.from_float, origin[:2])
+        u, v = map(Decimal.from_float, direction[:2])
+        a = u * u + v * v
+        b = x * u + y * v
+        c = x * x + y * y - Decimal(radius) ** 2
+        disc = b * b - a * c
+        if disc <= 0:
+            return (0.0, 0.0)
+        lo, hi = (-b - disc.sqrt()) / a, (-b + disc.sqrt()) / a
+        return max(0.0, float(lo)), max(0.0, float(hi))
+
+
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+@pytest.mark.parametrize("radius", [10.0, 100.0])
+def test_distant_cylinder_matches_decimal_chords(sign, radius):
+    cylinder = PhotonCylinder((0.0, 0.0, 0.0), radius, 1e7, SI)
+    # Include exact tangencies, a resolvable grazing chord and a near-side restart.
+    cases = [
+        ((-sign * 1e10, y, 0.0), (sign, 0.0, 0.0))
+        for y in (0.0, radius * 0.6, radius - 1.0e-9, radius, np.nextafter(radius, np.inf))
+    ]
+    cases += [
+        ((-sign * 6e9, -sign * 8e9 + 2.0, 0.0), (sign * 0.6, sign * 0.8, 0.0)),
+        ((sign * np.nextafter(radius, 0.0), 0.0, 0.0), (sign, 0.0, 0.0)),
+        ((sign * (radius - 1e-7), 0.0, 0.0), (sign, 0.0, 0.0)),
+        ((-sign * 30.0, 1.0, 0.0), (sign, 0.0, 0.0)),
+    ]
+    for p, d in cases:
+        expected = _decimal_chord(p, d, radius)
+        start, end = ray_box_intervals([p], [d], [cylinder])
+        np.testing.assert_array_max_ulp([start.item(), end.item()], expected, maxulp=2)
+
+
+def test_distant_cylinder_first_collision(monkeypatch):
+    from pyrite.montecarlo.transport import photon_navigation as nav
+
+    cylinder = PhotonCylinder((0.0, 0.0, 0.0), 10.0, 1e7, SI)
+    monkeypatch.setattr(
+        nav, "_coefficients", lambda comp, energy: np.tile([0.1, 0, 0, 0, 0], (len(energy), 1))
+    )
+    # A 16 Å chord at y=6. Half a unit of optical depth travels 5 Å inside.
+    draws = np.column_stack((-np.expm1(-np.array([0.5, 2.0])), np.zeros(2)))
+    result = scene_first_interactions(
+        [[-1e10, 6.0, 0.0]] * 2,
+        [[1.0, 0.0, 0.0]] * 2,
+        np.full(2, 1e5),
+        draws,
+        [],
+        [cylinder],
+    )
+    np.testing.assert_array_equal(result["layer"], [0, -1])
+    np.testing.assert_array_equal(result["distance_ang"], [1e10 - 3, np.inf])
+
+
+def test_cylinder_cap_tie_and_nearly_axial():
+    cylinder = PhotonCylinder((0.0, 0.0, 0.0), 3.0, 4.0, SI)
+    start, end = _intervals([[-6, 0, -8], [0, 0, -8]], [[3, 0, 4], [1e-180, 0, 1]], cylinder)
+    np.testing.assert_array_max_ulp(start, [5.0, 4.0], maxulp=1)
+    np.testing.assert_array_max_ulp(end, [15.0, 12.0], maxulp=1)
+
+
+def test_nearly_tangent_inward_surface_ray():
+    # The input floats have a tiny inward component on the 3:4:5 radius.
+    cylinder = PhotonCylinder((0.0, 0.0, 0.0), 5e6, 1.0, SI)
+    p, d = (3e6, 4e6, 0.0), (-0.8, 0.6, 0.0)
+    expected = _decimal_chord(p, d, cylinder.radius_ang)
+    start, end = ray_box_intervals([p], [d], [cylinder])
+    assert expected[1] > 0
+    np.testing.assert_array_max_ulp([start.item(), end.item()], expected, maxulp=2)
+
+
+def _prepared_cylinder(pose, solid=None):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    rod = Placement(
+        "rod",
+        solid or Cylinder(10, 200),
+        PlanarPose((0, 0, 100)),
+        SubstanceRef("crystal", "silicon"),
+        "transport",
+    )
+    assembly = Assembly((Placement("mount", Assembly((rod,)), pose),))
+    return prepare_photon_geometry(assembly, catalog=CATALOG)
+
+
+@pytest.mark.parametrize("boolean", [False, True])
+def test_prepared_cylinder_matches_radiative_feedback(silicon_stage, boolean):
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Cylinder
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from tests.montecarlo.transport.test_photon_coupling import _beam
+
+    _, base = silicon_stage
+    solid = CSG("intersection", Cylinder(10, 250), Cylinder(15, 200)) if boolean else None
+    geometry = _prepared_cylinder(PlanarPose((1, -2, 1), x_axis=(0, 1, 0)), solid)
+    transport = _cylinder_transport(base)
+    cylinder = PhotonCylinder((1e7, -2e7, 1.01e9), 1e8, 1e9, base.transport["layers"][0][2])
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **transport)
+    assert geometry.paths == ("/mount/rod",)
+    assert stage.boxes == (cylinder,)
+    explicit = scene_feedback_stage([], boxes=[cylinder], photon_cutoff_eV=1e3, **transport)
+    rays = _beam(16, 1e6, (1e7, -2e7, 0.0))
+    # Last four rays cross the bounding square but miss the circular side.
+    rays[0][-4:, :2] += 8e7
+    options = dict(seed=341, photon_cutoff_eV=1e3, source_time_ang=np.arange(16, dtype=float))
+    got = track_coupled_histories(*rays, geometry, charged_stage=stage, **options)
+    ref = track_coupled_histories(*rays, [], boxes=[cylinder], charged_stage=explicit, **options)
+    assert got.rounds >= 1
+    assert np.any(got.interactions["round"] > 0) or np.any(got.exits["round"] > 0)
+    assert (got.charged["fate"] == "launched").any()
+    assert got.ledger["complete"].all()
+    assert set(got.interactions["history_id"]) <= set(range(12))
+    np.testing.assert_allclose(coupled_ledger_residual_eV(got.ledger), 0, atol=1e-7)
+    for name in ("ledger", "interactions", "charged", "exits"):
+        for key, expected in getattr(ref, name).items():
+            np.testing.assert_array_equal(getattr(got, name)[key], expected)
+    with pytest.raises(ValueError, match="CPU"):
+        scene_feedback_stage(geometry, photon_cutoff_eV=1e3, backend="cuda", **transport)
+
+
+@pytest.mark.parametrize(
+    "normal,x_axis",
+    [
+        ((0.6, 0, 0.8), (0.8, 0, -0.6)),
+        ((0, 0, -1), (1, 0, 0)),
+    ],
+)
+def test_prepared_cylinder_rotated_feedback(normal, x_axis, silicon_stage):
+    from pyrite.detectors import PlanarPose
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from tests.montecarlo.transport.test_photon_coupling import _beam
+
+    pose = PlanarPose((0, 0, 0), normal=normal, x_axis=x_axis)
+    geometry = _prepared_cylinder(pose)
+    _, base = silicon_stage
+    stage = scene_feedback_stage(geometry, photon_cutoff_eV=1e3, **_cylinder_transport(base))
+    axes = np.array([pose.x_axis, pose.y_axis, normal])
+    origins = np.array([[0, 0, -1], [-20, 6, 100], [-20, 11, 100]]) * 1e7 @ axes
+    directions = axes[[2, 0, 0]]
+    start, end = _intervals(origins, directions, stage.boxes[0])
+    np.testing.assert_allclose(start, [1e7, 12e7, 0], rtol=3e-14)
+    np.testing.assert_allclose(end, [201e7, 28e7, 0], rtol=3e-14)
+    rays = _beam(16, 1e6, origins[0])
+    rays[1][:] = normal
+    rays[0][-4:] += np.array([8e7, 8e7, 0]) @ axes
+    result = track_coupled_histories(
+        *rays, geometry, charged_stage=stage, seed=341, photon_cutoff_eV=1e3
+    )
+    assert result.ledger["complete"].all()
+    assert (result.charged["fate"] == "launched").any()
+    assert set(result.interactions["history_id"]) <= set(range(12))
+    np.testing.assert_allclose(coupled_ledger_residual_eV(result.ledger), 0, atol=1e-7)
+
+
+def test_reversed_cylinder_owns_local_lower_cap():
+    from pyrite.detectors import PlanarPose
+
+    geometry = _prepared_cylinder(PlanarPose((0, 0, 0), normal=(0, 0, -1)))
+    (rod,) = geometry._charged_boxes((), None, None, "cpu")
+    start, end = _intervals([[-2e8, 0, 0], [-2e8, 0, -2e9]], [[1, 0, 0]] * 2, rod)
+    np.testing.assert_array_equal(start, [1e8, 0])
+    np.testing.assert_array_equal(end, [3e8, 0])
+
+
+def test_tilted_cylinder_parallel_rays_share_ownership():
+    from pyrite.detectors import PlanarPose
+
+    pose = PlanarPose((0, 0, 0), normal=(0.6, 0, 0.8), x_axis=(0.8, 0, -0.6))
+    geometry = _prepared_cylinder(pose)
+    (rod,) = geometry._charged_boxes((), None, None, "cpu")
+    points = np.array([[0, 0, 0], [120, 0, 160], [68, 0, 74]], dtype=float)
+    rays = np.array([pose.x_axis, pose.x_axis, pose.normal])
+    start, end = _intervals(points * 1e7, rays, rod)
+    np.testing.assert_array_equal(start, 0)
+    np.testing.assert_array_equal(end, [1e8, 0, 0])
+    visits = geometry._batch_visits(points, rays)
+    assert next(visits) == [[(0, 10)], [], []]
+
+
+def test_boolean_cylinder_specialization_requires_one_filled_product():
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Cylinder
+
+    pose = PlanarPose((0, 0, 0), normal=(0, 0, -1))
+    rod, core = Cylinder(10, 200), Cylinder(1, 250)
+    shell = CSG("difference", rod, core)
+    filled = CSG("union", shell, CSG("intersection", rod, core))
+    expected = _prepared_cylinder(pose)._escape_solids("line")
+    assert _prepared_cylinder(pose, filled)._escape_solids("line") == expected
+    for solid in (
+        shell,
+        CSG("union", rod, core),
+        CSG("difference", rod, rod),
+        CSG("intersection", rod, core, right_pose=PlanarPose((1, 0, 0))),
+        CSG("union", rod, Cylinder(np.nextafter(10.0, 0.0), 201)),
+    ):
+        geometry = _prepared_cylinder(pose, solid)
+        if solid.operation == "union":
+            with pytest.raises(ValueError, match="charged feedback"):
+                geometry._charged_boxes((), None, None, "cpu")
+        else:
+            from pyrite.montecarlo.transport._cell_boundary import RayBody
+
+            (body,) = geometry._charged_boxes((), None, None, "cpu")
+            assert isinstance(body, RayBody)
+            if solid == shell:
+                p = np.array([-20.0, 0.0, 100.0]) * 1e7
+                d = np.array([1.0, 0.0, 0.0])
+                assert body.span(p, d) == pytest.approx((1e8, 1.9e8))
+                assert body.span(np.array([-1e7, 0.0, 1e9]), d, True) == pytest.approx((2e7, 1.1e8))

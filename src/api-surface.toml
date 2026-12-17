@@ -114,6 +114,11 @@ build_crystal = { target = "pyrite.materials.authoring:build_crystal", status = 
 save_material = { target = "pyrite.materials.authoring:save_material", status = "advanced-stable" }
 
 [package_exports."pyrite.geometry"]
+prepare_photon_geometry = { target = "pyrite.campaign.assembly_photons:prepare_photon_geometry", status = "experimental" }
+# Scene.assembly accepts experimental CPU photon filters, including convex STL
+# planes, bounded polyhedral cells and opt-in verified boxes from pyrite.campaign.cad.stl_filter_assembly.
+# Scene remains stable.
+# Assembly.from_slab accepts finite flat targets and finite blazed preview windows.
 Assembly = { target = "pyrite.campaign.assembly:Assembly", status = "experimental" }
 Box = { target = "pyrite.campaign.assembly:Box", status = "experimental" }
 CSG = { target = "pyrite.campaign.assembly:CSG", status = "experimental" }

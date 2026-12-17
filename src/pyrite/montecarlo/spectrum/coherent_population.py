@@ -57,7 +57,7 @@ def pair_scale(physical_electrons, incident_samples):
     E|S|² + (N-1) F |E S|². Estimate the second moment by G/M and
     |E S|² by (P-G)/(M(M-1)), where G=sum|S_e|², P=|sum S_e|².
     Assumptions: equally weighted iid incident trajectories, missed entries
-    have zero field. Infinite slabs pair complete fields (F=1). A finite
+    have zero field. Infinite slabs and prepared assemblies pair complete fields (F=1). A finite slab
     footprint pairs offset-free fields and averages independent Gaussian
     arrival times and a recorded Gaussian spot analytically, F=F_z F_perp.
     Limits: N=1 gives the self term; identical aligned fields give N|S|²;

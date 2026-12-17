@@ -10,6 +10,7 @@ import numpy as np
 
 from .._planar_geometry import PlanarPose
 from .._scene_geometry import crystal_mesh
+from ..campaign._assembly_csg import _bounds
 from ..campaign.assembly import (
     CSG,
     Assembly,
@@ -19,7 +20,7 @@ from ..campaign.assembly import (
     ProfileSlab,
     Quadric,
     Sphere,
-    _compose,
+    TriangleShell,
 )
 
 
@@ -90,28 +91,6 @@ def _profile_mesh(item: ProfileSlab) -> tuple[np.ndarray, np.ndarray]:
     return vertices, faces
 
 
-def _bounds(item, pose: PlanarPose) -> tuple[np.ndarray, np.ndarray]:
-    """Conservative local bounds. A cutter cannot enlarge its host."""
-    if isinstance(item, CSG):
-        left = _bounds(item.left, _compose(pose, item.left_pose))
-        if item.operation == "difference":
-            return left
-        right = _bounds(item.right, _compose(pose, item.right_pose))
-        if item.operation == "union":
-            return np.minimum(left[0], right[0]), np.maximum(left[1], right[1])
-        return np.maximum(left[0], right[0]), np.minimum(left[1], right[1])
-    center = np.asarray(pose.center_mm)
-    if isinstance(item, (Box, Quadric)):
-        axes = np.asarray((pose.x_axis, pose.y_axis, pose.normal))
-        radius = np.asarray(item.size_mm) @ np.abs(axes) / 2
-    elif isinstance(item, Cylinder):
-        transverse = np.hypot(pose.x_axis, pose.y_axis)
-        radius = item.radius_mm * transverse + item.length_mm / 2 * np.abs(pose.normal)
-    else:
-        radius = item.radius_mm
-    return center - radius, center + radius
-
-
 def _boolean_mesh(path: str, part: Placement, n: int) -> tuple[np.ndarray, np.ndarray]:
     """Sample analytic membership in the solid frame before applying the lab pose."""
     try:
@@ -161,6 +140,11 @@ def assembly_meshes(
             faces[:2] = faces[:2, ::-1]
         elif isinstance(item, (Cylinder, Sphere)):
             points, faces = _round_mesh(item, resolution)
+        elif isinstance(item, TriangleShell):
+            points, indices = np.unique(
+                np.asarray(item.triangles_mm).reshape(-1, 3), axis=0, return_inverse=True
+            )
+            faces = indices.reshape(-1, 3)
         elif isinstance(item, ProfileSlab):
             points, faces = _profile_mesh(item)
         elif isinstance(item, (CSG, Quadric)):

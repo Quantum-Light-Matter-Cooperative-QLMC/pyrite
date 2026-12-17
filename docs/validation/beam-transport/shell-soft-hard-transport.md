@@ -353,3 +353,39 @@ conduction-band rate carrying the total-IMFP deficit.
   CUDA LUT core rejects the mode.
 - Needs fresh-context verification. Only a human may mark the row
   `signed-off`.
+
+## Independent check of bounded visits
+
+At a table node the hard rate of each active channel times its conditional
+mean transfer gives $S\sigma_{h,k}^{(1)}/M_1$. Adding the soft contribution
+recovers $S$. Restricting the path to disjoint visits changes the lengths
+over which these rates act and preserves the local normalization.
+
+For process $p$ with independent unit exponential depth, the probability
+of surviving successive traversed lengths $\ell_j$ is
+
+$$
+P_p=\prod_j\exp(-\mu_{p,j}\ell_j)=\exp\left(-\sum_j\mu_{p,j}\ell_j\right).
+$$
+
+Thus the dimensionless depth remaining is $\tau_p-\sum_j\mu_{p,j}\ell_j$.
+A positive rate proposes that depth divided by the new rate in inverse Å.
+A zero rate places no limit. Vacuum adds $g/\beta(E)$ to $ct$ in Å
+and consumes neither depth nor energy. Substeps retain both depths
+and refresh the rates. Splitting inside material can change the frozen
+rate and midpoint quadrature.
+
+Independent comparison at `c6370bf15` found that `advance` and `_step`
+implement this subtraction for both processes. Elastic wins equal
+collision distances. A collision exactly at a face belongs to the incoming
+material. A coincident cutoff supersedes a collision. A face alone tied
+with cutoff retains the boundary event at cutoff energy. The cutoff
+estimate is $(E-E_c)/S_s((E+E_c)/2)$. As in the exact CPU core, the cap
+$fE/S_s(E)$ shortens a non-cutoff candidate only on strict inequality.
+
+For the [two-material example](shell-visit-flight.md), the first 2 Å in
+material reduce depths $(3,0.75)$ to $(2.5,0.5)$ and energy from 16 to
+15.75 keV. After the gap the candidates are 5 Å elastic and 2 Å hard.
+The event lies at 8 Å with depths $(1.5,0)$ and 15.25 keV before transfer.
+Independent clock summation gives 32.96286244575308 Å. Verdict **rederived**
+for deterministic bounded CPU flights.

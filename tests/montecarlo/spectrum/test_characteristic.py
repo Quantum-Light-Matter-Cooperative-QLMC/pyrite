@@ -838,3 +838,188 @@ def test_characteristic_history_band_matches_integrated_fluorescence(monkeypatch
         rtol=scaled_rtol(1e-12, eps_multiple=8),
         atol=0,
     )
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly scoring")
+@pytest.mark.parametrize("offset", [None, 0, 100])
+def test_characteristic_cylinder_shadow_and_history_mass(monkeypatch, offset):
+    from dataclasses import replace
+
+    from scipy.integrate import quad
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+
+    # Flight at x=-600 Å crosses the whole projected diameter and two
+    # unshadowed 100 Å intervals. The source contributes a constant 100 Å.
+    source = Placement(
+        "carbon",
+        Box((2e-5, 1e-4, 2e-5)),
+        PlanarPose((-6e-5, 0, 0)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    rod = Placement(
+        "rod",
+        Cylinder(3e-5, 6e-5),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+
+    rods = [rod]
+    if offset is not None:
+        rods.append(replace(rod, key="second", pose=PlanarPose((8e-5, offset * 1e-7, 0))))
+    geom = prepare_photon_geometry(Assembly((source, *rods)), catalog=CATALOG)
+    comp = geom._volumes[0].bounds.composition
+    grid = np.arange(250.0, 291.0, 2.0)
+
+    def tracks(lengths):
+        rows = _carbon_segments(lengths)
+        rows["r_mid"] = np.column_stack(
+            (np.full(len(lengths), -600.0), rows["r_mid"][:, 2] - 400, np.zeros(len(lengths)))
+        )
+        rows["v_hat"][:] = [0.0, 1.0, 0.0]
+        rows["Ne"] = 2
+        return rows
+
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", _zero_mu)
+    reference = characteristic.mc_characteristic_spectrum(
+        _carbon_segments([800.0]), grid, composition=comp
+    )
+    assert reference.max() > 0
+
+    def attenuation(material, energy):
+        return np.full_like(energy, 0.001 if material[0][0] == "C" else 0.002)
+
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", attenuation)
+    centers = [0] if offset is None else [0, offset]
+
+    def transmission(y):
+        return np.exp(-0.004 * sum(np.sqrt(max(0, 300**2 - (y - c) ** 2)) for c in centers))
+
+    integral = quad(
+        transmission,
+        -400,
+        400,
+        points=[c + edge for c in centers for edge in (-300, 300)],
+        epsrel=1e-12,
+        epsabs=1e-12,
+    )[0]
+    expected = reference * np.exp(-0.1) * integral / 800
+    options = dict(composition=comp, layers=geom, n_hat=[1.0, 0.0, 0.0], _table_cache={})
+    for lengths in ([800.0], [100.0, 300.0, 400.0]):
+        result = characteristic.mc_characteristic_spectrum(
+            tracks(lengths), grid, chunk=1, **options
+        )
+        np.testing.assert_allclose(result, expected / 2, rtol=2e-12)
+        mass = characteristic.mc_characteristic_spectrum(
+            tracks(lengths), grid, _electron_band_eV=(249.0, 291.0), **options
+        )
+        np.testing.assert_allclose(mass, [2 * expected.sum(), 0], rtol=2e-12)
+    bad = tracks([800.0])
+    bad["layer"][:] = 1
+    with pytest.raises(ValueError, match="composition"):
+        characteristic.mc_characteristic_spectrum(bad, grid, **options)
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly scoring")
+def test_characteristic_cylinder_emitter(monkeypatch):
+    from scipy.integrate import quad
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    source = Placement(
+        "carbon",
+        Cylinder(5e-5, 2e-5),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    comp = geom._volumes[0].bounds.composition
+    grid = np.arange(250.0, 291.0, 2.0)
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", _zero_mu)
+    reference = characteristic.mc_characteristic_spectrum(
+        _carbon_segments([800.0]), grid, composition=comp
+    )
+    assert reference.max() > 0
+    # At x=100 Å the +x ray only sees the remaining part of the chord.
+    monkeypatch.setattr(
+        characteristic, "_mu_total_inv_ang", lambda material, energy: np.full_like(energy, 0.001)
+    )
+    mean = (
+        quad(
+            lambda y: np.exp(-0.001 * (np.sqrt(500**2 - y * y) - 100)),
+            -400,
+            400,
+            epsrel=1e-12,
+            epsabs=1e-12,
+        )[0]
+        / 800
+    )
+    options = dict(composition=comp, layers=geom, n_hat=[1.0, 0.0, 0.0], _table_cache={})
+    for lengths in ([800.0], [100.0, 300.0, 400.0]):
+        rows = _carbon_segments(lengths)
+        rows["r_mid"][:] = np.column_stack(
+            (np.full(len(lengths), 100.0), rows["r_mid"][:, 2] - 400, np.zeros(len(lengths)))
+        )
+        rows["v_hat"][:] = [0.0, 1.0, 0.0]
+        rows["Ne"] = 2
+        result = characteristic.mc_characteristic_spectrum(rows, grid, chunk=1, **options)
+        np.testing.assert_allclose(result, reference * mean / 2, rtol=2e-12)
+        mass = characteristic.mc_characteristic_spectrum(
+            rows, grid, _electron_band_eV=(249.0, 291.0), **options
+        )
+        np.testing.assert_allclose(mass, [2 * mean * reference.sum(), 0], rtol=2e-12)
+
+
+@pytest.mark.skipif(xp is not np or REAL != np.float64, reason="CPU double assembly scoring")
+def test_characteristic_affine_slab_parity(tmp_path, monkeypatch):
+    """Four thin flights through a planar cap have the same Beer average."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_mesh_navigation import _ring, _snapshot
+
+    source = Placement(
+        "carbon",
+        Box((1, 1, 2)),
+        PlanarPose((0, 0, 1)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    box = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    snapshot = _snapshot(tmp_path, _ring(33) + [1.5, 0.125, 1])
+    snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+    shell = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    comp = box._volumes[0].bounds.composition
+    # Optical depth changes by 0.0012 per flight. The integrated
+    # transmission over all four flights is (1-exp(-0.0048))/0.0048.
+    rows = _carbon_segments([100.0] * 4)
+    grid = np.arange(250.0, 291.0, 2.0)
+
+    def score(layers):
+        return characteristic.mc_characteristic_spectrum(
+            rows, grid, composition=comp, layers=layers, n_hat=[0.0, 0.0, -1.0]
+        )
+
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", _zero_mu)
+    expected = score(None) * (-np.expm1(-0.0048) / 0.0048)
+    assert expected.max() > 0
+    monkeypatch.setattr(
+        characteristic, "_mu_total_inv_ang", lambda material, energy: np.full_like(energy, 1.2e-5)
+    )
+    slab = score(None)
+    for spectrum in (slab, score(box), score(shell)):
+        np.testing.assert_allclose(spectrum, expected, rtol=64 * np.finfo(float).eps, atol=0)

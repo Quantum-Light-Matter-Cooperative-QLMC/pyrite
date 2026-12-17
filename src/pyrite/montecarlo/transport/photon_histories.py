@@ -22,11 +22,13 @@ from ...materials._composition import resolve_composition
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV, _atomic_number
 from ...photon_arrival import advance_photon_clock
 from ..eadl_relaxation import EADLRelaxation, load_eadl_relaxation
+from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV, _mix, sample_pair
 from .photoelectric import sample_photoelectric
 from .photon_navigation import (
     PHOTON_CHANNEL_ORDER,
     PhotonBox,
+    _BooleanRegion,
     scene_first_interactions,
     validate_photon_regions,
 )
@@ -464,7 +466,9 @@ def _flight(
     directions = np.array([p.direction for p in active], dtype=float).reshape(-1, 3)
     energies = np.array([p.energy for p in active], dtype=float)
     uniforms = np.array([rng.random(2) for rng in rngs]).reshape(-1, 2)
-    if cuda is None:
+    if isinstance(layers, PhotonGeometry):
+        flight = layers.first_interactions(origins, directions, energies, uniforms)
+    elif cuda is None:
         flight = scene_first_interactions(
             origins, directions, energies, uniforms, layers, boxes, **footprint
         )
@@ -499,6 +503,8 @@ def _flight(
 
 
 def _execution(backend, relaxation, batch_size):
+    if backend is None:
+        backend = "cpu"
     if backend not in ("cpu", "cuda"):
         raise ValueError("photon history backend must be 'cpu' or 'cuda'")
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
@@ -579,7 +585,7 @@ def track_photon_histories(
     weight,
     history_id,
     event_id,
-    layers: Sequence,
+    layers: Sequence | PhotonGeometry,
     *,
     seed: int,
     photon_cutoff_eV: float,
@@ -593,7 +599,7 @@ def track_photon_histories(
     relaxation: Callable[[str], EADLRelaxation] = load_eadl_relaxation,
     stream_key=None,
     source_time_ang=None,
-    backend="cpu",
+    backend=None,
     cuda_batch_size=65536,
 ) -> PhotonHistories:
     """Transport analog photons to escape, detection, absorption or cutoff.
@@ -609,6 +615,10 @@ def track_photon_histories(
     ``electron_cutoff_eV`` deposit locally; positrons are always handed off
     with ``2 m_e c²`` booked as pending rest energy. Relaxation stops at
     shells bound at or below the smaller cutoff; their binding stays terminal.
+
+    A prepared PhotonGeometry replaces layers and boxes. Its paths
+    index the interaction table, including repeated visits to one solid.
+    The following convex restrictions apply to the legacy route.
 
     ``boxes`` (e.g. filter plates from :func:`photon_box_from_pose`) join
     the same navigation, so photons scatter, fluoresce and re-enter across
@@ -630,7 +640,16 @@ def track_photon_histories(
     absolute clocks in Å/c (escape to infinity is represented by infinity).
     Source photons need ``photon_cutoff_eV < E <= 100 GeV``.
     History and event labels must be nonnegative integers fitting int64.
-    ``backend="cuda"`` explicitly selects device flights and all conditional
+    Prepared assemblies default to automatic selection (also backend="auto").
+    With CUDA or ROCm configured, eligible batches of at least 4096 photons
+    use the device. Smaller and unsupported batches use the CPU. Specify
+    backend="cpu" to force CPU execution. Legacy geometry defaults to CPU.
+    For prepared planar assemblies, ``backend="cuda"`` runs CuPy (CUDA or
+    ROCm) with one unit-weight source per history, 1 keV cutoffs, at most
+    100 keV input energy. The supported
+    elements are Al, Si, Cu, Ge, Ga, As, Se, Au and Pb. Unsupported inputs
+    raise. CPU remains the reference for arbitrary assemblies.
+    For legacy geometry, ``backend="cuda"`` explicitly selects device flights and all conditional
     samplers, with host-controlled lineage/Philox waves and fsum ledgers. No
     host sampler fallback occurs. ``cuda_batch_size`` bounds wave admission;
     prefixes/buffers grow only for unfinished events with original stream
@@ -646,11 +665,40 @@ def track_photon_histories(
     kinds = _validate_options(
         energy, photon_cutoff_eV, electron_cutoff_eV, max_generations, source_kind
     )
-    cuda = _execution(backend, relaxation, cuda_batch_size)
     footprint = {"width_ang": width_ang, "height_ang": height_ang}
     surfaces = () if aperture is None else (aperture.region(),)
-    validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
-    compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
+    if isinstance(layers, PhotonGeometry):
+        if boxes or width_ang is not None or height_ang is not None:
+            raise ValueError("prepared photon geometry owns all material bounds")
+        compositions = layers._validate(surfaces)
+        if backend in (None, "auto", "cuda"):
+            from ._resident_dispatch import dispatch
+
+            result = dispatch(
+                backend,
+                layers,
+                compositions,
+                (position, direction, energy, weight, history, event),
+                seed=seed,
+                stream_key=stream_key,
+                source_time=source_time_ang,
+                kinds=kinds,
+                aperture=aperture,
+                photon_cutoff=photon_cutoff_eV,
+                electron_cutoff=electron_cutoff_eV,
+                generations=max_generations,
+                relaxation=relaxation,
+                batch_size=cuda_batch_size,
+            )
+            if result is not None:
+                return result
+            backend = "cpu"
+    else:
+        if backend not in (None, "cpu") and any(isinstance(box, _BooleanRegion) for box in boxes):
+            raise ValueError("Boolean filters require CPU photon transport")
+        validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
+        compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
+    cuda = _execution(backend, relaxation, cuda_batch_size)
     histories, rows = np.unique(history, return_inverse=True)
     time = _source_clock(energy, source_time_ang)
     queue = _Queue(

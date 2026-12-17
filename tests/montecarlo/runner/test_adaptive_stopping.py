@@ -1050,3 +1050,947 @@ def test_measure_skips_the_grid_reduction_with_identical_line_masses(monkeypatch
         np.testing.assert_array_equal(skipped, reduced)
     else:
         np.testing.assert_allclose(skipped, reduced, rtol=1e-12, atol=0.0)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"radiative_model": "bremslib-soft-hard"},
+        {"inelastic_model": "shell-soft-hard"},
+        {"straggling": True},
+        {"reflection_selection": {"automatic": True}},
+        {"line_grid_policy": "local"},
+        {"cone_split": {}},
+    ],
+)
+def test_periodic_adaptive_refuses_unqualified_options(option):
+    settings = AdaptiveSettings(target_rse=0.1, max_histories=120)
+    with pytest.raises(ValueError, match="adaptive groove_spacing_ang"):
+        settings.validate_case(dict(groove_spacing_ang=2000.0, **option))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("reflection", [None, 0, 1], ids=["all", "first", "second"])
+def test_periodic_stop_and_stream_reproduce_fixed_prefix(tmp_path, reflection):
+    """A vacuum leg must not increment N or split the observed history."""
+    from pyrite._backend import BACKEND, xp
+    from pyrite.montecarlo.runner.independent import case_stopping_monitor
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.trajectories import TrajectoryCapture, read_trajectory_artifact
+
+    sweep = Sweep(
+        material="silicon",
+        n_families=2,
+        energy_bins=_REPLAY_BINS,
+        beam=BeamSpec(energy_keV=30.0),
+        thickness_ang=5e4,
+        groove_spacing_ang=2000.0,
+        tilt_deg=45.0,
+        tilt_azim_deg=180.0,
+        crystal_width_mm=None,
+        crystal_height_mm=None,
+    )
+    case = dict(
+        build_cases(
+            sweep,
+            120,
+            120,
+            inelastic_model="continuous",
+            radiative_model="uncoupled",
+            straggling=False,
+        )[0],
+        seed=19,
+    )
+    # Isolate each reflection before capture so the replay digest still
+    # verifies the exact scoring request. Neither peak can hide the other.
+    if reflection is not None:
+        case["hkl_list"] = [case["hkl_list"][reflection]]
+    settings = AdaptiveSettings(target_rse=1.0, min_histories=64, max_histories=120, **_RULE_ONLY)
+    core = "per-electron" if xp is np else "cuda"
+    full = runner._transport_case(case, transport_core=core)
+    masses = BACKEND.to_cpu(case_measure(case, settings)(0, 120, full["segs"])["cxr"]).astype(
+        np.float64
+    )
+    adaptive = dict(case, adaptive_precision=settings.to_dict())
+    outputs = []
+    if xp is np:
+        outputs.append(runner.run_case(adaptive, transport_core=core))
+        outputs.append(run_case_streamed(adaptive, 13, transport_core=core))
+    else:
+        with pytest.raises(ValueError, match="per-electron CPU"):
+            runner.run_case(adaptive, transport_core=core)
+    record = run_stopping_rule(settings, _population_measure(masses))
+    n = record["realized_electrons"]
+    assert 64 <= n < 120 and record["stop_reason"] == "converged"
+    values = masses[:n]
+    stat = record["statistics"]["cxr"]
+    assert stat["mean"] == pytest.approx(values.mean(), rel=1e-12, abs=0)
+    assert stat["relative_se"] == pytest.approx(
+        values.std(ddof=1) / np.sqrt(n) / values.mean(), rel=1e-12
+    )
+    capture = TrajectoryCapture(root=str(tmp_path))
+    fixed = dict(case, Ne=n, Ne_brem=n)
+    ref = runner.run_case(fixed, transport_core=core, trajectory_capture=capture)
+    path = capture.path_for(fixed)
+    artifact = read_trajectory_artifact(path)
+    assert artifact.transport["vacuum_elec_id"].size
+    replay = runner.spectrum_from_artifact(artifact)
+    streamed = run_case_streamed(fixed, 13, transport_core=core)
+    prefix = case_measure(fixed, settings)(0, n, artifact.transport)["cxr"]
+    # Allow accumulation-order roundoff in the selected spectrum precision.
+    tol = 1e-5 if _FP32 else 1e-12
+    np.testing.assert_allclose(BACKEND.to_cpu(prefix), values, rtol=tol)
+    # Exercise the live monitor independently of backend admission. Both
+    # chunk sizes cut across the first decision point.
+    for chunk in (13, 37):
+        monitor = case_stopping_monitor(case, settings)
+        stopped = runner._transport_case(
+            case, transport_core=core, block_electrons=chunk, block_monitor=monitor
+        )
+        live = monitor.record()
+        assert live["realized_electrons"] == stopped["segs"]["Ne"] == n
+        assert live["stop_reason"] == record["stop_reason"]
+        for field in ("mean", "relative_se"):
+            assert live["statistics"]["cxr"][field] == pytest.approx(stat[field], rel=tol, abs=0)
+        observed = case_measure(fixed, settings)(0, n, stopped["segs"])["cxr"]
+        np.testing.assert_allclose(BACKEND.to_cpu(observed), values, rtol=tol)
+    for output in outputs:
+        sampling = output["adaptive_sampling"]
+        assert sampling["realized_electrons"] == n
+        assert sampling["stop_reason"] == record["stop_reason"]
+        for field in ("mean", "relative_se"):
+            assert sampling["statistics"]["cxr"][field] == pytest.approx(
+                stat[field], rel=tol, abs=0
+            )
+    for other in (
+        *outputs,
+        replay,
+        streamed,
+        runner.stream_spectrum_from_artifact(path, max_segments=100),
+    ):
+        for key in ("spec", "brem", "brem_wide"):
+            np.testing.assert_allclose(
+                BACKEND.to_cpu(other[key]),
+                BACKEND.to_cpu(ref[key]),
+                rtol=tol,
+                atol=0.01 * tol * np.max(abs(BACKEND.to_cpu(ref[key]))),
+            )
+
+
+def _screen_triangles(half_sizes, dented):
+    from tests.campaign.test_mesh_navigation import _cube
+
+    triangles = _cube() * half_sizes
+    if not dented:
+        return triangles
+    # Indent the distant +y face, away from the measured chords.
+    remote = (triangles[:, :, 1] == half_sizes[1]).all(axis=1)
+    first, second = triangles[remote]
+    loop = [*first, second[-1]]
+    apex = [0, half_sizes[1] / 2, 0]
+    dent = [[a, b, apex] for a, b in zip(loop, loop[1:] + loop[:1], strict=True)]
+    return np.concatenate((triangles[~remote], dent))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("round_source", [False, True, "dented"])
+def test_assembly_saved_line_masses_replay_across_decision_points(tmp_path, round_source):
+    """Re-score saved slab histories through their equivalent prepared crystal."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.electron_blocks import _electron_block
+    from pyrite.montecarlo.trajectories import TrajectoryCapture, read_trajectory_artifact
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(_case(2), seed=19, Ne=48, Ne_brem=48)
+    capture = TrajectoryCapture(root=str(tmp_path))
+    runner.run_case(case, transport_core="per-electron", trajectory_capture=capture)
+    rows = read_trajectory_artifact(capture.path_for(case)).transport
+    crystal = Placement(
+        "source",
+        Cylinder(2.5, 0.001) if round_source else Box((5, 5, 0.001)),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    if round_source == "dented":
+        from tests.campaign.test_mesh_navigation import _snapshot
+
+        # Integer vertices in half-micrometres avoid binary32 rounding in the STL.
+        triangles = _screen_triangles([5000, 5000, 1], True) + [0, 0, 1]
+        snapshot = _snapshot(tmp_path, triangles, mm_per_unit=0.0005)
+        snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+        geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    else:
+        geom = prepare_photon_geometry(Assembly((crystal,)), catalog=CATALOG)
+    settings = AdaptiveSettings(target_rse=0.03, min_histories=24, max_histories=48, **_RULE_ONLY)
+    for reflection in case["hkl_list"]:
+        single = dict(case, hkl_list=[reflection])
+        stack = [(0.0, rows["thickness_ang"], case["composition"])]
+        baseline = case_measure(dict(single, abs_layers=stack), settings)(0, 48, rows)["cxr"]
+        assert np.any(baseline)
+        measure = case_measure(dict(single, abs_layers=geom), settings)
+        np.testing.assert_allclose(measure(0, 48, rows)["cxr"], baseline, rtol=1e-12)
+        expected = run_stopping_rule(settings, _population_measure(baseline))
+        assert expected["realized_electrons"] > 24
+        if reflection == (0, 0, 2):
+            assert expected["realized_electrons"] < 48
+
+        def replay(start, stop, _block, measure=measure, baseline=baseline):
+            ids = rows["elec_id"]
+            block = _electron_block(rows, (ids >= start) & (ids < stop))
+            block["Ne"] = stop - start
+            for key in ("elec_id", "electron_id"):
+                block[key] = block[key] - start
+            observed = measure(start, stop, block)
+            np.testing.assert_allclose(observed["cxr"], baseline[start:stop], rtol=1e-12)
+            return observed
+
+        for chunk in (7, 13):
+            actual = run_stopping_rule(settings, replay, chunk=chunk)
+            assert actual["realized_electrons"] == expected["realized_electrons"]
+            assert actual["stop_reason"] == expected["stop_reason"]
+            for key in ("mean", "relative_se"):
+                assert actual["statistics"]["cxr"][key] == pytest.approx(
+                    expected["statistics"]["cxr"][key], rel=1e-12, abs=0
+                )
+
+
+@pytest.mark.slow
+def test_live_assembly_monitor_matches_fixed_stack_prefix():
+    """Monitor the source during transport, with the foil on the escape leg only."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.adaptive import _case_geometry
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(_case(2), seed=19, Ne=48, Ne_brem=48, hkl_list=[(0, 0, 2)])
+    settings = AdaptiveSettings(target_rse=0.025, min_histories=24, max_histories=48, **_RULE_ONLY)
+    ray = _case_geometry(case)[3]
+    source = Placement(
+        "source",
+        Box((5, 5, 0.001)),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    # Split a 100 nm foil across the outgoing beam. Displace the second
+    # half along the observation direction to preserve every optical path.
+    al = SubstanceRef("medium", "aluminum")
+    split = 0.002 * ray[0] / ray[2]
+    half = Box((2, 5, 0.0001))
+    left = Placement("left", half, PlanarPose((split - 1, 0, 0.002)), al, "transport")
+    right = Placement(
+        "right",
+        CSG("intersection", half, Box((3, 6, 0.001))),
+        PlanarPose(tuple([split + 1, 0, 0.002] + 0.01 * ray)),
+        al,
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source, left, right)), catalog=CATALOG)
+    fixed = runner._transport_case(case, transport_core="per-electron")["segs"]
+    stack = [
+        (0.0, 10000.0, case["composition"]),
+        (19500.0, 20500.0, al.composition(catalog=CATALOG)),
+    ]
+    # The planar scoring frame extends through the foil and the vacuum gap.
+    reference = case_measure(dict(case, abs_layers=stack), settings)
+    masses = reference(0, 48, dict(fixed, thickness_ang=20500.0, n_layers=2))["cxr"]
+    _check_live_prefix(case, settings, geom, masses)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("aluminum", [False, True])
+@pytest.mark.parametrize("mesh", [False, True, "dented"])
+def test_live_assembly_crystal_wedge_prefix(aluminum, mesh, tmp_path):
+    """Moving a passive part along the ray preserves its wedge column."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.adaptive import _case_geometry
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(_case(2), seed=19, Ne=48, Ne_brem=48, hkl_list=[(0, 0, 2)])
+    settings = AdaptiveSettings(target_rse=0.05, min_histories=24, max_histories=48, **_RULE_ONLY)
+    ray = _case_geometry(case)[3]
+    hopg = SubstanceRef("crystal", "hopg")
+    source = Placement("source", Box((5, 5, 0.001)), PlanarPose((0, 0, 0.0005)), hopg, "transport")
+
+    def geometry(offset, *, imported=False):
+        # Enter at x = 0.020 nx, exit at z = 0.023 nz before displacement.
+        center = [0.020 * ray[0] + 0.005, 0, 0.023 * ray[2] - 0.004] + offset * ray
+        screen = Placement(
+            "screen",
+            Box((0.01, 5, 0.008)),
+            PlanarPose(tuple(center)),
+            SubstanceRef("medium", "aluminum") if aluminum else hopg,
+            "transport",
+        )
+        if imported:
+            from pyrite.campaign.cad import binding_template, freeze_inspection, inspect_stl_part
+            from tests.campaign.test_stl import _binary
+
+            path = tmp_path / "screen.stl"
+            triangles = _screen_triangles([5, 2500, 4], imported == "dented")
+            path.write_bytes(_binary(triangles))
+            data = inspect_stl_part(path, mm_per_unit=0.001)
+            data["nodes"]["/1"]["lab_mm"] = np.column_stack((np.eye(3), center)).tolist()
+            review = binding_template(data)
+            review["assignments"]["/1"] = dict(
+                path="/screen",
+                role="transport",
+                substance=dict(kind=screen.substance.kind, key=screen.substance.key),
+            )
+            snapshot = freeze_inspection(data, review, catalog=CATALOG)
+            return prepare_photon_geometry(Assembly((source,)), stl=snapshot, catalog=CATALOG)
+        return prepare_photon_geometry(Assembly((source, screen)), catalog=CATALOG)
+
+    fixed = runner._transport_case(case, transport_core="per-electron")["segs"]
+    reference = case_measure(dict(case, abs_layers=geometry(0)), settings)
+    masses = reference(0, 48, fixed)["cxr"]
+    _check_live_prefix(case, settings, geometry(0.01, imported=mesh), masses)
+
+
+def _check_live_prefix(case, settings, geom, masses, *, engine_options=None):
+    (name,) = settings.observables
+    expected = run_stopping_rule(settings, lambda start, stop, _block: {name: masses[start:stop]})
+    n = expected["realized_electrons"]
+    assert 24 < n < 48
+    for chunk in (7, 13):
+        measure = case_measure(dict(case, abs_layers=geom), settings)
+        monitor = StoppingMonitor(settings, measure)
+        live = runner._transport_case(
+            case,
+            transport_core="per-electron",
+            block_electrons=chunk,
+            block_monitor=monitor,
+            engine_options=engine_options,
+        )
+        record = monitor.record()
+        assert record["realized_electrons"] == live["segs"]["Ne"] == n
+        assert record["stop_reason"] == expected["stop_reason"]
+        np.testing.assert_allclose(measure(0, n, live["segs"])[name], masses[:n], rtol=1e-12)
+        for key in ("mean", "relative_se"):
+            assert record["statistics"][name][key] == pytest.approx(
+                expected["statistics"][name][key], rel=1e-12, abs=0
+            )
+
+
+@pytest.fixture
+def axial_residual(monkeypatch):
+    from pyrite.montecarlo.groove import SlabGeometry
+
+    # Reproduce the CI CPU's lab-to-sample rotation residual on every host.
+    residual = np.array([-7.437084071668725e-18, 0.0, 1.0])
+    original = SlabGeometry.directions
+
+    def directions(slab):
+        return original(slab)[0], residual.copy()
+
+    monkeypatch.setattr(SlabGeometry, "directions", directions)
+    return residual
+
+
+@pytest.mark.slow
+def test_live_cylinder_side_exits_match_fixed_axial_line_prefix(axial_residual):
+    _check_axial_side_exits(None)
+
+
+@pytest.mark.slow
+def test_live_stl_side_exits_match_fixed_axial_line_prefix(tmp_path):
+    _check_axial_side_exits(tmp_path)
+
+
+def _check_axial_side_exits(tmp_path):
+    """Axial escape is planar for both a cylinder and an STL cuboid."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(
+        _case(2),
+        seed=19,
+        Ne=48,
+        Ne_brem=48,
+        hkl_list=[(0, 0, 2)],
+        beam_fwhm_mm=0.0001,
+        theta_obs_rad=np.deg2rad(30.0),
+        crystal_width_mm=0.0008,
+        crystal_height_mm=0.0008,
+    )
+    mesh = tmp_path is not None
+    if mesh:
+        from tests.campaign.test_mesh_navigation import _snapshot
+
+        # Binary32 STL coordinates in 100 nm units reproduce the finite slab.
+        triangles = _screen_triangles([4, 4, 5], False) + [0, 0, 5]
+        snapshot = _snapshot(tmp_path, triangles, mm_per_unit=0.0001)
+        snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+        geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+        options = {}
+    else:
+        source = Placement(
+            "source",
+            Cylinder(0.0004, 0.001),
+            PlanarPose((0, 0, 0.0005)),
+            SubstanceRef("crystal", "hopg"),
+            "transport",
+        )
+        geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+        options = {"_crystal_shape": "cylinder"}
+    fixed = runner._transport_case(case, transport_core="per-electron", engine_options=options)[
+        "segs"
+    ]
+    end = fixed["r_mid"] + 0.5 * fixed["L_ang"][:, None] * fixed["v_hat"]
+    radius = np.linalg.norm(end[:, :2], ord=np.inf if mesh else 2, axis=1)
+    assert np.any(np.isclose(radius, 4000.0, atol=1e-8, rtol=0))
+    settings = AdaptiveSettings(target_rse=0.05, min_histories=24, max_histories=48, **_RULE_ONLY)
+    stack = [(0.0, 10000.0, case["composition"])]
+    masses = case_measure(dict(case, abs_layers=stack), settings)(0, 48, fixed)["cxr"]
+    _check_live_prefix(case, settings, geom, masses, engine_options=options)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("radius", [37000.0, 16000.0])
+def test_live_oblique_cylinder_cap_prefix(radius):
+    """Use the actual cylindrical charged boundary and oblique escape."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.adaptive import _case_geometry
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(
+        _case(2),
+        seed=19,
+        Ne=48,
+        Ne_brem=48,
+        hkl_list=[(0, 0, 2)],
+        beam_fwhm_mm=0.0001,
+        crystal_width_mm=2 * radius / 1e7,
+        crystal_height_mm=2 * radius / 1e7,
+    )
+    source = Placement(
+        "source",
+        Cylinder(radius / 1e7, 0.001),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    options = {"_crystal_shape": "cylinder"}
+    fixed = runner._transport_case(case, transport_core="per-electron", engine_options=options)[
+        "segs"
+    ]
+    ray = _case_geometry(case)[3]
+    delta = 0.5 * fixed["L_ang"][:, None] * fixed["v_hat"]
+    points = np.vstack((fixed["r_mid"] - delta, fixed["r_mid"] + delta))
+
+    def cap_radius(z):
+        hits = points + (z - points[:, 2:]) * ray / ray[2]
+        return np.linalg.norm(hits[:, :2], axis=1).max()
+
+    assert ray[2] > 0 and radius < cap_radius(0)
+    settings = AdaptiveSettings(
+        target_rse=0.025 if radius == 37000 else 0.03,
+        min_histories=24,
+        max_histories=48,
+        **_RULE_ONLY,
+    )
+    if radius == 37000.0:
+        assert cap_radius(10000) < radius
+        reference = [(0.0, 10000.0, case["composition"])]
+    else:
+        assert cap_radius(10000) > radius
+        reference = geom
+    masses = case_measure(dict(case, abs_layers=reference), settings)(0, 48, fixed)["cxr"]
+    _check_live_prefix(case, settings, geom, masses, engine_options=options)
+    if radius == 16000.0:
+        from pyrite.montecarlo.runner.adaptive import transport_case_adaptive
+
+        prepared = dict(case, abs_layers=geom)
+        live = transport_case_adaptive(
+            prepared, settings, transport_core="per-electron", block_electrons=7
+        )
+        n = live["segs"]["Ne"]
+        actual = live["adaptive_sampling"]["statistics"]["cxr"]
+        assert actual["mean"] == pytest.approx(masses[:n].mean(), rel=1e-12, abs=0)
+        slab = case_measure(dict(case, abs_layers=[(0.0, 10000.0, case["composition"])]), settings)(
+            0, 48, fixed
+        )["cxr"]
+        assert not np.allclose(masses[:n], slab[:n], rtol=1e-10, atol=0)
+        result = runner.run_case(
+            dict(prepared, adaptive_precision=settings.to_dict()), transport_core="per-electron"
+        )
+        assert result["adaptive_sampling"]["realized_electrons"] == n
+        prefix = runner.run_case(dict(prepared, Ne=n, Ne_brem=n), transport_core="per-electron")
+        for key in ("spec", "spec_characteristic", "brem_wide"):
+            np.testing.assert_array_equal(result[key], prefix[key])
+
+
+@pytest.mark.slow
+def test_live_cylinder_characteristic_prefix():
+    """Side escape from the charged cylinder must retain each primary's mass."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(
+        _case(2),
+        seed=19,
+        Ne=48,
+        Ne_brem=48,
+        beam_fwhm_mm=0.0001,
+        crystal_width_mm=0.0008,
+        crystal_height_mm=0.0008,
+    )
+    source = Placement(
+        "source",
+        Cylinder(0.0004, 0.001),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    options = {"_crystal_shape": "cylinder"}
+    fixed = runner._transport_case(case, transport_core="per-electron", engine_options=options)[
+        "segs"
+    ]
+    settings = AdaptiveSettings(
+        target_rse=0.04,
+        min_histories=24,
+        max_histories=48,
+        observables=("characteristic",),
+        band_eV=(250.0, 290.0),
+        **_RULE_ONLY,
+    )
+    measure = case_measure(dict(case, abs_layers=geom), settings)
+    masses = measure(0, 48, fixed)["characteristic"]
+    assert np.all(masses > 0)
+    _check_live_prefix(case, settings, geom, masses, engine_options=options)
+
+
+@pytest.mark.slow
+def test_assembly_independent_stopping():
+    """The same HOPG slab in charged and escape coordinates, with separate prefixes."""
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.independent import case_stopping_monitor
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(_case(2), seed=19, Ne=48, Ne_brem=48, hkl_list=[(0, 0, 2)])
+    settings = AdaptiveSettings(
+        target_rse=0.025,
+        min_histories=24,
+        max_histories=48,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.1,
+        brem_min_histories=12,
+        brem_max_histories=48,
+        **_RULE_ONLY,
+    )
+    source = Placement(
+        "source",
+        Box((5, 5, 0.001)),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    stack = [(0.0, 10000.0, case["composition"])]
+
+    def live(absorbers, chunk):
+        monitor = case_stopping_monitor(dict(case, abs_layers=absorbers), settings)
+        result = runner._transport_case(
+            case, transport_core="per-electron", block_electrons=chunk, block_monitor=monitor
+        )
+        record = monitor.record()
+        assert record["realized_electrons"] == result["segs"]["Ne"]
+        return record
+
+    expected = live(stack, 48)
+    assert expected["realized_electrons_brem"] < expected["realized_electrons"] < 48
+    assert expected["statistics"]["brem"]["mean"] > 0
+    for chunk in (7, 13):
+        actual = live(geom, chunk)
+        for key in ("realized_electrons", "realized_electrons_brem", "stop_reason"):
+            assert actual[key] == expected[key]
+        for name in ("cxr", "brem", "characteristic"):
+            observed = actual["statistics"][name]
+            reference = expected["statistics"][name]
+            for key in ("stop_reason", "stopping_population", "checks"):
+                assert observed[key] == reference[key]
+            for key in ("mean", "relative_se"):
+                assert observed[key] == pytest.approx(reference[key], rel=1e-12, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("round_source", [True, False])
+def test_prepared_source_adaptive_transport(round_source):
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import (
+        Assembly,
+        Box,
+        Cylinder,
+        Placement,
+        SubstanceRef,
+        prepare_photon_geometry,
+    )
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.adaptive import transport_case_adaptive
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(
+        _case(2),
+        seed=19,
+        Ne=48,
+        Ne_brem=48,
+        hkl_list=[(0, 0, 2)],
+        beam_fwhm_mm=0.0001,
+        theta_obs_rad=np.deg2rad(30.0),
+    )
+    shape = Cylinder(0.0004, 0.001) if round_source else Box((0.0008, 0.0008, 0.001))
+    source = Placement(
+        "source", shape, PlanarPose((0, 0, 0.0005)), SubstanceRef("crystal", "hopg"), "transport"
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    prepared = dict(case, abs_layers=geom, crystal_width_mm=None, crystal_height_mm=None)
+    explicit = dict(case, crystal_width_mm=0.0008, crystal_height_mm=0.0008)
+    opts = {"_crystal_shape": "cylinder"} if round_source else {}
+    fixed = runner._transport_case(explicit, transport_core="per-electron", engine_options=opts)[
+        "segs"
+    ]
+    settings = AdaptiveSettings(target_rse=0.05, min_histories=24, max_histories=48, **_RULE_ONLY)
+    masses = case_measure(dict(case, abs_layers=[(0.0, 10000.0, case["composition"])]), settings)(
+        0, 48, fixed
+    )["cxr"]
+    expected = run_stopping_rule(settings, lambda start, stop, _block: {"cxr": masses[start:stop]})
+    n = expected["realized_electrons"]
+    assert 24 <= n < 48
+    for chunk in (7, 13):
+        live = transport_case_adaptive(
+            prepared, settings, transport_core="per-electron", block_electrons=chunk
+        )
+        assert live["segs"]["Ne"] == n
+        assert live["assembly_digest"] == geom.digest
+        for key in ("r_mid", "v_hat", "L_ang", "electron_id"):
+            np.testing.assert_array_equal(live["segs"][key], fixed[key][fixed["electron_id"] < n])
+        for key in ("mean", "relative_se"):
+            assert live["adaptive_sampling"]["statistics"]["cxr"][key] == pytest.approx(
+                expected["statistics"]["cxr"][key], rel=1e-12, abs=0
+            )
+    result = runner._spectrum_case(prepared, live)
+    assert result["spec"].sum() > 0
+
+    with pytest.raises(ValueError, match="digest"):
+        runner._spectrum_case(explicit, live)
+    prefix = runner.run_case(dict(prepared, Ne=n, Ne_brem=n), transport_core="per-electron")
+    assert prefix["assembly_digest"] == geom.digest
+    for key in ("spec", "spec_characteristic", "brem_wide"):
+        np.testing.assert_array_equal(result[key], prefix[key])
+
+
+def test_prepared_source_refuses_mismatched_geometry():
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Cylinder, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner._case_geometry import prepared_source
+
+    part = Placement(
+        "emitter",
+        Cylinder(0.0004, 0.001),
+        PlanarPose((0, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((part,)), catalog=CATALOG)
+    case = dict(_case(2), abs_layers=geom, crystal_width_mm=None, crystal_height_mm=None)
+    with pytest.raises(ValueError, match="per-electron"):
+        prepared_source(case, geom, "cuda")
+    from pyrite._backend import xp
+
+    if xp is np:
+        for field, value, reason in [
+            ("crystal_width_mm", 0.1, "footprint"),
+            ("crystal", "silicon", "crystal"),
+            ("thickness_ang", 10, "thickness"),
+        ]:
+            with pytest.raises(ValueError, match=reason):
+                prepared_source({**case, field: value}, geom, "per-electron")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("layout", ["box", "cylinder", "offset", "mesh"])
+def test_prepared_stack_adaptive_transport(layout, tmp_path):
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner.adaptive import transport_case_adaptive
+
+    if xp is not np or _FP32:
+        pytest.skip("prepared assembly reference uses CPU double")
+    case = dict(
+        _case(2),
+        inelastic_model=None,
+        secondary_threshold_eV=None,
+        beam_fwhm_mm=0.0001,
+        seed=19,
+        Ne=48,
+        Ne_brem=48,
+        hkl_list=[(0, 0, 2)],
+        crystal_width_mm=0.02,
+        crystal_height_mm=0.02,
+    )
+    crystal = SubstanceRef("crystal", "hopg")
+    backing = SubstanceRef("medium", "aluminum")
+
+    from pyrite.geometry import Cylinder
+
+    shape = Cylinder(0.01, 0.0005) if layout == "cylinder" else Box((0.02, 0.02, 0.0005))
+
+    opts = {}
+    if layout == "mesh":
+        from tests.campaign.test_mesh_navigation import _snapshot
+
+        triangles = _screen_triangles([40, 40, 1], True) + [0, 0, 1]
+        snapshot = _snapshot(tmp_path, triangles, mm_per_unit=0.00025)
+        snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+        geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+        case.update(thickness_ang=5000.0, layer_radiators=None)
+    else:
+        pose = PlanarPose((0, 0, 0.00075))
+        if layout == "offset":
+            pose = PlanarPose((0.001, 0, 0.001))
+            case["thickness_ang"] = 12500.0
+        first = Placement("source", shape, PlanarPose((0, 0, 0.00025)), crystal, "transport")
+        last = Placement("backing", shape, pose, backing, "transport")
+        geom = prepare_photon_geometry(Assembly((first, last)), catalog=CATALOG)
+        case["layer_radiators"] = [{k: case[k] for k in ("crystal", "hkl_list", "B_ang2")}, None]
+    prepared = dict(case, abs_layers=geom)
+    explicit = prepared
+    if layout in ("box", "cylinder"):
+        if layout == "cylinder":
+            opts["_crystal_shape"] = "cylinder"
+        explicit = dict(
+            case,
+            abs_layers=[
+                (0.0, 5000.0, case["composition"]),
+                (5000.0, 10000.0, backing.composition(catalog=CATALOG)),
+            ],
+        )
+    settings = AdaptiveSettings(target_rse=0.05, min_histories=24, max_histories=48, **_RULE_ONLY)
+    fixed = runner._transport_case(explicit, transport_core="per-electron", engine_options=opts)[
+        "segs"
+    ]
+    assert set(fixed["layer"]) == ({0} if layout == "mesh" else {0, 1})
+    if layout == "offset":
+        delta = fixed["v_hat"] * fixed["L_ang"][:, None] / 2
+        starts, ends = fixed["r_mid"] - delta, fixed["r_mid"] + delta
+        b = np.flatnonzero((np.diff(fixed["layer"]) != 0) & (np.diff(fixed["electron_id"]) == 0))
+        assert len(b)
+        gap = 2500 / abs(fixed["v_hat"][b, 2])
+        np.testing.assert_allclose(
+            starts[b + 1] - ends[b], gap[:, None] * fixed["v_hat"][b], atol=1e-9
+        )
+
+        def beta(energy):
+            return np.sqrt(1 - (1 + energy / 510.99895) ** -2)
+
+        entry = fixed["E_keV"][b + 1]
+        start = fixed["E_keV"][b]
+        energy = (start + entry) / 2 if case["energy_model"] == "midpoint" else start
+        flight = fixed["L_ang"][b] / beta(energy) + gap / beta(entry)
+        np.testing.assert_allclose(fixed["t_ang"][b + 1] - fixed["t_ang"][b], flight, rtol=1e-12)
+    masses = case_measure(explicit, settings)(0, 48, fixed)["cxr"]
+    expected = run_stopping_rule(settings, lambda start, stop, _block: {"cxr": masses[start:stop]})
+    n = expected["realized_electrons"]
+    assert 24 <= n < 48
+    for chunk in (7, 13):
+        live = transport_case_adaptive(
+            prepared, settings, transport_core="per-electron", block_electrons=chunk
+        )
+        assert live["segs"]["Ne"] == n
+        for key in ("r_mid", "v_hat", "L_ang", "layer", "electron_id", "t_ang", "E_keV"):
+            np.testing.assert_array_equal(live["segs"][key], fixed[key][fixed["electron_id"] < n])
+        for key in ("mean", "relative_se"):
+            assert live["adaptive_sampling"]["statistics"]["cxr"][key] == pytest.approx(
+                expected["statistics"]["cxr"][key], rel=1e-12, abs=0
+            )
+    result = runner._spectrum_case(prepared, live)
+    prefix = runner.run_case(dict(prepared, Ne=n, Ne_brem=n), transport_core="per-electron")
+    assert prefix["assembly_digest"] == geom.digest
+    for key in ("spec", "spec_characteristic", "brem_wide"):
+        np.testing.assert_array_equal(result[key], prefix[key])
+
+
+def test_prepared_stack_ownership_guards():
+    from dataclasses import replace
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner._case_geometry import prepared_stack
+
+    first = Placement(
+        "first",
+        Box((1, 1, 0.5)),
+        PlanarPose((0, 0, 0.25)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    last = replace(first, key="last", pose=PlanarPose((0, 0, 0.75)))
+    case = dict(thickness_ang=1e7, layer_radiators=[dict(crystal="hopg")] * 2)
+
+    def geometry(other):
+        return prepare_photon_geometry(Assembly((first, other)), catalog=CATALOG)
+
+    with pytest.raises(ValueError, match="thickness"):
+        prepared_stack(case, geometry(replace(last, pose=PlanarPose((0, 0, 0.8)))))
+    narrow = replace(last, item=Box((1, 0.5, 0.5)))
+    scene, _ = prepared_stack(case, geometry(narrow))
+    assert scene.visits(np.array([0, 3e6, 0]), np.array([0, 0, 1])) == [(0, 0, 5e6)]
+    # A scattered ray sees one shared face even when translating the
+    # origin into each local frame would round the two distances apart.
+    for z in (530000.0, 590000.0, 9410000.0, 9470000.0):
+        forward = z < 5e6
+        start = np.array([0.0, 0.0, z])
+        ray = np.array([0.0, 0.0, 1.0 if forward else -1.0])
+        spans = scene.visits(start, ray)
+        assert [s[0] for s in spans] == ([0, 1] if forward else [1, 0])
+        assert [s[1] for s in spans] == [0, 0]
+        np.testing.assert_allclose([s[2] for s in spans], [abs(5e6 - z), 5e6], rtol=1e-15)
+    # Keep a real gap of one representable step in the backing centre.
+    shifted = replace(narrow, pose=PlanarPose((0, 0, np.nextafter(0.75, 1.0))))
+    separated = replace(scene, geometry=geometry(shifted))
+    assert separated.visits(np.zeros(3), np.array([0, 0, 1]))[1][1] > 0
+    with pytest.raises(ValueError, match="radiator crystal"):
+        prepared_stack(dict(case, layer_radiators=[dict(crystal="hopg"), None]), geometry(last))
+
+
+def test_prepared_offset_source_capabilities():
+    from pyrite._backend import xp
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner._case_geometry import transport_source
+
+    if xp is not np:
+        pytest.skip("prepared assembly reference uses CPU")
+    source = Placement(
+        "source",
+        Box((1, 1, 0.001)),
+        PlanarPose((0.1, 0, 0.0005)),
+        SubstanceRef("crystal", "hopg"),
+        "transport",
+    )
+    geom = prepare_photon_geometry(Assembly((source,)), catalog=CATALOG)
+    case = dict(
+        _case(2),
+        abs_layers=geom,
+        crystal_width_mm=None,
+        crystal_height_mm=None,
+        inelastic_model=None,
+        secondary_threshold_eV=None,
+    )
+
+    def resolve(capture=None, consumer=None, **changes):
+        return transport_source(dict(case, **changes), "per-electron", None, capture, consumer)
+
+    assert resolve()[2]["assembly_digest"] == geom.digest
+    with pytest.raises(ValueError, match="continuous stopping"):
+        resolve(inelastic_model="shell-soft-hard")
+    with pytest.raises(ValueError, match="continuous stopping"):
+        resolve(secondary_threshold_eV=100)
+    with pytest.raises(ValueError, match="without coupled transport"):
+        resolve(photon_transport=True)
+    with pytest.raises(ValueError, match="retained CPU"):
+        resolve(capture=object())
+    with pytest.raises(ValueError, match="retained CPU"):
+        resolve(consumer=object())
+
+
+def test_prepared_axial_detector_preserves_exact_alignment(axial_residual):
+    from pyrite.montecarlo.runner._case_geometry import _case_geometry
+    from pyrite.montecarlo.transport._photon_geometry import PhotonGeometry
+
+    angle = np.deg2rad(30.0)
+    case = dict(E_grid=(1, 3, 1), theta_obs_rad=angle, tilt_deg=30.0)
+    np.testing.assert_array_equal(_case_geometry(case)[3], axial_residual)
+    case["abs_layers"] = PhotonGeometry((), "test")
+    np.testing.assert_array_equal(_case_geometry(case)[3], [0, 0, 1])
+    case["theta_obs_rad"] = np.nextafter(angle, 1.0)
+    np.testing.assert_array_equal(_case_geometry(case)[3], axial_residual)
+
+
+def test_prepared_offset_first_hit_and_reverse_flight():
+    """A vertical ray misses the entrance crystal but reaches the offset plate."""
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner._case_geometry import prepared_stack
+
+    shape = Box((2, 2, 1))
+    source = Placement(
+        "source", shape, PlanarPose((0, 0, 0.5)), SubstanceRef("crystal", "hopg"), "transport"
+    )
+    screen = Placement(
+        "screen", shape, PlanarPose((1.5, 0, 3.5)), SubstanceRef("medium", "aluminum"), "transport"
+    )
+    geom = prepare_photon_geometry(Assembly((source, screen)), catalog=CATALOG)
+    case = dict(thickness_ang=4e7, layer_radiators=[dict(crystal="hopg"), None])
+    scene, _ = prepared_stack(case, geom)
+    forward = np.array([0.0, 0.0, 1.0])
+    pos = np.array([2e7, 0.0, 0.0])
+    assert scene.entered([pos, -pos], [forward, forward]).tolist() == [True, False]
+    clock = np.zeros(1)
+    assert scene.advance(pos, forward, clock, 0, 510.99895, None) == (1, 1e7, [])
+    np.testing.assert_array_equal(pos, [2e7, 0, 3e7])
+    # K = mc² gives gamma = 2.
+    assert clock[0] == pytest.approx(3e7 * 2 / np.sqrt(3), rel=1e-15)
+    assert scene.visits(np.array([0.75e7, 0, 4e7]), -forward) == [(1, 0, 1e7), (0, 2e7, 1e7)]
+
+
+def test_prepared_mesh_bore_visits(tmp_path):
+    from pyrite.geometry import prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.runner._case_geometry import prepared_stack
+    from tests.campaign.test_mesh_navigation import _sheared_frame, _snapshot
+
+    snapshot = _snapshot(tmp_path, _sheared_frame() + [0, 0, 1])
+    snapshot["bindings"]["assignments"]["/1"]["substance"] = dict(kind="crystal", key="hopg")
+    geom = prepare_photon_geometry(stl=snapshot, catalog=CATALOG)
+    scene, _ = prepared_stack(dict(thickness_ang=2e7), geom)
+    assert scene.visits(np.zeros(3), np.array([0, 0, 1])) == []
+    assert scene.visits(np.array([-3e7, 0, 1e7]), np.array([1, 0, 0])) == [
+        (0, 0, 2e7),
+        (0, 2e7, 2e7),
+    ]

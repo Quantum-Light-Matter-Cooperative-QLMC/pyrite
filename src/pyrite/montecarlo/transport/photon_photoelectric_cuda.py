@@ -82,6 +82,12 @@ def sample_vacancy_relaxation_cuda(element, designators, start, uniforms, *, cut
     from ..._backend import select_cupy_backend
 
     cp = select_cupy_backend().xp
+    return _vacancy(cp, element, shells, start, draws, cutoff_eV, capacity)
+
+
+def _vacancy(cp, element, shells, start, draws, cutoff_eV, capacity):
+    """Launch with validated shell indices and contiguous draw rows."""
+    n = shells.size
     transitions = cp.empty((n, capacity), dtype=cp.int32)
     terminal = cp.empty((n, capacity + 1), dtype=cp.int32)
     emitted = cp.empty((n, capacity, 3))
@@ -171,6 +177,16 @@ def sample_photoelectric_cuda(
     from ..._backend import select_cupy_backend
 
     cp = select_cupy_backend().xp
+    rates = (
+        _photoelectric_rates(element, energy, host_relaxation_table(element))
+        if energy.size
+        else None
+    )
+    return _absorb(cp, element, energy, rays, draws, rates, cutoff_eV, capacity, require_complete)
+
+
+def _absorb(cp, element, energy, rays, draws, rates, cutoff_eV, capacity, require_complete):
+    """Launch with validated contiguous inputs and accessible subshell rates."""
     n = len(energy)
     electron, primary = cp.empty((n, 4)), cp.empty(n, dtype=cp.int32)
     transitions = cp.empty((n, capacity), dtype=cp.int32)
@@ -182,8 +198,6 @@ def sample_photoelectric_cuda(
         cp.empty(n, dtype=cp.int32),
     )
     if n:
-        host = host_relaxation_table(element)
-        rates = _photoelectric_rates(element, energy, host)
         table = device_relaxation_table(cp, element, cp.cuda.Device().id)
         photoelectric_kernel(cp)(
             ((n + 127) // 128,),

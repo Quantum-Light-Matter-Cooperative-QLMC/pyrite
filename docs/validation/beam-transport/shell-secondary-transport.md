@@ -200,3 +200,40 @@ making `daughter_keys` population-dependent fails the block-invariance anchor
 (`tests/montecarlo/cascades/test_cascade_lineage.py`), so it is not vacuous.
 
 Supersedes the dense-track stream description above. Verdict: `rederived` (unchanged).
+
+## Independent check of birth across bounded visits
+
+For PENELOPE-2024 §3.2.5.4, Eqs. 3.137–3.138 and §4.2, let
+$s=\sum_j\ell_j+\sum_j g_j$ include material up to the event and all
+intervening gaps in Å. Birth at $\mathbf r_0+s\hat{\mathbf d}$ equals
+advancing half the last row from its midpoint. The child inherits the
+endpoint clock and separate bunch offset. At an exit the incident material
+supplies the collision channel. The outgoing ray determines the next
+positive interval without displacement. Opposite transverse recoil gives
+$\phi_s=(\phi+\pi)\bmod 2\pi$ in the incoming frame. The distant transverse
+branch retains cosine $1/2$.
+
+Let $E^-$ be kinetic energy after stopping, $W$ the sampled loss and $B$
+the substituted binding energy, zero for other channels. In keV set
+$T=W-B$, $R=E^--W$, $I=\mathbf{1}_{T>T_s}$ and $A=\mathbf{1}_{R\le E_c}$.
+The local balance is
+
+$$
+E^-=(1-A)R+IT+\bigl[AR+(1-I)T\bigr]+B.
+$$
+
+The bracket is the local deposit. Absorption deposits the parent residual
+independently of daughter production. For a transported child $IT$ cancels
+its input in the history sum.
+
+Independent comparison at `c6370bf15` found that `collide` samples at
+row-start energy in the incident region and subtracts the transfer after
+stopping. Four parent draws leave the key determined by parent key,
+process and hard ordinal before threshold filtering. In
+`test_birth_on_exit_and_lineage`, 2 Å of vacuum and 1 Å of material
+give $7+2/\beta(16)+1/\beta(15.9375)=19.27561984808238$ Å with a
+separate 4 Å offset. A 100 eV unbound transfer leaves 15.775 keV
+and launches 0.1 keV at a 0.05 keV threshold. At equality it deposits
+that share. Seed 2112, root zero and ordinal 3 give key
+`2297332750164230771`. Verdict **rederived** for one scheduled birth.
+The caller owns subsequent tracking.

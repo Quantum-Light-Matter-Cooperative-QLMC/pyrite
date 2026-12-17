@@ -38,6 +38,7 @@ from ....materials.photon_cross_sections import (
     PHOTON_CHANNELS,
     _table,
 )
+from ...transport._photon_geometry import layer_compositions
 
 # The paired benchmark can restore independent table builds and lookups.
 _USE_EXACT_MU_CACHE = True
@@ -104,7 +105,7 @@ def escape_mu_tables(request, abs_comp):
     A scoring case reuses those tables across its blocks on the same device.
     """
     if request.layers is not None:
-        compositions = tuple(comp for _, _, comp in request.layers)
+        compositions = layer_compositions(request.layers)
     elif request.groove is not None:
         compositions = (abs_comp,)
     else:

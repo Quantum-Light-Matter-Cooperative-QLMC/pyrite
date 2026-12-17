@@ -60,7 +60,7 @@ def test_profile_case_and_identity_survive_independent_composition(profile_parts
     assert isinstance(configured, ProfileSimulation)
     assert configured.detector_id == detector_id
     assert configured.scene.detector.response is None
-    assert set(asdict(configured.scene)) == {"beam", "target", "detector", "filters"}
+    assert set(asdict(configured.scene)) == {"beam", "target", "detector", "filters", "assembly"}
     assert set(asdict(configured.scene)["detector"]) == {"pose", "size_mm", "pixels"}
     assert configured.observation.detector == "detector"
     assert configured.observation.response == detector.response

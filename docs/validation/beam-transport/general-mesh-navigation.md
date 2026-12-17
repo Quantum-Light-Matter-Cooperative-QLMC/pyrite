@@ -50,8 +50,7 @@ endpoints. The lab points are reconstructed in binary64.
 The probe assumes closed, outward, non-self-intersecting shells. It checks
 topology and the sampled crossing sequence. It cannot establish global
 absence of intersections, detect missing CAD features or certify arbitrary
-grazing contacts. Work per ray scans every triangle. No production backend
-uses this calculation.
+grazing contacts. Work per ray scans every triangle. Saved CPU triangle filters also use this calculation.
 
 ## Fixture comparisons
 
@@ -93,3 +92,28 @@ cases. The combined regression stacks two annuli on a shared face before
 a vacuum gap and foil. At both resolutions, reversing the ray reverses
 the owner sequence and preserves material lengths. An axial ray in the
 bore reaches only the foil.
+
+## Saved triangle shells
+
+Let $R$ map sample axes to lab axes. With a common origin, the lab
+line in mm is $10^{-7}Rp+tRd$ for a sample origin $p$ in Å and unit
+direction $d$. Orthogonality preserves speed, so $t$ is in mm. Place
+the outward triangles in the lab and apply the signed-volume quotient
+above. Every transverse crossing lies on a triangle. Sorting distinct
+hits needs no plane-count limit.
+
+Independent interpolation on the 33-sided annulus at $x=0$ gives
+inner intercept $h=0.9966007265356246$ mm from the stored binary32
+vertices. From $y=\pm3$ mm toward the centre, the two intervals are
+$[3-2h,3-h)$ and $[3+h,3+2h)$ mm. Both directions matched exactly.
+
+## Triangle shadows
+
+For source $p(u)=p_0+u(p_1-p_0)$ and direction $d$, each oriented edge
+test $d\cdot((a-p(u))\times(b-p(u)))$ is affine because the quadratic
+cross product vanishes. Intersect its signed nonnegative band with
+those of the other edges and with positive depth. Exact rational
+bounds separate the open pieces. Coincident copies of the same plane
+count once. Persistent conflicting normals and coplanar contacts are
+refused. Independent review checked the signed projection and its
+[escape integral](../radiation-physics/segment-escape-average.md#direct-triangle-projection).

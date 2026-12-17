@@ -36,12 +36,48 @@ Sources:
 Assumptions taken from the row:
 
 - The cylinder axis is parallel to sample z, and the material is homogeneous.
-- Bodies are disjoint, which is tested conservatively on bounding boxes.
+- Bodies are disjoint. Two cylinders can also use the
+  [projected clearance check](#projected-cylinder-clearance) below.
 - Tangent rays carry zero path.
 - Charged transport runs only on the CPU lockstep and per-electron cores.
   CUDA, Ferrite, grooves and in-stack pair conversion refuse the cylinder.
 - Lengths are in Å. The private transport API boundary is the only place that
   uses mm.
+
+## Projected cylinder clearance
+
+Independent verification rederived this clearance test.
+For a unit direction $n$ in the common frame, write $u_i=n\cdot e_i$
+for the components in a cylinder's local orthonormal frame. The support
+radius of a disk of radius $R$ times the interval $[-h,h]$ is
+
+$$
+s(n) = R\sqrt{u_x^2+u_y^2} + h |u_z|.
+$$
+
+Cauchy–Schwarz bounds the transverse term, attained at the rim in
+the transverse direction. The sign of $u_z$ selects the cap. An axial
+projection returns $h$ and a transverse projection returns $R$.
+The support radius and centre projection are lengths, both in mm
+during assembly compilation or both in Å during queue validation.
+
+For a box with half lengths $a_i$, independent choice of the sign of
+each local coordinate gives $s(n)=\sum_i a_i |n\cdot e_i|$. The
+two bodies can use different support functions on the same axis.
+A transverse unit direction $(0.6,0.8,0)$ gives 0.5 mm for box half
+lengths $(0.3,0.4,2)$ mm. A parallel cylinder of radius 1 mm with
+its centre 1.52 mm away along that direction leaves a 0.02 mm gap.
+Swapping the two bodies reverses the direction and preserves both
+absolute projections.
+
+Try the centre difference and its projections onto both local xy planes.
+Normalize each nonzero candidate. A gap on any one direction exceeding
+the [frame and cancellation margin](photon-charged-reentry.md#separated-union-components)
+proves separation. The finite set can miss other separating directions.
+For two parallel unit-radius rods at relative offset $(1.26,1.68,1)$ Å,
+the transverse distance is 2.1 Å. Turning the second axis along
+$(0.6,0.8,0)$ puts the centre of its near cap at $(0.06,0.08,1)$ Å,
+inside the first rod of half-length 2 Å. The rotated pair must fail.
 
 ## Independent derivation (before implementation inspection)
 
@@ -430,3 +466,115 @@ lineage bookkeeping untouched. The limitations above still apply:
 - the outside-entering-row precondition of the core;
 - the inherited bounding-box contact tolerance;
 - Ferrite and groove refusals checked by inspection only.
+
+## Distant origins and grazing restarts
+
+For a nonaxial ray, the perpendicular distance to the axis in the
+transverse plane is $|p_xd_y-p_yd_x|/\sqrt a$. Subtracting its square
+from $R^2$ gives the squared half-chord in that plane. Equivalently,
+
+$$
+\Delta=aR^2-(p_xd_y-p_yd_x)^2.
+$$
+
+This avoids subtracting two terms of order $|p|^2$ just to recover
+$R^2$ for a distant radial approach. The host computes the transverse
+terms in NumPy extended precision where available, then uses the same
+conjugate roots. The axial band retains binary64 arithmetic to match
+cap identification in the assembly preview.
+
+The squared radius residual and determinant can themselves lose digits.
+The refinement threshold compares $|c|$ to $|p_\perp|^2+R^2$ and
+$|\Delta|$ to $aR^2+(|p_xd_y|+|p_yd_x|)^2$. Use a relative guard of
+eight times the working epsilon divided by binary64 epsilon, capped at
+0.01. This is a trigger for recalculation, never a geometric tolerance.
+Recompute $b,c,\Delta$ as fractions of the original binary64 inputs
+before rounding. Independent review identified a nearly tangent inward
+ray from $(3,4)\times10^6$ Å where refining only the latter two changed
+the small exit distance. The corrected exit is
+$4.440892098500626\times10^{-10}$ Å.
+
+At a distance of $10^{10}$ Å, a ray through the axis of a cylinder of
+radius 10 Å has endpoints $10^{10}\pm10$ Å. At offset 6 Å the half-chord
+is 8 Å. Optical depth 0.5 at a rate of 0.1 per Å places the first
+collision 5 Å after entry. Electron and positron re-entry traverse
+that same chord and close the ledger. Tests compare both directions,
+ordinary and distant rays, near-side starts and grazing rays against
+100-digit direct quadratic roots. The two-unit-in-the-last-place
+allowance covers endpoint rounding on these fixtures. Endpoints closer
+than binary64 can resolve are outside this check.
+
+Independent verdict for the radial equation and sign conventions
+was `rederived`. This change affects explicitly selected host cylinders.
+It does not alter a default slab model or admit a device route.
+
+## Prepared assembly placement
+
+For a cylinder of radius $r$ and length $L$ at composed centre $t$ in mm,
+`_placed_cylinder` gives the CPU navigator centre $10^7 t$, radius $10^7 r$
+and half-length $5 × 10^6 L$ in Å. Rotation about +z preserves the squared
+transverse distance. Reversing the axis swaps the included and excluded
+caps for rays in a cap plane. A tilted axis changes the side equation.
+For an orthonormal matrix $Q$ with the local axes as rows, the ray in
+the cylinder frame is $Q(x-c)+s Qv$. This preserves the distance $s$ in Å.
+The radial quadratic and half-open cap test then use local coordinates.
+The reversed cylinder includes the upper sample cap in the transverse
+ray test. At a local offset of 6 mm a 10 mm radius gives a 16 mm chord.
+See the [prepared queue comparison](photon-charged-reentry.md#prepared-cylinders).
+
+After the shared projection repair, the independent verifier rederived
+both frame changes and confirmed that both axial side contacts give
+zero path and that the charged lower-cap direction has exactly zero
+axial component.
+
+### Common-frame Boolean cylinders
+
+Sort the distinct radii $R_i$ and half-lengths $h_j$ in increasing order.
+For cylindrical radius $\rho$, take the first index with $\rho<R_i$
+and the first with $-h_j\le z<h_j$. If either index is absent, every
+leaf is outside. A leaf with indices $(k,l)$ owns precisely the bands
+$i\le k$ and $j\le l$. This includes the lower cap and excludes the
+upper one for cap-parallel rays. An axial rim ray is outside.
+
+Evaluate the Boolean expression on these band pairs. A nonempty rectangle
+starting at the smallest indices describes a single filled cylinder.
+All other patterns fail admission. Comparing full lengths preserves their
+order without rounding half-lengths. A one-ulp step in radius leaves a
+distinct band. The test also covers a shell with its core restored and
+a reversed axis. The compiled leaves must have identical poses.
+
+### Scene filter replay
+
+For a lab centre $c$ in mm and local axes in the columns of $B$, let $R$
+map sample vectors into the lab. The local ray in Å is
+$B^T(Ro-10^7c+sRd)$ with sample origin $o$ in Å, unit direction $d$
+and forward distance $s$ in Å. Rotation preserves the radius and half
+length. The checkpoint stores the rows of $B^T R$ and the centre
+$10^7 R^T c$ separately from the authored manifest.
+
+Independent review of `test_scene_round_filter_replay` gives the axial
+interval [49,950,000, 50,050,000] Å after a 5° sample rotation. The
+parallel ray at (0.4, 0.4) mm misses the 0.5 mm radius despite crossing
+the enclosing square. Changing only the saved radius invalidates replay.
+The same geometry reloads from the intersection of two coaxial rods
+when their [membership bands](#common-frame-boolean-cylinders) fill one rod.
+
+## Adaptive source frame
+
+The prepared source uses the same circular exit root as a fixed CPU
+run. With a centred axial cylinder, convert half width $R$ in Å to
+diameter $R/(5\times10^6)$ in mm. The sample front is zero and its
+back is twice the axial half length. At the origin with $R=5$ Å and
+direction $(3/5,0,4/5)$, the side is $25/3$ Å away, before a cap
+at $z=10$ Å. At $y=4$ Å a positive x ray travels 3 Å to the side
+versus 5 Å to the bounding square. Independent review confirmed the
+same dimensions and outgoing root across retained transport blocks.
+
+## Contiguous coaxial layers
+
+For common radius $R$ the radial inequality $x^2+y^2<R^2$ is independent
+of the axial layer. Compare the positive radial exit with the next
+interface or cap. Each homogeneous band owns its own tables. The
+single-band limit recovers the finite rod. Independent review checked
+this reduction. The seeded [stack replay](adaptive-sample-size-stopping.md#prepared-contiguous-stacks)
+compares a circular film and backing against explicit layers.

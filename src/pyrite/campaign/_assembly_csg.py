@@ -3,89 +3,31 @@
 Validation: general-csg-navigation
 """
 
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import numpy as np
 
-from .assembly import CSG, Placement, _compose
+from .._planar_geometry import PlanarPose
+from ..montecarlo.transport._boolean import _DIFFERENCE, _INTERSECTION, _UNION, Program
+from .assembly import CSG, Box, Cylinder, Placement, Quadric, Sphere, TriangleShell, _compose
 
-_UNION, _INTERSECTION, _DIFFERENCE = -1, -2, -3
 _OP = {"union": _UNION, "intersection": _INTERSECTION, "difference": _DIFFERENCE}
 
 
-@dataclass(frozen=True, slots=True)
-class Program:
-    """Postfix expression. Nonnegative instructions index placed primitives."""
-
-    leaves: tuple[Placement, ...]
-    code: tuple[int, ...]
-
-    def evaluate(self, membership: Iterator[bool | np.ndarray]):
-        """Point or raster membership, evaluating the same bounded set expression.
-
-        Set indicators use OR, AND and left AND NOT right. Equal operands
-        give an empty difference. Validation: general-csg-navigation
-        """
-        stack: list[bool | np.ndarray] = []
-        for op in self.code:
-            if op >= 0:
-                stack.append(next(membership))
-                continue
-            right, left = stack.pop(), stack.pop()
-            if op == _UNION:
-                stack.append(left | right)
-            elif op == _INTERSECTION:
-                stack.append(left & right)
-            else:
-                # A minus B = A intersect (A symmetric difference B).
-                stack.append(left & (left ^ right))
-        return stack[0]
-
-    def events(
-        self, clip: Callable[[Placement], Iterable[tuple[float, float]]]
-    ) -> dict[float, list[int]]:
-        """Group simultaneous changes by exact forward distance in mm.
-
-        ADR-0025 uses half-open forward intervals. Each finite chord
-        contributes two endpoints when hi > lo, none for a tangent.
-        Validation: general-csg-boundaries
-        """
-        events: dict[float, list[int]] = {}
-        for i, leaf in enumerate(self.leaves):
-            for lo, hi in clip(leaf):
-                if not np.isfinite([lo, hi]).all():
-                    raise ValueError("CSG requires representable crossing distances")
-                if hi > lo:
-                    events.setdefault(lo, []).append(i)
-                    events.setdefault(hi, []).append(i)
-        return events
-
-    def intervals(
-        self, clip: Callable[[Placement], Iterable[tuple[float, float]]]
-    ) -> Iterator[tuple[float, float]]:
-        """Emit each maximal forward material span, in order, in mm.
-
-        A primitive contributes [lo, hi). All changes at an identical endpoint
-        are simultaneous. Only a change of final membership creates a boundary.
-        A clipped quadric has at most four endpoints, hence at most 256 events.
-        Validation: general-csg-navigation
-        """
-        events = self.events(clip)
-        active = [False] * len(self.leaves)
-        start = None
-        for distance, changes in sorted(events.items()):
-            for index in changes:
-                active[index] = not active[index]
-            inside = self.evaluate(iter(active))
-            if inside and start is None:
-                start = distance
-            elif not inside and start is not None:
-                yield start, distance
-                start = None
+def primitive_kind(item):
+    for shape, kind in (
+        (Box, "box"),
+        (Cylinder, "cylinder"),
+        (Sphere, "sphere"),
+        (TriangleShell, "triangleshell"),
+        (Quadric, "quadric"),
+    ):
+        if isinstance(item, shape):
+            return kind
+    raise TypeError("expected a bounded analytic primitive")
 
 
-def compile_solid(part: Placement) -> Program:
+def compile_solid(part: Placement) -> Program[Placement]:
     """Compose child-to-parent poses and flatten a validated solid expression.
 
     One leaf per use in left-to-right postfix order, even for shared
@@ -106,3 +48,220 @@ def compile_solid(part: Placement) -> Program:
 
     emit(part)
     return Program(tuple(leaves), tuple(code))
+
+
+def _single_cylinder(program):
+    """Recognize one filled cylinder in a common rigid frame (mm).
+
+    Each concentric leaf is a prefix on both radius and absolute axial
+    distance. Evaluate the Boolean expression on every pair of threshold
+    bands, indexed by their upper bounds. Outside the largest bounds all
+    leaves are false. Common cap and tangent conventions select the same
+    adjacent band at ties (PENELOPE §1.4.4 continuation). An intersection
+    selects the smaller radius and shorter length independently.
+    Validation: cylinder-scene-boundary, photon-charged-reentry
+    """
+    first = program.leaves[0]
+    if any(
+        not isinstance(leaf.item, Cylinder) or leaf.pose != first.pose for leaf in program.leaves
+    ):
+        return None
+    if len(program.leaves) == 1:
+        return first
+    radii = np.unique([leaf.item.radius_mm for leaf in program.leaves])
+    lengths = np.unique([leaf.item.length_mm for leaf in program.leaves])
+
+    def bands(rod):
+        return (radii[:, None] <= rod.radius_mm) & (lengths <= rod.length_mm)
+
+    occupied = program.evaluate(bands(leaf.item) for leaf in program.leaves)
+    radial, axial = np.nonzero(occupied)
+    if not radial.size:
+        return None
+    rod = Cylinder(float(radii[radial.max()]), float(lengths[axial.max()]))
+    return replace(first, item=rod) if np.array_equal(occupied, bands(rod)) else None
+
+
+def _bounds(item, pose: PlanarPose) -> tuple[np.ndarray, np.ndarray]:
+    """Conservative local bounds. A cutter cannot enlarge its host."""
+    if isinstance(item, CSG):
+        left = _bounds(item.left, _compose(pose, item.left_pose))
+        if item.operation == "difference":
+            return left
+        right = _bounds(item.right, _compose(pose, item.right_pose))
+        if item.operation == "union":
+            return np.minimum(left[0], right[0]), np.maximum(left[1], right[1])
+        return np.maximum(left[0], right[0]), np.minimum(left[1], right[1])
+    center = np.asarray(pose.center_mm)
+    if isinstance(item, (Box, Quadric)):
+        axes = np.asarray((pose.x_axis, pose.y_axis, pose.normal))
+        radius = np.asarray(item.size_mm) @ np.abs(axes) / 2
+    elif isinstance(item, Cylinder):
+        transverse = np.hypot(pose.x_axis, pose.y_axis)
+        radius = item.radius_mm * transverse + item.length_mm / 2 * np.abs(pose.normal)
+    else:
+        radius = item.radius_mm
+    return center - radius, center + radius
+
+
+def _rectangular_bands(operation, left, right):
+    """Exact half-open set operations on nonempty boxes in mm.
+
+    A union fills its enclosing box iff the volumes agree. A cut can
+    leave one box only when the overlap removes a full face slab.
+    Validation: general-csg-navigation
+    """
+    from math import prod
+
+    pairs = tuple(zip(left, right, strict=True))
+    overlap = tuple((max(a, c), min(b, d)) for (a, b), (c, d) in pairs)
+    disjoint = any(a >= b for a, b in overlap)
+    if operation == "intersection":
+        if disjoint:
+            raise ValueError("empty CSG intersection")
+        return overlap
+    if operation == "union":
+
+        def volume(bands):
+            return prod(b - a for a, b in bands)
+
+        hull = tuple((min(a, c), max(b, d)) for (a, b), (c, d) in pairs)
+        common = 0 if disjoint else volume(overlap)
+        if volume(hull) != volume(left) + volume(right) - common:
+            raise ValueError("nonrectangular CSG union")
+        return hull
+    if disjoint:
+        return left
+    # Every remaining band on either side of the overlap defines a
+    # possible full slab. Two or more would leave a split or a notch.
+    slabs = []
+    for i, ((a, b), (c, d)) in enumerate(zip(left, overlap, strict=True)):
+        for low, high in ((a, c), (d, b)):
+            if low < high:
+                slabs.append((*left[:i], (low, high), *left[i + 1 :]))
+    if len(slabs) != 1:
+        raise ValueError("empty or nonrectangular CSG difference")
+    return slabs[0]
+
+
+def _rectangular_box(solid: CSG):
+    """Reduce a translated Boolean solid to one box in the solid frame (mm).
+
+    Require every intermediate result to be a single nonempty box.
+    Validation: general-csg-navigation
+    """
+    from fractions import Fraction
+
+    def intervals(item, offset):
+        if isinstance(item, Box):
+            for i, side in enumerate(item.size_mm):
+                half = Fraction(side) / 2
+                yield offset[i] - half, offset[i] + half
+            return
+        if not isinstance(item, CSG):
+            raise ValueError("CSG requires translated boxes")
+
+        def child_bounds(child, pose):
+            if pose.normal != (0, 0, 1) or pose.x_axis != (1, 0, 0):
+                raise ValueError("CSG operands must have identity rotation")
+            center = tuple(x + Fraction(y) for x, y in zip(offset, pose.center_mm, strict=True))
+            return intervals(child, center)
+
+        left = tuple(child_bounds(item.left, item.left_pose))
+        right = tuple(child_bounds(item.right, item.right_pose))
+        yield from _rectangular_bands(item.operation, left, right)
+
+    return _exact_box(intervals(solid, (0, 0, 0)))
+
+
+def _exact_box(intervals):
+    sizes, centers = [], []
+    for low, high in intervals:
+        middle = (low + high) / 2
+        try:
+            width, center = float(high - low), float(middle)
+        except OverflowError as error:
+            raise ValueError("unrepresentable CSG box") from error
+        if width != high - low or center != middle or width / 2 != (high - low) / 2:
+            raise ValueError("unrepresentable CSG box")
+        sizes.append(width)
+        centers.append(center)
+    return Box(tuple(sizes)), tuple(centers)
+
+
+def rectangular_placement(part: Placement) -> tuple[Box, PlanarPose]:
+    """One common rigid placement for Scene and coupled queues, in mm.
+
+    Validation: general-csg-navigation, photon-charged-reentry
+    """
+    if isinstance(part.item, Box):
+        return part.item, part.pose
+    if not isinstance(part.item, CSG):
+        raise ValueError("expected a box or rectangular Boolean solid")
+    box, center = _rectangular_box(part.item)
+    return box, _compose(part.pose, PlanarPose(center))
+
+
+def local_boxes(part, program):
+    """Reduce translated leaves before rotating a filled component into place.
+
+    Common rigid motion preserves half-open membership. Sum translations as
+    exact fractions in mm. Refuse a different composed world frame or an inexact local
+    offset. Identity placement recovers the original axis-aligned grid.
+    Validation: general-csg-navigation, photon-charged-reentry, photon-charged-coupling
+    """
+    from fractions import Fraction
+
+    if not all(isinstance(leaf.item, Box) for leaf in program.leaves):
+        return ()
+
+    def centers(item, offset):
+        if isinstance(item, Box):
+            yield offset
+            return
+        for child, pose in ((item.left, item.left_pose), (item.right, item.right_pose)):
+            if pose.normal != (0, 0, 1) or pose.x_axis != (1, 0, 0):
+                raise ValueError("expected translated leaves")
+            yield from centers(
+                child, tuple(a + Fraction(b) for a, b in zip(offset, pose.center_mm, strict=True))
+            )
+
+    leaves = []
+    try:
+        for leaf, center in zip(program.leaves, centers(part.item, (0, 0, 0)), strict=True):
+            x, y, z = map(float, center)
+            pose = PlanarPose((x, y, z))
+            if pose.center_mm != center or _compose(part.pose, pose) != leaf.pose:
+                return ()
+            leaves.append(replace(leaf, pose=pose))
+    except (ValueError, OverflowError):
+        return ()
+    blocks = separated_boxes(Program(tuple(leaves), program.code))
+    return tuple(replace(block, pose=_compose(part.pose, block.pose)) for block in blocks)
+
+
+def separated_boxes(program):
+    """Recognize disjoint filled orthotopes in a translated box program (mm).
+
+    Every face is a grid cut. Half-open membership is constant on each
+    cell, so a filled block equals its enclosing box. The caller must
+    prove positive pairwise gaps before using any blocks as visits.
+    Validation: general-csg-navigation, photon-charged-reentry
+    """
+    from ..montecarlo.transport._cell_grid import occupied_blocks
+
+    if any(
+        not isinstance(p.item, Box) or p.pose.normal != (0, 0, 1) or p.pose.x_axis != (1, 0, 0)
+        for p in program.leaves
+    ):
+        return ()
+
+    parts = []
+    leaves = [(p.pose.center_mm, p.item.size_mm) for p in program.leaves]
+    for intervals in occupied_blocks(leaves, program.evaluate):
+        try:
+            item, center = _exact_box(intervals)
+        except ValueError:
+            return ()
+        parts.append(replace(program.leaves[0], item=item, pose=PlanarPose(center)))
+    return tuple(parts)

@@ -496,3 +496,190 @@ Measured: the traced seed falls from 7602 to 8.03e-07, inside the healthy popula
 New anchors, all in `tests/montecarlo/spectrum/test_xray_dispersion.py`: `test_the_two_cycle_root_is_rejected_rather_than_returned`, `test_the_rejected_root_would_otherwise_have_passed_the_energy_window` (which pins that the 10 eV cut cannot serve as the guard), `test_a_converged_root_is_untouched_by_the_guard`, and `test_the_guard_is_inert_across_the_xray_regime`.
 
 **Still owed on this row.** Section 2 above still presents the contraction rate as unconditional; it wants rewriting to state the domain in which it holds, and the `rederived` verdict wants re-confirming in fresh context at the same time. That belongs to whoever owns this validation, not to the branch that found the defect. `cbs-amplitude` carries the matching correction for its `v·g → 0` row.
+
+## Prepared oriented boxes on CPU
+
+For a unit ray $n$ in the common frame and an active emitting face
+$e\cdot r=b$, the outward normal satisfies $m=e\cdot n>0$.
+The distance is $(b-e\cdot r)/m$, so its dimensionless gradient is
+$h=-e/m$ and $n\cdot h=-1$. Tangential continuity changes the normal
+component of the normalized wave vector by
+$\sqrt{m^2-2\delta+\delta^2}-m$, giving $n+\delta h$ to first order
+away from critical incidence. With $e=(0.6,0,0.8)$ and $n=(0,0,1)$,
+$h=(-0.75,0,-1)$. A 4 Å shift along x shortens the path by 3 Å.
+
+The crystal orientation is specified in the common frame. The solid pose
+rotates its faces only. Check flight containment before splitting, and
+restart the fractional distance from zero on every flight. This keeps
+the result independent of preceding rows in a replay block.
+
+For Boolean screens of a different composition the [signed crossing argument](xray-layered-escape-phase.md#boolean-screens)
+gives a zero passive gradient when parallel faces cancel.
+The emitting composition then sets the root.
+
+For an isolated Boolean emitter with a single lattice frame, write its forward
+material as $[0,b_0)$ followed by $[a_j,b_j)$. On each open piece, the
+signed counts of [positive crossings](xray-layered-escape-phase.md#boolean-screens)
+sum to one because the source starts inside and the ray ends outside.
+If only one normal family remains after cancellation, its count is
+therefore one and its gradient is $h$. The clamp contributes zero.
+Independent review checked a tilted void with a 2000 Å normal thickness
+and $|p\cdot n|=0.8$ for unit $p$. Its 2500 Å chord removes a constant
+length, leaving the horizontal exit gradient unchanged.
+
+A strictly convex STL emitter uses its unique active exit plane. In the
+shifted tetrahedron the downstream gradient is $(-3,-1.5,-1)$. If two
+faces tie over an entire piece the direction derivative can depend on
+the chosen facet. Reject that case before evaluating the root.
+Independent review confirmed the guard after identifying an order-dependent
+edge hit. Check both halves of the
+charged flight from its midpoint against the first contiguous visit.
+The mm check allows 16 binary64 epsilons times the largest coordinate
+bound for cancellation at an endpoint. The separate Å partition still
+requires material ownership on every open piece. A void between the
+midpoint and an endpoint invalidates the flight.
+
+### Cylinder side and cap exits
+
+For the [affine cylinder pieces](segment-escape-average.md#finite-cylinders-on-the-host)
+a side exit has a constant radial normal $e$. Implicit differentiation of
+the radial constraint gives $\nabla L=-e/(e\cdot n)$ just as for the
+tangent plane. At a transverse exit (4, 3) with observation (1, 0, 0),
+this gives (−1, −0.75, 0). A cap uses the rotated local axis.
+For a source inside the cylinder and a certified forward cap exit,
+$L=(c-z)/w$ gives the local gradient $(0,0,-1/w)$ even when the
+backward extension misses the opposite disk.
+Combine all crossings by [composition](xray-layered-escape-phase.md#complementary-screens). A persistent
+cap and side tie has no unique normal and is refused.
+For a certified same-side miss, every open flight point has positive
+clearance. The passive length is locally zero and contributes no
+gradient. A tangent at an isolated endpoint uses the interior limit.
+The radius-5 Å regression rejects the next representable offset inside
+the rim and a sweep between opposite sides.
+
+### Shared composition across occurrences
+
+For a crossing at $s=(b-p\cdot r)/(p\cdot n)$ the derivative with respect
+to the source position is $-p/(p\cdot n)$. For each composition $c$, sum
+these vectors with signs for exits and entries to obtain $H_c$.
+Differentiating the layered phase gives
+$k_{\rm eff}=\omega(n+\sum_c\delta_c H_c)$.
+In the single-decrement case only the emitter has a nonzero gradient. For that
+composition the net exit count is one, so $n\cdot H_c=-1$.
+The face may belong to another occurrence. Independent review checked
+the [translated extension](xray-layered-escape-phase.md#complementary-screens)
+where the two horizontal crossings cancel and the side sets the root.
+
+For multiple residual faces of the emitting composition the same
+decrement multiplies every term. Require $|h_f|^2 \le |H_c|^2$ for each
+residual distance gradient $h_f$. The solver's critical-angle bound
+$2|\delta_c||H_c|^2<1$ then holds for each such face separately.
+This sufficient condition can exclude valid rays. For observation along
+$+z$, planes $z=ax+b$ with successive exit, entry and exit slopes
+100, 101 and 1 yield $H_c=(0,0,-1)$ despite two grazing crossings.
+The scorer refuses this case. The check concerns residual terms in the
+straight-ray phase model. It does not test cancelled pairs or model
+cumulative bending.
+
+### Mixed material escape
+
+On an open affine piece, differentiate the [layered phase](xray-layered-escape-phase.md)
+at fixed photon energy $E$ in eV. Write $u(E)=\sum_c\delta_c(E)H_c$.
+Every passive column has as many exits as entries, so $n\cdot H_c=0$
+for a passive composition and $n\cdot u=-\delta_{\rm emit}$.
+A tilted passive screen can still change the transverse momentum.
+With $Q=\hbar c g$ and total electron energy $E_e$ in eV, the existing
+[recoil convention](line-recoil-in-medium-root.md) yields
+
+$$
+E\left[1-v\cdot(n+u(E))+Q\cdot n/E_e\right]
+=v\cdot Q-|Q|^2/(2E_e).
+$$
+
+Use the same three fixed-point passes and denominator convergence test
+as for one decrement. The emitter uses its existing line table. Other
+compositions use their atomic densities at each trial energy. All
+projections and the magnitude use $k=E(n+u)/(\hbar c)$ in inverse Å.
+The coherent field retains the full energy-dependent escape phase.
+
+For a mixed piece set $B_c=\max(|H_c|^2,\max_f |h_f|^2)$ over the
+actual crossings of composition $c$, including parallel pairs.
+Ignore Boolean events that leave occupancy unchanged. Require
+$2\sum_c |\delta_c| B_c < 1$. This bounds the first-order test for
+a shared face because $|\delta_a-\delta_b|\le |\delta_a|+|\delta_b|$.
+It can reject usable rays and does not model repeated bending.
+Pieces with no unmatched passive faces keep the single-decrement rule.
+
+In the reversed occurrence order of `test_mixed_wedge_peak_and_coverage`,
+aluminum enters through x and exits through z. The two gradients are
+$(1/n_x,0,-1/n_z)$ and $(0,0,-1/n_z)$. For axial electron motion the
+decrements add in the denominator. The incoherent peak agrees with
+eight pointwise iterations to one grid step (0.000025 eV).
+With seed 19 and 48 HOPG histories, translating the aluminum wedge
+along the ray preserves the per-history masses and stopping prefix
+for blocks of 7 and 13. These checks cover CPU scoring of the given
+tracks. The wedge does not participate in electron transport.
+
+For [axial mesh supports](xray-layered-escape-phase.md#axial-mesh-normals-in-live-stopping),
+the normal scale cancels from the phase derivative. The root uses the
+same slope as an analytic plane. The residual-face bound still rejects
+cancellation between unequal slopes that hides a grazing face.
+
+### Partitioned shell gradients
+
+In each open piece of a [nonconvex shell](segment-escape-average.md#nonconvex-mesh-escape),
+each exit contributes $-p/(p\cdot\hat n)$ for outward normal $p$.
+Subtract the same expression at each positive entry. A clamped zero
+entry contributes nothing. The cell union removes simultaneous internal
+exits and entries. The sheared frame gives $H=(-1,s,0)$ on both sides
+of each bore edge. Independent verification also used two forward spans
+ending at $2+x$ and $8+2x$ mm with re-entry at $5+x$ mm for a source
+at $z=0$. The combined path $5+2x$ mm gives $H=(2,0,-1)$ including
+the source depth derivative. Rotating about $y$ with cosine 0.6 and
+sine 0.8 gave $(0.4,0,-2.2)$ as expected. These are piecewise affine paths.
+
+### Curved cylinder panels
+
+Use the [cylinder coordinates](segment-escape-average.md#cylinder-panels-for-dispersive-lines)
+with transverse unit vectors $\mathbf u,\mathbf w$ along and across
+the projected ray. Differentiating $t_\sigma=(-p+\sigma s)/q$
+gives $-(\mathbf u+\sigma(b/s)\mathbf w)/q$, the Snell normal
+ratio with the exit-distance sign. Integrating $b/s$ and rationalizing
+the endpoint difference gives
+
+$$
+\overline{\nabla t_\sigma}=-\frac{1}{q}
+\left(\mathbf u+\sigma\frac{b_0+b_1}{s_0+s_1}\mathbf w\right),
+\qquad
+\sup\lVert\nabla t_\sigma\rVert^2=\frac{R^2}{q^2\min(s_0^2,s_1^2)}.
+$$
+
+The mean tends to the local gradient for constant impact.
+Subtract entries from exits per composition. Since $d(b/s)/db=R^2/s^3$,
+the variation allowance per wall is $0.001/m$ for $m$ active walls.
+Sum these allowances to obtain $V_c$ per composition. The mixed
+root uses the larger of $(\lVert\bar H_c\rVert+V_c)^2$ and every
+retained individual face bound. This preserves the critical guard
+even when opposite slopes cancel. The root uses the mean gradient.
+Averaging the full spectral response is a separate approximation.
+
+Independent review of
+{source}`src/pyrite/montecarlo/spectrum/_curved_lines.py::_wall`
+used ray $(0.48,0.64,0.6)$ and a 5 Å rod of half-length 100 Å.
+From the centre to $(-2.4,1.8,0)$ Å the weighted mean gradient was
+$(-5/12,-5/4,0)$, giving the exact change of $-1.25$ Å.
+The final squared bound exceeded $625/256$ as required.
+
+With [local subdivision](segment-escape-average.md#cylinder-panels-for-dispersive-lines),
+the endpoint ratio and critical bound use each panel's actual impact
+endpoints. Independent review found a maximum slope change below
+0.00099924 from 0 to 9000 Å impact at radius 10000 Å in either
+direction. At 98% of the radius the total slope change already exceeds
+4.9, so even 4096 panels allowing 0.001 each cannot cover that flight.
+
+## Direct mesh gradients
+
+Differentiating the [signed escape sum](segment-escape-average.md#direct-triangle-projection)
+on an open piece gives $H=-\sum s n/(n\cdot d)$. One exit recovers the
+plane gradient. Independent review obtained $H_y=-1$ for the annulus
+source observed along positive y. The existing grazing guards apply.

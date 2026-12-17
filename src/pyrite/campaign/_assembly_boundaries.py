@@ -8,10 +8,21 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from ._assembly_csg import _INTERSECTION, _UNION, Program, compile_solid
-from ._assembly_preview import _axes, _chords, _cylinder_shift, _ray
-from ._quadric import normal_at, plane_distance
-from .assembly import Assembly, Box, Cylinder, Placement, ProfileSlab, Quadric, RayCrossing, Sphere
+from ..montecarlo.transport._boolean import _axes, _cylinder_shift, _local_ray
+from ..montecarlo.transport._quadric import normal_at, plane_distance
+from ._assembly_csg import _INTERSECTION, _UNION, Program, compile_solid, primitive_kind
+from ._assembly_preview import _chords, _ray
+from .assembly import (
+    Assembly,
+    Box,
+    Cylinder,
+    Placement,
+    ProfileSlab,
+    Quadric,
+    RayCrossing,
+    Sphere,
+    TriangleShell,
+)
 
 
 def _witness(program: Program, states: list[int]) -> tuple[int, int]:
@@ -69,9 +80,12 @@ def _face(leaf: Placement, origin: np.ndarray, unit: np.ndarray, distance: float
     Validation: general-csg-boundaries
     """
     shape = leaf.item
+    if isinstance(shape, TriangleShell):
+        raise ValueError(
+            "triangle shell normals unavailable; use Assembly.trace for material spans"
+        )
     axes = np.eye(3) if isinstance(shape, Sphere) else _axes(leaf.pose)
-    p = axes @ (origin - leaf.pose.center_mm)
-    d = axes @ unit
+    p, d = _local_ray(primitive_kind(shape), axes, origin - leaf.pose.center_mm, unit)
     shift = 0.0
     if isinstance(shape, (Box, Quadric)):
         bounds = enumerate(np.asarray(shape.size_mm) / 2)

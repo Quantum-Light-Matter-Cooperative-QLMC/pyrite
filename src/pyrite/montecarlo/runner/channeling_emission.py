@@ -19,6 +19,7 @@ from ..case import refuse_axial_channeling
 from ..channeling.emission import channeling_spectrum
 from ..channeling.handoff import case_plane_incidence, zone_solver
 from ..geometry import beam_frame_basis
+from ..groove import case_footprint_ang
 from .channeling import _exit_lengths
 
 
@@ -84,10 +85,7 @@ def case_channeling_spectrum(case, transport) -> np.ndarray:
     direction = np.asarray(transport["n_hat"]) @ frame
     theta = float(np.arctan2(np.hypot(direction[0], direction[1]), direction[2]))
     phi = float(np.arctan2(direction[1], direction[0]))
-    width = case.get("crystal_width_mm")
-    height = case.get("crystal_height_mm")
-    width = None if width is None else float(width) * 1e7
-    height = None if height is None else float(height) * 1e7
+    width, height = case_footprint_ang(case)
     limits, _ = _exit_lengths(r, v, float(case["thickness_ang"]), width, height)
     if width is not None and height is not None:
         missed = (np.abs(r[:, 0]) > width / 2) | (np.abs(r[:, 1]) > height / 2)
@@ -157,18 +155,19 @@ def rescore_channeling_spectrum(case, energy_eV, n_hat=None) -> np.ndarray:
     from ..transport.beam_entry import sample_primary_entry
     from ..transport.stopping import prepare_sbethe_stopping_table, sbethe_stopping_keV_per_ang
     from . import _beam_kwargs, _case_stopping_tables
-    from .artifacts import _case_geometry
+    from ._case_geometry import _case_slab
 
     refuse_axial_channeling(case)
-    _grid, _brem, beam, default_direction, _groove = _case_geometry(case)
+    _grid, _brem, slab = _case_slab(case)
+    beam, default_direction = slab.directions()
     count = max(int(case["Ne"]), int(case["Ne_brem"]))
     r, v, energy, _clock, _t0, _record = sample_primary_entry(
         float(case["E0_keV"]),
         count,
         int(case["seed"]),
         beam_dir=beam,
-        tilt_polar_rad=np.deg2rad(case.get("tilt_deg", 0.0)),
-        tilt_azim_rad=np.deg2rad(case.get("tilt_azim_deg", 0.0)),
+        tilt_polar_rad=slab.polar_rad,
+        tilt_azim_rad=slab.azimuth_rad,
         **_beam_kwargs(case),
     )
     if case.get("channeling_source") is not None:

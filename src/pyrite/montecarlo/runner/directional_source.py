@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..._energy_grid_encoding import decode_energy_grid
+from ..groove import case_footprint_ang
 from .directions import validated_directions
 from .emission_adapters import EmissionBatch, select_emission
 from .transition_emission import block_transition_spectrum, case_layer_eps
@@ -38,8 +39,10 @@ def source_outputs(
     unknown = set(components) - set(SOURCE_COMPONENTS)
     if not components or unknown:
         raise ValueError(f"components must be a nonempty subset of {sorted(SOURCE_COMPONENTS)}")
+    width, _ = case_footprint_ang(case)
+    finite = width is not None
     if "transition" in components:
-        if case.get("crystal_width_mm") is not None:
+        if finite:
             raise ValueError(
                 "directional TR requires an infinite planar slab (width=None, height=None)"
             )
@@ -53,7 +56,6 @@ def source_outputs(
     values = {name: np.full((len(vectors), len(energy)), np.nan) for name in components}
     # A finite footprint gives every direction a side exit; only the laterally
     # infinite slab leaves directions parallel to its faces without an escape.
-    finite = case.get("crystal_width_mm") is not None
     supported = np.full(len(vectors), True) if finite else np.abs(vectors[:, 2]) > 1e-10
     selection = select_emission(case)
     populations = {"pxr-cbs": transport["Ne_lines"]}

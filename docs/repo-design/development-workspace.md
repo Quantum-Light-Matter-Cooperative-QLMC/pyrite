@@ -432,6 +432,26 @@ Design decisions (#1462):
   These timings exclude the 662 s first-use pack setup on shared storage.
   See [the replay results and runtime identities](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1550).
 
+- **Developer tests on gfx1151.** In a pinned AMD allocation, use the
+  unpacked `runtime-amd-gfx1151` dependency environment as the SDK prefix.
+  This keeps the test dependencies in `amd`. After deployment preflight,
+  run the following from the checkout in Bash.
+
+  ```bash
+  . src/pyrite/remote/rocm_provision.sh
+  pyrite_rocm_provision pixi amd "$PWD" || exit 1
+  pyrite_rocm_test pixi "${PYRITE_PACK_DEPENDENCY_PREFIX:?}/env" \
+      tests/montecarlo/transport/test_region_intervals.py
+  ```
+
+  For a standalone allocation, pass the absolute path of the unpacked
+  environment containing `bin/rocm-sdk` as the second argument. The test
+  subshell selects ROCm 7.14.1, checks the loaded HIP runtime and GPU,
+  and isolates the CuPy kernel cache. A mismatched runtime stops the test.
+  On the Radeon 8060S the same 51 geometry and photon checks passed in
+  both precisions on host HIP 7.1 and wheel HIP 7.14.1. Only the host
+  runs reported four leaked signals per process at shutdown.
+
 - **CuPy-HIP wheels.** On a Linux x86-64 build host with `readelf`, run
   `pixi run --locked -e rocm-wheel-gfx1151 rocm-build-wheel /path/to/wheel-cache`
   to build or find a relocatable CuPy 14.2.0 wheel. The command prints the

@@ -61,16 +61,22 @@ def test_scene_keeps_legacy_run_settings_outside_physical_value_and_round_trips_
         numerics=Numerics(sampling=FixedSampling(cxr_histories=7)),
     )
 
-    assert {item.name for item in fields(scene)} == {"beam", "target", "detector", "filters"}
-    assert set(scene.__dict__) == {"beam", "target", "detector", "filters"}
-    assert set(asdict(scene)) == {"beam", "target", "detector", "filters"}
+    assert {item.name for item in fields(scene)} == {
+        "beam",
+        "target",
+        "detector",
+        "filters",
+        "assembly",
+    }
+    assert set(scene.__dict__) == {"beam", "target", "detector", "filters", "assembly"}
+    assert set(asdict(scene)) == {"beam", "target", "detector", "filters", "assembly"}
     assert scene.physics.brem_source == "none"
     assert scene.numerics.sampling.cxr_histories == 7
 
     restored = pickle.loads(pickle.dumps(scene))
     assert restored.physics == scene.physics
     assert restored.numerics == scene.numerics
-    assert set(restored.__dict__) == {"beam", "target", "detector", "filters"}
+    assert set(restored.__dict__) == {"beam", "target", "detector", "filters", "assembly"}
     first = Scene(beam=scene.beam, target=scene.target)
     second = Scene(beam=scene.beam, target=scene.target)
     assert first.numerics is not second.numerics
@@ -95,7 +101,7 @@ def test_scene_and_planar_detector_dataclass_values_contain_only_physical_inputs
     assert set(asdict(detector)) == {"pose", "size_mm", "pixels"}
     assert detector.response == IdealPhotonCounter()
     assert detector.scorer == PixelScorer((2, 2))
-    assert set(asdict(scene)) == {"beam", "target", "detector", "filters"}
+    assert set(asdict(scene)) == {"beam", "target", "detector", "filters", "assembly"}
     assert set(asdict(scene)["detector"]) == {"pose", "size_mm", "pixels"}
     assert "acquisition" not in scene.__dict__
 

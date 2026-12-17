@@ -6,14 +6,21 @@ from collections.abc import Sequence
 import numpy as np
 
 from .._planar_geometry import PlanarPose
-from ..montecarlo.transport.photon_navigation import PhotonCylinder, _clip_axes, _cylinder_intervals
+from ..montecarlo.transport._boolean import _axes, primitive_chords
+from ..montecarlo.transport._quadric import contains as quadric_contains
 from ..montecarlo.transport.profile_navigation import profile_contains, profile_visits
-from ._assembly_csg import compile_solid
-from .assembly import Assembly, Box, Cylinder, Placement, ProfileSlab, Quadric, RaySpan, Sphere
-
-
-def _axes(pose: PlanarPose) -> np.ndarray:
-    return np.asarray((pose.x_axis, pose.y_axis, pose.normal))
+from ._assembly_csg import compile_solid, primitive_kind
+from .assembly import (
+    Assembly,
+    Box,
+    Cylinder,
+    Placement,
+    ProfileSlab,
+    Quadric,
+    RaySpan,
+    Sphere,
+    TriangleShell,
+)
 
 
 def _vector(values: Sequence[float], size: int | None = None) -> np.ndarray:
@@ -25,70 +32,8 @@ def _vector(values: Sequence[float], size: int | None = None) -> np.ndarray:
     return vector
 
 
-def _cylinder_shift(item: Cylinder, p: np.ndarray, d: np.ndarray) -> float | None:
-    """Return the same rebasing distance for chord and cap classification."""
-    extents = (item.radius_mm, item.radius_mm, item.length_mm / 2)
-    # Start just before the bounding box. Otherwise the radial discriminant
-    # can lose r² when a thin wire is far from the probe origin (#2113).
-    bounds = [(i, -half, half) for i, half in enumerate(extents)]
-    near, far = _clip_axes(p[None, :], d[None, :], bounds, 1)
-    if far[0, 0] <= near[0, 0]:
-        return None
-    return max(0.0, float(near[0, 0]) - item.radius_mm)
-
-
-def _interval(part: Placement, origin: np.ndarray, direction: np.ndarray) -> tuple[float, float]:
-    """Clip in local mm. The existing box and cylinder equations are scale invariant.
-
-    For unit d and sphere-relative p, the ray projects to t = -p dot d.
-    At radial distance h = |p + td| the half-chord is sqrt(r² - h²).
-    A tangent contributes no length. Validation: general-csg-navigation
-    """
-    item = part.item
-    p = origin - part.pose.center_mm
-    if isinstance(item, Sphere):
-        # Rotation cannot affect sphere ownership. Project onto the line first
-        # so the chord uses r² - distance_to_line², independent of flight length.
-        along = float(-p @ direction)
-        radial = math.hypot(*(p + along * direction))
-        if radial >= item.radius_mm:
-            return 0.0, 0.0
-        # Scale both lengths by a common power of two before squaring.
-        radius, exponent = math.frexp(item.radius_mm)
-        h = math.ldexp(radial, -exponent)
-        half = math.ldexp(math.sqrt((radius - h) * (radius + h)), exponent)
-        return max(0.0, along - half), along + half
-    axes = _axes(part.pose)
-    p = axes @ p
-    d = axes @ direction
-    shift = 0.0
-    if isinstance(item, Box):
-        bounds = [(i, -size / 2, size / 2) for i, size in enumerate(item.size_mm)]
-        lo, hi = _clip_axes(p[None, :], d[None, :], bounds, 1)
-    else:
-        assert isinstance(item, Cylinder)
-        shift = _cylinder_shift(item, p, d)
-        if shift is None:
-            return 0.0, 0.0
-        p = p + shift * d
-        radius, exponent = math.frexp(item.radius_mm)
-        half = math.ldexp(item.length_mm, -exponent - 1)
-        cylinder = PhotonCylinder((0.0, 0.0, 0.0), radius, half, ())
-        with np.errstate(over="raise"):
-            local = np.ldexp(p, -exponent)
-        lo, hi = _cylinder_intervals(local[None, :], d[None, :], cylinder)
-        lo, hi = np.ldexp(lo, exponent), np.ldexp(hi, exponent)
-    return shift + float(lo[0, 0]), shift + float(hi[0, 0])
-
-
 def _chords(part: Placement, origin: np.ndarray, unit: np.ndarray):
-    if isinstance(part.item, Quadric):
-        from ._quadric import chords
-
-        axes = _axes(part.pose)
-        yield from chords(part.item, axes @ (origin - part.pose.center_mm), axes @ unit)
-    else:
-        yield _interval(part, origin, unit)
+    yield from primitive_chords(primitive_kind(part.item), part.item, part.pose, origin, unit)
 
 
 def _visits(part: Placement, origin: np.ndarray, unit: np.ndarray):
@@ -175,9 +120,17 @@ def section(
             for coordinate, size in zip((a, b, c), item.size_mm, strict=True):
                 hit &= (coordinate >= -size / 2) & (coordinate < size / 2)
             if isinstance(item, Quadric):
-                from ._quadric import contains
-
-                hit[hit] = contains(item, a[hit], b[hit], c[hit])
+                hit[hit] = quadric_contains(item, a[hit], b[hit], c[hit])
+        elif isinstance(item, TriangleShell):
+            hit = np.zeros(labels.shape, dtype=bool)
+            for i, j in np.ndindex(labels.shape):
+                point = (
+                    np.asarray(plane.center_mm)
+                    + x[j] * np.asarray(plane.x_axis)
+                    + y[i] * np.asarray(plane.y_axis)
+                )
+                first = next(_chords(part, point, np.array([1.0, 0.0, 0.0])), None)
+                hit[i, j] = first is not None and first[0] == 0
         elif isinstance(item, ProfileSlab):
             hit = profile_contains(a, b, c, item.knots_mm, item.height_mm, item.back_mm)
         elif isinstance(item, Cylinder):

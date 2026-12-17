@@ -455,3 +455,95 @@ def test_vectorized_event_weights_match_per_event_evaluation(monkeypatch, table)
     edges, widths = node_bin_edges_and_widths(grid)
     expected = np.histogram(photon_eV, bins=edges, weights=weights)[0] / (n * widths)
     np.testing.assert_allclose(got, expected, rtol=1e-12, atol=0.0)
+
+
+@pytest.mark.parametrize("tilt", [25, 45, 65])
+def test_periodic_hard_event_attenuation_matches_complete_endpoint_chord(monkeypatch, table, tilt):
+    """Use the saved row end, each photon's own angle law and exactly one attenuation."""
+    from pyrite.montecarlo.transport.profile_navigation import PeriodicProfile
+    from tests.helpers import scaled_rtol
+
+    angle = np.deg2rad(tilt)
+    direction = np.array([np.cos(angle), 0.0, -np.sin(angle)])
+    groove = blazed_groove_spec(100.0, np.pi / 2, angle, np.pi)
+    profile = PeriodicProfile.from_case(
+        dict(
+            groove_spacing_ang=100.0,
+            theta_obs_rad=np.pi / 2,
+            tilt_deg=tilt,
+            tilt_azim_deg=180.0,
+            thickness_ang=1000.0,
+        )
+    )
+    segments = _segments()
+    segments.update(thickness_ang=1000.0, Ne=3, electron_id=np.array([0, 1]))
+    segments["event_kind"][1] = EVENT_CUTOFF
+    segments["hard_radiative_Z"][1] = 6
+    segments["hard_radiative_k_eV"][1] = 28_000.0
+    segments["r_mid"][:] = [[-17.0, 0.0, 200.0], [31.0, 0.0, 240.0]]
+    segments["v_hat"][:] = [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]
+
+    def score(mu):
+        monkeypatch.setattr(brem_events, "_mu_total_inv_ang", lambda comp, k: np.full_like(k, mu))
+        return brem_events.mc_hard_brem_event_spectrum(
+            segments,
+            [10000.0, 20000.0, 30000.0],
+            cutoff_eV=15000.0,
+            bremslib_tables={"C": table},
+            composition=[("C", 0.1)],
+            n_hat=direction,
+            groove=groove,
+        )
+
+    raw = score(0.0)[1:]
+    assert (raw > 0).all()
+    endpoints = np.array([[-12.0, 0.0, 200.0], [26.0, 0.0, 240.0]])
+    lo, hi = profile.visits(endpoints, np.tile(direction, (2, 1)), 1000.0)
+    lengths = (hi - lo).sum(axis=1)
+    assert (lengths > 0).all()
+    # Optical depths below 6. Account for REAL path and histogram rounding.
+    np.testing.assert_allclose(
+        score(0.01)[1:], raw * np.exp(-0.01 * lengths), rtol=scaled_rtol(1e-11, eps_multiple=64)
+    )
+
+
+@pytest.mark.parametrize("concave", [False, True])
+def test_assembly_hard_escape_counts_return_and_mesh(tmp_path, monkeypatch, concave):
+    from pyrite.geometry import Assembly, prepare_photon_geometry
+    from pyrite.materials import CATALOG
+    from tests.campaign.test_geometry_photons import _plate
+    from tests.campaign.test_mesh_navigation import _sheared_frame, _snapshot
+    from tests.campaign.test_stl import _TETRA
+
+    if concave:
+        geom = prepare_photon_geometry(catalog=CATALOG, stl=_snapshot(tmp_path, _sheared_frame()))
+    else:
+        geom = prepare_photon_geometry(
+            Assembly((_plate(),)),
+            catalog=CATALOG,
+            stl=_snapshot(tmp_path, _TETRA + [4, -0.5, -0.75]),
+        )
+    rows = _segments()
+    del rows["thickness_ang"]
+    rows["hard_radiative_Z"][0] = 13
+    rows["r_mid"][0] = [-2e7, 0, -5]
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=13)
+
+    def score(mu):
+        monkeypatch.setattr(brem_events, "_mu_total_inv_ang", lambda comp, k: np.full_like(k, mu))
+        return brem_events.mc_hard_brem_event_spectrum(
+            rows,
+            [10000.0, 20000.0, 30000.0],
+            cutoff_eV=15000.0,
+            bremslib_tables={"Al": table},
+            layers=geom,
+            n_hat=[1.0, 0.0, 0.0],
+        )
+
+    # Both cover [-2,-1] and [1,3] mm. Only the plate also has a tetrahedron at [4,4.5].
+    vacuum = score(0.0)
+    assert vacuum[1] > 0
+    np.testing.assert_allclose(score(1e-7), vacuum * np.exp(-3 if concave else -3.5), rtol=1e-12)
+    rows["r_mid"][0, 0] = 0
+    with pytest.raises(ValueError, match="outside"):
+        score(1e-7)

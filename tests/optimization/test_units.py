@@ -262,3 +262,25 @@ def test_selected_mosaic_grade_changes_study_digest():
         return study_definition_digest(base, space, objectives, (), evaluation_id="v1")
 
     assert len({digest(), digest(mosaic_grade="ZYA"), digest(mosaic_fwhm_deg=0.6)}) == 3
+
+
+def test_assembly_placement_changes_study_digest():
+    from dataclasses import replace
+
+    from pyrite.detectors import PlanarDetector, PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef
+
+    base = replace(_base(), detector=PlanarDetector(PlanarPose((0, 0, 10)), size_mm=(1, 1)))
+    space = ParameterSpace({"beam.energy_keV": Continuous(30.0, 100.0)})
+    objectives = (Objective("flux", "maximize", "1/s"),)
+
+    def digest(assembly):
+        scene = replace(base, assembly=assembly)
+        return study_definition_digest(scene, space, objectives, (), evaluation_id="v1")
+
+    def plate(z):
+        material = SubstanceRef("crystal", "silicon")
+        part = Placement("plate", Box((1, 1, 0.01)), PlanarPose((0, 0, z)), material, "filter")
+        return Assembly((part,))
+
+    assert len({digest(None), digest(plate(2)), digest(plate(5))}) == 3

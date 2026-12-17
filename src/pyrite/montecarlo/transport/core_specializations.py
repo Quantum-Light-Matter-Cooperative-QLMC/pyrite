@@ -77,3 +77,14 @@ def exact_ungrooved_core(*, per_electron, inelastic, radiative):
         (True, False, True): _transport_core_ungrooved_perelectron_radiative,
         (True, True, True): _transport_core_ungrooved_perelectron_inelastic_radiative,
     }[(bool(per_electron), bool(inelastic), bool(radiative))]
+
+
+@cache
+def cell_core(inelastic, radiative, *, ray=False, scene=False):
+    """Select the CPU cell array or Python ray navigator in the width slot."""
+    return make_cpu_transport_core(
+        per_electron=True,
+        inelastic=inelastic,
+        radiative=radiative,
+        cells="scene" if scene else "ray" if ray else True,
+    )

@@ -184,3 +184,309 @@ The listed anchors pass: 44 passed, 1 skipped (CUDA).
 ## Status
 
 `rederived` (fresh-context verification above, 2026-09-26). CUDA hardware run of the gated parity tests passed (2026-09-26); the before/after split ladder is recorded under `segment-escape-average`. Human sign-off pending.
+
+## CPU reference for an assembly of oriented boxes
+
+The internal `box_field_average` accepts straight emitting flights and
+one column per energy. The caller supplies the two vacuum phases in
+radians on a common clock, including the spatial lattice phase. For
+each occurrence $j$, supply attenuation $\mu_j$ and the signed decrement
+$d_j=\delta_j E/(\hbar c)$ in inverse Å. The
+[one-sided chords](segment-escape-average.md) $L_j$ are in Å.
+
+Independent integration uses fractional flight time $u$. On each affine
+piece $[a,b]$ take both endpoint limits from its interior and set
+
+$$
+Z(u)=i\left[\Phi_0+u(\Phi_1-\Phi_0)-\sum_j d_j L_j(u)\right]
+-\tfrac12\sum_j\mu_j L_j(u).
+$$
+
+The normalized field is the sum of
+$(b-a)\exp((Z(a)+Z(b))/2)\sinh(w)/w$ with $w=(Z(b)-Z(a))/2$.
+At zero slope the ratio is one. Vacuum gaps contribute no material
+phase. A subdivision preserves the field when the subfields use the same
+phase reference and are weighted by their fractions of the duration.
+
+The diamond test checks both travel directions and unequal subdivisions.
+It integrates the analytic chord $2\max(1-|x|,0)$ in Å with 24-point
+Gauss–Legendre quadrature on each smooth interval. The absolute allowance
+of $2\times10^{-14}$ covers binary64 arithmetic on these order-one
+phases and chords. This test does not bound the small-argument series
+over the full domain. The reference assumes validated emitting flights
+and supplied optical data. It does not select reflections, determine
+resonance directions or change the public spectrum routes.
+
+## Transverse cylinder in the CPU field reference
+
+For one passive cylinder, take both source endpoints upstream of
+the whole disk. The observation ray is normal to the cylinder axis.
+The local axial height $z(u)$ is affine along the source and constant
+along each ray. For half-length $H$, split at $z(u)=\pm H$. Keep the
+full side chord on $-H\le z(u)<H$ and zero elsewhere. A constant height
+on the lower cap retains the chord, while the upper cap excludes it.
+This discontinuity changes the integration intervals only. Its signed impact $b$ is affine in flight fraction
+$u$. The forward intersections are separated by
+$L=2\sqrt{R^2-b^2}$ in Å for $|b|<R$. A tangent or miss contributes
+zero length. Split at $b=\pm R$ and at all affine face switches.
+On each shadow interval normalize the local coordinate to $t\in[0,1]$.
+With the other occurrences and vacuum contributing exponent $C+Mt$,
+the mean field is
+
+$$
+\int_0^1 \exp(C+Mt-qL)\,dt,\qquad q=\mu/2+i\delta E/(\hbar c).
+$$
+
+The substitution $b=R\sin\theta$ removes the endpoint singularity.
+It gives $L=2R\cos\theta$ and $dt=R\cos\theta\,d\theta/(b_1-b_0)$.
+Reversing the flight reverses both signs. Weight each mean by its
+original flight fraction. With zero optics this recovers the phased sinc.
+
+For angular span $H$ use equal panels of width
+$w\le 1/[4(1+|MR/(b_1-b_0)|+2R|q|)]$ for every energy.
+Refuse more than 4096 panels per interval. On the complex disk of radius
+$2w$ about each midpoint, the exponent changes by at most
+$e^{1/2}/2$ since the sine and cosine derivatives are bounded by
+$e^{2w}$. The real midpoint field has modulus at most one.
+The cosine Jacobian is bounded by its midpoint value plus $2we^{1/2}$.
+After summing and normalizing, this costs at most
+$(w/2)/\sin(w/2)+\pi^2 e^{1/2}$ because the mean cosine over the span
+is at least $(1-\cos H)/H\ge 2H/\pi^2$.
+The 16-point Gauss rule integrates degree 31 exactly. Cauchy's estimate
+bounds the remaining Taylor tail on the real panel by
+$4^{-32}/(1-1/4)$ times the disk bound. Counting both integral and
+positive quadrature weights gives absolute truncation error below
+$6\times10^{-18}$ in exact arithmetic.
+
+For $R=3$ Å, $b=-4+8u$ Å, $q=0.3+0.7i$ per Å and vacuum phase
+$0.2+3u$ radians, independent integration with analytic vacuum tails and
+64 to 256 Gauss nodes gives $-0.013905057331606-0.021834973474143i$.
+The regression adds one Å of source optics and allows $3\times10^{-14}$
+for floating-point evaluation at these scales. The bound excludes
+roundoff. This check covers supplied phases and optics only. It leaves
+the resonance gradient and production line selection outside its scope.
+
+### Multiple full side chords
+
+In cylinder coordinates let $s>0$ be the transverse speed of the unit
+ray, $d_z$ its axial component, $z$ the source height and $h$ the
+distance to the axis projected along the transverse direction. For a sufficient full-chord condition take
+$h>R$ and $|z+hd_z/s|+R|d_z/s|$ strictly below the half-length at
+both source endpoints. The first condition keeps both contacts forward.
+The second bounds the height at every projected distance from $h-R$
+to $h+R$. The bound is convex along the flight, so it also holds
+between endpoints. For cap clipping see below. Axial rays use the
+separate affine route.
+
+The full chord is $2\sqrt{R^2-b^2}/s$ Å. Split at every cylinder's
+tangencies. For equal radii and matching signed impact pairs up to
+sign, the same quadrature and error bound apply with $q$ replaced by
+$\sum_j q_j/s_j$. One transverse ray recovers the original integral.
+
+For unequal overlapping projections, let $t$ run from zero to one
+within a cut interval. Integrate the field
+
+$$
+\exp\left(C+Mt-2\sum_j(q_j/s_j)\sqrt{D_j(t)}\right),
+\qquad D_j(t)=R_j^2-b_j(t)^2.
+$$
+
+Here $C+Mt$ includes the supplied phase and all affine optical
+terms. Its real part is nonpositive on the interval. Each impact
+$b_j$ is affine in Å. On a panel of width $w$ about $m$, consider
+the complex disk of radius $2w$. Write $u_j=2w|b'_j|$.
+The change in $D_j$ is bounded by
+$B_j=u_j(2|b_j(m)|+u_j)$. Require $B_j<D_j(m)$ so the positive
+square root continues analytically. Rationalizing the difference
+bounds its change by $B_j/\sqrt{D_j(m)}$. Bisect until
+
+$$
+2w\max |M|+2\sum_j\max |q_j/s_j| B_j/\sqrt{D_j(m)}\le 1
+$$
+
+with maxima over energy. The field modulus on the disk is then
+at most $e$. The panel radius is one quarter of the disk radius.
+Cauchy's estimate and exactness through degree 31 bound the
+16-node Gauss mean error by $2e\,4^{-32}/(1-1/4)$, counting both
+the integral and the positive quadrature weights. The normalized
+widths sum to one. At width $2^{-56}$ only unresolved panels in the
+first or last four widths may be omitted. Their total absolute
+contribution is at most $8\,2^{-56}$ by passive absorption.
+These bounds exclude floating-point error. Refuse unresolved
+interior panels or more than 4096 panels per interval.
+
+The oblique two-rod regression uses $s=4/5$, $R=3$ Å and offsets
+of 0, 4 and 8 Å. Direct integration across the partially overlapping
+shadows agrees in both directions and after subdivision at the
+overlap midpoint. This calculation assumes a supplied phase and
+does not solve for a dispersive line centre.
+
+### Oblique finite cylinder shadows
+
+For a source upstream of the whole transverse disk ($h>R$), use
+$x=s\ell-h$ along the projected ray at path distance $\ell$.
+The side permits $-a<x<a$ where $a=\sqrt{R^2-b^2}$ for $|b|<R$.
+The height is $z+(x+h)d_z/s$. For half-length $H$ and $d_z\ne0$,
+sort the cap coordinates $s(\pm H-z)/d_z-h$ into $c_-<c_+$.
+Intersecting the two intervals gives the material length in Å,
+
+$$
+L=\frac{\max(0,\min(a,c_+)-\max(-a,c_-))}{s}.
+$$
+
+A miss or tangent has zero length. Since $b$ and both cap coordinates
+are affine in flight fraction $u$, the ordering changes only at
+$b=\pm R$ or $b^2+c_\pm^2=R^2$. On each open interval the numerator
+is zero, $2a$, $a+c_+$, $a-c_-$ or $c_+-c_-$. The last case gives
+$2H/|d_z|$. Reflecting both $z$ and $d_z$ leaves the length unchanged.
+For $d_z=0$ the transverse height gate above applies.
+
+With the supplied affine vacuum phase $\phi$ in radians, the
+Feranchuk–Spence finite-time field above and Beer–Lambert transmission
+give the two uniform segment means
+
+$$
+F=\int_0^1 e^{i\phi(u)-\sum_j q_j L_j(u)}\,du,
+\qquad T=\int_0^1 e^{-\sum_j\mu_j L_j(u)}\,du,
+\qquad q_j=\mu_j/2+i\delta_j E/(\hbar c).
+$$
+
+Both coefficients have units of inverse Å. Setting phase and decrement
+to zero and doubling the field attenuation yields characteristic
+transmission directly. Vacuum gives the phased sinc and unity,
+respectively. Reversing the source with its phase endpoints preserves
+both means, as does recombining subflights by fractional length.
+
+**Comparison for #2112.** In `_assembly_escape.py`, `_cylinder_shadow`
+orders the caps by the sign of $d_z$ and uses the disk crossings in
+$(b,c_\pm)$ to split the flight. On each piece `_clip_shadow` counts
+the active sides and returns the remaining affine numerator.
+`_interval_field` subtracts that affine part times $q_j/s_j$ from
+the exponent and scales the full chord coefficient by half the side
+count. A negative affine length correction can therefore give a positive
+real contribution to the exponent. The quadrature
+bounds above still apply because the **complete** exponent has
+nonpositive real part at every real panel midpoint. The variation
+estimate uses the corrected slope and scaled side coefficients.
+`_curved_field` weights by interval width. `characteristic_transmission`
+uses twice the intensity coefficient with both phases zero for
+curved intervals. Affine intervals use the
+[direct intensity mean](characteristic-radiation.md#assembly-escape).
+
+For $R=3$ Å, $H=2$ Å and direction $(0.8,0,0.6)$, take the source
+$(-6,y,z)$ in Å with $-4\le y\le4$, phase $0.2y$ radians and
+$q=0.3+0.7i$ per Å. Independent adaptive quadrature intersected
+the ray distances $(6\pm a)/0.8$ with $(\pm2-z)/0.6$ and split
+at the rims and tangencies. At $z=-4.5$ Å the central rays cross
+both caps, giving $F=0.148151920014435+0.038151583218778i$ and
+$T=0.294718543916434$. At $z=-7.25$ and $-1.75$ Å opposite caps
+leave the same length $\max(0,a-1)/0.8$ in Å, giving
+$F=0.346572659830407-0.323108613863434i$ and $T=0.552347175010074$.
+Both CPU means agreed within $2\times10^{-16}$ before rounding.
+
+The `test_cylinder_cap_crossings` and `test_multiple_cylinder_fields`
+regressions in `tests/montecarlo/spectrum/test_segment_escape.py`
+cover axial reflection, reversal, unequal subdivisions and overlapping
+shadows. Their absolute tolerance of $3\times10^{-14}$ allows for
+the normalized reference quadrature error and floating-point rounding
+at these optical depths. The verdict is `rederived` for the supplied
+field and the segment mean of characteristic transmission only.
+
+### Forward clipping from arbitrary source positions
+
+For the CPU supplied field and characteristic transmission, let the source
+move affinely with flight fraction $u$ in $[0,1]$. In cylinder coordinates
+let $z$ be its axial position, $p$ its transverse projection along the
+projected photon direction, and $b$ its signed transverse offset normal to
+that direction. These lengths, cylinder radius $R$ and half-height $H$ are
+in Å. Write the unit ray's transverse speed as $s>0$ and axial component
+as $w$. At forward distance $t$ the projected coordinate is $x=p+st$.
+The side constraint gives $-h\le x\le h$ with
+$h=\sqrt{R^2-b^2}$ for $|b|<R$. For $w\ne0$, sort the cap contacts
+$p+s(\pm H-z)/w$ as $c_-\le c_+$. Intersecting with $t\ge0$ gives
+
+$$
+L(u)=\frac{[\min(h,c_+)-\max(-h,c_-,p)]_+}{s},
+\qquad [y]_+=\max(y,0).
+$$
+
+A transverse miss gives zero. For $w=0$ the axial slab gates the entire
+chord and the cap bounds drop out. For $s=0$ the radial disk gates the
+forward axial interval directly. A central transverse source gives $R$,
+a source before the diameter gives $2R$, and one beyond it gives zero.
+
+Besides tangencies and cap rims, the ordering can change when the source
+crosses the side ($p^2+b^2=R^2$) or either cap plane ($z=\pm H$).
+Between cuts the length is an affine term plus zero, one or two copies
+of $h/s$. A ray starting inside contributes only its path to the exit.
+
+With the ledger's finite-time phase convention {cite:p}`feranchuk2000`
+and Beer–Lambert attenuation, each occurrence $j$ contributes
+$-(\mu_j/2+i\delta_j E/(\hbar c))L_j$ to the field exponent in addition
+to the common vacuum term $i\Phi_{\rm vac}(u)$. Both coefficients are in
+inverse Å. Integrate the exponential over $du$ for the mean field.
+For characteristic transmission integrate its pointwise squared modulus,
+$\exp(-\sum_j\mu_jL_j)$, over the same interval. Vacuum restores the
+phased sinc for affine phase and unit transmission.
+
+**Comparison for #2112.** In `_cylinder_shadow`, `origin` is $p$.
+If $p<-R$ throughout, the source cannot restrict a nonempty chord.
+Otherwise the source disk and height cuts above supplement the rim and
+tangent cuts. With this ordering fixed on each open interval,
+`_clip_shadow` selects the larger of the source and entry cap at the
+midpoint before intersecting with the radial interval. The side count
+and signed affine correction in `_interval_field` therefore implement
+the same forward length for both means.
+
+For $R=3$ Å, $H=2$ Å, a transverse ray along positive $x$ and source
+$(1,y,0)$ in Å, integrate uniformly from $y=-4$ to $4$ Å. With the phase
+and optics of the preceding oblique example, independent quadrature of
+$L=[h-1]_+$ in Å gave $F=0.448812224557038-0.334709082942657i$ and
+$T=0.604998460848696$. At $x=-1$ Å the length becomes
+$\min(2h,h+1)$ in Å inside the shadow, giving
+$F=0.044836557455978-0.169141013160269i$ and $T=0.364005480275043$.
+The CPU field evaluator with the respective coefficients agreed within
+$1.2\times10^{-16}$ before rounding. The verdict is `rederived` for
+these escape factors. The `test_forward_cylinder_field` regression also
+checks oblique crossings, reversal and subdivision with a normalized
+quadrature error below $2\times10^{-14}$ and an additional
+$10^{-14}$ rounding allowance. The `test_characteristic_cylinder_emitter`
+regression checks the spectrum and per-history mass for an interior source.
+
+### Short arcs at a cylinder side
+
+For affine impact $b$ along a source interval, write $b_i=R\sin\theta_i$
+at each endpoint on the principal branch and let
+$h_i=\sqrt{(R-|b_i|)(R+|b_i|)}$ in Å. The sine difference and cosine
+sum share the factor $2R\cos((\theta_0+\theta_1)/2)$. Cancelling it gives
+the signed span in radians without subtracting nearly equal angles,
+
+$$
+\Delta\theta=2\operatorname{atan2}(b_1-b_0,h_0+h_1).
+$$
+
+For distinct impacts the normalized source measure is
+$R\cos\theta\,d\theta/(b_1-b_0)$. Reversing the endpoints reverses both
+signs, so a constant integrand still averages to one for either order.
+One tangent sets one $h_i$ to zero and opposite tangencies give
+$|\Delta\theta|=\pi$. Equal impacts have constant chord length and
+need no angular substitution.
+
+At grazing incidence, evaluate the cosine by angle addition,
+
+$$
+R\cos(\theta_0+d)=h_0\cos d-b_0\sin d.
+$$
+
+This retains a small displacement $d$ even at a tangent. Use $d$ for
+the half chord and Jacobian, and $d/2$ in the normalized source coordinate
+$2R\cos(\theta_0+d/2)\sin(d/2)/(b_1-b_0)$. The measure applies equally
+to the coherent field and to Beer–Lambert intensity in the characteristic
+segment mean.
+
+**Comparison for #2112.** The span, both calls to `shifted_cosine`
+and the weights in `_side_field` agree. For a strip of width $w$
+in Å inward from either tangent, averaging $2\sqrt{2Rx-x^2}$ over
+$0\le x\le w$ gives $(4/3)\sqrt{2Rw}$ to leading order. For passive
+$q$ the exponential remainder after the linear chord term is at most
+$4Rw|q|^2$, below $10^{-15}$ in `test_cylinder_field_short_arc_limit`.

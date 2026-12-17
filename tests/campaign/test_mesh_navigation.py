@@ -25,9 +25,23 @@ def _ring(n):
     loops = [
         np.column_stack((r * xy, np.full(n, z))) for r, z in ((1, -1), (2, -1), (2, 1), (1, 1))
     ]
+    return _join_loops(loops)
+
+
+def _sheared_frame():
+    # Four loops through a square annulus, with x shifted by y/2.
+    corners = np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]])
+    loops = []
+    for radius, z in ((1, -1), (3, -1), (3, 1), (1, 1)):
+        x, y = radius * corners.T
+        loops.append(np.column_stack((x + y / 2, y, np.full(4, z))))
+    return _join_loops(loops)
+
+
+def _join_loops(loops):
     triangles = []
     for bottom, top in zip(loops, loops[1:] + loops[:1], strict=True):
-        for i in range(n):
+        for i in range(len(bottom)):
             a, b, c, d = bottom[i - 1], bottom[i], top[i], top[i - 1]
             triangles.extend(((a, b, c), (a, c, d)))
     return np.asarray(triangles)
@@ -48,17 +62,46 @@ def _cube():
     return v[faces]
 
 
-def _snapshot(tmp_path, triangles, offset=None):
+def test_prepared_exact_chords_match_fraction_inspection():
+    from pyrite.montecarlo.transport import _mesh_predicates as mesh
+
+    pose = np.array([[0.6, -0.8, 0, 0.1], [0.8, 0.6, 0, -0.2], [0, 0, 1, 0.3]])
+    triangles = _sheared_frame()
+    prepared = mesh.prepare_mesh(triangles, pose)
+    rng = np.random.default_rng(2112)
+    for _ in range(32):
+        p = rng.uniform(-2, 2, 3)
+        d = rng.normal(size=3)
+        d /= np.linalg.norm(d)
+        expected = mesh._chords(triangles, pose, mesh._vector(p), mesh._vector(d))
+        assert list(mesh.prepared_chords(prepared, p, d)) == list(expected)
+
+
+def test_prepared_mesh_preserves_edge_ownership():
+    from pyrite.montecarlo.transport import _mesh_predicates as mesh
+
+    prepared = mesh.prepare_mesh(_cube(), np.eye(3, 4))
+    # The axial ray crosses both face diagonals. The smallest positive
+    # binary64 component breaks the tie without changing the x distances.
+    for dy in (0.0, np.nextafter(0.0, 1.0)):
+        assert list(mesh.prepared_chords(prepared, (-2, 0, 0), (1, dy, 0))) == [(1, 3)]
+    with pytest.raises(ValueError, match="coplanar"):
+        list(mesh.prepared_chords(prepared, (-2, 1, 0), (1, 0, 0)))
+
+
+def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1, substance=("medium", "aluminum")):
     path = tmp_path / "body.stl"
     path.write_bytes(_binary(triangles))
-    data = inspect_stl_part(path, mm_per_unit=1)
+    data = inspect_stl_part(path, mm_per_unit=mm_per_unit)
     if offset is not None:
         data["nodes"]["/2"] = deepcopy(data["nodes"]["/1"])
         data["nodes"]["/2"]["lab_mm"][0][3] = offset
     bindings = binding_template(data)
     for key in bindings["assignments"]:
         bindings["assignments"][key] = dict(
-            path="/part" + key, role="transport", substance=dict(kind="medium", key="aluminum")
+            path="/part" + key,
+            role="transport",
+            substance=dict(kind=substance[0], key=substance[1]),
         )
     return json.loads(
         json.dumps(freeze_inspection(data, bindings, catalog=load_material_catalog()))

@@ -18,6 +18,17 @@ _RELAXATION_SALT = 0x341EADE1
 _SEGMENT_KEYS = ("L_ang", "r_mid", "v_hat", "elec_id", "E_repr_keV", "E_keV", "layer")
 
 
+def _photon_target(case):
+    """Resolve the same slab or stack for Scene preparation and saved replay."""
+    from .montecarlo.groove import case_footprint_ang
+
+    width, height = case_footprint_ang(case)
+    layers = case.get("abs_layers")
+    if layers is None:
+        layers = [(0.0, float(case["thickness_ang"]), case["composition"])]
+    return layers, (width, height)
+
+
 def _sample_segments(segments, n_primaries: int, *, timed=False) -> dict:
     """Keep only continuum primary electron rows, preserving their global IDs.
 
@@ -69,6 +80,7 @@ def _identity(
     """
     from .datasets import EADL, EPDL, EPDL_DIFFERENTIAL
     from .montecarlo.transport.compton_profiles import COMPTON_PROFILE_SHA256
+    from .montecarlo.transport.photon_navigation import PhotonCylinder, _BooleanRegion
 
     def vec(value):
         return np.asarray(value, dtype=float).tolist()
@@ -103,8 +115,16 @@ def _identity(
         "boxes": [
             {
                 "center_ang": vec(box.center_ang),
-                "axes": vec(box.axes),
-                "half_extent_ang": vec(box.half_extent_ang),
+                **(
+                    {
+                        "frame": vec(box.axes),
+                        "radius_ang": float(box.radius_ang),
+                        "half_length_ang": float(box.half_length_ang),
+                    }
+                    if isinstance(box, PhotonCylinder)
+                    else {"axes": vec(box.axes), "half_extent_ang": vec(box.half_extent_ang)}
+                ),
+                **({"solid": box.solid} if isinstance(box, _BooleanRegion) else {}),
                 "composition": [[str(el), float(density)] for el, density in box.composition],
             }
             for box in boxes

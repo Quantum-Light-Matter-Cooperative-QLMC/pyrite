@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from ._photon_geometry import PhotonGeometry
 from .pair_production import _mix
 from .photon_histories import (
     ELECTRON,
@@ -240,6 +241,42 @@ def _tagged(table: Mapping[str, np.ndarray], round_index: int) -> dict[str, np.n
     return dict(table, round=np.full(size, round_index, dtype=np.int64))
 
 
+def _coupled_geometry(layers, charged_stage, width_ang, height_ang, photon_options):
+    """Bind both queues to one layout and retain the inverse occurrence map.
+
+    Validation: photon-charged-coupling
+    """
+    from ._shell_cascade import AssemblyShellStage
+
+    occurrence_ids = None
+    if isinstance(layers, PhotonGeometry):
+        if photon_options.get("backend", "cpu") != "cpu":
+            raise ValueError("charged assembly requires CPU photon transport")
+        photon_options = dict(photon_options, backend="cpu")
+    if isinstance(layers, PhotonGeometry) and not isinstance(charged_stage, AssemblyShellStage):
+        from .photon_reentry import SceneFeedbackStage
+
+        if not isinstance(charged_stage, SceneFeedbackStage) or charged_stage.backend != "cpu":
+            raise ValueError("prepared geometry requires a CPU charged scene stage")
+        boxes, owners = layers._charged_layout(
+            photon_options.get("boxes", ()),
+            width_ang,
+            height_ang,
+            photon_options.get("backend", "cpu"),
+        )
+        if charged_stage.assembly_digest != layers.digest:
+            raise ValueError("charged stage must match the prepared assembly digest")
+        from ._cell_boundary import SpanBody
+
+        if any(isinstance(box, SpanBody) for box in boxes):
+            return layers, photon_options, None
+        if len(owners) != len(layers.paths):
+            occurrence_ids = np.asarray(owners, dtype=np.int64)
+        photon_options = dict(photon_options, boxes=boxes)
+        layers = ()
+    return layers, photon_options, occurrence_ids
+
+
 def track_coupled_histories(
     position_ang,
     direction,
@@ -247,7 +284,7 @@ def track_coupled_histories(
     weight,
     history_id,
     event_id,
-    layers: Sequence,
+    layers: Sequence | PhotonGeometry,
     *,
     seed: int,
     photon_cutoff_eV: float,
@@ -283,6 +320,9 @@ def track_coupled_histories(
     change physical means); the stage's own transport claims.
     Validation: photon-charged-coupling
     """
+    layers, photon_options, occurrence_ids = _coupled_geometry(
+        layers, charged_stage, width_ang, height_ang, photon_options
+    )
     if not isinstance(max_rounds, int) or max_rounds < 0:
         raise ValueError("max_rounds must be a non-negative integer")
     if "electron_cutoff_eV" in photon_options:
@@ -344,10 +384,15 @@ def track_coupled_histories(
             **dict(options, source_kind=returned["source_kind"],
                    stream_key=returned["stream_key"], source_time_ang=returned.get("time_ang")),
         )  # fmt: skip
+    interactions = _concat(tables["interactions"])
+    if occurrence_ids is not None:
+        # Every generation uses the same convex-component layout. Restore
+        # authored material ownership only after the last feedback round.
+        interactions["layer"] = occurrence_ids[interactions["layer"].astype(np.int64)]
     return CoupledHistories(
         _concat(tables["exits"]),
         _concat(tables["charged"]),
-        _concat(tables["interactions"]),
+        interactions,
         ledger.finish(),
         round_index,
     )

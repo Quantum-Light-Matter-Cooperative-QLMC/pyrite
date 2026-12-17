@@ -127,7 +127,7 @@ def _bind_scene_observation(
     detector, acquisition, normalized = bind_observation(
         observation, scene.detector, scene.acquisition
     )
-    if scene.filters and not isinstance(detector, PlanarDetector):
+    if (scene.filters or scene.assembly is not None) and not isinstance(detector, PlanarDetector):
         raise ValueError("virtual angular observations do not support Scene.filters")
     return replace(scene, detector=detector, acquisition=acquisition), normalized
 

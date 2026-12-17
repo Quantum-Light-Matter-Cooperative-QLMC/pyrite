@@ -21,6 +21,7 @@ import numpy as np
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from ..transport._photon_geometry import PhotonGeometry
     from ..transport.photon_coupling import ChargedStage, CoupledHistories
     from ..transport.photon_histories import PhotonAperture, PhotonHistories
     from ..transport.photon_navigation import PhotonBox
@@ -144,6 +145,7 @@ def score_bremslib_continuum(
     width_ang: float | None = None,
     height_ang: float | None = None,
     segment_layer=None,
+    include_box_sources: bool = False,
     max_generations: int = 1000,
     max_rounds: int = 64,
     source_kind: int = 0,
@@ -179,7 +181,7 @@ def score_bremslib_continuum(
     explicitly given.  Source histories are *never* summed with physical
     hard-photon event histograms.  No PXR/CBS source conversion is made.
 
-    Validation: photon-continuous-source-scoring.
+    Validation: general-scene-coupling, photon-continuous-source-scoring.
     """
     from ..transport.photon_sources import sample_bremslib_continuum
 
@@ -199,14 +201,15 @@ def score_bremslib_continuum(
     elif electron_cutoff_eV is not None:
         raise ValueError("charged_stage owns its electron threshold; omit electron_cutoff_eV")
 
-    if segment_layer is None and len(layers) > 1:
+    if segment_layer is None and (len(layers) > 1 or include_box_sources):
         if "layer" not in segments:
             raise ValueError("multilayer source requires segments['layer'] or segment_layer")
         segment_layer = segments["layer"]
 
     sources = sample_bremslib_continuum(
         segments,
-        [layer[2] for layer in layers],
+        [layer[2] for layer in layers]
+        + ([box.composition for box in boxes] if include_box_sources else []),
         tables,
         n_samples=n_samples,
         n_primaries=n_primaries,
@@ -242,7 +245,7 @@ def score_bremslib_continuum(
 
 def score_photon_sources(
     sources: "WeightedPhotonSources",
-    layers: "Sequence",
+    layers: "Sequence | PhotonGeometry",
     aperture: "PhotonAperture",
     edges_eV,
     *,
@@ -313,6 +316,10 @@ def score_photon_sources(
     elif electron_cutoff_eV is not None:
         raise ValueError("charged_stage owns its electron threshold; omit electron_cutoff_eV")
     if charged_stage is None:
+        from ..transport._photon_geometry import PhotonGeometry
+
+        if isinstance(layers, PhotonGeometry):
+            execution["backend"] = backend
         assert electron_cutoff_eV is not None  # checked above
         histories = track_photon_histories(
             *sources.track_args,

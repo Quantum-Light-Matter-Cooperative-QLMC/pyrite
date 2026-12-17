@@ -24,6 +24,7 @@ from ._brem_block_setup import (
     prepare_brem_rows,
     stage_brem_grid,
     staged_escape_rows,
+    validate_brem_source,
 )
 from ._brem_fp64_fused import try_fp64_spectrum
 from ._brem_primary_bands import _PackedBandWeights, _prepare_primary_bands
@@ -911,7 +912,9 @@ def mc_brem_spectrum(
     composition
         Compound ``(element, number_density)`` pairs in atoms per cubic angstrom.
     layers
-        Optional film-first absorber stack.
+        Optional film-first absorber stack or prepared CPU assembly.
+        Assembly rows must belong to a single emitting occurrence with
+        the specified composition. Passive occurrences attenuate photons.
     groove
         Optional supported blazed-groove escape geometry.
     electron_limit
@@ -981,6 +984,7 @@ def mc_brem_spectrum(
             "event scorers)"
         )
     comp = _normalize_composition(element, n_atoms_per_ang3, composition)
+    validate_brem_source(layers, segments, comp, xp)
     if cross_section_model == "auto":
         cross_section_model, bremslib_tables = resolve_auto_model(segments, comp, bremslib_tables)
     cross_section_model = _validate_bremsstrahlung_model(cross_section_model)

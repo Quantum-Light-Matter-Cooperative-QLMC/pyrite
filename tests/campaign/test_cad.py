@@ -213,3 +213,100 @@ def test_tilted_support_is_not_a_box(converter, tmp_path, before, after):
     path.write_text(_STEP.read_text().replace(before, after))
     data = inspect_step(path, converter=converter, chord_mm=0.1, angle_rad=0.1)
     assert not data.get("box_bounds_mm")
+
+
+def test_stl_filter_refusals(part):
+    from pyrite.campaign.cad import stl_filter_assembly
+
+    catalog = load_material_catalog()
+
+    def reviewed():
+        review = binding_template(part)
+        review["assignments"]["/1"] = dict(_assignment(), role="filter")
+        return freeze_inspection(part, review, catalog=catalog)
+
+    stale = reviewed()
+    stale["geometry"]["nodes"]["/1"]["lab_mm"][0][3] = 1
+    with pytest.raises(ValueError, match="stale"):
+        stl_filter_assembly(stale, catalog=catalog)
+    part["nodes"]["/1"]["lab_mm"][0][3] = 1
+    assert stl_filter_assembly(reviewed(), catalog=catalog).trace((1.25, 0.25, -1), (0, 0, 1))
+    part["definitions"]["part"] = (_TETRA * [1.1, 1.3, 1.7]).tolist()
+    assert stl_filter_assembly(reviewed(), catalog=catalog).trace((1.25, 0.25, -1), (0, 0, 1))
+
+
+def test_stl_filter_dented_panel(part):
+    from pyrite.campaign.cad import stl_filter_assembly
+    from tests.campaign.test_mesh_navigation import _cube
+
+    triangles = _cube().copy()
+    triangles[(triangles == [1, 1, 1]).all(axis=2)] = [0, 0, 0]
+    part["definitions"]["part"] = triangles.tolist()
+    catalog = load_material_catalog()
+    review = binding_template(part)
+    review["assignments"]["/1"] = dict(_assignment(), role="filter")
+    snapshot = freeze_inspection(part, review, catalog=catalog)
+    assembly = stl_filter_assembly(snapshot, catalog=catalog)
+    for x, y in [(0.25, 0.5), (-0.25, 0.5), (-0.625, -0.25)]:
+        for sign in (-1, 1):
+            start, ray = (x, y, -2 * sign), (0, 0, sign)
+            spans = trace_inspection(snapshot, start, ray, catalog=catalog)
+            assert [s.length_mm for s in assembly.trace(start, ray) if s.paths] == [
+                s.length_mm for s in spans if s.paths
+            ]
+
+
+def test_rectilinear_winding_rejects_missing_reversed_and_overlapping_tiles():
+    from pyrite.campaign._rectilinear_stl import checked_grid
+    from tests.campaign.test_mesh_navigation import _cube
+
+    cube = _cube()
+    # 102 distinct coordinates along each axis exceed one million knots.
+    with pytest.raises(ValueError, match="grid budget"):
+        checked_grid(np.concatenate([cube + 3 * i for i in range(51)]))
+    with pytest.raises(ValueError, match="paired rectangular"):
+        checked_grid(cube[1:])
+    with pytest.raises(ValueError, match="winding"):
+        checked_grid(cube[2:])
+    reversed_face = cube.copy()
+    reversed_face[:2] = cube[:2, ::-1]
+    with pytest.raises(ValueError, match="winding"):
+        checked_grid(reversed_face)
+    # Different bounds but overlapping interiors on the same plane.
+    with pytest.raises(ValueError, match="overlapping"):
+        checked_grid(np.concatenate([cube, cube[:2] + [1, 0, 0]]))
+
+
+def test_stl_filter_refuses_piercing(part):
+    from pyrite.campaign.cad import stl_filter_assembly
+    from tests.campaign.test_mesh_navigation import _cube
+
+    triangles = _cube().copy()
+    triangles[(triangles == [1, 1, 1]).all(axis=2)] = [0, 0, -2]
+    part["definitions"]["part"] = triangles.tolist()
+    catalog = load_material_catalog()
+    review = binding_template(part)
+    review["assignments"]["/1"] = dict(_assignment(), role="filter")
+    snapshot = freeze_inspection(part, review, catalog=catalog)
+    with pytest.raises(ValueError, match="self-intersecting"):
+        stl_filter_assembly(snapshot, catalog=catalog)
+
+
+@pytest.mark.parametrize("sides", [32, 33])
+def test_convex_stl_filter_support_limit(part, sides):
+    from pyrite.campaign.cad import stl_filter_assembly
+
+    # Integer parabola vertices form a convex ring surrounding the origin.
+    # Each edge supports two distinct faces of the bipyramid.
+    ring = [(x, x * x - 128, 0) for x in range(-16, sides - 16)]
+    faces = []
+    for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
+        faces.extend(((a, b, (0, 0, 1)), (b, a, (0, 0, -1))))
+    part["definitions"]["part"] = np.asarray(faces).tolist()
+    catalog = load_material_catalog()
+    review = binding_template(part)
+    review["assignments"]["/1"] = dict(_assignment(), role="filter")
+    snapshot = freeze_inspection(part, review, catalog=catalog)
+    assembly = stl_filter_assembly(snapshot, catalog=catalog)
+    spans = assembly.trace((0, 0, -2), (0, 0, 1))
+    assert sum(s.length_mm for s in spans if s.paths) == pytest.approx(2)

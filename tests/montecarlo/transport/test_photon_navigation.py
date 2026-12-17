@@ -139,7 +139,8 @@ def test_epdl_channel_frequencies_and_escape():
             )
 
 
-def test_batch_reordering_chunking_and_legacy_depths():
+@pytest.mark.parametrize("scale", [1, 1_000_000])
+def test_batch_reordering_chunking_and_legacy_depths(scale):
     rng = np.random.default_rng(3410)
     n = 51
     origins = rng.uniform([-1, -1, 1], [1, 1, 99], (n, 3))
@@ -148,7 +149,9 @@ def test_batch_reordering_chunking_and_legacy_depths():
     energies = np.geomspace(1e3, 1e7, n)
     uniforms = rng.random((n, 2))
     layers = [(0, 50, [("C", 0.1)]), (50, 100, [("Pb", 0.03)])]
-    kwargs = {"width_ang": 200, "height_ang": 200}
+    origins *= scale
+    layers = [(a * scale, b * scale, comp) for a, b, comp in layers]
+    kwargs = {"width_ang": 200 * scale, "height_ang": 200 * scale}
     whole = nav.photon_first_interactions(origins, directions, energies, uniforms, layers, **kwargs)
     permutation = rng.permutation(n)
     reordered = nav.photon_first_interactions(
@@ -171,6 +174,19 @@ def test_batch_reordering_chunking_and_legacy_depths():
     old = legacy_first_interactions(origins, directions, energies, uniforms, layers, **kwargs)
     np.testing.assert_array_equal(whole["layer"], old["layer"])
     np.testing.assert_allclose(whole["distance_ang"], old["distance_ang"], rtol=1e-14)
+    box = nav.PhotonBox(
+        (0, 0, 75 * scale),
+        tuple(map(tuple, np.eye(3))),
+        (100 * scale, 100 * scale, 25 * scale),
+        layers[1][2],
+    )
+    scene = nav.scene_first_interactions(
+        origins, directions, energies, uniforms, layers[:1], [box], **kwargs
+    )
+    if scale > 1:
+        assert set(old["layer"]) == {-1, 0, 1}
+    for key in whole:
+        np.testing.assert_allclose(scene[key], whole[key], rtol=1e-14)
 
 
 def test_empty_batch():
@@ -302,3 +318,40 @@ def test_invalid_inputs(change, match):
     args.update(change)
     with pytest.raises(ValueError, match=match):
         nav.photon_first_interactions(**args)
+
+
+def test_repeated_visits_preserve_material_and_draws(rates):
+    from pyrite.montecarlo.transport.profile_navigation import PeriodicProfile
+
+    profile = PeriodicProfile(((0, 0), (1, 1), (2, 0)), 3)
+    p = np.tile([0.0, 0, 0.5], (4, 1))
+    d = np.tile([1.0, 0, 0], (4, 1))
+    lo, hi = profile.visits(p, d, 4)
+    # Unit rate. Material [0,.5), [1.5,2.5), [3.5,4).
+    uniforms = np.column_stack((-np.expm1(-np.array([0.5, 1.25, 1.75, 2.5])), np.full(4, 0.5)))
+    result = nav._interval_first_interactions(
+        lo,
+        hi,
+        [[("C", 0.25)]],
+        np.full(4, 1e5),
+        uniforms,
+        visit_regions=np.zeros(lo.shape[1], dtype=int),
+    )
+    np.testing.assert_allclose(result["distance_ang"], [1.5, 2.25, 3.75, np.inf])
+    np.testing.assert_array_equal(result["layer"], [0, 0, 0, -1])
+    np.testing.assert_array_equal(result["channel"], [2, 2, 2, -1])
+
+
+def test_interleaved_visits_use_stable_region_rates(rates):
+    # Columns in spatial order are 0, 2, 1. Region 1 surrounds region 0.
+    lo = np.tile([0.0, 4.0, 2.0], (3, 1))
+    hi = lo + 1
+    u = np.column_stack((-np.expm1(-np.array([1.0, 2.5, 4.0])), np.zeros(3)))
+    args = (lo, hi, [[("C", 0.25)], [("Si", 0.5)]], np.full(3, 1e5), u)
+    result = nav._interval_first_interactions(*args, visit_regions=[1, 1, 0])
+    np.testing.assert_allclose(result["distance_ang"], [0.5, 2.5, 4.5])
+    np.testing.assert_array_equal(result["layer"], [1, 0, 1])
+    np.testing.assert_array_equal(result["channel"], [1, 0, 1])
+    for invalid in [[0, 1], [0, -1, 1], [0, 1, 2]]:
+        with pytest.raises(ValueError, match="region index"):
+            nav._interval_first_interactions(*args, visit_regions=invalid)

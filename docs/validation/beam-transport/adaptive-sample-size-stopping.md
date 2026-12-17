@@ -1710,3 +1710,119 @@ accepts a replay when the monitor realizes that endpoint. A failed prefix cap
 remains a failure even if CXR later passes. A prefix that passes all gates
 at the cap can converge there. A diagnostic-only series never contributes
 to the pilot or stopping predicate. Verdict for the extension: `rederived`.
+
+## Periodic entrance and vacuum re-entry
+
+Validation: `adaptive-sample-size-stopping`. Independent review rederived the
+CPU extension for incoherent line stopping with continuous energy loss,
+uncoupled radiation, no straggling and fixed reflection and grid choices.
+The earlier blanket groove refusal above describes the historical route.
+
+For independent primary histories, integrate each retained line over energy
+as above. Sum all material visits of primary $i$ into one $X_i$ in photons/sr.
+A vacuum segment adds zero and a miss contributes one zero observation.
+With $S=\sum_i X_i$, $Q=\sum_i X_i^2$ and $n>1$, Bessel's correction gives
+$r^2=(nQ/S^2-1)/(n-1)$ for $S>0$. This dimensionless quantity vanishes for
+equal positive scores and is undefined for all misses. Counting visits as
+independent would change both the denominator and the second moment.
+
+In `test_periodic_stop_and_stream_reproduce_fixed_prefix`, seed 19 fixes
+120 incident electrons at 30 keV on periodic silicon. The live monitor
+uses chunks of 13 and 37. Each reflection and the sum reproduce the fixed
+prefix uncertainty. Retained and streamed CPU spectra agree with fixed
+replay. The relaxed guards test prefix consistency only. They establish
+neither confidence interval coverage nor a recommended precision target.
+
+### Saved HOPG histories through a prepared box
+
+The CPU replay test captures 48 histories at seed 19 and separately
+scores each of four reflections. It uses an explicit one-layer stack
+for the fixed-count reference so both routes evaluate the attenuation
+coefficient at the line energy. The default unlayered slab interpolates
+a separate compound table and is outside this equivalence check.
+
+For each block, subtract its first history index from both ID columns.
+Keep all rows of a primary together. Compare each line mass to the same
+primary in the fixed population, then compare the prefix mean, relative
+standard error, stopping reason and realized count. The 3% target and
+minimum of 24 require later decisions. Blocks of 7 and 13 straddle the
+first decision. A relative tolerance of $10^{-12}$ allows binary64
+reduction roundoff. This exercises saved-track scoring and the stopping
+rule independently of live assembly transport.
+
+### Independent prefixes with assembly escape
+
+The charged case supplies the source tables. The prepared geometry
+supplies only the ordered optical columns. For each primary integrate
+the attenuated continuum yield over the band before updating the
+moments. Freezing that population leaves the line population free to
+advance. Characteristic diagnostics use the continuum prefix.
+
+The CPU HOPG 002 test uses seed 19, a budget of 48, line and continuum
+relative error targets of 2.5% and 10%, and minima of 24 and 12.
+Compare live blocks of 7 and 13 against an explicit single-layer
+absorber with a requested block of 48. Both decisions, population
+assignments and check counts must agree exactly. Means and relative
+errors allow the same binary64 reduction tolerance as saved replay.
+The source remains a slab during charged transport.
+
+## Prepared CPU source
+
+For a fixed prepared body $G$, let $H_i(G)$ be the ordered rows for
+primary $i$. Sum the integrated line weights $\pi w_r/a_r$ over
+$r\in H_i(G)$ to obtain $m_i$ in photons per sr. A missed primary
+contributes zero. With $S=\sum_i m_i>0$ and $Q=\sum_i m_i^2$,
+the squared relative error is $(nQ/S^2-1)/(n-1)$. Per-index streams
+and fixed decision segments preserve the prefix moments. A chunk
+straddling the stop must regenerate its accepted prefix with the
+same charged boundary and escape geometry.
+
+Independent review checked the shared boundary and retained CPU
+prefix rule. Seed 19 HOPG 002 runs use 7 and 13 histories per block
+and compare the realized rows and spectra with fixed counts. The
+oblique cylinder case distinguishes the side escape from slab-only
+attenuation. This comparison makes no finite-sample coverage claim.
+
+## Prepared contiguous stacks
+
+Independent review recovered the same prefix rule by summing all
+emitting layers within each primary before forming $S$ and $Q$.
+A layer boundary adds no independent sample. At seed 19 a 5000 Å HOPG
+film and 5000 Å aluminium backing match the explicit stack in both
+rectangular and circular footprints. Blocks of 7 and 13 reproduce
+the retained layer indices, positions, directions, lengths and stopping
+statistics. Final spectra match a fixed run at the realized count.
+
+## Retained CPU histories through separated and mesh occurrences (#2112)
+
+Independent derivation from ADR-0025 and the fixed-prefix rule.
+For continuous energy loss, let $I_{ij}$ be the disjoint material intervals
+of primary $i$ in occurrence $j$, measured along its path in Å. With stopping
+power $S_j$ in eV/Å, the energy loss in eV is
+
+$$
+\Delta E_i = \sum_j \int_{I_{ij}} S_j(E_i(s))\,ds .
+$$
+
+A vacuum gap changes the next entry point but contributes zero loss. An
+offset body the ray misses has an empty interval set. A mesh enclosing
+the same cuboid gives the same chord for a transverse crossing. Touching
+equal-footprint boxes recover the layered path. The outgoing photon has
+its own ray, with lengths assigned to the same occurrence indices.
+
+For the incoherent line monitor let $m_i$ sum $w\pi/a$ over all lines
+from all material visits by primary $i$. A miss contributes one zero.
+At decision count $n$, set $A=\sum_{i=1}^n m_i$ and
+$B=\sum_{i=1}^n m_i^2$. For $n>1$ and $A>0$, dividing the unbiased
+sample variance by $n$ and the squared mean gives the dimensionless
+
+$$
+r_n^2 = \frac{nB-A^2}{(n-1)A^2}.
+$$
+
+For example, two equal positive scores give zero relative error, while
+one positive score and one miss give unity. With fixed per-primary random
+streams, geometry, cutoffs and scoring, changing block boundaries preserves
+the ordered scores and hence every guard at each decision. Retaining the
+first $n$ histories must therefore reproduce fixed-count transport at $n$,
+including repeated visits and excluding any overshoot.

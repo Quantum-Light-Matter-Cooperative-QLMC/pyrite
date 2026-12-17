@@ -439,9 +439,31 @@ class Precision:
                 "adaptive precision does not support coherent emission; use fixed counts"
             )
         # Particle cascades stop on whole primary histories (#1240).
-        for key in ("gdf_source", "groove_spacing_ang"):
-            if case.get(key) is not None and case.get(key) is not False:
-                raise ValueError(f"adaptive precision does not support {key}; use fixed counts")
+        if case.get("gdf_source") is not None and case.get("gdf_source") is not False:
+            raise ValueError("adaptive precision does not support gdf_source; use fixed counts")
+        if case.get("groove_spacing_ang") is not None:
+            self._validate_periodic(case)
+
+    def _validate_periodic(self, case: Mapping[str, Any]) -> None:
+        """Validation: adaptive-sample-size-stopping, blazed-groove-geometry."""
+        if (
+            self.observables != ("cxr",)
+            or self.brem_target_rse is not None
+            or self.spectral_bands_eV is not None
+            or self.batch_means_band_eV is not None
+            or case.get("inelastic_model") is not None
+            or case.get("radiative_model") is not None
+            or case.get("straggling")
+            or case.get("line_grid_policy") is not None
+            or (case.get("reflection_selection") or {}).get("automatic")
+            or case.get("line_roulette") is not None
+            or case.get("cone_split") is not None
+        ):
+            raise ValueError(
+                "adaptive groove_spacing_ang requires CXR-only line stopping, continuous "
+                "loss, uncoupled radiation, no straggling, explicit grid and reflections, "
+                "no roulette or splitting; otherwise use fixed counts"
+            )
 
 
 # Sampling identity generation: v1 was the unmarked mean-only guards; v2 tied

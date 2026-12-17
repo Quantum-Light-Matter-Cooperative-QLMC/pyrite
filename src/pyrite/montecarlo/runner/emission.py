@@ -9,7 +9,9 @@ from typing import Any
 import numpy as np
 
 from ..._math_mode import with_case_math_mode
+from ..groove import SlabGeometry
 from ..realization import with_realization
+from ..transport._photon_geometry import layer_composition
 from .electron_blocks import score_in_electron_blocks
 from .stage_chunks import _resolve_brem_chunk
 
@@ -146,15 +148,15 @@ def _uncoupled_brem_from_segments(
         brem_wide = brem_wide + runner.mc_brem_spectrum(
             sL,
             E_brem,
-            composition=abs_layers[L][2],
+            composition=layer_composition(abs_layers, L),
             n_hat=n_hat,
             chunk=brem_chunk,
-            photon_block=photon_block(abs_layers[L][2]),
+            photon_block=photon_block(layer_composition(abs_layers, L)),
             layers=abs_layers,
             groove=groove,
             electron_limit=Ne,
             E_cut_keV=case.get("E_cut_brem_keV", 1.0),
-            **layer_kwargs(L, abs_layers[L][2]),
+            **layer_kwargs(L, layer_composition(abs_layers, L)),
         )
     return brem_wide
 
@@ -198,7 +200,7 @@ def _coupled_brem_from_segments(
         [(None, segs_b, case["composition"])]
         if n_lay == 1
         else [
-            (index, runner._segments_in_layer(segs_b, index), abs_layers[index][2])
+            (index, runner._segments_in_layer(segs_b, index), layer_composition(abs_layers, index))
             for index in range(n_lay)
         ]
     )
@@ -269,7 +271,10 @@ def _layer_brem_from_segments(
     if n_lay == 1:
         view, composition = segs_b, case["composition"]
     else:
-        view, composition = runner._segments_in_layer(segs_b, layer), abs_layers[layer][2]
+        view, composition = (
+            runner._segments_in_layer(segs_b, layer),
+            layer_composition(abs_layers, layer),
+        )
         if "radiative" not in view and "radiative" in segs_b:
             view = {**view, "radiative": segs_b["radiative"]}
     if tabled_only:
@@ -405,7 +410,7 @@ def _characteristic_from_segments(
             characteristic = characteristic + runner.mc_characteristic_spectrum(
                 layer_segments,
                 E_grid,
-                composition=abs_layers[layer_index][2],
+                composition=layer_composition(abs_layers, layer_index),
                 n_hat=n_hat,
                 chunk=characteristic_chunk,
                 layers=abs_layers,
@@ -452,16 +457,9 @@ def _brem_for_case(case, E_brem):
             segs, E_brem, case, n_hat, abs_layers, groove=groove, Ne=case["Ne_brem"]
         )
     abs_layers = case.get("abs_layers")
-    tilt_polar_rad = np.deg2rad(case.get("tilt_deg", 0.0))
-    tilt_azim_rad = np.deg2rad(case.get("tilt_azim_deg", 0.0))
-    beam, n_hat = runner.tilted_geometry(case["theta_obs_rad"], tilt_polar_rad, tilt_azim_rad)
-    # Build once, then forward the identical groove through electron entry and
-    # bremsstrahlung photon escape, matching the live-sweep path.
-    groove = None
-    if case.get("groove_spacing_ang") is not None:
-        groove = runner.blazed_groove_spec(
-            case["groove_spacing_ang"], case["theta_obs_rad"], tilt_polar_rad, tilt_azim_rad
-        )
+    slab = SlabGeometry.from_case(case)
+    beam, n_hat = slab.directions()
+    groove = slab.groove
 
     from .transport_options import split_transport_kwargs
 
@@ -475,18 +473,14 @@ def _brem_for_case(case, E_brem):
     segs_b = runner.simulate_trajectories(
         case["E0_keV"],
         case["Ne_brem"],
-        case["thickness_ang"],
+        slab.thickness_ang,
         E_cut_by_electrons=E_cut_by_electrons,
         composition=case["composition"],
         seed=case["seed"],
         beam_dir=beam,
         layers=abs_layers,
         **runner._beam_kwargs(case),
-        crystal_width_mm=case.get("crystal_width_mm"),
-        crystal_height_mm=case.get("crystal_height_mm"),
-        tilt_polar_rad=tilt_polar_rad,
-        tilt_azim_rad=tilt_azim_rad,
-        groove=groove,
+        **slab.transport_kwargs(),
         stopping_tables=runner._case_stopping_tables(case),
         # The elastic model is transport physics: a repair replays it.
         **runner._case_elastic_kwargs(case),

@@ -102,3 +102,15 @@ endpoints avoids internal events at extra knots along a straight edge.
 **Verdict** — `rederived` for resolved binary64 geometry with representable
 intermediate products and distinct crossings or exact ties. The checks
 cover the CPU assembly preview only.
+
+## Finite flat limit
+
+For full footprint dimensions $w,h$ in mm and thickness $T$ in Å,
+the sample occupies $[-w/2,w/2)$ and $[-h/2,h/2)$ transversely and
+$[0,T/10^7)$ in depth. A centred box therefore needs a translation of
+$T/(2\times10^7)$ mm along sample z. Tilting the beam relative to this
+frame leaves these bounds unchanged. For a 2 by 3 mm footprint and
+40000 Å depth, the axial path from the entrance is 0.004 mm and the
+positive x path from the centre is 1 mm. The assembled box retains
+these bounds after manifest reload. This conversion makes no claim
+about transferring a lattice cut or a complete simulation case.

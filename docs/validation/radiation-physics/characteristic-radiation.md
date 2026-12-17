@@ -432,3 +432,94 @@ Still open:
 Both are tracked in #196.
 
 No ledger status change is suggested, and no sign-off is claimed.
+
+## Assembly escape
+
+Within a uniform source flight let $u$ be the fraction travelled and
+$L_j(u)$ the forward length in Å through occurrence $j$. At line energy
+$E_\ell$ the factor multiplying the vacancy yield is
+
+$$
+T_\ell = \int_0^1 \exp\left[-\sum_j \mu_j(E_\ell)L_j(u)\right]\,du .
+$$
+
+On each interval with affine optical depth the CPU scorer uses the
+[slab transmission mean](segment-escape-average.md#derivation), weighted
+by the interval's fraction of the flight. This also applies when another
+flight in the batch crosses a curved shadow. The zero-phase formation
+series previously approximated the same integral. With half the optical
+depth difference $q$, its small-argument branch gives
+$\cosh(q)(1-q^2/3)$ times the midpoint transmission. Relative to
+$\sinh(q)/q$ the leading error is $-2q^4/15$.
+
+Four consecutive 100 Å flights viewed through the entrance cap at
+$\mu=1.2\times10^{-5}$ Å$^{-1}$ have $q=0.0006$ in magnitude.
+The full mean is $(1-\exp(-0.0048))/0.0048$. The slab, prepared box
+and 33-sided annular shell agree with the analytic attenuation of
+the transparent spectrum within 64 binary64 epsilons per bin.
+
+For curved intervals the [field integral](coherent-formation-absorption.md#transverse-cylinder-in-the-cpu-field-reference)
+evaluated with zero phase and twice the intensity coefficients in
+inverse Å returns this mean directly. Squaring would attenuate twice.
+For a transparent assembly it gives one. The emitter contributes its
+own attenuation exactly once. The cross sections, shell weights and
+line profiles retain the ordinary flight normalization. The spectrum
+divides the captured mass by $4\pi N\Delta E$ for bin width $\Delta E$
+in eV and incident count $N$. Individual history totals divide by
+$4\pi$ only and preserve misses.
+
+For a cylindrical carbon emitter of radius 500 Å, a source at
+$x=100$ Å viewed along positive $x$ contributes
+$L=\sqrt{500^2-y^2}-100$ in Å for $|y|\le400$ Å
+by [forward clipping](coherent-formation-absorption.md#forward-clipping-from-arbitrary-source-positions).
+At $0.001$ inverse Å the intensity integral agrees with both the
+whole and split spectra, including the zero-mass second history.
+
+For transverse observation along local x, the regression takes a
+source with $y=z$ from −4 to 4 Å, cylinder radius 3 Å and half-length
+2 Å. Only the middle half of the source sees material. Independent
+quadrature splits at both height crossings and checks the complex
+field and Beer intensity in both flight directions.
+
+For the same cylinder viewed along $(0.8,0,\pm0.6)$, start at
+$x=-6$ Å and $z=\mp4.5$ Å. The ray passes through $z=0$ at $x=0$.
+The caps limit the transverse half chord to $8/3$ Å. Inside the
+shadow the path is $2\min(\sqrt{9-y^2},8/3)/0.8$ Å with $y$ in Å.
+The test splits the reference integral at both rims and tangencies,
+then compares a whole flight with a reversed, subdivided flight.
+
+For a constant carbon flight at 30 keV, use a 100 Å source exit and
+a transverse aluminum cylinder of radius 300 Å. The regression sets
+synthetic coefficients of 0.001 and 0.002 per Å respectively. The
+source spans impacts from −400 to 400 Å. By symmetry the transmission is
+
+$$
+\frac{e^{-0.1}}{400}
+\left(100+\int_0^{300} e^{-0.004\sqrt{300^2-b^2}}\,db\right)
+=0.501329479488958 .
+$$
+
+Independent Simpson integration changed by less than $3\times10^{-15}$
+on refinement. The regression compares a separate adaptive integral
+to the whole and subdivided flight within $2\times10^{-12}$ relative
+error. Two incident histories, one empty, and 2 eV bins distinguish the
+two normalization rules.
+
+For [multiple full side chords](coherent-formation-absorption.md#multiple-full-side-chords)
+the attenuation rates add before integration wherever projected
+chords overlap. Two identical transverse absorbers therefore double
+the absorber exponent and leave the source term and incident count
+unchanged. The characteristic test checks both the mean spectrum
+and the per-history band mass under subdivision.
+
+### Adaptive cylindrical source
+
+For a HOPG cylinder of radius 4000 Å and thickness 10000 Å, seed 19
+gives a fixed reference of 48 primary histories in the 250–290 eV band.
+The [short arc evaluation](coherent-formation-absorption.md#short-arcs-at-a-cylinder-side)
+preserves the normalized weight even on short cuts near the wall.
+Live CPU runs with blocks of 7 and 13 histories reproduce the same
+prefix masses, stopping count, mean and relative standard error under
+a 4% relative error rule with the other statistical guards disabled.
+This tests block handling for one fixed seed. It does not establish
+coverage of the stopping rule.
