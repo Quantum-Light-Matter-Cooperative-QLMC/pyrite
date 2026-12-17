@@ -1,4 +1,4 @@
-"""Qualification only. Resident FP64 planar photon waves for assembly_traversal.
+"""Resident FP64 photon waves for prepared planar assemblies.
 
 The host schedules kernels and checks scalar status. Only after the last wave
 do we read event records for the existing ordered, compensated CPU ledger.
@@ -10,18 +10,18 @@ from math import fsum
 
 import numpy as np
 
-from pyrite._backend import exact_rawkernel_options
-from pyrite.materials.photon_cross_sections import _ferrite_photon_knots
-from pyrite.materials.photon_differential import photoionization_subshells
-from pyrite.montecarlo.transport import photon_histories as h
-from pyrite.montecarlo.transport._assembly_intervals import assembly_intervals
-from pyrite.montecarlo.transport._photon_cuda_relaxation import (
+from ..._backend import exact_rawkernel_options
+from ...materials.photon_cross_sections import _ferrite_photon_knots
+from ...materials.photon_differential import photoionization_subshells
+from . import photon_histories as h
+from ._assembly_intervals import assembly_intervals
+from ._photon_cuda_relaxation import (
     device_relaxation_table,
     host_relaxation_table,
 )
-from pyrite.montecarlo.transport.photon_navigation import PHOTON_CHANNEL_ORDER, _collision_distances
-from pyrite.montecarlo.transport.photon_photoelectric_cuda import _absorb, _vacancy
-from pyrite.montecarlo.transport.photon_scattering_cuda import _scatter
+from .photon_navigation import PHOTON_CHANNEL_ORDER, _collision_distances
+from .photon_photoelectric_cuda import _absorb, _vacancy
+from .photon_scattering_cuda import _scatter
 
 _CUTOFF = 1000.0
 
@@ -225,12 +225,17 @@ def _flight(cp, model, wave, volumes, knots, detector):
         cp, lo, hi, owners, energy, _draws(cp, keys, 2), volumes, knots
     )
 
-    center, axes, half = detector
-    facing = d @ axes[2]
-    hit = ((center - p) @ axes[2]) / cp.where(facing > 0, facing, 1.0)
-    local = (p + hit[:, None] * d - center) @ axes[:2].T
-    inside = (facing > 0) & (hit > 0) & (cp.abs(local) <= half[:2]).all(axis=1)
-    hit = cp.where(inside, hit, cp.inf)
+    if detector is None:
+        hit = cp.full(energy.size, cp.inf)
+        local = cp.full((energy.size, 2), cp.nan)
+    else:
+        center, axes, half = detector
+        facing = d @ axes[2]
+        hit = ((center - p) @ axes[2]) / cp.where(facing > 0, facing, 1.0)
+        local = (p + hit[:, None] * d - center) @ axes[:2].T
+        inside = (facing > 0) & (hit > 0) & (cp.abs(local) <= half[:2]).all(axis=1)
+        hit = cp.where(inside, hit, cp.inf)
+        local = cp.where(inside[:, None], local, cp.nan)
     detected = hit < distance
     collided = ~detected & cp.isfinite(distance)
     step = cp.where(collided, distance, 0.0)
@@ -241,7 +246,7 @@ def _flight(cp, model, wave, volumes, knots, detector):
             layer,
             cp.where(collided, distance, hit),
             detected,
-            cp.where(inside[:, None], local, cp.nan),
+            local,
             element,
         )
     )
@@ -313,8 +318,13 @@ def _join(waves):
     return {key: np.concatenate([wave[key] for wave in waves]) for key in waves[0]}
 
 
-def _finish(cp, source, tape):
-    """Reconstruct columnar terminal records, checking every wave's device lineage."""
+def _finish(cp, source, tape, *, generations=1000):
+    """Reconstruct terminal records and check each wave against host lineage.
+
+    Under PENELOPE §1.4 energy balance, photons still alive at the cap
+    retain their full energy as unresolved. An empty queue closes the ledger.
+    Validation: photon-history-queue
+    """
     position, direction, incident, keys, clock = source
     rows = np.arange(incident.size)
     if not incident.size:
@@ -326,7 +336,7 @@ def _finish(cp, source, tape):
         np.testing.assert_array_equal(cp.asnumpy(device_keys), keys)
         data = cp.asnumpy(record)
         point = data[:, :3]
-        time = h.advance_photon_clock(clock, data[:, 4])
+        time = np.asarray(h.advance_photon_clock(clock, data[:, 4]))
         channel, child, rays, ordinal, electron, binding, defect = _products(cp, groups, rows.size)
         hit = channel >= 0
         detected = data[:, 5].astype(bool)
@@ -390,60 +400,26 @@ def _finish(cp, source, tape):
         position, direction, energy = point[parent], rays[parent, slot], child[parent, slot]
         rows, clock = rows[parent], time[parent]
     if rows.size:
-        raise RuntimeError("missing resident photon descendants")
+        if len(tape) != generations:
+            raise RuntimeError("missing resident photon descendants")
+        terms["unresolved_eV"].append((rows, energy))
     ledger = dict(
         history_id=np.arange(incident.size),
         incident_eV=incident.copy(),
-        complete=np.ones(incident.size, bool),
     )
     for name, parts in terms.items():
         ledger[name] = _sum_terms(parts, incident.size) if parts else np.zeros(incident.size)
+    ledger["complete"] = ledger["unresolved_eV"] == 0
     return h.PhotonHistories(_join(exits), _join(charged), _join(interactions), ledger)
 
 
-def resident_queue(
-    cp,
-    model,
-    p,
-    d,
-    energy,
-    weight,
-    history,
-    event,
-    *,
-    seed,
-    photon_cutoff_eV,
-    electron_cutoff_eV,
-    aperture,
-    source_time_ang,
-):
+def resident_queue(cp, model, comps, source, aperture, generations):
     """PENELOPE §1.4 analog queue with one unit-weight sub-pair source per history.
 
     For a collision-free history all energy escapes or reaches the aperture.
     Validation: photon-history-queue
     """
-    p, d, energy, weight, history, event = h._validate_batch(p, d, energy, weight, history, event)
-    comps = model._validate((aperture.region(),))
-    if not (
-        comps
-        and all(
-            c
-            and all(
-                symbol in ("Al", "Si", "Cu", "Ge", "Ga", "As", "Se", "Au", "Pb") for symbol, _ in c
-            )
-            for c in comps
-        )
-        and photon_cutoff_eV == electron_cutoff_eV == _CUTOFF
-        and np.all((energy > _CUTOFF) & (energy <= 100000))
-        and np.all(weight == 1)
-        and np.array_equal(history, np.arange(energy.size))
-    ):
-        raise ValueError(
-            "resident benchmark requires planar benchmark materials, 1 keV cutoffs and unit sources up to 100 keV"
-        )
-    time = h._source_clock(energy, source_time_ang)
-    keys = h.photon_stream_key(seed, history, event)
-    source = p, d, energy, keys, time
+    p, d, energy, keys, _ = source
     device = cp.cuda.Device().id
     symbols = list(dict.fromkeys(symbol for c in comps for symbol, _ in c))
     # Map a volume-local constituent to the shared per-symbol sampler.
@@ -455,16 +431,14 @@ def resident_queue(
     for symbol in symbols:
         knots[symbol], shells = _tables(cp, device, symbol)
         tables[symbol] = device_relaxation_table(cp, symbol, device), shells
-    detector = tuple(cp.asarray(x) for x in aperture.region())
+    detector = None if aperture is None else tuple(cp.asarray(x) for x in aperture.region())
     wave = tuple(cp.asarray(x) for x in (p, d, energy, keys))
     tape = []
-    while wave[2].size:
-        if len(tape) >= 1000:
-            raise RuntimeError("resident benchmark has unresolved photons")
+    while wave[2].size and len(tape) < generations:
         points, layer, element, channel, record = _flight(cp, model, wave, comps, knots, detector)
         keys = wave[3]
         wave, groups = _children(
             cp, points, keys, wave[2], wave[1], channel, table_index[layer, element], tables
         )
         tape.append((keys, record, groups))
-    return _finish(cp, source, tape)
+    return _finish(cp, source, tape, generations=generations)

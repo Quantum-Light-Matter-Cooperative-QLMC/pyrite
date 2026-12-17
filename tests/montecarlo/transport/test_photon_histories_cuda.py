@@ -228,7 +228,7 @@ def test_reduced_boolean_and_stl_history_parity(tmp_path, backend, request):
 
 
 def test_resident_prefix(cp):
-    from checks.photon_cuda.resident import _draws
+    from pyrite.montecarlo.transport._resident_queue import _draws
 
     keys = np.array([0, 1, 2**63 + 1, 2**64 - 1], dtype=np.uint64)
     for skip, width in ((0, 2), (2, 32), (2, 65)):
@@ -256,7 +256,7 @@ def test_resident_prefix(cp):
     ],
 )
 def test_resident_rates_and_keys(element, edge):
-    from checks.photon_cuda.resident import _daughter, _rates, _tables
+    from pyrite.montecarlo.transport._resident_queue import _daughter, _rates, _tables
     from pyrite.montecarlo.transport.photon_navigation import _coefficients
     from pyrite.montecarlo.transport.photon_photoelectric_cuda import (
         _photoelectric_rates,
@@ -321,8 +321,8 @@ def test_resident_host_replay():
     """A K Auger event hands off two electrons and leaves two terminal holes."""
     from types import SimpleNamespace
 
-    from checks.photon_cuda.resident import _finish, _sum_terms
     from pyrite.montecarlo.transport._photon_cuda_relaxation import host_relaxation_table
+    from pyrite.montecarlo.transport._resident_queue import _finish, _sum_terms
     from pyrite.montecarlo.transport.photon_navigation import PHOTON_CHANNEL_ORDER
 
     table = host_relaxation_table("Si")
@@ -361,7 +361,7 @@ def test_resident_host_replay():
 @pytest.mark.parametrize("mixture", [False, True])
 def test_resident_mixed_visits(mixture):
     """Two visits to Si flank Al. Volume order differs from traversal order."""
-    from checks.photon_cuda.resident import _interactions, _tables
+    from pyrite.montecarlo.transport._resident_queue import _interactions, _tables
     from pyrite.montecarlo.transport.photon_navigation import _interval_first_interactions
 
     comps = [(("Al", 0.06),), (("Si", 0.05),), (("Al", 0.03),)]
@@ -389,7 +389,7 @@ def test_resident_mixed_visits(mixture):
 
 def test_resident_cascade(monkeypatch):
     """A Ge K fluorescence followed by an L Auger keeps both birth ordinals."""
-    from checks.photon_cuda import resident as r
+    from pyrite.montecarlo.transport import _resident_queue as r
     from pyrite.montecarlo.transport.photon_navigation import PHOTON_CHANNEL_ORDER
 
     table = r.host_relaxation_table("Ge")
@@ -431,7 +431,14 @@ def test_resident_cascade(monkeypatch):
         (keys, np.zeros((1, 9)), groups),
         (wave[3], record, []),
     ]
-    result = r._finish(np, (point, ray, energy, keys, np.zeros(1)), tape)
+    source = point, ray, energy, keys, np.zeros(1)
+    capped = r._finish(np, source, tape[:1], generations=1)
+    np.testing.assert_array_equal(capped.ledger["unresolved_eV"], [table["energy"][k]])
+    assert not capped.ledger["complete"].any()
+    np.testing.assert_allclose(histories.ledger_residual_eV(capped.ledger), 0, atol=3e-8)
+    with pytest.raises(RuntimeError, match="missing resident"):
+        r._finish(np, source, tape[:1])
+    result = r._finish(np, source, tape)
     np.testing.assert_array_equal(result.exits["energy_eV"], [table["energy"][k]])
     np.testing.assert_array_equal(result.exits["time_ang"], [1e7])
     np.testing.assert_array_equal(
@@ -447,7 +454,7 @@ def test_resident_cascade(monkeypatch):
 
 def test_resident_optical_and_constituent_ties():
     """Two one-Å visits each transmit half the beam, separated by vacuum."""
-    from checks.photon_cuda.resident import _interactions
+    from pyrite.montecarlo.transport._resident_queue import _interactions
 
     # Synthetic constant cross sections in Å². The second visit has equal
     # partial rates in distinct channels on either side of the CDF midpoint.

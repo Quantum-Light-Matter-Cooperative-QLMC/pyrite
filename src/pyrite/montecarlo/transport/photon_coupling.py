@@ -249,6 +249,10 @@ def _coupled_geometry(layers, charged_stage, width_ang, height_ang, photon_optio
     from ._shell_cascade import AssemblyShellStage
 
     occurrence_ids = None
+    if isinstance(layers, PhotonGeometry):
+        if photon_options.get("backend", "cpu") != "cpu":
+            raise ValueError("charged assembly requires CPU photon transport")
+        photon_options = dict(photon_options, backend="cpu")
     if isinstance(layers, PhotonGeometry) and not isinstance(charged_stage, AssemblyShellStage):
         from .photon_reentry import SceneFeedbackStage
 

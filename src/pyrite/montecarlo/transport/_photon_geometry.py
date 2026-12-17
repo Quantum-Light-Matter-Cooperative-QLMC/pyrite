@@ -1,4 +1,4 @@
-"""Prepared CPU photon regions with one rate per occurrence across all visits."""
+"""Prepared photon regions with one rate per occurrence across all visits."""
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -74,7 +74,7 @@ def layer_composition(layers, index):
 
 
 def layer_compositions(layers):
-    """Ordered optical columns for a stack or a prepared CPU assembly."""
+    """Ordered optical columns for a stack or a prepared assembly."""
     if isinstance(layers, PhotonGeometry):
         return tuple(layers._validate())
     return tuple(comp for _, _, comp in layers)
@@ -82,7 +82,7 @@ def layer_compositions(layers):
 
 @dataclass(frozen=True, slots=True)
 class PhotonGeometry:
-    """Experimental CPU photon geometry from prepare_photon_geometry.
+    """Experimental photon geometry from prepare_photon_geometry.
 
     Paths map interaction layer indices to occurrences. The digest covers
     geometry, bindings and resolved composition. Rebuild from the original

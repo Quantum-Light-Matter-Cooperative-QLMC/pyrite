@@ -503,6 +503,8 @@ def _flight(
 
 
 def _execution(backend, relaxation, batch_size):
+    if backend is None:
+        backend = "cpu"
     if backend not in ("cpu", "cuda"):
         raise ValueError("photon history backend must be 'cpu' or 'cuda'")
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
@@ -597,7 +599,7 @@ def track_photon_histories(
     relaxation: Callable[[str], EADLRelaxation] = load_eadl_relaxation,
     stream_key=None,
     source_time_ang=None,
-    backend="cpu",
+    backend=None,
     cuda_batch_size=65536,
 ) -> PhotonHistories:
     """Transport analog photons to escape, detection, absorption or cutoff.
@@ -614,7 +616,7 @@ def track_photon_histories(
     with ``2 m_e c²`` booked as pending rest energy. Relaxation stops at
     shells bound at or below the smaller cutoff; their binding stays terminal.
 
-    A prepared PhotonGeometry replaces layers and boxes on CPU. Its paths
+    A prepared PhotonGeometry replaces layers and boxes. Its paths
     index the interaction table, including repeated visits to one solid.
     The following convex restrictions apply to the legacy route.
 
@@ -638,7 +640,16 @@ def track_photon_histories(
     absolute clocks in Å/c (escape to infinity is represented by infinity).
     Source photons need ``photon_cutoff_eV < E <= 100 GeV``.
     History and event labels must be nonnegative integers fitting int64.
-    ``backend="cuda"`` explicitly selects device flights and all conditional
+    Prepared assemblies default to automatic selection (also backend="auto").
+    With CUDA or ROCm configured, eligible batches of at least 4096 photons
+    use the device. Smaller and unsupported batches use the CPU. Specify
+    backend="cpu" to force CPU execution. Legacy geometry defaults to CPU.
+    For prepared planar assemblies, ``backend="cuda"`` runs CuPy (CUDA or
+    ROCm) with one unit-weight source per history, 1 keV cutoffs, at most
+    100 keV input energy. The supported
+    elements are Al, Si, Cu, Ge, Ga, As, Se, Au and Pb. Unsupported inputs
+    raise. CPU remains the reference for arbitrary assemblies.
+    For legacy geometry, ``backend="cuda"`` explicitly selects device flights and all conditional
     samplers, with host-controlled lineage/Philox waves and fsum ledgers. No
     host sampler fallback occurs. ``cuda_batch_size`` bounds wave admission;
     prefixes/buffers grow only for unfinished events with original stream
@@ -657,11 +668,33 @@ def track_photon_histories(
     footprint = {"width_ang": width_ang, "height_ang": height_ang}
     surfaces = () if aperture is None else (aperture.region(),)
     if isinstance(layers, PhotonGeometry):
-        if backend != "cpu" or boxes or width_ang is not None or height_ang is not None:
-            raise ValueError("prepared photon geometry requires CPU and owns all material bounds")
+        if boxes or width_ang is not None or height_ang is not None:
+            raise ValueError("prepared photon geometry owns all material bounds")
         compositions = layers._validate(surfaces)
+        if backend in (None, "auto", "cuda"):
+            from ._resident_dispatch import dispatch
+
+            result = dispatch(
+                backend,
+                layers,
+                compositions,
+                (position, direction, energy, weight, history, event),
+                seed=seed,
+                stream_key=stream_key,
+                source_time=source_time_ang,
+                kinds=kinds,
+                aperture=aperture,
+                photon_cutoff=photon_cutoff_eV,
+                electron_cutoff=electron_cutoff_eV,
+                generations=max_generations,
+                relaxation=relaxation,
+                batch_size=cuda_batch_size,
+            )
+            if result is not None:
+                return result
+            backend = "cpu"
     else:
-        if backend != "cpu" and any(isinstance(box, _BooleanRegion) for box in boxes):
+        if backend not in (None, "cpu") and any(isinstance(box, _BooleanRegion) for box in boxes):
             raise ValueError("Boolean filters require CPU photon transport")
         validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
         compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]

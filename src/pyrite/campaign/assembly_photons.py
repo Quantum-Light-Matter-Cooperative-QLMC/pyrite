@@ -1,4 +1,4 @@
-"""Prepare bounded analytic and reviewed STL occurrences for CPU photon tracks."""
+"""Prepare bounded analytic and reviewed STL occurrences for photon tracks."""
 
 import json
 from dataclasses import asdict
@@ -426,7 +426,7 @@ def _shells(snapshot, catalog):
 def prepare_photon_geometry(
     assembly: Assembly | None = None, *, catalog: MaterialCatalog, stl: dict[str, Any] | None = None
 ) -> PhotonGeometry:
-    """Compile a CPU photon geometry from an assembly and/or reviewed STL snapshot.
+    """Compile a photon geometry from an assembly and/or reviewed STL snapshot.
 
     Use transport roles in one common frame (mm). STL shells must be
     closed and embedded. Beyond the contact or partition budgets,

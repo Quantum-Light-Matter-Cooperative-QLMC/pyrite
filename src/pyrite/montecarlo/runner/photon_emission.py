@@ -316,6 +316,10 @@ def score_photon_sources(
     elif electron_cutoff_eV is not None:
         raise ValueError("charged_stage owns its electron threshold; omit electron_cutoff_eV")
     if charged_stage is None:
+        from ..transport._photon_geometry import PhotonGeometry
+
+        if isinstance(layers, PhotonGeometry):
+            execution["backend"] = backend
         assert electron_cutoff_eV is not None  # checked above
         histories = track_photon_histories(
             *sources.track_args,

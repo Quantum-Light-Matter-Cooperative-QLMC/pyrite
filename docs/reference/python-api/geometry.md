@@ -204,7 +204,7 @@ that do not change the final box. See the
 
 ### Track photons through an assembly
 
-Use `pyrite.geometry.prepare_photon_geometry` for small experimental CPU
+Use `pyrite.geometry.prepare_photon_geometry` for experimental
 photon histories. The assembly axes define the tracking frame. For the
 drilled plate above, launch a photon at the left edge along positive x.
 Convert positions from mm to Å and supply the photon energy in eV.
@@ -234,7 +234,21 @@ Each straight flight spends a single optical depth across the ordered
 visits. Both sides of the hole have the same occurrence ID. The queue
 tracks scattered and daughter photons. Charged daughters are handed off
 in `result.charged`. This route does not run charged transport, coherent
-emission, the Scene aperture runner or device kernels.
+emission or the Scene aperture runner.
+
+By default, the direct tracker uses the configured CUDA or ROCm device
+for [qualified batches](../../validation/beam-transport/photon-history-queue.md#automatic-selection-for-prepared-assemblies)
+of at least 4,096 photons. Use `backend="cpu"` to force the reference
+path. Explicit `backend="cuda"` requests CuPy on either GPU platform
+at any size and raises on unsupported input.
+
+Automatic selection requires planar boxes or resolved planar cells,
+one unit-weight photon per history, canonical EADL relaxation, both
+cutoffs at 1 keV and incident energies above 1 and at most 100 keV.
+Materials may contain Al, Si, Cu, Ge, Ga, As, Se, Au and Pb. Smaller
+or unsupported batches and ambiguous plane intersections use the CPU.
+The device processes up to 8,192 roots per chunk. This selection
+applies only to direct prepared photon histories.
 
 The CPU reference supports charged feedback for boxes, resolved
 Boolean solids, spheres, quadrics, reviewed STL shells and finite cylinders. A cylinder

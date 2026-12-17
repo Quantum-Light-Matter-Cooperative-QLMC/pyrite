@@ -278,7 +278,7 @@ P(j,c)=\exp(-H_{j-1})(1-\exp(-\tau_j))\frac{\mu_{jc}}{\mu_j}.
 $$
 
 Zero-rate visits contribute zero probability. In
-`checks/photon_cuda/resident.py`, `_interactions` spends one optical
+`src/pyrite/montecarlo/transport/_resident_queue.py`, `_interactions` spends one optical
 depth across all visits and uses the second uniform on the selected
 owner's constituent and channel rates. Upper ties advance in both
 cumulative distributions. Pair production is inaccessible at these
@@ -300,4 +300,4 @@ The maximum distance error was $3.56\times10^{-15}$ mm.
 
 This rederives the bounded flight law using NumPy. The
 [resident history checks](photon-history-queue.md#resident-stack-qualification)
-cover device parity separately. General assembly dispatch is unchanged.
+cover device parity separately. The [automatic selection rule](photon-history-queue.md#automatic-selection-for-prepared-assemblies) covers eligible prepared batches.

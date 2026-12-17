@@ -507,4 +507,62 @@ time for a matched seed. The last column divides pooled medians over
 The devices ran on different hosts from the CPU baseline. Sizes ran
 in descending order. CUDA light at 2,048 has overlapping ranges when
 seeds are pooled. These observations support only the tested workloads
-and leave automatic dispatch unchanged.
+and informed the broader qualification below.
+
+### Automatic selection for prepared assemblies
+
+The direct prepared photon tracker uses one floor of 4,096 roots on
+configured CUDA and ROCm devices. [Eligibility and overrides](../../reference/python-api/geometry.md#track-photons-through-an-assembly)
+describe the scope. At 1,024 roots the earlier warm light stack took
+250 ms on CUDA versus 171 ms on the batched CPU. This difference
+persists after initialization.
+
+Jobs 24095–24097 at `e894ed314e74` measured the
+{download}`integrated stack queues <resident-production.csv>` on an
+RTX 5080, Ryzen 9 9950X3D and AMD gfx1151 respectively. For each
+stack, seeds 2118–2120 covered both the original geometry and a wider
+beam with irregular slots, thicknesses and spacing. Each process
+primed both stacks. Each case then had two untimed calls and three
+timed calls including geometry reconstruction, source generation and
+host replay. The batched NumPy flight path was the timed CPU baseline.
+All 36 cases matched the scalar reference within the tolerances above,
+including layer counts and aperture spectra. The two device pool
+columns report reserved bytes after each case, not peak live storage.
+
+| Roots | CUDA speedup range | ROCm speedup range |
+| ---: | ---: | ---: |
+| 4,096 | 1.09–2.19× | 2.29–4.61× |
+| 8,192 | 1.98–3.81× | 4.17–7.90× |
+| 16,384 | 2.19–4.22× | 4.75–8.74× |
+
+Each range covers four ratios of medians over nine calls per platform.
+The smallest matched fastest-CPU to slowest-device ratio was 1.002
+on the wide light stack. Treat that as a tie for planning purposes.
+These measurements compare hosts and cannot guarantee a speedup on
+other hardware or geometries.
+
+Jobs 24098–24100 compared the {download}`foil queues <resident-foil.csv>`
+on CPU, CUDA and ROCm in that order. Each call built a 12 × 12 mm,
+20 µm Al foil at the origin and sent 30 keV photons along positive z
+from −1 mm, uniformly over a centered 10 × 10 mm square. A matching
+aperture sat at +10 mm. The CPU arm used the direct tracker. The
+warmup and repeat counts were unchanged. All 19 cases matched in
+hits and interaction counts. At 256 roots both devices lost to CPU.
+At 4,096 roots the three per-seed medians were 56–57 ms on CPU,
+16–19 ms on CUDA and 9–10 ms on ROCm. Only seed 2120 ran at 65,536.
+
+Independent review rederived generation truncation and ordered replay.
+A root and all its descendants stay in one chunk. Stable sorting by
+generation restores parent and birth order across adjacent chunks.
+At the generation limit each surviving photon contributes its full
+energy to its root's unresolved balance before another flight. Only
+zero unresolved energy gives a complete history. Tests exercise caps
+of 1 and 1,000, nonconsecutive labels, reduced chunks after allocation
+failure and rejection of early termination.
+
+Jobs 24101 (CUDA) and 24102 (ROCm) exercise the default at
+`cd57cfc8a62f`. The boundary test requires no device calls at 4,095
+or with an explicit CPU override, then checks device execution and
+reference parity at 4,096. With automatic backend discovery and seed
+2121 the irregular light stack requests 4,096 roots and the irregular
+heavy stack requests 8,193 to exercise a one-root tail.

@@ -188,6 +188,7 @@ def _track(geom, batch, seed):
         photon_cutoff_eV=1000.0,
         electron_cutoff_eV=1000.0,
         aperture=_aperture(geom.side),
+        backend="cpu",
         source_time_ang=batch[4].astype(float),
     )
 
@@ -312,7 +313,12 @@ def _measure(side, n, repeats, drilled, mode, irregular=False):
         geom.times = []
         start = perf_counter()
         result = track_photon_histories(
-            *batch, geom, seed=seed, photon_cutoff_eV=1000.0, electron_cutoff_eV=1000.0
+            *batch,
+            geom,
+            seed=seed,
+            photon_cutoff_eV=1000.0,
+            electron_cutoff_eV=1000.0,
+            backend="cpu",
         )
         times.append((perf_counter() - start, sum(geom.times)))
         if reference is None:
@@ -424,6 +430,10 @@ def _paired_sweep(cpu, gpu):
                 for key in ("element", "energy_eV", "n", "seed", "layer_counts", "tally")
             )
             or left["seed"] != cpu[0]["seed"]
+            or any(
+                row.get("irregular", False) != cpu[0].get("irregular", False)
+                for row in (left, right)
+            )
         ):
             raise ValueError("expected identical workloads and outcomes")
         if set(left["queue_s"]) != {"batched_cpu"} or set(right["queue_s"]) != {"resident"}:
@@ -461,6 +471,7 @@ def planar_queue(
     isolated=False,
     cold_start=None,
     recurring=False,
+    irregular=False,
 ):
     """Compare reference, array flight and optional device-resident photon queues.
 
@@ -503,12 +514,23 @@ def planar_queue(
         catalog = replace(CATALOG, media={**CATALOG.media, alloy.key: alloy})
         substances[alloy.key] = ("medium", alloy.key)
         ring_element = "Al"
-    # Stagger apertures across the beam and leave 1 mm vacuum gaps.
+    # The irregular variant uses different slot widths, plate thicknesses
+    # and spacings, with a wider beam that also misses the stack.
+    if irregular and element not in _STACKS:
+        raise ValueError("irregular planar queues require a stack")
+    if irregular:
+        offsets = ((0.4, 4, 0.1), (-0.8, 8, -0.2), (1.1, 15, 0.4))
+        widths = (1.2, 1.8, 2.5)
+        thicknesses = (0.125, 0.75, 2.5)
+    else:
+        offsets = ((0, 6, 0), (0.6, 11, 0), (-0.6, 16, 0))
+        widths = (2, 2, 2)
+        thicknesses = (4, 4, 4)
     plates = tuple(
         Placement(
             f"slots{i}" if element in _STACKS else "slots",
-            CSG("difference", Box((4, 4, 2)), Box((2, 2, 4))),
-            PlanarPose(((0, 0.6, -0.6)[i], 6 + 5 * i, 0)),
+            CSG("difference", Box((4, thicknesses[i], 2)), Box((widths[i], thicknesses[i] / 2, 4))),
+            PlanarPose(offsets[i]),
             SubstanceRef(*substances[key]),
             "transport",
         )
@@ -526,6 +548,8 @@ def planar_queue(
         p = np.column_stack((rng.uniform(-1.5, 1.5, n), np.full(n, -4), rng.uniform(-0.8, 0.8, n)))
         d = np.column_stack((rng.uniform(-0.05, 0.05, n), np.ones(n), rng.uniform(-0.05, 0.05, n)))
         d /= np.linalg.norm(d, axis=1)[:, None]
+        if irregular:
+            p[:, (0, 2)] *= 3
         # Open the Au and Pb K shells while retaining the earlier 30 keV workloads.
         energy_eV = 100000.0 if element in ("Au", "Pb", "heavy-stack") else 30000.0
         track = partial(
@@ -544,16 +568,20 @@ def planar_queue(
             ),
             source_time_ang=np.arange(n, dtype=float),
         )
-        arms = {"reference": partial(track, model), "array": partial(track, candidate)}
+        arms = {
+            "reference": partial(track, model, backend="cpu"),
+            "array": partial(track, candidate, backend="cpu"),
+        }
         if resident:
-            from checks.photon_cuda.resident import resident_queue
 
             class CpuFlights(ArrayFlights):
                 backend = np
                 download = staticmethod(np.asarray)
 
-            arms["batched_cpu"] = partial(track, CpuFlights(model._volumes, model.digest))
-            arms["resident"] = partial(resident_queue, xp, model, *track.args, **track.keywords)
+            arms["batched_cpu"] = partial(
+                track, CpuFlights(model._volumes, model.digest), backend="cpu"
+            )
+            arms["resident"] = partial(track, model, backend="cuda")
         return arms, energy_eV, compositions, prep
 
     arms, energy_eV, compositions, prep = prepare()
@@ -587,6 +615,7 @@ def planar_queue(
             energy_eV=energy_eV,
             cold_s=cold,
             recurring=recurring,
+            irregular=irregular,
             queue_s=timings,
             tally=tally.tolist(),
             layer_counts=np.bincount(
@@ -697,6 +726,7 @@ if __name__ == "__main__":
                 seed=args.isolated_seed,
                 isolated=True,
                 recurring=args.recurring,
+                irregular=args.irregular,
                 cold_start=start if not args.recurring and n == _STACK_SIZES[-1] else None,
             )
             print(json.dumps(row), flush=True)

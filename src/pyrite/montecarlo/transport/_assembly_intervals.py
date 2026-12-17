@@ -1,9 +1,13 @@
-"""Qualification-only binary64 first-flight intervals for prepared assemblies."""
+"""Binary64 first-flight intervals for prepared assemblies."""
 
 import numpy as np
 
 from ._photon_geometry import _Facets
 from .photon_navigation import PhotonCylinder, _box_intervals
+
+
+class UnresolvedPlaneError(ValueError):
+    """A binary64 plane predicate requires reference geometry."""
 
 
 def _facet_interval(cell, origins, directions, xp):
@@ -30,7 +34,7 @@ def _facet_interval(cell, origins, directions, xp):
     scale = xp.abs(offsets).sum(axis=2)
     uncertain |= (parallel | (scale > 0)) & (xp.abs(h) <= eps * scale)
     if bool(uncertain.any()):
-        raise ValueError("unresolved mesh plane in array flight")
+        raise UnresolvedPlaneError("unresolved mesh plane in array flight")
     distance = h / xp.where(parallel, 1.0, speed)
     start = xp.where(speed < 0, distance, 0.0).max(axis=1)
     end = xp.where(speed > 0, distance, xp.inf).min(axis=1)
@@ -85,7 +89,7 @@ def _occurrence(body, origins, directions, xp):
 
 
 def assembly_intervals(geometry, origins, directions, *, xp=np):
-    """Pack forward visits of validated unit rays in Å for first-flight tests.
+    """Pack forward visits of validated unit rays in Å for first flights.
 
     PENELOPE §1.4. All columns for one body spend the same optical
     depth using its occurrence index. One chord gives one ordinary flight.

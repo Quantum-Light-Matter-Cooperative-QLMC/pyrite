@@ -1,4 +1,4 @@
-"""Independent chord, identity and replay checks for CPU assembly flights."""
+"""Independent chord, identity and replay checks for assembly flights."""
 
 import json
 
@@ -344,3 +344,176 @@ def test_many_plane_bore_keeps_direct_photon_flights(tmp_path):
         point = (a[0] + t * (b[0] - a[0])) / 1e7
         spans = model._volumes[0].visits_mm(point, (0, 1, 0))
         assert value == pytest.approx(sum(float(y - x) * 1e7 for x, y in spans), abs=1e-6, rel=0)
+
+
+def _planar_plate():
+    plate = Placement(
+        "plate",
+        Box((5, 4, 2)),
+        PlanarPose((0, 0, 0)),
+        SubstanceRef("medium", "aluminum"),
+        "transport",
+    )
+    return prepare_photon_geometry(Assembly((plate,)), catalog=CATALOG)
+
+
+def test_device_assembly_refuses_unsupported_inputs_before_device_access():
+    geom = _planar_plate()
+    rays = _beam(2, 30000)
+    for options, reason in (
+        (dict(photon_cutoff_eV=500), "cutoff"),
+        (dict(relaxation=lambda _: None), "canonical"),
+        (dict(cuda_batch_size=0), "positive"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            _track(rays, geom, backend="cuda", **options)
+    rays[3][0] = 0.5
+    with pytest.raises(ValueError, match="unit"):
+        _track(rays, geom, backend="cuda")
+    rays[3][0] = 1
+    rays[4][1] = 0
+    rays[5][1] = 1
+    with pytest.raises(ValueError, match="one source"):
+        _track(rays, geom, backend="cuda")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cap", [1, 1000])
+def test_device_assembly_replay_and_source_labels(cap):
+    from checks.photon_cuda.benchmark import _compare_histories
+    from pyrite._backend import BackendUnavailableError, select_cupy_backend
+
+    try:
+        select_cupy_backend()
+    except BackendUnavailableError as error:
+        pytest.skip(str(error))
+    geom = _planar_plate()
+    rays = _beam(89, 30000, (0, -4e7, 0), (0, 1, 0))
+    rays[4][:] = 3 * rays[4][::-1] + 9
+    options = dict(
+        max_generations=cap, source_kind=rays[4] % 3, stream_key=rays[4].astype(np.uint64)
+    )
+    expected = _track(rays, geom, **options)
+    for size in (23, 128):
+        actual = _track(rays, geom, backend="cuda", cuda_batch_size=size, **options)
+        _compare_histories(expected, actual, stack_energy_eV=30000)
+
+
+def test_device_assembly_oom_retries_original_roots(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.transport import _resident_dispatch as dispatch
+
+    device = SimpleNamespace(total_memory_bytes=8 << 30)
+    runtime = SimpleNamespace(memGetInfo=lambda: (4 << 30, 8 << 30))
+    attempts, releases = [], []
+    backend = SimpleNamespace(
+        xp=SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)),
+        device=device,
+        is_oom_error=lambda exc: isinstance(exc, MemoryError),
+        release_memory=lambda: releases.append(1),
+    )
+
+    def run(xp, model, compositions, source, aperture, generations):
+        attempts.append(source[0].tolist())
+        if source[0].size > 2:
+            raise MemoryError
+        return source[0].tolist()
+
+    monkeypatch.setattr(dispatch, "resident_queue", run)
+    result = list(dispatch._pieces(backend, None, (), (np.arange(5),), None, 5, 100, 1000))
+    assert releases == [1]
+    assert attempts == [[0, 1, 2, 3, 4], [0, 1], [2, 3], [4]]
+    assert result == [(0, [0, 1]), (2, [2, 3]), (4, [4])]
+
+
+def test_prepared_queue_backend_selection(monkeypatch, caplog):
+    import logging
+    from types import SimpleNamespace
+
+    from pyrite import _backend
+    from pyrite.montecarlo.transport import _resident_dispatch as dispatch
+
+    geom = _planar_plate()
+    monkeypatch.setattr(_backend, "BACKEND", SimpleNamespace(name="rocm"))
+    called = []
+
+    def run(*args, **options):
+        called.append(len(args[2][2]))
+        return "resident"
+
+    monkeypatch.setattr(dispatch, "track_assembly", run)
+    caplog.set_level(logging.INFO)
+    n = dispatch.AUTO_MIN_PHOTONS
+    assert _track(_beam(n, 30000), geom) == "resident"
+
+    assert _track(_beam(1, 30000), geom, backend="cuda") == "resident"
+    assert called == [n, 1]
+    for options in ({}, {"backend": "cpu"}, {"backend": "auto"}):
+        _assert_closed(_track(_beam(2, 30000), geom, **options))
+    assert called == [n, 1]
+    assert "on CPU" in caplog.text
+
+
+def test_automatic_assembly_replays_only_supported_failures(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite import _backend
+    from pyrite.montecarlo.transport import _resident_dispatch as dispatch
+    from pyrite.montecarlo.transport._assembly_intervals import UnresolvedPlaneError
+
+    monkeypatch.setattr(_backend, "BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(dispatch, "AUTO_MIN_PHOTONS", 1)
+    geom = _planar_plate()
+    rays = _beam(2, 30000)
+    expected = _track(rays, geom, backend="cpu")
+    for error in (UnresolvedPlaneError("plane"), _backend.BackendUnavailableError("unavailable")):
+
+        def unavailable(exc=error):
+            raise exc
+
+        monkeypatch.setattr(dispatch, "select_cupy_backend", unavailable)
+        actual = _track(rays, geom)
+        for key, values in expected.ledger.items():
+            np.testing.assert_array_equal(actual.ledger[key], values)
+        with pytest.raises(type(error)):
+            _track(rays, geom, backend="cuda")
+
+    def broken():
+        raise RuntimeError("device fault")
+
+    monkeypatch.setattr(dispatch, "select_cupy_backend", broken)
+    with pytest.raises(RuntimeError, match="device fault"):
+        _track(rays, geom)
+    rays[3][0] = 0.25
+    _assert_closed(_track(rays, geom))
+
+
+@pytest.mark.slow
+def test_automatic_assembly_device_boundary(monkeypatch):
+    from checks.photon_cuda.benchmark import _compare_histories
+    from pyrite import _backend
+    from pyrite.montecarlo.transport import _resident_dispatch as dispatch
+
+    try:
+        device = _backend.select_cupy_backend()
+    except _backend.BackendUnavailableError as error:
+        pytest.skip(str(error))
+    monkeypatch.setattr(_backend, "BACKEND", device)
+    original = dispatch.resident_queue
+    sizes = []
+
+    def record(xp, model, compositions, source, *args):
+        sizes.append(len(source[0]))
+        return original(xp, model, compositions, source, *args)
+
+    monkeypatch.setattr(dispatch, "resident_queue", record)
+    geom = _planar_plate()
+    n = dispatch.AUTO_MIN_PHOTONS
+    _assert_closed(_track(_beam(n - 1, 30000), geom))
+    rays = _beam(n, 30000, (0, -4e7, 0), (0, 1, 0))
+    expected = _track(rays, geom, backend="cpu")
+    assert not sizes
+    actual = _track(rays, geom)
+    assert sum(sizes) == n
+    _compare_histories(expected, actual, stack_energy_eV=30000)

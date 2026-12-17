@@ -181,7 +181,11 @@ same-stream retries, with no dropped histories or truncated cascades. Reordering
 and chunking preserve each lineage's stream. Resource admission bounds scratch
 storage before device allocation.
 
-The queue, Philox streams, EPDL rate lookup, weighted BremsLib source proposal,
+The separate [prepared assembly tracker](../../reference/python-api/geometry.md#track-photons-through-an-assembly)
+can select a resident photon queue automatically. This leaves the Scene
+selector and its persisted execution identity unchanged.
+
+For the Scene runner, the queue, Philox streams, EPDL rate lookup, weighted BremsLib source proposal,
 charged emission harvesting and `fsum` ledger remain host controlled. This is
 not a fully device-resident shower. Charged feedback explicitly requests the
 native `"cuda"` transport core, including small descendant populations. The
