@@ -149,19 +149,26 @@ def _history_workload(n, count):
     )
 
 
-def _compare_histories(expected, actual):
+def _compare_histories(expected, actual, *, stack_energy_eV=None):
     from pyrite.montecarlo.transport.photon_histories import ledger_residual_eV
 
     for group in ("exits", "charged", "interactions", "ledger"):
         left, right = getattr(expected, group), getattr(actual, group)
         assert left.keys() == right.keys()
         for key, values in left.items():
-            if values.dtype.kind in "biu":
-                np.testing.assert_array_equal(right[key], values, err_msg=f"{group}.{key}")
-            else:
-                np.testing.assert_allclose(
-                    right[key], values, rtol=3e-11, atol=1e-5, err_msg=f"{group}.{key}"
-                )
+            label = f"{group}.{key}"
+            if values.dtype.kind in "biu" or (stack_energy_eV is not None and key == "weight"):
+                np.testing.assert_array_equal(right[key], values, err_msg=label)
+                continue
+            rtol, atol = 3e-11, 1e-5
+            if stack_energy_eV is not None:
+                # Scale direction errors to the unit vector and energy errors
+                # to the per-history closure budget, including near-zero terms.
+                if key == "direction":
+                    rtol, atol = 0, 3e-11
+                elif key.endswith("_eV"):
+                    rtol, atol = 0, stack_energy_eV * 1e-12
+            np.testing.assert_allclose(right[key], values, rtol=rtol, atol=atol, err_msg=label)
     for result in (expected, actual):
         residual = ledger_residual_eV(result.ledger)
         assert np.all(np.abs(residual) <= 1e-12 * result.ledger["incident_eV"])

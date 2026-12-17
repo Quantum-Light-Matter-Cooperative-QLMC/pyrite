@@ -185,7 +185,11 @@ def _children(cp, points, keys, energy, rays, channel, material, tables):
 
 
 def _interactions(cp, lo, hi, owners, energy, draws, volumes, knots):
-    """Use the CPU element-major CDF, omitting zero pair rates below threshold."""
+    """PENELOPE §1.4. One optical clock over disjoint visits, no pair rates.
+
+    A single channel selects its sole constituent with probability one.
+    Validation: assembly-photon-flights
+    """
     sigma = {symbol: _rates(cp, grid, energy) for symbol, grid in knots.items()}
     # Pad shorter compositions with zero rates. Keep duplicate symbols distinct
     # in the draw and replay even though they share a collision table.
@@ -210,6 +214,11 @@ def _interactions(cp, lo, hi, owners, energy, draws, volumes, knots):
 
 
 def _flight(cp, model, wave, volumes, knots, detector):
+    """Compete the forward aperture against the first collision (PENELOPE §1.4).
+
+    In vacuum a facing, in-bounds ray reaches the aperture unimpeded.
+    Validation: assembly-photon-flights, photon-history-queue
+    """
     p, d, energy, keys = wave
     lo, hi, owners = assembly_intervals(model, p, d, xp=cp)
     distance, layer, channel, element = _interactions(
@@ -408,7 +417,11 @@ def resident_queue(
     aperture,
     source_time_ang,
 ):
-    """Timed unit-weight benchmark with one sub-pair source per history."""
+    """PENELOPE §1.4 analog queue with one unit-weight sub-pair source per history.
+
+    For a collision-free history all energy escapes or reaches the aperture.
+    Validation: photon-history-queue
+    """
     p, d, energy, weight, history, event = h._validate_batch(p, d, energy, weight, history, event)
     comps = model._validate((aperture.region(),))
     if not (

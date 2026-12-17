@@ -261,3 +261,43 @@ within $9\times10^{-16}$ mm. With depth 1.5 and rate $10^{-7}$ per Å,
 the second arm contains the collision at 45,000,000 Å in either direction.
 The [signed-volume check](general-mesh-navigation.md#saved-triangle-shells)
 covers the placed triangles.
+
+## Resident stack flights
+
+A fresh review of the qualification code at `0997e1f88366` derived the
+joint collision law from PENELOPE-2024 §1.4 before inspecting the code.
+Let $c$ identify a constituent and channel in visit $j$. Number density
+in atoms per cubic Å times cross section in square Å gives
+$\mu_{jc}=n_{je}\sigma_{ec}$ in inverse Å. With
+$\mu_j=\sum_c\mu_{jc}$, $\tau_j=\mu_j(b_j-a_j)$ and
+$H_{j-1}=\sum_{i<j}\tau_i$, the probability of surviving to that
+visit and colliding in channel $c$ is
+
+$$
+P(j,c)=\exp(-H_{j-1})(1-\exp(-\tau_j))\frac{\mu_{jc}}{\mu_j}.
+$$
+
+Zero-rate visits contribute zero probability. In
+`checks/photon_cuda/resident.py`, `_interactions` spends one optical
+depth across all visits and uses the second uniform on the selected
+owner's constituent and channel rates. Upper ties advance in both
+cumulative distributions. Pair production is inaccessible at these
+energies. The NumPy regression `test_resident_optical_and_constituent_ties`
+uses two one-Å intervals with transmission one half each. The first
+interface draw lands at the start of the second interval across vacuum.
+The final interface draw escapes.
+
+The reviewer traced a ray from $(0.8,-4,0)$ mm along positive $y$.
+With $r$ the STL binary32 representation of $\sqrt{3}/2$, the first
+two visits in mm were $[4-2r,4-0.4r)$ and $[4+0.4r,4+2r)$.
+The subsequent visits were $[8,9)$, $[11,12)$, $[13,14)$, $[16,17)$
+and $[18,22)$. Owners were 3, 3, 0, 0, 1, 1 and 2. Independent linear
+interpolation of EPDL reactions 522, 502 and 504 used the prepared
+densities and $10^{-8}$ square Å per barn. Inverting the represented
+uniform for each visit and selecting each partial-rate midpoint gave
+54 exact owner, constituent and channel matches across the two stacks.
+The maximum distance error was $3.56\times10^{-15}$ mm.
+
+This rederives the bounded flight law using NumPy. The
+[resident history checks](photon-history-queue.md#resident-stack-qualification)
+cover device parity separately. General assembly dispatch is unchanged.

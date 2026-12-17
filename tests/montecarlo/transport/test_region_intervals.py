@@ -908,3 +908,106 @@ def test_staggered_queue(stack, energy):
     assert len(report["layer_counts"]) == 4
     assert min(report["layer_counts"]) > 0
     assert sum(report["tally"]) > 0
+
+
+def test_warm_stack_threshold():
+    from checks.assembly_traversal import _STACK_SIZES, _warm_threshold
+
+    rows = [
+        dict(
+            n=n,
+            element="light-stack",
+            energy_eV=30000,
+            queue_s={"batched_cpu": [2.0] * 5, "resident": [1.0] * 5},
+        )
+        for n in _STACK_SIZES
+    ]
+    assert _warm_threshold(rows) == 256
+    # A single tie breaks the streak even when median speedup is 2x.
+    rows[2]["queue_s"]["resident"][0] = 2.0
+    assert _warm_threshold(rows) == 1024
+    rows[-2]["queue_s"]["resident"][0] = 3.0
+    assert _warm_threshold(rows) is None
+    with pytest.raises(ValueError, match="complete"):
+        _warm_threshold(rows[1:])
+    rows[0]["element"] = "heavy-stack"
+    with pytest.raises(ValueError, match="pool"):
+        _warm_threshold(rows)
+
+
+def test_stack_amortization():
+    from checks.assembly_traversal import _break_even
+
+    # First queue includes setup. A tie after three queues is insufficient.
+    cpu = dict(cold_s=4, queue_s={"batched_cpu": [3] * 5})
+    gpu = dict(cold_s=8, queue_s={"resident": [1] * 5})
+    assert _break_even(cpu, gpu) == 4
+    gpu["queue_s"]["resident"][0] = 3
+    assert _break_even(cpu, gpu) is None
+    gpu["queue_s"]["resident"][0] = 1
+    gpu["cold_s"] = 3
+    assert _break_even(cpu, gpu) == 1
+
+
+def test_isolated_stack_pairing():
+    from checks.assembly_traversal import _STACK_SIZES, _paired_sweep
+
+    def sweep(arm, seconds):
+        return [
+            dict(
+                n=n,
+                seed=2114,
+                element="heavy-stack",
+                energy_eV=100000,
+                tally=[0.25],
+                layer_counts=[1, 2, 3, 4],
+                cold_s=4 if n == 4096 else None,
+                queue_s={arm: [seconds] * 5},
+            )
+            for n in reversed(_STACK_SIZES)
+        ]
+
+    cpu, gpu = sweep("batched_cpu", 2), sweep("resident", 1)
+    assert _paired_sweep(cpu, gpu) == (256, 2)
+    gpu[-1]["seed"] = 2113
+    with pytest.raises(ValueError, match="workload"):
+        _paired_sweep(cpu, gpu)
+    gpu[-1]["seed"] = 2114
+    gpu[-1]["layer_counts"][0] += 1
+    with pytest.raises(ValueError, match="workload"):
+        _paired_sweep(cpu, gpu)
+    gpu[-1]["layer_counts"][0] -= 1
+    gpu[0]["cold_s"] = None
+    with pytest.raises(ValueError, match="cold"):
+        _paired_sweep(cpu, gpu)
+    gpu[0]["cold_s"] = 4
+    gpu[0]["queue_s"]["resident"][0] = 3
+    gpu[-1]["queue_s"]["resident"][0] = float("nan")
+    with pytest.raises(ValueError, match="finite"):
+        _paired_sweep(cpu, gpu)
+
+
+def test_recurring_stack_excludes_startup():
+    from checks.assembly_traversal import _STACK_SIZES, _paired_sweep
+
+    def sweep(arm, seconds):
+        return [
+            dict(
+                n=n,
+                seed=2117,
+                element="light-stack",
+                energy_eV=30000,
+                tally=[0.5],
+                layer_counts=[2, 3, 4, 5],
+                recurring=True,
+                cold_s=None,
+                queue_s={arm: [seconds] * 5},
+            )
+            for n in reversed(_STACK_SIZES)
+        ]
+
+    cpu, gpu = sweep("batched_cpu", 2), sweep("resident", 1)
+    assert _paired_sweep(cpu, gpu) == (256, None)
+    gpu[2]["recurring"] = False
+    with pytest.raises(ValueError, match="timing"):
+        _paired_sweep(cpu, gpu)

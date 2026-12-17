@@ -419,14 +419,68 @@ def test_resident_cascade(monkeypatch):
     )
     np.testing.assert_array_equal(wave[3], histories.daughter_stream_key(keys, 1))
     np.testing.assert_array_equal(wave[1], -ray)
+    # Force the fluorescent daughter through vacuum to a facing aperture.
+    # The Ge K line belongs in the 5–15 keV bin, below the 30 keV source.
+    aperture = histories.PhotonAperture((-1e7, 0, 0), (0, 1, 0), (0, 0, -1), 1e6, 1e6)
+    empty = np.zeros((1, 1))
+    monkeypatch.setattr(r, "assembly_intervals", lambda *args, **kw: (empty, empty, [0]))
+    monkeypatch.setattr(r, "_draws", lambda *args: np.full((1, 2), 0.5))
+    knots = {"Ge": r._tables(np, 0, "Ge")[0]}
+    *_, record = r._flight(np, None, wave, [(("Ge", 0.04),)], knots, aperture.region())
     tape = [
         (keys, np.zeros((1, 9)), groups),
-        (wave[3], np.zeros((1, 9)), []),
+        (wave[3], record, []),
     ]
     result = r._finish(np, (point, ray, energy, keys, np.zeros(1)), tape)
     np.testing.assert_array_equal(result.exits["energy_eV"], [table["energy"][k]])
+    np.testing.assert_array_equal(result.exits["time_ang"], [1e7])
+    np.testing.assert_array_equal(
+        histories.detected_spectrum(result, [1000, 5000, 15000, 25000, 31000], 1),
+        [0, 1 / 10000, 0, 0],
+    )
     np.testing.assert_array_equal(
         result.charged["key"], histories.daughter_stream_key(keys, [0, 2])
     )
     assert result.charged["channel"][1] == histories.RELAXATION_CHANNEL
     np.testing.assert_allclose(histories.ledger_residual_eV(result.ledger), 0, atol=1e-12 * 30000)
+
+
+def test_resident_optical_and_constituent_ties():
+    """Two one-Å visits each transmit half the beam, separated by vacuum."""
+    from checks.photon_cuda.resident import _interactions
+
+    # Synthetic constant cross sections in Å². The second visit has equal
+    # partial rates in distinct channels on either side of the CDF midpoint.
+    grid = np.array([1000.0, 100000.0])
+    zero = (grid, np.zeros(2))
+    active = (grid, np.full(2, np.log(2.0)))
+    knots = {"A": [active, zero, zero], "B": [zero, zero, active]}
+    volumes = [(("A", 1.0),), (("A", 0.5), ("B", 0.5))]
+    draws = np.array([[0, 0], [0.5, 0.25], [0.5, 0.5], [0.75, 0.25]])
+    # Supply the later interval first to test owner remapping after sorting.
+    lo = np.tile([5.0, 1.0], (4, 1))
+    distance, layer, channel, element = _interactions(
+        np, lo, lo + 1, [1, 0], np.full(4, 30000.0), draws, volumes, knots
+    )
+    np.testing.assert_array_equal(distance, [1, 5, 5, np.inf])
+    np.testing.assert_array_equal(layer, [0, 1, 1, -1])
+    np.testing.assert_array_equal(channel, [0, 0, 2, -1])
+    np.testing.assert_array_equal(element, [0, 0, 1, -1])
+
+
+@pytest.mark.parametrize(
+    ("column", "perturbation"), [("direction", 1e-7), ("energy_eV", 1e-6), ("weight", 1e-9)]
+)
+def test_stack_parity_rejects_small_errors(column, perturbation):
+    """A spatial absolute tolerance in Å is unsuitable for other quantities."""
+    from types import SimpleNamespace
+
+    from checks.photon_cuda.benchmark import _compare_histories
+
+    def sample(delta):
+        return SimpleNamespace(
+            exits={column: np.array([1.0 + delta])}, charged={}, interactions={}, ledger={}
+        )
+
+    with pytest.raises(AssertionError, match=f"exits.{column}"):
+        _compare_histories(sample(0), sample(perturbation), stack_energy_eV=30000)

@@ -15,6 +15,7 @@ import json
 import resource
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from math import floor
 from time import perf_counter
 
 import numpy as np
@@ -390,7 +391,77 @@ _STACKS = {
 }
 
 
-def planar_queue(xp, host, n, repeats, *, resident=False, element="Al"):
+_STACK_SIZES = (256, 512, 768, 1024, 2048, 4096)
+
+
+def _warm_threshold(rows):
+    """First of at least two consecutive clear wins through the largest stack queue."""
+    if tuple(row["n"] for row in rows) != _STACK_SIZES:
+        raise ValueError("expected a complete staggered stack sweep")
+    if len({(row["element"], row["energy_eV"]) for row in rows}) != 1:
+        raise ValueError("cannot pool different stacks")
+    threshold = None
+    for row in rows:
+        times = row["queue_s"]
+        cpu, gpu = times["batched_cpu"], times["resident"]
+        if any(len(arm) != 5 or not all(0 < t < float("inf") for t in arm) for arm in (cpu, gpu)):
+            raise ValueError("expected five positive finite trials per arm")
+        if max(gpu) >= min(cpu):
+            threshold = None
+        elif threshold is None:
+            threshold = row["n"]
+    return None if threshold == _STACK_SIZES[-1] else threshold
+
+
+def _paired_sweep(cpu, gpu):
+    """Return warm crossover and projected 4096-queue break-even for one isolated pair."""
+    rows = []
+    recurring = bool(cpu and cpu[0].get("recurring"))
+    for left, right in zip(cpu, gpu, strict=True):
+        if (
+            any(
+                left[key] != right[key]
+                for key in ("element", "energy_eV", "n", "seed", "layer_counts", "tally")
+            )
+            or left["seed"] != cpu[0]["seed"]
+        ):
+            raise ValueError("expected identical workloads and outcomes")
+        if set(left["queue_s"]) != {"batched_cpu"} or set(right["queue_s"]) != {"resident"}:
+            raise ValueError("expected isolated CPU and resident arms")
+        for row in (left, right):
+            cold = row["cold_s"]
+            if row.get("recurring", False) != recurring:
+                raise ValueError("cannot mix timing modes")
+            if not recurring and row["n"] == _STACK_SIZES[-1]:
+                if cold is None or not 0 < cold < float("inf"):
+                    raise ValueError("expected a positive finite cold measurement")
+            elif cold is not None:
+                raise ValueError("unexpected cold measurement")
+        rows.append(dict(left, queue_s=left["queue_s"] | right["queue_s"]))
+    return _warm_threshold(rows[::-1]), None if recurring else _break_even(cpu[0], gpu[0])
+
+
+def _break_even(cpu, gpu):
+    """First strict win including one cold call, then worst GPU vs best CPU."""
+    saving = min(cpu["queue_s"]["batched_cpu"]) - max(gpu["queue_s"]["resident"])
+    if saving <= 0:
+        return None
+    return max(1, 2 + floor((gpu["cold_s"] - cpu["cold_s"]) / saving))
+
+
+def planar_queue(
+    xp,
+    host,
+    n,
+    repeats,
+    *,
+    resident=False,
+    element="Al",
+    seed=2111,
+    isolated=False,
+    cold_start=None,
+    recurring=False,
+):
     """Compare reference, array flight and optional device-resident photon queues.
 
     Validation: assembly-photon-flights, photon-history-queue
@@ -445,47 +516,84 @@ def planar_queue(xp, host, n, repeats, *, resident=False, element="Al"):
     )
     with TemporaryDirectory() as folder:
         snapshot = _snapshot(Path(folder), _ring(6), substance=substances[ring_element])
+
+    def prepare():
         model = prepare_photon_geometry(Assembly(plates), stl=snapshot, catalog=catalog)
-    compositions = model._validate()
-    candidate = ArrayFlights(model._volumes, model.digest)
-    prep = perf_counter() - start
-    seed = 2111
-    rng = np.random.default_rng(seed)
-    p = np.column_stack((rng.uniform(-1.5, 1.5, n), np.full(n, -4), rng.uniform(-0.8, 0.8, n)))
-    d = np.column_stack((rng.uniform(-0.05, 0.05, n), np.ones(n), rng.uniform(-0.05, 0.05, n)))
-    d /= np.linalg.norm(d, axis=1)[:, None]
-    # Open the Au and Pb K shells while retaining the earlier 30 keV workloads.
-    energy_eV = 100000.0 if element in ("Au", "Pb", "heavy-stack") else 30000.0
-    track = partial(
-        track_photon_histories,
-        p * 1e7,
-        d,
-        np.full(n, energy_eV),
-        np.ones(n),
-        np.arange(n),
-        np.zeros(n, dtype=int),
-        seed=seed,
-        photon_cutoff_eV=1000.0,
-        electron_cutoff_eV=1000.0,
-        aperture=PhotonAperture(
-            (0, 2e8 if element in _STACKS else 1e8, 0), (1, 0, 0), (0, 0, -1), 3e7, 3e7
-        ),
-        source_time_ang=np.arange(n, dtype=float),
-    )
-    arms = {"reference": partial(track, model), "array": partial(track, candidate)}
-    if resident:
-        from checks.photon_cuda.resident import resident_queue
+        compositions = model._validate()
+        candidate = ArrayFlights(model._volumes, model.digest)
+        prep = perf_counter() - start
+        rng = np.random.default_rng(seed)
+        p = np.column_stack((rng.uniform(-1.5, 1.5, n), np.full(n, -4), rng.uniform(-0.8, 0.8, n)))
+        d = np.column_stack((rng.uniform(-0.05, 0.05, n), np.ones(n), rng.uniform(-0.05, 0.05, n)))
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        # Open the Au and Pb K shells while retaining the earlier 30 keV workloads.
+        energy_eV = 100000.0 if element in ("Au", "Pb", "heavy-stack") else 30000.0
+        track = partial(
+            track_photon_histories,
+            p * 1e7,
+            d,
+            np.full(n, energy_eV),
+            np.ones(n),
+            np.arange(n),
+            np.zeros(n, dtype=int),
+            seed=seed,
+            photon_cutoff_eV=1000.0,
+            electron_cutoff_eV=1000.0,
+            aperture=PhotonAperture(
+                (0, 2e8 if element in _STACKS else 1e8, 0), (1, 0, 0), (0, 0, -1), 3e7, 3e7
+            ),
+            source_time_ang=np.arange(n, dtype=float),
+        )
+        arms = {"reference": partial(track, model), "array": partial(track, candidate)}
+        if resident:
+            from checks.photon_cuda.resident import resident_queue
 
-        class CpuFlights(ArrayFlights):
-            backend = np
-            download = staticmethod(np.asarray)
+            class CpuFlights(ArrayFlights):
+                backend = np
+                download = staticmethod(np.asarray)
 
-        arms["batched_cpu"] = partial(track, CpuFlights(model._volumes, model.digest))
-        arms["resident"] = partial(resident_queue, xp, model, *track.args, **track.keywords)
+            arms["batched_cpu"] = partial(track, CpuFlights(model._volumes, model.digest))
+            arms["resident"] = partial(resident_queue, xp, model, *track.args, **track.keywords)
+        return arms, energy_eV, compositions, prep
+
+    arms, energy_eV, compositions, prep = prepare()
     edges = [1000.0, 5000.0, 15000.0, 25000.0, 31000.0]
     if energy_eV > edges[-1]:
         edges.extend([80000.0, energy_eV + 1000.0])
     edges = np.asarray(edges)
+    if isolated:
+        # Never initialize the reference or another arm before the cold call.
+        name = "batched_cpu" if xp is np else "resident"
+
+        def run():
+            # Rebuild from the frozen STL and authored placements, without file import.
+            batch = prepare()[0] if recurring else arms
+            return batch[name]()
+
+        actual = run()
+        cold = perf_counter() - cold_start if cold_start is not None else None
+        run()
+        timings = _time_histories({name: run}, repeats)
+        # Untimed scalar navigation oracle, including ordered ledger and aperture.
+        expected = arms["reference"]()
+        compare(expected, actual, stack_energy_eV=energy_eV)
+        assert actual.ledger["complete"].all()
+        tally = detected_spectrum(expected, edges, n)
+        np.testing.assert_allclose(detected_spectrum(actual, edges, n), tally, rtol=1e-12, atol=0)
+        return dict(
+            seed=seed,
+            n=n,
+            element=element,
+            energy_eV=energy_eV,
+            cold_s=cold,
+            recurring=recurring,
+            queue_s=timings,
+            tally=tally.tolist(),
+            layer_counts=np.bincount(
+                actual.interactions["layer"], minlength=len(compositions)
+            ).tolist(),
+            peak_process_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        )
     # First invocation per workload. Both arms share a process and table caches.
     first = {}
     for _ in range(2):
@@ -547,6 +655,10 @@ if __name__ == "__main__":
     parser.add_argument("--irregular", action="store_true")
     parser.add_argument("--planar", action="store_true")
     parser.add_argument("--resident", action="store_true")
+    parser.add_argument(
+        "--recurring", action="store_true", help="rebuild geometry and sources per timed batch"
+    )
+    parser.add_argument("--isolated-seed", type=int, help="single-arm stack sweep, largest first")
     materials = parser.add_mutually_exclusive_group()
     materials.add_argument("--alloy", action="store_true", help="synthetic Si/Al plate and Al ring")
     materials.add_argument("--mixed", action="store_true", help="Al slotted plate and Si ring")
@@ -565,31 +677,56 @@ if __name__ == "__main__":
         parser.error("--mixed requires --planar")
     if args.resident and not (args.device and args.planar):
         parser.error("--resident requires --planar --device")
+    if args.recurring and args.isolated_seed is None:
+        parser.error("--recurring requires --isolated-seed")
+    if args.isolated_seed is not None:
+        if not args.stack or args.resident:
+            parser.error("--isolated-seed requires --stack and omits --resident")
+        start = perf_counter()
+        from pyrite._backend import select_cupy_backend
+
+        xp = select_cupy_backend().xp if args.device else np
+        for n in reversed(_STACK_SIZES):
+            row = planar_queue(
+                xp,
+                xp.asnumpy if args.device else np.asarray,
+                n,
+                5,
+                resident=True,
+                element=args.stack,
+                seed=args.isolated_seed,
+                isolated=True,
+                recurring=args.recurring,
+                cold_start=start if not args.recurring and n == _STACK_SIZES[-1] else None,
+            )
+            print(json.dumps(row), flush=True)
+        raise SystemExit
     if args.planar:
         from pyrite._backend import select_cupy_backend
 
         xp = select_cupy_backend().xp if args.device else np
         sizes = (256, 1024, 4096, 16384) if args.resident else (256, 1024)
         if args.stack and args.resident:
-            sizes = (256, 512, 768, 1024, 2048, 4096)
+            sizes = _STACK_SIZES
+        rows = []
         for n in sizes:
-            print(
-                json.dumps(
-                    planar_queue(
-                        xp,
-                        xp.asnumpy if args.device else np.asarray,
-                        n,
-                        5,
-                        resident=args.resident,
-                        element="alloy"
-                        if args.alloy
-                        else "Al-Si"
-                        if args.mixed
-                        else args.stack or args.plate or "Al",
-                    )
-                ),
-                flush=True,
+            row = planar_queue(
+                xp,
+                xp.asnumpy if args.device else np.asarray,
+                n,
+                5,
+                resident=args.resident,
+                element="alloy"
+                if args.alloy
+                else "Al-Si"
+                if args.mixed
+                else args.stack or args.plate or "Al",
             )
+            if args.stack and args.resident:
+                rows.append(row)
+                if n == sizes[-1]:
+                    row["warm_threshold_photons"] = _warm_threshold(rows)
+            print(json.dumps(row), flush=True)
         raise SystemExit
     for side in (2, 8):
         for drilled in (False,) if args.irregular else (False, True):
