@@ -89,7 +89,7 @@ def test_prepared_mesh_preserves_edge_ownership():
         list(mesh.prepared_chords(prepared, (-2, 1, 0), (1, 0, 0)))
 
 
-def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1):
+def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1, substance=("medium", "aluminum")):
     path = tmp_path / "body.stl"
     path.write_bytes(_binary(triangles))
     data = inspect_stl_part(path, mm_per_unit=mm_per_unit)
@@ -99,7 +99,9 @@ def _snapshot(tmp_path, triangles, offset=None, *, mm_per_unit=1):
     bindings = binding_template(data)
     for key in bindings["assignments"]:
         bindings["assignments"][key] = dict(
-            path="/part" + key, role="transport", substance=dict(kind="medium", key="aluminum")
+            path="/part" + key,
+            role="transport",
+            substance=dict(kind=substance[0], key=substance[1]),
         )
     return json.loads(
         json.dumps(freeze_inspection(data, bindings, catalog=load_material_catalog()))

@@ -4,7 +4,9 @@ Run python -m checks.assembly_traversal on a pinned CPU deployment.
 Add --device on a GPU allocation to compare solid plates with the existing
 analytic CPU and device box queues. Use --irregular to run only the
 nonuniform box array with the same incident batch. Use --planar for a
-Boolean plate and STL ring with array flights and CPU collision sampling. The CPU grid and BVH retain
+Boolean plate and STL ring with array flights and CPU collision sampling.
+Add --resident to --device --planar for resident waves alongside batched CPU
+and device flights. The CPU grid and BVH retain
 the exact binary64 narrow phase. No production index.
 """
 
@@ -27,7 +29,7 @@ from pyrite.geometry import (
     SubstanceRef,
     prepare_photon_geometry,
 )
-from pyrite.materials import CATALOG
+from pyrite.materials import CATALOG, MediumSpec
 from pyrite.montecarlo.transport._photon_geometry import PhotonGeometry
 from pyrite.montecarlo.transport.photon_histories import (
     PhotonAperture,
@@ -372,8 +374,24 @@ def benchmark(side, n, repeats, *, drilled=True, device=False, irregular=False):
         print(json.dumps(report), flush=True)
 
 
-def planar_queue(xp, host, n, repeats):
-    """Compare complete CPU photon queues with only flight navigation replaced.
+_CATALOG_PLATES = {
+    "Cu": ("medium", "copper"),
+    "Ge": ("medium", "germanium"),
+    "GaAs": ("crystal", "gaas"),
+    "GeSe": ("crystal", "gese"),
+    "Au": ("medium", "gold"),
+    "Pb": ("medium", "lead"),
+}
+
+
+_STACKS = {
+    "light-stack": ("Si", "GaAs", "Cu"),
+    "heavy-stack": ("GaAs", "Au", "Pb"),
+}
+
+
+def planar_queue(xp, host, n, repeats, *, resident=False, element="Al"):
+    """Compare reference, array flight and optional device-resident photon queues.
 
     Validation: assembly-photon-flights, photon-history-queue
     """
@@ -387,25 +405,47 @@ def planar_queue(xp, host, n, repeats):
     from tests.campaign.test_mesh_navigation import _ring, _snapshot
 
     class ArrayFlights(PhotonGeometry):
+        backend = xp
+        download = staticmethod(host)
+
         def first_interactions(self, origins, directions, energies_eV, uniforms):
             p, d, energy, u = nav._validate_flights(origins, directions, energies_eV, uniforms)
-            lo, hi, owners = assembly_intervals(self, p, d, xp=xp)
+            backend = self.backend
+            lo, hi, owners = assembly_intervals(self, p, d, xp=backend)
             hits = nav._interval_first_interactions(
-                lo, hi, compositions, energy, u, xp=xp, visit_regions=owners
+                lo, hi, compositions, energy, u, xp=backend, visit_regions=owners
             )
-            return {name: host(values) for name, values in hits.items()}
+            return {name: self.download(values) for name, values in hits.items()}
 
     start = perf_counter()
-    plate = Placement(
-        "slots",
-        CSG("difference", Box((4, 4, 2)), Box((2, 2, 4))),
-        PlanarPose((0, 6, 0)),
-        SubstanceRef("medium", "aluminum"),
-        "transport",
+    substances = {"Al": ("medium", "aluminum"), "Si": ("crystal", "silicon")}
+    plate_element, ring_element = ("Al", "Si") if element == "Al-Si" else (element, element)
+    catalog = CATALOG
+    if element in _STACKS or element in _CATALOG_PLATES:
+        substances.update(_CATALOG_PLATES)
+        ring_element = "Al"
+    if element == "alloy":
+        from dataclasses import replace
+
+        # Synthetic number densities [atoms/Å³] for qualification only.
+        alloy = MediumSpec("alloy", (("Si", 0.02), ("Al", 0.03)))
+        catalog = replace(CATALOG, media={**CATALOG.media, alloy.key: alloy})
+        substances[alloy.key] = ("medium", alloy.key)
+        ring_element = "Al"
+    # Stagger apertures across the beam and leave 1 mm vacuum gaps.
+    plates = tuple(
+        Placement(
+            f"slots{i}" if element in _STACKS else "slots",
+            CSG("difference", Box((4, 4, 2)), Box((2, 2, 4))),
+            PlanarPose(((0, 0.6, -0.6)[i], 6 + 5 * i, 0)),
+            SubstanceRef(*substances[key]),
+            "transport",
+        )
+        for i, key in enumerate(_STACKS.get(element, (plate_element,)))
     )
     with TemporaryDirectory() as folder:
-        snapshot = _snapshot(Path(folder), _ring(6))
-        model = prepare_photon_geometry(Assembly((plate,)), stl=snapshot, catalog=CATALOG)
+        snapshot = _snapshot(Path(folder), _ring(6), substance=substances[ring_element])
+        model = prepare_photon_geometry(Assembly(plates), stl=snapshot, catalog=catalog)
     compositions = model._validate()
     candidate = ArrayFlights(model._volumes, model.digest)
     prep = perf_counter() - start
@@ -414,46 +454,75 @@ def planar_queue(xp, host, n, repeats):
     p = np.column_stack((rng.uniform(-1.5, 1.5, n), np.full(n, -4), rng.uniform(-0.8, 0.8, n)))
     d = np.column_stack((rng.uniform(-0.05, 0.05, n), np.ones(n), rng.uniform(-0.05, 0.05, n)))
     d /= np.linalg.norm(d, axis=1)[:, None]
+    # Open the Au and Pb K shells while retaining the earlier 30 keV workloads.
+    energy_eV = 100000.0 if element in ("Au", "Pb", "heavy-stack") else 30000.0
     track = partial(
         track_photon_histories,
         p * 1e7,
         d,
-        np.full(n, 30000.0),
+        np.full(n, energy_eV),
         np.ones(n),
         np.arange(n),
         np.zeros(n, dtype=int),
         seed=seed,
         photon_cutoff_eV=1000.0,
         electron_cutoff_eV=1000.0,
-        aperture=PhotonAperture((0, 1e8, 0), (1, 0, 0), (0, 0, -1), 3e7, 3e7),
+        aperture=PhotonAperture(
+            (0, 2e8 if element in _STACKS else 1e8, 0), (1, 0, 0), (0, 0, -1), 3e7, 3e7
+        ),
         source_time_ang=np.arange(n, dtype=float),
     )
     arms = {"reference": partial(track, model), "array": partial(track, candidate)}
-    edges = np.array([1000.0, 5000.0, 15000.0, 25000.0, 31000.0])
+    if resident:
+        from checks.photon_cuda.resident import resident_queue
+
+        class CpuFlights(ArrayFlights):
+            backend = np
+            download = staticmethod(np.asarray)
+
+        arms["batched_cpu"] = partial(track, CpuFlights(model._volumes, model.digest))
+        arms["resident"] = partial(resident_queue, xp, model, *track.args, **track.keywords)
+    edges = [1000.0, 5000.0, 15000.0, 25000.0, 31000.0]
+    if energy_eV > edges[-1]:
+        edges.extend([80000.0, energy_eV + 1000.0])
+    edges = np.asarray(edges)
     # First invocation per workload. Both arms share a process and table caches.
     first = {}
     for _ in range(2):
         start = perf_counter()
         expected = arms["reference"]()
         first.setdefault("reference", perf_counter() - start)
-        start = perf_counter()
-        actual = arms["array"]()
-        first.setdefault("array", perf_counter() - start)
-        compare(expected, actual)
-        assert set(actual.interactions["layer"]) == {0, 1}
-        assert actual.ledger["complete"].all()
-        tally = detected_spectrum(actual, edges, n)
-        np.testing.assert_allclose(tally, detected_spectrum(expected, edges, n), rtol=1e-12, atol=0)
+        tally = detected_spectrum(expected, edges, n)
+        for name, run in list(arms.items())[1:]:
+            start = perf_counter()
+            actual = run()
+            first.setdefault(name, perf_counter() - start)
+            compare(expected, actual)
+            for layer, composition in enumerate(compositions):
+                mask = actual.interactions["layer"] == layer
+                assert set(actual.interactions["element"][mask]) == set(range(len(composition)))
+            assert actual.ledger["complete"].all()
+            np.testing.assert_allclose(
+                detected_spectrum(actual, edges, n), tally, rtol=1e-12, atol=0
+            )
     report = dict(
         seed=seed,
         n=n,
         prep_s=prep,
         navigation=xp.__name__,
-        interactions=len(actual.interactions["layer"]),
+        element=element,
+        energy_eV=energy_eV,
+        layer_counts=np.bincount(
+            expected.interactions["layer"], minlength=len(compositions)
+        ).tolist(),
+        interactions=len(expected.interactions["layer"]),
         tally=tally.tolist(),
         first_queue_s=first,
         queue_s=_time_histories(arms, repeats),
-        profile={name: _profile_history(run, "first_interactions") for name, run in arms.items()},
+        profile={
+            name: _profile_history(run, "_flight" if name == "resident" else "first_interactions")
+            for name, run in arms.items()
+        },
         peak_process_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
     )
     if xp is not np:
@@ -463,6 +532,11 @@ def planar_queue(xp, host, n, repeats):
         memory = AllocationPeak(xp)
         with memory.track(), memory.span("queue"):
             arms["array"]()
+        if resident:
+            xp.get_default_memory_pool().free_all_blocks()
+            with memory.track(), memory.span("resident"):
+                arms["resident"]()
+            report["resident_pool"] = memory.spans["resident"]
         report["pool"] = memory.spans["queue"]
     return report
 
@@ -472,14 +546,48 @@ if __name__ == "__main__":
     parser.add_argument("--device", action="store_true")
     parser.add_argument("--irregular", action="store_true")
     parser.add_argument("--planar", action="store_true")
+    parser.add_argument("--resident", action="store_true")
+    materials = parser.add_mutually_exclusive_group()
+    materials.add_argument("--alloy", action="store_true", help="synthetic Si/Al plate and Al ring")
+    materials.add_argument("--mixed", action="store_true", help="Al slotted plate and Si ring")
+    materials.add_argument(
+        "--plate", choices=tuple(_CATALOG_PLATES), help="catalog plate and Al ring"
+    )
+    materials.add_argument("--stack", choices=tuple(_STACKS))
     args = parser.parse_args()
+    if args.stack and not args.planar:
+        parser.error("--stack requires --planar")
+    if args.plate and not args.planar:
+        parser.error("--plate requires --planar")
+    if args.alloy and not args.planar:
+        parser.error("--alloy requires --planar")
+    if args.mixed and not args.planar:
+        parser.error("--mixed requires --planar")
+    if args.resident and not (args.device and args.planar):
+        parser.error("--resident requires --planar --device")
     if args.planar:
         from pyrite._backend import select_cupy_backend
 
         xp = select_cupy_backend().xp if args.device else np
-        for n in (256, 1024):
+        sizes = (256, 1024, 4096, 16384) if args.resident else (256, 1024)
+        if args.stack and args.resident:
+            sizes = (256, 512, 768, 1024, 2048, 4096)
+        for n in sizes:
             print(
-                json.dumps(planar_queue(xp, xp.asnumpy if args.device else np.asarray, n, 5)),
+                json.dumps(
+                    planar_queue(
+                        xp,
+                        xp.asnumpy if args.device else np.asarray,
+                        n,
+                        5,
+                        resident=args.resident,
+                        element="alloy"
+                        if args.alloy
+                        else "Al-Si"
+                        if args.mixed
+                        else args.stack or args.plate or "Al",
+                    )
+                ),
                 flush=True,
             )
         raise SystemExit

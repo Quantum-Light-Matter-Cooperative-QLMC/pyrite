@@ -225,3 +225,208 @@ def test_reduced_boolean_and_stl_history_parity(tmp_path, backend, request):
         np.testing.assert_allclose(
             histories.detected_spectrum(result, edges, 96), tally, rtol=1e-12, atol=0
         )
+
+
+def test_resident_prefix(cp):
+    from checks.photon_cuda.resident import _draws
+
+    keys = np.array([0, 1, 2**63 + 1, 2**64 - 1], dtype=np.uint64)
+    for skip, width in ((0, 2), (2, 32), (2, 65)):
+        expected = [
+            np.random.Generator(np.random.Philox(key=int(key))).random(width + skip)[skip:]
+            for key in keys
+        ]
+        np.testing.assert_array_equal(
+            cp.asnumpy(_draws(cp, cp.asarray(keys), width, skip)), expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("element", "edge"),
+    [
+        ("Al", 1564.0),
+        ("Si", 1844.0),
+        ("Cu", 8986.0),
+        ("Ge", 11107.0),
+        ("Ga", 10371.0),
+        ("As", 11871.0),
+        ("Se", 12662.0),
+        ("Au", 80729.0),
+        ("Pb", 88011.0),
+    ],
+)
+def test_resident_rates_and_keys(element, edge):
+    from checks.photon_cuda.resident import _daughter, _rates, _tables
+    from pyrite.montecarlo.transport.photon_navigation import _coefficients
+    from pyrite.montecarlo.transport.photon_photoelectric_cuda import (
+        _photoelectric_rates,
+        host_relaxation_table,
+    )
+
+    knots, shells = _tables(np, 0, element)
+    energy = np.array([1001.0, 1486.0, np.nextafter(edge, 0.0), edge, 30000.0, 100000.0])
+    np.testing.assert_array_equal(
+        _rates(np, knots, energy), _coefficients([(element, 1)], energy)[:, :3]
+    )
+    np.testing.assert_array_equal(
+        _rates(np, shells, energy),
+        _photoelectric_rates(element, energy, host_relaxation_table(element)),
+    )
+    keys = histories.photon_stream_key(2111, np.arange(3), 0)
+    ordinal = np.arange(3, dtype=np.uint64)
+    np.testing.assert_array_equal(
+        _daughter(keys, ordinal), histories.daughter_stream_key(keys, ordinal)
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "element",
+    [
+        "Al",
+        "Si",
+        "Al-Si",
+        "alloy",
+        "Cu",
+        "Ge",
+        "GaAs",
+        "GeSe",
+        "Au",
+        "Pb",
+        "light-stack",
+        "heavy-stack",
+    ],
+)
+def test_resident_planar_queue(cp, element, monkeypatch):
+    """Compare all history columns, lineage, energy closure and detector bins."""
+    from checks.assembly_traversal import planar_queue
+
+    depths = []
+    emit = histories._emit_relaxation
+
+    def record(queue, parent, cascade, *args):
+        depths.append(len(cascade.transitions))
+        return emit(queue, parent, cascade, *args)
+
+    monkeypatch.setattr(histories, "_emit_relaxation", record)
+    report = planar_queue(cp, cp.asnumpy, 256, 0, resident=True, element=element)
+    if element in ("Au", "Pb"):
+        assert report["energy_eV"] == 100000.0
+        assert max(depths) > 7  # Exceed the entire Se decay tree.
+    assert set(report["first_queue_s"]) == {"reference", "array", "batched_cpu", "resident"}
+    assert sum(report["tally"]) > 0
+
+
+def test_resident_host_replay():
+    """A K Auger event hands off two electrons and leaves two terminal holes."""
+    from types import SimpleNamespace
+
+    from checks.photon_cuda.resident import _finish, _sum_terms
+    from pyrite.montecarlo.transport._photon_cuda_relaxation import host_relaxation_table
+    from pyrite.montecarlo.transport.photon_navigation import PHOTON_CHANNEL_ORDER
+
+    table = host_relaxation_table("Si")
+    tid = np.flatnonzero((table["kind"] == 1) & (table["energy"] > 1000))[0]
+    holes = np.array([[table["first"][tid], table["second"][tid]]])
+    keys = histories.photon_stream_key(2111, np.arange(1), 0)
+    ray = np.array([[1.0, 0.0, 0.0]])
+    source = np.zeros_like(ray), ray, np.array([30000.0]), keys, np.array([2.0])
+    event = dict(
+        electron_energy_eV=np.array([30000.0 - table["binding"][0]]),
+        electron_direction=ray,
+        n_terminal=np.array([2]),
+        terminal_shell_indices=holes,
+        n_transitions=np.array([1]),
+        transition_ids=np.array([[tid]]),
+        emission_direction=-ray[:, None],
+    )
+    groups = [(np.array([0]), PHOTON_CHANNEL_ORDER.index("photoelectric"), "Si", event)]
+    tape = [(keys, np.array([[3.0, 0.0, 0.0, 1.0, 3.0, 0.0, np.nan, np.nan, 1]]), groups)]
+    result = _finish(SimpleNamespace(asnumpy=np.asarray), source, tape)
+    np.testing.assert_array_equal(result.interactions["element"], [1])
+    np.testing.assert_array_equal(
+        result.charged["key"], histories.daughter_stream_key(keys, np.arange(2, dtype=np.uint64))
+    )
+    np.testing.assert_array_equal(result.charged["time_ang"], [5.0, 5.0])
+    np.testing.assert_array_equal(
+        result.ledger["terminal_binding_eV"], [table["binding"][holes].sum()]
+    )
+    np.testing.assert_allclose(histories.ledger_residual_eV(result.ledger), 0, atol=1e-12 * 30000)
+    assert result.exits["direction"].shape == (0, 3)
+    # Cancellation across waves must retain the small signed defect.
+    parts = [(np.array([0, 1, 0]), np.array([1.0, 2.0, 1e-18])), (np.array([0]), np.array([-1.0]))]
+    np.testing.assert_array_equal(_sum_terms(parts, 3), [1e-18, 2.0, 0.0])
+
+
+@pytest.mark.parametrize("mixture", [False, True])
+def test_resident_mixed_visits(mixture):
+    """Two visits to Si flank Al. Volume order differs from traversal order."""
+    from checks.photon_cuda.resident import _interactions, _tables
+    from pyrite.montecarlo.transport.photon_navigation import _interval_first_interactions
+
+    comps = [(("Al", 0.06),), (("Si", 0.05),), (("Al", 0.03),)]
+    if mixture:
+        comps[1] = (("Si", 0.03), ("Al", 0.02))
+        comps[2] = (("Al", 0.01), ("Si", 0.01), ("Al", 0.01))
+    owners = [0, 1, 1, 2]
+    energy = np.full(512, 30000.0)
+    start = np.tile([2e7, 0.0, 4e7, 6e7], (energy.size, 1))
+    end = start + 1e7
+    draws = np.random.default_rng(2111).random((energy.size, 2))
+    expected = _interval_first_interactions(start, end, comps, energy, draws, visit_regions=owners)
+    assert set(expected["layer"]) == {-1, 0, 1, 2}
+    knots = {symbol: _tables(np, 0, symbol)[0] for symbol in ("Al", "Si")}
+    distance, layer, channel, element = _interactions(
+        np, start, end, owners, energy, draws, comps, knots
+    )
+    np.testing.assert_allclose(distance, expected["distance_ang"], rtol=1e-12)
+    np.testing.assert_array_equal(layer, expected["layer"])
+    np.testing.assert_array_equal(channel, expected["channel"])
+    np.testing.assert_array_equal(element, expected["element"])
+    for index, composition in enumerate(comps):
+        assert set(element[layer == index]) == set(range(len(composition)))
+
+
+def test_resident_cascade(monkeypatch):
+    """A Ge K fluorescence followed by an L Auger keeps both birth ordinals."""
+    from checks.photon_cuda import resident as r
+    from pyrite.montecarlo.transport.photon_navigation import PHOTON_CHANNEL_ORDER
+
+    table = r.host_relaxation_table("Ge")
+    k = np.flatnonzero((table["parent"] == 0) & (table["kind"] == 0) & (table["first"] == 3))[0]
+    l_id = np.flatnonzero((table["parent"] == 3) & (table["kind"] == 1) & (table["energy"] > 1000))[
+        0
+    ]
+    holes = np.array([[table["first"][l_id], table["second"][l_id]]])
+    ray = np.array([[1.0, 0.0, 0.0]])
+    keys = histories.photon_stream_key(2111, np.arange(1), 0)
+    energy = np.array([30000.0])
+    event = dict(
+        electron_energy_eV=energy - table["binding"][0],
+        electron_direction=ray,
+        n_terminal=np.array([2]),
+        terminal_shell_indices=holes,
+        n_transitions=np.array([2]),
+        transition_ids=np.array([[k, l_id]]),
+        emission_direction=np.stack((-ray, ray), axis=1),
+    )
+    monkeypatch.setattr(r, "_sample", lambda *args: event)
+    monkeypatch.setattr(np, "asnumpy", np.asarray, raising=False)
+    code = PHOTON_CHANNEL_ORDER.index("photoelectric")
+    point = np.zeros_like(ray)
+    wave, groups = r._children(
+        np, point, keys, energy, ray, np.array([code]), np.array([0]), {"Ge": (table, None)}
+    )
+    np.testing.assert_array_equal(wave[3], histories.daughter_stream_key(keys, 1))
+    np.testing.assert_array_equal(wave[1], -ray)
+    tape = [
+        (keys, np.zeros((1, 9)), groups),
+        (wave[3], np.zeros((1, 9)), []),
+    ]
+    result = r._finish(np, (point, ray, energy, keys, np.zeros(1)), tape)
+    np.testing.assert_array_equal(result.exits["energy_eV"], [table["energy"][k]])
+    np.testing.assert_array_equal(
+        result.charged["key"], histories.daughter_stream_key(keys, [0, 2])
+    )
+    assert result.charged["channel"][1] == histories.RELAXATION_CHANNEL
+    np.testing.assert_allclose(histories.ledger_residual_eV(result.ledger), 0, atol=1e-12 * 30000)

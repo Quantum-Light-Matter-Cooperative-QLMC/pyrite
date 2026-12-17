@@ -897,3 +897,14 @@ def test_distant_depth_phase_and_resolution(backend):
     for start, end in (([0], [0.25]), ([0, 2.25], [2, 4])):
         with pytest.raises(ValueError, match="unresolved periodic visit"):
             _restore_clock(xp.asarray([start]), xp.asarray([end]), xp.asarray([[2.0**52]]), xp)
+
+
+@pytest.mark.parametrize(("stack", "energy"), [("light-stack", 30000), ("heavy-stack", 100000)])
+def test_staggered_queue(stack, energy):
+    from checks.assembly_traversal import planar_queue
+
+    report = planar_queue(np, np.asarray, 256, 0, element=stack)
+    assert report["energy_eV"] == energy
+    assert len(report["layer_counts"]) == 4
+    assert min(report["layer_counts"]) > 0
+    assert sum(report["tally"]) > 0
