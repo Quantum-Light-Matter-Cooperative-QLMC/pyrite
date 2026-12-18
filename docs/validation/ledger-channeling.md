@@ -305,6 +305,16 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-forward-recoil`
+
+- **Claim:** In a spinless forward diagnostic, use the free positive longitudinal mass shell in each sector with a common additive generator correction −U/β at incident speed. A symmetric divided difference of the mass shell gives a conserved transition vertex with unit normal weight for a photon in xz. Use the same dispersion and vertex for free legs and the film. Hold electron y momentum fixed.
+- **Code:** `checks/channeling_submev_scattering.py::{forward_orders,_segments,propagate}`
+- **Source:** [Free mass shell](channeling/cr-recoil-line-energy.md#model), photon momentum subtraction in Wistisen & Di Piazza Eq. (18), [matched reciprocal current](channeling/cr-submev-transition-current.md) from Schulz et al. Eq. (14). The common potential and symmetric vertex are model choices.
+- **Status:** rederived
+- **Checks:** Free-shell continuity, vacuum cancellation, depth subdivision and forward-domain refusals.
+- **Anchor:** Independent block exponential in `tests/check/test_channeling_submev_scattering.py::test_forward_block_exponential`. No experimental anchor.
+- **Notes:** #585. [Independent derivation](channeling/cr-submev-forward-recoil.md). Numerical sensitivity only. The x-only thermal screen freezes y momentum and uses unchanged incident rates. No physical scattering, interface reflection or absolute yield claim.
+
 ## `cr-submev-scattering-overlap`
 
 - **Claim:** For a p mode in the plane of electron deflection, common Gaussian thermal phase increments act on every block of the joint second moment of the incoming electron and accumulated emission. The matched exterior paths recover the coherent result at zero scattering.

@@ -759,6 +759,52 @@ motion along the plane. It gives no uniform small-phase justification
 or error bound on the scattered yield. A test of the yield needs
 consistent longitudinal propagation, current and exterior matching.
 
+### Matched forward recoil
+
+Run the scattering command with `--recoil` to reproduce
+`docs/validation/check-records/channeling-submev/diamond-recoil.json`.
+The [forward model](../../validation/channeling/cr-submev-forward-recoil.md)
+uses the positive free longitudinal momentum at each electron energy,
+including the photon momentum subtraction. Both histories retain the
+same potential correction at incident speed. A symmetric transition
+current satisfies continuity with these generators. Use the same
+current and dispersion on both exterior paths. Keep the thermal
+rates unchanged to isolate the effect of the kinematics and current.
+
+For the same single incident wave and 18 padding orders per side,
+hold the momentum along the planes $p_y$ at zero. The first two
+percentages compare scattering with each model's own collisionless
+power. The last column compares the two powers **with scattering**,
+relative to the quadratic model. All rows use 128 steps.
+
+| Angle (mrad) | Electron cutoff | Transfer cutoff | Quadratic TDS effect (%) | Forward TDS effect (%) | Forward power shift (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 24 | 13 | +1.41025 | +1.32832 | −0.13267 |
+| 50 | 24 | 17 | +2.02214 | +1.88115 | −0.19006 |
+| 50 | 36 | 17 | +2.02407 | +1.88256 | −0.19056 |
+| 250 | 24 | 13 | −0.16734 | −0.21432 | −0.13571 |
+| 250 | 24 | 17 | −0.16908 | −0.22797 | −0.14763 |
+| 250 | 36 | 17 | −0.16896 | −0.22788 | −0.14766 |
+
+At cutoffs 24 and 17, doubling to 256 steps changes the forward
+TDS effect by less than 0.0003 percentage points at either angle.
+The collisionless power shifts by −0.05193% and −0.08870% at 50 and
+250 mrad. At 50 mrad increasing the transfer cutoff from 13 to 17
+still adds 0.553 percentage points to the forward TDS effect.
+The large-transfer sensitivity survives the change in dispersion.
+
+In the quadratic model the common $y$ phase cancels. In the forward
+model the longitudinal square roots depend on $p_y$ even for a photon
+with zero $y$ momentum. As a sensitivity test at cutoffs 24 and 17,
+fix $p_y c=50$ keV throughout the film. Relative to the quadratic
+calculation, scattered power shifts by −4.09% and −6.98% at the two
+angles. Much of this shift is already present without scattering
+(−3.99% and −6.92%). This deliberately tilted incident wave gives
+no estimate of how often a thermal kick produces that momentum.
+A physical comparison needs the joint momentum history, including
+$y$ diffusion. The common potential approximation, large-transfer
+tail and backward electron waves also remain uncontrolled.
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

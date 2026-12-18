@@ -19,6 +19,7 @@ from checks.channeling_submev_width import response
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics, tds_kernel
+from pyrite.montecarlo.channeling.bloch import _hamiltonian
 from pyrite.montecarlo.spectrum.transition_radiation import _outgoing_root
 
 
@@ -63,15 +64,52 @@ def scattering_step(kernel, cutoff, step_ang, *, padding=0):
     return apply
 
 
-def _segments(profile, residues, k, cutoff, energy, eps, theta, length, steps):
+def forward_orders(px, py, energy, qx):
+    """Return two longitudinal offsets, x current and charge per unit normal current.
+
+    Use the positive free mass shell of cr-recoil-line-energy and photon
+    subtraction of Wistisen & Di Piazza Eq. (18). Momenta times c and
+    photon energy in eV, density multiplied by c. Subtract the same
+    on-axis 500 keV momentum from both branches. Difference of squares
+    gives the symmetric vertex for a common potential and fixed py.
+    In the soft limit the x weight tends to px/pz.
+
+    Validation: cr-submev-forward-recoil
+    """
+    total = M_E_EV + 500_000
+    p2 = total**2 - M_E_EV**2
+    p = np.sqrt(p2)
+    if not 0 < energy < 500_000 or not abs(qx) <= energy:
+        raise ValueError("require physical photon energy and transverse momentum")
+    loss_i = px**2 + py**2
+    loss_f = (px - qx) ** 2 + py**2 + energy * (2 * total - energy)
+    if not (np.all(loss_i < p2) and np.all(loss_f < p2)):
+        raise ValueError("require propagating forward orders in both sectors")
+    zi = np.sqrt(p2 - loss_i)
+    zf = np.sqrt(p2 - loss_f)
+    return (
+        -loss_i / (p + zi),
+        -loss_f / (p + zf),
+        (2 * px - qx) / (zi + zf),
+        (2 * total - energy) / (zi + zf),
+    )
+
+
+def _segments(
+    profile, residues, k, cutoff, energy, eps, theta, length, steps, *, recoil_py_eV=None
+):
     """Exact coherent p-mode transfer per cell and exterior leg coefficients.
 
     Schulz et al. Eq. (14), matched current of cr-submev-transition-current.
     Hold the two electron Hamiltonians fixed between screens. The incident
-    sector carries the photon carrier. With one cell and no scattering the
+    sector carries the photon carrier in the quadratic model. There, with
+    one cell and no scattering the
     sum of the two legs and the source block equals matched_mode at phi=0.
 
-    Validation: cr-submev-scattering-overlap
+    For recoil use positive longitudinal momenta and unit normal flux
+    with common potential -U/beta. A free vacuum track still cancels.
+
+    Validation: cr-submev-scattering-overlap, cr-submev-forward-recoil
     """
     gamma, beta = longitudinal_kinematics(500_000)
     mu, sine = np.cos(theta), np.sin(theta)
@@ -87,8 +125,12 @@ def _segments(profile, residues, k, cutoff, energy, eps, theta, length, steps):
     g = profile.g_inv_ang
     centres = k + residues * g
     px = HBARC_EV_ANG * (centres[:, None] + g * np.arange(-cutoff, cutoff + 1))
-    vx = (px - qx / 2) / (gamma * M_E_EV * beta)
-    free = length * (energy / beta - qx * vx)
+    if recoil_py_eV is None:
+        vx = (px - qx / 2) / (gamma * M_E_EV * beta)
+        free = length * (energy / beta - qx * vx)
+    else:
+        zi, zf, vx, _ = forward_orders(px, recoil_py_eV, energy, qx)
+        free = length * (zi - zf)
     vacuum = length * energy * mu
     if np.any(free <= vacuum):
         raise ValueError("free leg outside subluminal forward regime")
@@ -97,15 +139,33 @@ def _segments(profile, residues, k, cutoff, energy, eps, theta, length, steps):
     left = transmission * forward[0, cutoff]
     right = -mu * forward - reflection * backward
 
-    def sector(shift, carrier):
+    def quadratic(shift, carrier):
         states = [centred_states(profile, gamma, u - shift, cutoff) for u in centres]
         vectors = np.stack([s.coefficients for s in states])
         phases = length * (carrier - np.stack([s.energies_eV for s in states])) / beta
+        return vectors, phases
+
+    def sector(vectors, phases):
         step = np.exp(1j * phases / steps)
         return vectors, phases, step, (vectors * step[:, None, :]) @ _adjoint(vectors)
 
-    ci, pi, ei, ui = sector(0, energy)
-    cf, pf, ef, uf = sector(qx / HBARC_EV_ANG, 0)
+    if recoil_py_eV is None:
+        ci, pi, ei, ui = sector(*quadratic(0, energy))
+        cf, pf, ef, uf = sector(*quadratic(qx / HBARC_EV_ANG, 0))
+    else:
+        # Only the Toeplitz potential is shared. Replace the entire
+        # quadratic kinetic diagonal with the forward free dispersion.
+        orders = np.arange(-cutoff, cutoff + 1)
+        potential = _hamiltonian(profile, gamma, 0, orders)
+        np.fill_diagonal(potential, profile.potential_eV[0])
+
+        def forward_sector(offset):
+            generator = offset[:, :, None] * np.eye(len(orders)) - potential / beta
+            values, vectors = np.linalg.eigh(generator)
+            return sector(vectors, length * values)
+
+        ci, pi, ei, ui = forward_sector(zi)
+        cf, pf, ef, uf = forward_sector(zf)
     phase = pi[:, None, :] - pf[:, :, None]
     scale = factor / steps
     direct = _adjoint(cf) @ ((vx - sine / normal)[:, :, None] * ci)
@@ -142,19 +202,22 @@ def propagate(
     *,
     padding=0,
     resolved=False,
+    recoil_py_eV=None,
 ):
     """Return dimensionless p-mode power and electron trace for a 500 keV wave.
 
     Schulz et al. Eq. (14) with the common stochastic phase of
     cr-lindblad-jump-operators. Carry the second moment of the incoming
     electron and accumulated emission together, including the exterior
-    paths. Fixed speed, Markov TDS, photon in xz (phi=0), no y recoil.
+    paths. Markov TDS, photon in xz (phi=0), fixed speed by default.
     Zero covariance recovers the coherent matched film, independently
     of depth subdivision. Optional padding discards out-of-window
     orders after each screen. With resolved=True keep the residue and
-    order axes of both outputs.
+    order axes of both outputs. Setting recoil_py_eV switches to the
+    forward mass shell at fixed y momentum times c. The same marginal
+    x kicks at the incident rates act on both histories, with no y diffusion.
 
-    Validation: cr-submev-scattering-overlap
+    Validation: cr-submev-scattering-overlap, cr-submev-forward-recoil
     """
     if not (
         steps > 0 and thickness_nm > 0 and energy > 0 and 0 <= theta < np.pi / 2 and eps.imag >= 0
@@ -176,6 +239,7 @@ def propagate(
         theta,
         depth / HBARC_EV_ANG,
         steps,
+        recoil_py_eV=recoil_py_eV,
     )
     size = 2 * cutoff + 1
     initial = np.zeros(2 * size, complex)
@@ -310,13 +374,47 @@ def boundary_rows(profile, eps):
             }
 
 
+def recoil_rows(profile, eps):
+    """Pair each projected thermal calculation with its own coherent reference."""
+    k = 0.35 * profile.g_inv_ang
+    for h, m, steps in ((13, 24, 128), (17, 24, 128), (17, 24, 256), (17, 36, 128)):
+        kernel = tds_kernel(profile, 500_000, n_cells=7, max_order=h)
+        zero = replace(
+            kernel,
+            momentum_kernel=np.zeros_like(kernel.momentum_kernel),
+            diagonal_coefficients=np.zeros_like(kernel.diagonal_coefficients),
+        )
+        for theta in (0.05, 0.25):
+            for py in (None, 0, 50_000):
+                if py == 50_000 and (m != 24 or h != 17 or steps != 128):
+                    continue
+                args = (k, m, 70, eps, theta, 100)
+                coherent, _ = propagate(profile, zero, *args, 1, recoil_py_eV=py)
+                power, trace = propagate(profile, kernel, *args, steps, padding=18, recoil_py_eV=py)
+                yield {
+                    "electron_cutoff": m,
+                    "transfer_cutoff": h,
+                    "steps": steps,
+                    "theta_rad": theta,
+                    "model": "quadratic" if py is None else "forward",
+                    "fixed_py_c_eV": py,
+                    "coherent": coherent,
+                    "power": power,
+                    "fractional_change": power / coherent - 1,
+                    "trace_loss": 1 - trace,
+                }
+
+
 def main():
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     eps = optics.epsilon(70)
-    if sys.argv[1:] and sys.argv[1:] != ["--boundary"]:
-        raise SystemExit("usage: python -m checks.channeling_submev_scattering [--boundary]")
+    if sys.argv[1:] not in ([], ["--boundary"], ["--recoil"]):
+        raise SystemExit(
+            "usage: python -m checks.channeling_submev_scattering [--boundary | --recoil]"
+        )
     if sys.argv[1:]:
+        recoil = sys.argv[1] == "--recoil"
         json.dump(
             {
                 "medium": "diamond(111)",
@@ -330,8 +428,8 @@ def main():
                 "optical_sha256": optics.source_sha256,
                 "incident_k_over_g": 0.35,
                 "cells": 7,
-                "steps": 128,
-                "rows": list(boundary_rows(profile, eps)),
+                **({"padding": 18} if recoil else {"steps": 128}),
+                "rows": list(recoil_rows(profile, eps) if recoil else boundary_rows(profile, eps)),
             },
             sys.stdout,
             allow_nan=False,

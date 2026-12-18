@@ -653,7 +653,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `channeling_submev_current.py` | Local CPU, single thread | Diamond optical fixture and bundled scattering inputs, run as a module | JSON relative response only |
 | `channeling_submev_zone.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON collisionless entry and relative film response |
 | `channeling_submev_match.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON all-band relative mode powers and interference |
-| `channeling_submev_scattering.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | JSON fixed-direction power, electron trace and cutoff sensitivity. Add `--boundary` for padded screens and free phase errors |
+| `channeling_submev_scattering.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | JSON fixed-direction power, electron trace and cutoff sensitivity. Add `--boundary` for padded screens and free phase errors or `--recoil` for the matched forward comparison |
 | `coherent_flat_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Review |
 | `coherent_physical_population_remote.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Review |
 | `coherent_transverse_coherence.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |

@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 
 from checks.channeling_submev_match import centred_states, matched_mode
-from checks.channeling_submev_scattering import compare, phase_errors, propagate, scattering_step
+from checks.channeling_submev_scattering import (
+    compare,
+    forward_orders,
+    phase_errors,
+    propagate,
+    scattering_step,
+)
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics, tds_kernel
@@ -122,3 +128,70 @@ def test_oblique_phase_difference():
         np.testing.assert_allclose(
             error, 1000 / HBARC_EV_ANG * (exact - approximate), atol=2e-10, rtol=0
         )
+
+
+def test_forward_continuity_and_soft_limit():
+    px = np.array([-150_000.0, 0.0, 150_000.0])
+    py = 50_000.0
+    total = M_E_EV + 500_000
+    p2 = total**2 - M_E_EV**2
+    zi, zf, vx, density = forward_orders(px, py, 70, 17)
+    # Charge continuity per order. Common off-diagonal potential cancels.
+    np.testing.assert_allclose(zi - zf + 17 * vx, 70 * density, rtol=0, atol=1e-11)
+    np.testing.assert_allclose(zi + np.sqrt(p2), np.sqrt(p2 - px**2 - py**2), rtol=3e-16)
+    np.testing.assert_allclose(
+        zf + np.sqrt(p2),
+        np.sqrt((total - 70) ** 2 - M_E_EV**2 - (px - 17) ** 2 - py**2),
+        rtol=3e-16,
+    )
+    _, _, soft, _ = forward_orders(px, py, 1e-6, 0)
+    np.testing.assert_allclose(soft, px / np.sqrt(p2 - px**2 - py**2), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "px,energy,qx", [(900_000, 70, 0), (870_000, 20_000, 0), (0, 500_000, 0), (0, 70, 71)]
+)
+def test_forward_domain(px, energy, qx):
+    with pytest.raises(ValueError, match=r"propagating forward|physical photon"):
+        forward_orders(px, 0, energy, qx)
+
+
+@pytest.mark.parametrize("py", [0, 50_000])
+def test_forward_matched_legs(profile, py):
+    kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=1)
+    zero = replace(
+        kernel,
+        momentum_kernel=np.zeros_like(kernel.momentum_kernel),
+        diagonal_coefficients=np.zeros_like(kernel.diagonal_coefficients),
+    )
+    vacuum = replace(profile, potential_eV=np.zeros_like(profile.potential_eV))
+
+    def score(model, eps, steps):
+        return propagate(
+            model, zero, 0.35 * profile.g_inv_ang, 5, 70, eps, 0.25, 100, steps, recoil_py_eV=py
+        )
+
+    free, trace = score(vacuum, 1, 9)
+    assert abs(free) < 1e-17
+    assert trace == pytest.approx(1, abs=1e-13, rel=0)
+    single, _ = score(profile, 0.81 + 0.04j, 1)
+    split, _ = score(profile, 0.81 + 0.04j, 9)
+    assert single > 0
+    assert split == pytest.approx(single, rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("steps", [1, 4, 13])
+def test_forward_block_exponential(profile, steps):
+    # Independent block exponential in cr-submev-forward-recoil. The two
+    # exterior contributions cancel to much smaller power in vacuum.
+    model = replace(profile, period_ang=2 * np.pi / 3, potential_eV=np.array([0, 2j, 1]))
+    kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=1)
+    zero = replace(
+        kernel,
+        period_ang=model.period_ang,
+        momentum_kernel=np.zeros_like(kernel.momentum_kernel),
+        diagonal_coefficients=np.zeros_like(kernel.diagonal_coefficients),
+    )
+    power, trace = propagate(model, zero, 0.8, 2, 70, 1.0, 0.31, 100, steps, recoil_py_eV=50_000)
+    assert power == pytest.approx(1.6930354626362885e-08, abs=2e-17, rel=0)
+    assert trace == pytest.approx(1, abs=2e-14, rel=0)
