@@ -17,7 +17,25 @@ from checks.channeling_submev_width import response
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics, transverse_states
+from pyrite.montecarlo.channeling.bloch import TransverseStates, _hamiltonian
 from pyrite.montecarlo.spectrum.transition_radiation import _outgoing_root
+
+
+def centred_states(profile, gamma, k_inv_ang, cutoff):
+    """Fold k in inverse angstroms while retaining the same physical rows.
+
+    Wistisen & Di Piazza (2019), Eq. (18). Shift the entire contiguous
+    plane-wave window by the reciprocal order removed from k. With no
+    fold this reduces to the usual transverse_states solve.
+
+    Validation: cr-submev-transition-current, cr-transverse-eigenproblem
+    """
+    g = profile.g_inv_ang
+    shift = int(np.ceil(k_inv_ang / g - 0.5))
+    folded = k_inv_ang - shift * g
+    orders = np.arange(-cutoff, cutoff + 1) + shift
+    energies, vectors = np.linalg.eigh(_hamiltonian(profile, gamma, folded, orders))
+    return TransverseStates(profile, gamma, folded, orders, energies, vectors, profile.extrema()[1])
 
 
 def matched_mode(initial, final, energy, eps, theta, phi, thickness_nm):
@@ -26,8 +44,8 @@ def matched_mode(initial, final, energy, eps, theta, phi, thickness_nm):
     Wistisen & Di Piazza (2019) Eqs. (16),(18),(19) motivate Bloch transfer.
     Use a spinless fixed-speed forward envelope with quadratic x,y dispersion.
     Schulz et al. (2018) Eq. (14) gives the reciprocal contraction. Divide by
-    charge, longitudinal speed, thickness and incident field. Incident order
-    zero, py=0. A straight track in vacuum cancels between film and free legs.
+    charge, longitudinal speed, thickness and incident field. Incident wave
+    in the centre row, py=0. A straight track in vacuum cancels between film and free legs.
 
     Validation: cr-submev-transition-current
     """
@@ -42,11 +60,12 @@ def matched_mode(initial, final, energy, eps, theta, phi, thickness_nm):
     mu, sine = np.cos(theta), np.sin(theta)
     cx, cy = np.cos(phi), np.sin(phi)
     qx, qy = energy * sine * np.array([cx, cy])
-    if (
-        not np.array_equal(initial.orders, final.orders)
-        or abs((initial.k_inv_ang - final.k_inv_ang) * HBARC_EV_ANG - qx) > 1e-9
-    ):
-        raise ValueError("require matching orders without zone folding")
+    g = initial.profile.g_inv_ang
+    if initial.orders.shape != final.orders.shape:
+        raise ValueError("require equal basis sizes")
+    transfer = initial.k_inv_ang - final.k_inv_ang + (initial.orders - final.orders) * g
+    if not np.all(np.abs(transfer * HBARC_EV_ANG - qx) <= 1e-9):
+        raise ValueError("require matching physical momenta across the zone boundary")
 
     # Momenta times c in eV. The common y kinetic shift belongs to every
     # final band, as well as to the final vacuum plane waves.
@@ -64,7 +83,7 @@ def matched_mode(initial, final, energy, eps, theta, phi, thickness_nm):
     if np.any(free <= vacuum):
         raise ValueError("free leg outside subluminal forward regime")
 
-    # Incident order zero at z=0. Final plane waves are specified at z=d.
+    # Incident centre row at z=0. Final plane waves are specified at z=d.
     centre = len(px) // 2
     entry = ci[centre].conj()
     before = cf @ (start * cf[centre].conj())
@@ -103,13 +122,13 @@ def cone(initial, energy, eps, half_angle, order):
     nodes, weights = np.polynomial.legendre.leggauss(order)
     angles = np.arccos(1 - (1 - nodes) * np.sin(half_angle / 2) ** 2)
     azimuths = 2 * np.pi * np.arange(2 * order) / (2 * order)
+    centre = len(initial.orders) // 2
+    k = initial.k_inv_ang + initial.orders[centre] * initial.profile.g_inv_ang
     powers = np.zeros(3)
     for theta, weight in zip(angles, weights, strict=True):
         for phi in azimuths:
             q = energy * np.sin(theta) * np.cos(phi) / HBARC_EV_ANG
-            final = transverse_states(
-                initial.profile, initial.gamma, initial.k_inv_ang - q, len(initial.orders) // 2
-            )
+            final = centred_states(initial.profile, initial.gamma, k - q, centre)
             amplitude = matched_mode(initial, final, energy, eps, theta, phi, 100)
             transverse, longitudinal = amplitude.transpose(1, 0, 2)
             terms = [
@@ -121,6 +140,29 @@ def cone(initial, energy, eps, half_angle, order):
     return dict(zip(("transverse", "longitudinal", "cross"), powers.tolist(), strict=True)) | {
         "total": float(powers.sum())
     }
+
+
+def beam_average(profile, cutoff, nodes, order, eps, half_angle=0.25):
+    """Average powers at 70 eV over a 2 mrad rms Gaussian plane-normal tilt.
+
+    Azadegan (2013), Eq. (17), incident plane-wave projection. Integrate
+    incoherent entry probabilities, keeping all bands coherent within each
+    wave. Keep the mass within six sigma without renormalizing. In the
+    zero divergence limit this gives that mass times the on-axis cone.
+
+    Validation: cr-initial-occupation, cr-submev-transition-current
+    """
+    gamma, beta = longitudinal_kinematics(500_000)
+    sigma = 0.002 * gamma * beta * M_E_EV / HBARC_EV_ANG
+    x, w = np.polynomial.legendre.leggauss(nodes)
+    weights = 6 * w * np.exp(-0.5 * (6 * x) ** 2) / np.sqrt(2 * np.pi)
+    sums = dict.fromkeys(("transverse", "longitudinal", "cross", "total"), 0.0)
+    for k, weight in zip(6 * sigma * x, weights, strict=True):
+        initial = centred_states(profile, gamma, k, cutoff)
+        row = cone(initial, 70, eps, half_angle, order)
+        for key in sums:
+            sums[key] += float(weight) * row[key]
+    return {"incident_mass": float(weights.sum()), **sums}
 
 
 def main():
@@ -143,6 +185,27 @@ def main():
                         "vacuum": cone(initial, energy, 1, angle, order),
                     }
                 )
+    beam_rows = []
+    for cutoff, nodes, order in (
+        (12, 32, 4),
+        (12, 64, 4),
+        (12, 128, 4),
+        (12, 256, 4),
+        (12, 256, 6),
+        (20, 256, 6),
+    ):
+        for angle in (0.05, 0.25):
+            beam_rows.append(
+                {
+                    "max_order": cutoff,
+                    "incident_nodes": nodes,
+                    "polar_nodes": order,
+                    "azimuth_nodes": 2 * order,
+                    "half_angle_rad": angle,
+                    "film": beam_average(profile, cutoff, nodes, order, optics.epsilon(70), angle),
+                    "vacuum": beam_average(profile, cutoff, nodes, order, 1, angle),
+                }
+            )
     report = {
         "medium": "diamond(111)",
         "bonding_charge": True,
@@ -152,6 +215,12 @@ def main():
         "thickness_nm": 100,
         "optical_sha256": optics.source_sha256,
         "all_band_cone_means": rows,
+        "aligned_gaussian_beam": {
+            "energy_eV": 70,
+            "plane_normal_rms_rad": 0.002,
+            "sigma_limit": 6,
+            "all_band_cone_means": beam_rows,
+        },
     }
     json.dump(report, sys.stdout, allow_nan=False, indent=2)
     print()

@@ -112,3 +112,39 @@ legs differed by at most $4.8\times10^{-16}$ in absolute complex amplitude
 across both current parts, polarizations and all orders. This checks the
 model algebra at double precision. Absolute yield and experimental width
 remain outside the claim.
+
+## Folded orders and beam average
+
+Set $K_i=k_x$, $K_f=k_x-q_x$. Fold separately as
+$K_s=\kappa_s+m_sG$ with integer $m_s$.
+[Wistisen and Di Piazza, Eq. (18)](https://arxiv.org/pdf/1904.02997#page=3)
+gives $n_B=(\kappa_i-q_x-\kappa_f)/G=m_f-m_i$. Hence initial order
+$m_i+j$ couples to final order $m_f+j$. In either basis the physical
+wavevector is $K_s+jG$, so the vertex remains diagonal in relative order
+$j$ even across a zone edge. Truncate symmetrically in $j$ and retain the
+same potential matrix since order differences are invariant. A cyclic
+shift of a truncated basis would replace momenta at its edges.
+
+By [entry projection](cr-initial-occupation.md), the entrance amplitude is
+$C_{m_i n}^*$, the conjugate centre row, of squared norm one. Keep the
+coherent sum over bands for each incident plane wave. For aligned
+plane-normal rms divergence $\sigma=0.002$ rad set
+$k_x=\gamma\beta mc\,\sigma t/\hbar$ and incident $p_y=0$. Average powers
+and interference terms $P$ over independent incident waves,
+
+$$
+\langle P\rangle=\int_{-6}^{6} e^{-t^2/2}P(k_x)\,dt/\sqrt{2\pi}.
+$$
+
+No additional band-population factor enters. The diagnostic leaves the
+weights unnormalized. A constant therefore returns that constant times
+the incident mass $\operatorname{erf}(6/\sqrt{2})$, and the omitted
+probability is $1.97\times10^{-9}$. This does not bound omitted power.
+
+With 64 Gauss–Legendre nodes and test integrands $1,t,t^2,t^4$, all four
+moments agreed with analytic truncated Gaussian moments to within
+$2\times10^{-15}$. For the same three-order optical parameters as above,
+using diamond(111) with bonding charge at 293.15 K and
+$k_x=G/2+0.001\,\mathrm{Å}^{-1}$ changed orders from $(0,1,2)$ to
+$(-1,0,1)$ across emission. Direct unfolded matrix propagation agreed
+within $5.8\times10^{-16}$ in absolute amplitude.

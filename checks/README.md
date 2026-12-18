@@ -265,7 +265,7 @@ the same catalog, precision and GPU.
 | `channeling_submev_slab.py` | Finite-film response for a prescribed transverse current and a separate straight-charge transition radiation calculation in 500 keV diamond(111) (#585). |
 | `channeling_submev_current.py` | Depth-dependent transverse current versus frozen entry in diamond(111) at 500 keV (#585). |
 | `channeling_submev_zone.py` | Boundary-split Bloch quadrature for diamond(111) 500 keV entry and frozen film response (#585). |
-| `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces (#585). |
+| `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces and average over incident tilt (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |
 | `physics_adapter_overhead.py` | Bounded default-physics CPU phase benchmark across matched source revisions; separate startup/warm timings, source keys, output hashes and RSS. No transport-validity claim; see [overhead evidence](../docs/repo-design/compute/physics-adapter-overhead.md). |
 | `cxr_reduction_benchmark.py` | Remote-GPU CUDA CXR reducer launch benchmark (#200): captures one production batch, then times the unchanged reducers with hashes, RSS and device details. Performance evidence only; no physics-validation verdict or ledger records. |

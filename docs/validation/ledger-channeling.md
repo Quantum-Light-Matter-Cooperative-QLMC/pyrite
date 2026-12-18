@@ -308,10 +308,10 @@ change the eigenproblem or introduce a new physical selection rule.
 ## `cr-submev-transition-current`
 
 - **Claim:** A spinless fixed-speed forward envelope gives a conserved transition source with longitudinal current `vρ` and a symmetrized transverse velocity. At finite plane-normal photon wavevector `q`, the bulk overlap `R` and transverse velocity matrix element `X` obey `ħqX = ΔR`. A common envelope matched through each face preserves normal transition flux.
-- **Code:** `checks/channeling_submev_match.py::matched_mode`
+- **Code:** `checks/channeling_submev_match.py::{centred_states,matched_mode,beam_average}`
 - **Source:** The transition-current structure and Bloch transfer follow Wistisen and Di Piazza, [Eqs. (16), (18), (19)](https://arxiv.org/pdf/1904.02997#page=3). The finite-beta envelope continuity equation follows from subtracting its conjugate final-state equation. The optical overlap follows Schulz et al., [Eqs. (14), (19)](https://arxiv.org/pdf/1803.01772).
 - **Status:** rederived
-- **Checks:** Independent three-order field integration, vacuum dipole and free-track limits, straight-charge film comparison and angular and plane-wave refinement in `tests/check/test_channeling_submev_match.py` and `checks/channeling_submev_match.py`.
+- **Checks:** Zone crossings, Gaussian entry weights, independent three-order field integration, vacuum dipole and free-track limits, straight-charge film comparison and angular and plane-wave refinement in `tests/check/test_channeling_submev_match.py` and `checks/channeling_submev_match.py`.
 - **Anchor:** Independent numerical regression in `tests/check/test_channeling_submev_match.py::test_independent_three_order_amplitudes`. No experimental anchor.
 - **Notes:** #585. [Derivation](channeling/cr-submev-transition-current.md). Common real potential, fixed longitudinal speed, collisionless forward propagation with both transverse directions. No spin, longitudinal curvature or absolute yield.
 

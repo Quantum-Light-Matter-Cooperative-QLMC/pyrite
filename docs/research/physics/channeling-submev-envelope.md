@@ -20,7 +20,8 @@ The [optical diagnostics](#optical-data-and-decision) use bonding charge.
 | Diamond(111), 30, 50, 100 keV | Bulk, vacuum | One bound band in the static screen. No bound-to-bound line there. |
 | Diamond(111), 200, 300 keV | Bulk, measured 29.86–122.26 eV | No central forward phase match in band. Raising the real index to its upper errors produces two at 300 keV. Physical absence remains unresolved. |
 | Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
-| Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No beam or scattering uncertainty bound. |
+| Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No scattering uncertainty bound. |
+| Diamond(111), 500 keV | 100 nm at 70 eV | [Aligned beam](#aligned-beam-at-70-ev) with 2 mrad rms divergence. Collisionless only. No absolute yield or separation of backgrounds. |
 | Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
 | [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
 
@@ -563,8 +564,8 @@ Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks
 The record `docs/validation/check-records/channeling-submev/diamond-match.json`
 uses a single incident plane wave at $k/g=0.35$ to probe a block with a
 bound pair away from the zone edge. This choice avoids folding the final
-wavevector for all sampled directions. The check rejects a fold that
-would require relabeling the outgoing orders. The electron has 500 keV
+wavevector for all sampled directions. The 128-node beam grid below also samples folds that
+require relabeling the outgoing orders. The electron has 500 keV
 kinetic energy. The 100 nm diamond(111) film uses bonding charge at
 293.15 K and the central measured dielectric table.
 
@@ -602,6 +603,46 @@ envelope approximation. The earlier projected 1→0 source uses a different
 ensemble and omits the free legs. Joining it to this calculation requires
 a common treatment of the boundary states and scattering. No absolute
 yield, background separation or support extension follows.
+
+### Aligned beam at 70 eV
+
+The `aligned_gaussian_beam` section of the same record uses the earlier
+2 mrad rms plane-normal divergence, zero mean tilt and no initial
+momentum along $y$. Each incident wave excites a coherent superposition
+of bands. Average the resulting powers over incident waves, including
+the signed interference within each wave. The [folded-order derivation](../../validation/channeling/cr-submev-transition-current.md#folded-orders-and-beam-average)
+keeps the physical plane-wave momenta paired when photon emission
+crosses a zone boundary. The incident and outgoing bases each have
+41 rows at the finest cutoff. Their central rows can have different
+reciprocal orders.
+
+| Cone half-angle (mrad) | Film total | Vacuum total | Film / vacuum | Film cross term (%) | Vacuum cross term (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 7.0855e−6 | 2.5351e−6 | 2.795 | −0.0834 | −0.787 |
+| 250 | 9.4269e−5 | 2.0567e−6 | 45.835 | −0.0993 | −19.783 |
+
+The dimensionless totals use the same normalization as the single-wave
+calculation. At 250 mrad the film total changes by less than 0.2% from
+the single wave at $k/g=0.35$, while the vacuum total falls by about
+34%. This explains most of the increase in their ratio. The calculation
+still includes interface radiation and all retained band pairs.
+
+Integrate within six standard deviations without renormalizing. The
+omitted probability is below $2\times10^{-9}$. At 32 Gauss–Legendre
+nodes the incident mass is already accurate to $10^{-13}$, yet the
+50 mrad vacuum total is 5.3% above the 64-node value. For each refinement
+below take the largest absolute fractional change across both apertures
+and both optical environments, relative to the finer result.
+
+| Refinement | Total | Signed cross term |
+| --- | ---: | ---: |
+| 128 to 256 incident nodes | 5.3e−6 | 1.3e−5 |
+| 4 × 8 to 6 × 12 angular nodes | 3.1e−8 | 1.9e−8 |
+| Plane-wave cutoff 12 to 20 | 2.2e−7 | 4.1e−7 |
+
+These are numerical differences for a single photon energy. They do
+not bound the contribution of the incident tails or the effects of
+scattering, capture, energy loss or uncertainty in the optical constants.
 
 ## Axial screen
 

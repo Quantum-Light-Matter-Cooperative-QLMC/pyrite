@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from checks.channeling_submev_match import matched_mode
+from checks.channeling_submev_match import beam_average, centred_states, cone, matched_mode
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import ALPHA_FS, HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics, transverse_states
@@ -94,3 +94,61 @@ def test_independent_three_order_amplitudes(profile):
         ],
     ]
     np.testing.assert_allclose(actual, expected, atol=2e-14, rtol=0)
+
+
+@pytest.mark.parametrize("shift", [-2, -1, 0, 1, 2])
+def test_centred_basis_at_zone_edge(profile, shift):
+    gamma, _ = longitudinal_kinematics(500_000)
+    g = profile.g_inv_ang
+    # Exact positive half edge and a crossing in both directions.
+    for offset in (-1e-6, 0, 1e-6):
+        k = (shift + 0.5 + offset) * g
+        states = centred_states(profile, gamma, k, 5)
+        assert -0.5 * g < states.k_inv_ang <= 0.5 * g
+        np.testing.assert_allclose(
+            states.k_inv_ang + states.orders * g, k + np.arange(-5, 6) * g, atol=1e-14
+        )
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_transfer_across_zone_boundary(profile, sign):
+    gamma, _ = longitudinal_kinematics(500_000)
+    phi = np.pi if sign == 1 else 0.0
+    energy, theta = 70, 0.25
+    g = profile.g_inv_ang
+    k = sign * 0.499 * g
+    kf = k - energy * np.sin(theta) * np.cos(phi) / HBARC_EV_ANG
+    initial = centred_states(profile, gamma, k, 6)
+    final = centred_states(profile, gamma, kf, 6)
+    assert final.orders[6] == sign
+    # Ordinary centred-at-zero truncation would couple the wrong rows.
+    with pytest.raises(ValueError, match="physical momenta"):
+        matched_mode(initial, transverse_states(profile, gamma, kf, 6), energy, 1, theta, phi, 100)
+    actual = matched_mode(initial, final, energy, 0.81 + 0.04j, theta, phi, 100)
+    # Independently propagate in an unfolded basis using the potential
+    # from the initial Hamiltonian with a diagonal kinetic-energy update.
+    px = HBARC_EV_ANG * (k + initial.orders * g)
+    qx = HBARC_EV_ANG * (k - kf)
+    h = (initial.coefficients * initial.energies_eV) @ initial.coefficients.conj().T
+    h += np.diag((qx**2 - 2 * px * qx) / (2 * gamma * M_E_EV))
+    energies, vectors = np.linalg.eigh(h)
+    unfolded = replace(initial, k_inv_ang=kf, energies_eV=energies, coefficients=vectors)
+    expected = matched_mode(initial, unfolded, energy, 0.81 + 0.04j, theta, phi, 100)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=2e-14)
+
+
+def test_beam_average_matches_incident_wave_integral(profile):
+    from math import erf
+
+    gamma, beta = longitudinal_kinematics(500_000)
+    result = beam_average(profile, 6, 32, 2, 1)
+    assert result["incident_mass"] == pytest.approx(erf(6 / np.sqrt(2)), abs=2e-14, rel=0)
+    # Integrate explicitly over the physical tilt in radians.
+    angles, weights = np.polynomial.legendre.leggauss(32)
+    expected = 0.0
+    for tilt, weight in zip(0.012 * angles, 0.012 * weights, strict=True):
+        k = tilt * gamma * beta * M_E_EV / HBARC_EV_ANG
+        states = centred_states(profile, gamma, k, 6)
+        density = np.exp(-0.5 * (tilt / 0.002) ** 2) / (0.002 * np.sqrt(2 * np.pi))
+        expected += density * weight * cone(states, 70, 1, 0.25, 2)["total"]
+    assert result["total"] == pytest.approx(expected, rel=1e-10, abs=0)
