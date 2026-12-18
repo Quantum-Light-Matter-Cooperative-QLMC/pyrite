@@ -420,6 +420,9 @@ depth_loss_profile = { target = "pyrite.montecarlo.trajectory_summary:depth_loss
 [package_exports."pyrite.montecarlo.trajectory_balance"]
 capture_secondary_energy_balance = { target = "pyrite.montecarlo.trajectory_balance:capture_secondary_energy_balance", status = "advanced-stable" }
 
+[package_exports."pyrite.campaign.cad"]
+inspect_step = { target = "pyrite.campaign.cad:inspect_step", status = "experimental" }
+
 [package_exports."pyrite.campaign.beam_metrics"]
 capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_metrics", status = "advanced-stable" }
 

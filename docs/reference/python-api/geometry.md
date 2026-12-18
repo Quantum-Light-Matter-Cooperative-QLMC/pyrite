@@ -831,6 +831,11 @@ them. The second box turns 90° about lab z and spans x = 7 to 10 mm.
 Linear and angular deflections are meshing inputs. Check the resulting
 surface against the drawing before accepting any small features.
 
+By default, `inspect_step` waits for the converter without a time limit
+(`timeout_s=None`). Pass a positive finite limit in seconds, such as
+`timeout_s=60`, to stop a stalled conversion. On timeout, PyRITE kills the
+converter, removes the temporary output and raises `ValueError`.
+
 ```python
 import json
 from pathlib import Path

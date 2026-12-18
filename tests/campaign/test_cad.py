@@ -66,6 +66,43 @@ def test_reject_unusable_inputs(part):
         binding_template(part)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="uses a shell converter")
+def test_step_timeout_cleans_up(tmp_path):
+    stub = tmp_path / "converter"
+    stub.write_text('#!/bin/sh\necho partial > "$4"\necho "$$ $4" > "$0.log"\nexec sleep 10\n')
+    stub.chmod(0o700)
+    with pytest.raises(ValueError, match=r"STEP conversion failed: .*timed out"):
+        inspect_step(_STEP, converter=stub, chord_mm=0.01, angle_rad=0.1, timeout_s=0.5)
+    pid, output = stub.with_suffix(".log").read_text().strip().split(" ", 1)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid), 0)
+    assert not Path(output).parent.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses a shell converter")
+def test_step_timeout_preserves_inspection(tmp_path, part):
+    stub = tmp_path / "converter"
+    payload = dict(
+        source_unit="mm", occt="stub", nodes=part["nodes"], definitions=part["definitions"]
+    )
+    stub.write_text(f"""#!/bin/sh
+cat > "$4" <<'JSON'
+{json.dumps(payload)}
+JSON
+""")
+    stub.chmod(0o700)
+    options = dict(converter=stub, chord_mm=0.01, angle_rad=0.1)
+    default = inspect_step(_STEP, **options)
+    assert default["format"] == "step"
+    assert inspect_step(_STEP, **options, timeout_s=5) == default
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, np.inf, np.nan])
+def test_step_invalid_timeout(limit):
+    with pytest.raises(ValueError, match="timeout_s"):
+        inspect_step(_STEP, converter="unused", chord_mm=0.01, angle_rad=0.1, timeout_s=limit)
+
+
 def test_review_each_path(part):
     part["nodes"]["/2"] = deepcopy(part["nodes"]["/1"])
     part["nodes"]["/2"]["lab_mm"][0][3] = 5
