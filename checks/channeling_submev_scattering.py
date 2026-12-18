@@ -26,7 +26,7 @@ def _adjoint(a):
     return a.conj().swapaxes(-1, -2)
 
 
-def scattering_step(kernel, cutoff, step_ang):
+def scattering_step(kernel, cutoff, step_ang, *, padding=0):
     """Common thin-screen channel on the electron and photon histories.
 
     The phase covariance in cr-lindblad-jump-operators gives the Gaussian
@@ -36,15 +36,20 @@ def scattering_step(kernel, cutoff, step_ang):
 
     Validation: cr-submev-scattering-overlap
     """
+    if padding < 0:
+        raise ValueError("require nonnegative padding")
+    # Use only the retained columns of the wider unitary transform.
+    # Its adjoint projects both sectors back without renormalization.
     size = 2 * cutoff + 1
+    grid = size + 2 * padding
     cells = kernel.n_cells
-    covariance = kernel.cell_kernel(size).real
+    covariance = kernel.cell_kernel(grid).real
     diagonal = np.diag(covariance[0])
     factor = np.exp(step_ang * (covariance - (diagonal[:, None] + diagonal) / 2))
     # Order residues in FFT order, with negative frequencies above N/2.
     residues = np.fft.fftfreq(cells)
     wave = residues[:, None] + np.arange(-cutoff, cutoff + 1)
-    basis = np.exp(2j * np.pi * np.arange(size)[:, None] * wave[:, None, :] / size) / np.sqrt(size)
+    basis = np.exp(2j * np.pi * np.arange(grid)[:, None] * wave[:, None, :] / grid) / np.sqrt(grid)
 
     def apply(rho):
         # Common carrier and photon shift are external to these periodic grids.
@@ -124,7 +129,20 @@ def _segments(profile, residues, k, cutoff, energy, eps, theta, length, steps):
     return left, advance, right
 
 
-def propagate(profile, kernel, k_inv_ang, cutoff, energy, eps, theta, thickness_nm, steps):
+def propagate(
+    profile,
+    kernel,
+    k_inv_ang,
+    cutoff,
+    energy,
+    eps,
+    theta,
+    thickness_nm,
+    steps,
+    *,
+    padding=0,
+    resolved=False,
+):
     """Return dimensionless p-mode power and electron trace for a 500 keV wave.
 
     Schulz et al. Eq. (14) with the common stochastic phase of
@@ -132,7 +150,9 @@ def propagate(profile, kernel, k_inv_ang, cutoff, energy, eps, theta, thickness_
     electron and accumulated emission together, including the exterior
     paths. Fixed speed, Markov TDS, photon in xz (phi=0), no y recoil.
     Zero covariance recovers the coherent matched film, independently
-    of depth subdivision.
+    of depth subdivision. Optional padding discards out-of-window
+    orders after each screen. With resolved=True keep the residue and
+    order axes of both outputs.
 
     Validation: cr-submev-scattering-overlap
     """
@@ -162,8 +182,8 @@ def propagate(profile, kernel, k_inv_ang, cutoff, energy, eps, theta, thickness_
     initial[cutoff], initial[size + cutoff] = 1, left
     rho = np.zeros((cells, 2 * size, 2 * size), complex)
     rho[0] = np.outer(initial, initial.conj())
-    half = scattering_step(kernel, cutoff, depth / (2 * steps))
-    full = scattering_step(kernel, cutoff, depth / steps)
+    half = scattering_step(kernel, cutoff, depth / (2 * steps), padding=padding)
+    full = scattering_step(kernel, cutoff, depth / steps, padding=padding)
     rho = half(rho)
     for j in range(steps):
         rho = advance(rho, j)
@@ -172,6 +192,8 @@ def propagate(profile, kernel, k_inv_ang, cutoff, energy, eps, theta, thickness_
     before = diagonal[:, :size]
     cross = np.diagonal(rho[:, :size, size:], axis1=1, axis2=2)
     power = diagonal[:, size:] + abs(right) ** 2 * before + 2 * (right * cross).real
+    if resolved:
+        return power, before
     return float(power.sum()), float(before.sum())
 
 
@@ -214,10 +236,109 @@ def compare(profile, kernel, cutoff, steps, nodes, eps, theta):
     }
 
 
+def phase_errors(px, energy, theta, depth_ang):
+    """Free mass shell of cr-recoil-line-energy, model equation, py=0.
+
+    Compare the quadratic electron phase and the fixed-speed free-leg
+    difference in _segments with forward longitudinal momenta (times c,
+    all energies in eV). All errors in radians vanish at zero depth.
+
+    Validation: cr-recoil-line-energy, cr-submev-scattering-overlap
+    """
+    gamma, beta = longitudinal_kinematics(500_000)
+    total = gamma * M_E_EV
+    p = total * beta
+    q = energy * np.sin(theta)
+    final2 = (total - energy) ** 2 - M_E_EV**2 - (px - q) ** 2
+    if np.any(abs(px) >= p) or np.any(final2 <= 0) or total - energy <= M_E_EV:
+        raise ValueError("require propagating forward orders")
+    initial = np.sqrt(p**2 - px**2)
+    final = np.sqrt(final2)
+    length = depth_ang / HBARC_EV_ANG
+    electron = length * (p - initial - px**2 / (2 * p))
+    free = energy / beta - q * (px - q / 2) / p
+    # Keep the carrier and mass fixed to isolate transverse curvature.
+    shifted = np.sqrt(p**2 - (px - q) ** 2)
+    curvature = length * (initial - shifted + q * (px - q / 2) / p)
+    return electron, curvature, length * (initial - final - free)
+
+
+def boundary_rows(profile, eps):
+    """Change one of transfer support, propagation window and screen padding at a time."""
+    g = profile.g_inv_ang
+    k = 0.35 * g
+    gamma, _ = longitudinal_kinematics(500_000)
+    cells = 7
+    for h, m, pad in (
+        (13, 24, 0),
+        (13, 24, 18),
+        (17, 24, 0),
+        (17, 24, 18),
+        (17, 24, 36),
+        (13, 36, 18),
+        (17, 36, 0),
+        (17, 36, 18),
+    ):
+        kernel = tds_kernel(profile, 500_000, n_cells=cells, max_order=h)
+        orders = np.fft.fftfreq(cells)[:, None] + np.arange(-m, m + 1)
+        px = HBARC_EV_ANG * (k + g * orders)
+        for theta in (0.05, 0.25):
+            power, before = propagate(
+                profile, kernel, k, m, 70, eps, theta, 100, 128, padding=pad, resolved=True
+            )
+            initial = centred_states(profile, gamma, k, m)
+            final = centred_states(profile, gamma, k - 70 * np.sin(theta) / HBARC_EV_ANG, m)
+            mode = matched_mode(initial, final, 70, eps, theta, 0, 100)
+            coherent = np.sum(abs(mode[1].sum(axis=0)) ** 2)
+            electron, curvature, mismatch = phase_errors(px, 70, theta, 1000)
+            yield {
+                "electron_cutoff": m,
+                "transfer_cutoff": h,
+                "padding": pad,
+                "theta_rad": theta,
+                "coherent": float(coherent),
+                "power": float(power.sum()),
+                "trace_loss": float(1 - before.sum()),
+                "power_outside_24": float(power[:, abs(np.arange(-m, m + 1)) > 24].sum()),
+                "max_abs_px_c_eV": float(abs(px).max()),
+                "max_electron_error_rad": float(electron.max()),
+                "max_abs_curvature_rad": float(abs(curvature).max()),
+                "power_above_0p1_rad_mismatch": float(power[abs(mismatch) > 0.1].sum()),
+                "max_abs_mismatch_error_rad": float(abs(mismatch).max()),
+                "electron_fraction_above_one_rad": float(before[electron > 1].sum()),
+                "power_above_one_rad": float(power[electron > 1].sum()),
+            }
+
+
 def main():
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     eps = optics.epsilon(70)
+    if sys.argv[1:] and sys.argv[1:] != ["--boundary"]:
+        raise SystemExit("usage: python -m checks.channeling_submev_scattering [--boundary]")
+    if sys.argv[1:]:
+        json.dump(
+            {
+                "medium": "diamond(111)",
+                "temperature_K": 293.15,
+                "bonding_charge": True,
+                "kinetic_keV": 500,
+                "thickness_nm": 100,
+                "energy_eV": 70,
+                "phi_rad": 0,
+                "polarization": "p",
+                "optical_sha256": optics.source_sha256,
+                "incident_k_over_g": 0.35,
+                "cells": 7,
+                "steps": 128,
+                "rows": list(boundary_rows(profile, eps)),
+            },
+            sys.stdout,
+            allow_nan=False,
+            indent=2,
+        )
+        print()
+        return
     rows = []
     for cells, h, m, steps in (
         (7, 9, 12, 32),

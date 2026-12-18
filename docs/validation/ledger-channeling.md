@@ -311,7 +311,7 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Code:** `checks/channeling_submev_scattering.py::{scattering_step,_segments,propagate}`
 - **Source:** [Matched transition current](channeling/cr-submev-transition-current.md) from Schulz et al. Eq. (14) and Wistisen and Di Piazza Eq. (18), with [planar phase covariance](channeling/cr-lindblad-jump-operators.md).
 - **Status:** rederived
-- **Checks:** Common-phase cancellation, positive second moment, trace, zero-scattering beam and sensitivity to depth, supercell and momentum cutoffs.
+- **Checks:** Common-phase cancellation, positive second moment, trace, zero-scattering beam and sensitivity to depth, supercell and momentum cutoffs. The optional `--boundary` diagnostic compares projected and periodic screens and evaluates the free mass shell of `cr-recoil-line-energy` in `checks/channeling_submev_scattering.py::phase_errors`. These numerical probes do not extend the validated claim.
 - **Anchor:** Independent synthetic Poisson-shift regression in `tests/check/test_channeling_submev_scattering.py::test_independent_poisson_shifts`. No experimental anchor.
 - **Notes:** #585. [Derivation](channeling/cr-submev-scattering-overlap.md). Fixed speed, retained symmetrized TDS on a periodic grid. No electronic losses, transfer-tail bound or absolute yield.
 

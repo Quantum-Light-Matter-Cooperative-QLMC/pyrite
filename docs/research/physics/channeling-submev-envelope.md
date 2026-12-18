@@ -697,6 +697,68 @@ low-energy validity of the Born and Markov approximations, rare large
 kicks, capture and radiation outside this polarization and plane remain
 unresolved.
 
+### Momentum wrapping and the free longitudinal phase
+
+Append `--boundary` to the scattering command to reproduce
+`docs/validation/check-records/channeling-submev/diamond-boundary.json`.
+Keep the single incident wave, seven periods and 128 depth steps.
+Padding adds empty orders on each side **only during a scattering
+screen**. After each screen project both histories back to the electron
+window without renormalizing. This suppresses periodic returns at the
+cost of discarding paths that could later return physically. Widening
+the propagated window tests that loss separately.
+
+| Electron cutoff | Transfer cutoff | Padding | Electron trace lost | 50 mrad (%) | 250 mrad (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 24 | 13 | 0 | <1e−12 | +1.41067 | −0.16731 |
+| 24 | 13 | 18 | 1.14e−7 | +1.41025 | −0.16734 |
+| 24 | 17 | 0 | <1e−12 | +2.02629 | −0.16879 |
+| 24 | 17 | 18 | 1.20e−6 | +2.02214 | −0.16908 |
+| 36 | 13 | 18 | 2.25e−11 | +1.41041 | −0.16733 |
+| 36 | 17 | 0 | <1e−12 | +2.02408 | −0.16896 |
+| 36 | 17 | 18 | 8.76e−10 | +2.02407 | −0.16896 |
+
+At electron cutoff 24 and transfer cutoff 17, doubling padding to 36
+leaves both percentages unchanged at the precision shown. At electron
+cutoff 36 the periodic and padded calculations differ by less than
+0.00001 percentage points at 50 mrad. Increasing the transfer cutoff
+from 13 to 17 still adds 0.614 percentage points there. At 250 mrad
+the corresponding change is −0.00163 points. The retained transfer
+range drives the sensitivity. The contribution beyond 17 remains unknown.
+
+Use the [free mass shell](../../validation/channeling/cr-recoil-line-energy.md#model)
+at zero in-plane momentum. Write $P=pc$, $X=p_xc$, $w=\hbar\omega$,
+$q=w\sin\theta$, $Z(E,X)=\sqrt{E^2-m^2c^4-X^2}$ and $L=d/(\hbar c)$.
+Here $E$ includes rest energy. For each incident-sector order compare
+the electron phase lag and the free-leg phase difference with their
+quadratic, fixed-speed approximations over the full thickness.
+
+$$
+\begin{aligned}
+\delta_e &= L[P-Z(E,X)-X^2/(2P)],\\
+\delta_{if} &= L[Z(E,X)-Z(E-w,X-q)-w/\beta+q(X-q/2)/P].
+\end{aligned}
+$$
+
+To isolate transverse curvature, evaluate the second expression with
+the final energy held at $E$ and omit the carrier term $w/\beta$,
+keeping $q$ fixed. At electron cutoff 36 the largest absolute curvature
+correction is 0.0153 rad at 50 mrad and 0.0755 rad at 250 mrad (rounded
+up). Allowing energy loss to the photon gives maximum absolute phase
+differences of 1.38 and 1.41 rad. A common large electron phase can
+cancel between the two histories.
+
+With transfer cutoff 17 and padding 18, orders with $\delta_e>1$ rad
+carry 0.332% of the exiting electron probability and 1.63% of the
+50 mrad power. Orders with $|\delta_{if}|>0.1$ rad carry 1.47% of the
+50 mrad power and 0.273% at 250 mrad. These thresholds label exit
+orders only. A late kick spends little depth at large momentum, and
+a returning path can accumulate phase before reaching a small exit
+order. The free comparison omits potential mixing and transverse
+motion along the plane. It gives no uniform small-phase justification
+or error bound on the scattered yield. A test of the yield needs
+consistent longitudinal propagation, current and exterior matching.
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It
