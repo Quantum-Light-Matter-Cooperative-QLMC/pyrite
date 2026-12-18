@@ -142,12 +142,42 @@ The private accounting checks screen each passage before averaging. Sum
 full-band upstream and downstream outward energy over the complete faces
 in eV. Add a conservative bound on the remaining lateral, stored and
 dissipated energy and numerical error for the feedback check only. An
-aperture yield cannot supply the full-face terms. The current prototype
-lacks the upstream integral and remainder bound. A missing bound fails
+aperture yield cannot supply the full-face terms. The private scorer integrates both
+faces of an infinite film. It lacks a remainder bound. A missing bound fails
 the check, even for transparent material. The provisional screens reuse
 the internal study limits of 1% of continuous loss and photon energy at
 most 0.1% of the minimum passage kinetic energy. Passing them alone gives
 no production accuracy guarantee. These checks have no public selector.
+
+## Energy through both faces
+
+For upstream collection, reflect the observation geometry about the
+midplane. The outward axial direction changes sign. The transverse
+directions, particle clock and order of integration stay fixed. Keep the
+same s axis and choose p with positive tangential projection. On the
+observed side the reciprocal vacuum field contains incident and reflected
+waves. On the opposite side it contains the transmitted wave. A particle
+that returns through the entrance samples the same half-space on both
+exterior legs, with opposite endpoint signs.
+
+For each face, sum the squared s and p amplitudes, multiply by photon
+energy and integrate over the full band and the outward hemisphere.
+The private scorer uses trapezoids in eV, Gauss–Legendre integration in
+the outward direction cosine and uniform azimuths. The following checks
+exercise this prescription pending independent review.
+
+- For a 250 nm film with complex index 1.46 + 0.00001i, a straight electron
+  at 0.92 times the speed of light and transverse direction cosine 0.28
+  gives 0.00596551 eV downstream and 0.00052143 eV upstream over 1.4–3.2 eV
+  (33 energies, 48 polar and 64 azimuthal nodes). A separate planar-stack
+  calculation using 64 nodes each in energy, polar angle and azimuth
+  gives 0.00596514 and 0.00052145 eV respectively.
+- For one 230 keV primary in 1 µm of silica (seed 11, four rows), the
+  1.5–3 eV study gives 0.00628180 eV downstream and 0.00025712 eV upstream
+  at 65 energies, 64 polar and 64 azimuthal nodes and four clock cells per
+  row. The two faces together account for about 0.00135% of the 485.4 eV
+  continuous loss on this history. No bound on total feedback follows
+  from this ratio. A transparent film can still retain guided radiation.
 
 ## CPU and GPU scoring design
 

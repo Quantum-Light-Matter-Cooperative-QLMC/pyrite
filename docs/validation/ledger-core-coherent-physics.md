@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
 
+## `cherenkov-joint-face-energy`
+
+- **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`, `montecarlo/spectrum/_cherenkov_accounting.py::_joint_face_energy`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with the [downstream field normalization](radiation-physics/cherenkov-joint-slab-field.md).
+- **Status:** unverified
+- **Assumptions:** Laterally infinite homogeneous reciprocal film in vacuum, prescribed single primary electron, straight exterior legs, full specified band. No detector weighting or guided-mode contribution.
+- **Checks:** Uniform vacuum cancellation, vacuum velocity jump returning through the entrance, independent planar-stack integration for an inclined weak-loss crossing, and grid refinement on a native silica history.
+- **Anchor:** Pending independent review. `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`.
+- **Notes:** [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
+
 ## `cherenkov-tr-component-accounting`
 
 - **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.

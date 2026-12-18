@@ -6,8 +6,15 @@ Validation: cherenkov-tr-component-accounting
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from typing import Any, NamedTuple
 
+import numpy as np
+
+from ...materials.optical_media import CherenkovMedium
+from ._cherenkov_field import _joint_slab_field
 from .cherenkov_tracks import DEFAULT_MAX_ENERGY_FRACTION, DEFAULT_MAX_RECOIL_FRACTION
+from .optical_transition_validity import hemisphere_directions
 
 
 def _require_joint_ownership(
@@ -55,7 +62,7 @@ def _joint_energy_bound_eV(
     independent upper bound on remaining energy (lateral escape, stored
     and dissipated energy and numerical error). No internal-source or
     detector terms. A transparent infinite film can still guide light.
-    The downstream-only prototype cannot supply this balance.
+    The two vacuum hemispheres alone cannot supply this balance.
 
     The bulk study thresholds are necessary screening cuts only. Zero
     radiation with zero continuous loss passes the energy cut.
@@ -75,3 +82,63 @@ def _joint_energy_bound_eV(
     if bound > DEFAULT_MAX_ENERGY_FRACTION * soft_loss_eV:
         raise ValueError("joint radiation feedback is unsupported")
     return bound
+
+
+class _FaceEnergy(NamedTuple):
+    downstream_eV: float
+    upstream_eV: float
+
+
+def _joint_face_energy(
+    segments: Mapping[str, Any],
+    medium: CherenkovMedium,
+    energy_eV: np.ndarray,
+    *,
+    thickness_mm: float,
+    subdivisions: int,
+    n_cos: int,
+    n_phi: int,
+) -> _FaceEnergy:
+    """Integrate both propagating hemispheres before detector acceptance.
+
+    Chi et al. (2025), doi:10.1038/s41377-024-01712-x, Eq. (2), with
+    the vacuum photon normalization of cherenkov-joint-slab-field.
+    For a single complete passage integrate E times the summed s,p
+    photon density against dE d(cos theta) dphi. Uniform vacuum motion
+    gives zero on both faces. Refine all grids before interpreting the
+    result. Guided modes and dissipation require a separate bound.
+
+    Validation: cherenkov-joint-face-energy
+    """
+    energy = np.asarray(energy_eV, dtype=float)
+    if (
+        energy.ndim != 1
+        or energy.size < 2
+        or not np.all(np.diff(energy) > 0)
+        or (energy[0], energy[-1]) != medium.band_eV
+    ):
+        raise ValueError("expected increasing energy grid spanning the full bound band")
+    if any(
+        isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1 for n in (n_cos, n_phi)
+    ):
+        raise ValueError("expected positive integer hemisphere orders")
+    # Both hemispheres share the transverse grid. The field supplies the axial sign.
+    directions, weights = hemisphere_directions(n_cos, n_phi, forward=True)
+    density = np.empty((energy.size, 2))
+    for i, photon in enumerate(energy):
+        for j, upstream in enumerate((False, True)):
+            field = _joint_slab_field(
+                segments,
+                medium,
+                directions[:, 0],
+                directions[:, 1],
+                energy_eV=photon,
+                thickness_mm=thickness_mm,
+                subdivisions=subdivisions,
+                observe_upstream=upstream,
+            )
+            density[i, j] = weights @ np.sum(np.abs(field) ** 2, axis=-1)
+    result = np.trapezoid(energy[:, None] * density, energy, axis=0)
+    if not np.isfinite(result).all():
+        raise ValueError("nonfinite joint face energy")
+    return _FaceEnergy(float(result[0]), float(result[1]))

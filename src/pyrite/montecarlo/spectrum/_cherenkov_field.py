@@ -107,18 +107,23 @@ def _joint_slab_field(
     energy_eV: float,
     thickness_mm: float,
     subdivisions: int,
+    observe_upstream: bool = False,
 ) -> np.ndarray:
-    """Downstream s,p amplitudes at the exit plane, modulus² in photons/eV/sr.
+    """Outgoing s,p amplitudes at the observed face, modulus² in photons/eV/sr.
 
     Chi et al. (2025), doi:10.1038/s41377-024-01712-x, Eq. (2). Integrate
     the reciprocal electric field along one electron with exp(+i omega t).
     Tangential E/H continuity at both faces sums all reflections. Exterior
     velocities continue to infinity. Uniform motion in vacuum cancels.
     Only propagating vacuum modes, p tangential projection along (nx,ny).
+    At either face s is (-hy,hx,0) and p has positive tangential projection.
+    Reflecting z about mid-film reverses the axial wave numbers and exchanges
+    the incident and transmitted half-spaces without reversing the clock.
     The path clock is linear within each cell. Refine subdivisions to check
     convergence before using a history for comparison.
 
     Validation: cherenkov-joint-slab-field
+    Validation: cherenkov-joint-face-energy
     """
     if not np.isfinite(thickness_mm) or thickness_mm <= 0:
         raise ValueError("expected positive finite slab thickness in mm")
@@ -134,14 +139,14 @@ def _joint_slab_field(
     nx, ny = np.broadcast_arrays(np.asarray(nx, float), np.asarray(ny, float))
     rho = np.hypot(nx, ny)
     if not np.all(rho < 1):
-        raise ValueError("expected propagating downstream directions")
+        raise ValueError("expected propagating vacuum directions")
     hx = np.divide(nx, rho, out=np.ones_like(rho), where=rho > 0)
     hy = np.divide(ny, rho, out=np.zeros_like(rho), where=rho > 0)
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
     q = np.sqrt(1 - rho**2)
     g = np.sqrt(eps - rho**2)
-    # Tangential reciprocal E at the exit face inside the film. The return
-    # wave starts at the entrance, so neither phase grows in a passive film.
+    # Anchor each wave on its launch face to avoid exponential growth.
+    # The admittances use the positive outward-frame direction cosine.
     y = np.stack((q, 1 / q), axis=-1)
     film = np.stack((g, eps / g), axis=-1)
     r = (film - y) / (film + y)
@@ -164,16 +169,29 @@ def _joint_slab_field(
         slope = k * (slowness - nx * u[0] - ny * u[1] - axial * u[2])
         return project(u, axial) * (np.exp(1j * phase) / (1j * slope))[..., None]
 
+    near, far = (0.0, thickness_mm) if observe_upstream else (thickness_mm, 0.0)
+    axial_vacuum, axial_film = (-q, -g) if observe_upstream else (q, g)
+
+    def endpoint(point, u, kinetic, clock, at_observer):
+        primitive = exterior(point, u, kinetic, clock, axial_vacuum)
+        if not at_observer:
+            return transmitted * primitive
+        return incident * primitive + reflected * exterior(point, u, kinetic, clock, -axial_vacuum)
+
     first, last = order[0], order[-1]
-    amplitude = transmitted * exterior(
-        rows.start_ang[first] * 1e-7, rows.direction[first], rows.kinetic_start_keV[first], 0, q
+    amplitude = endpoint(
+        rows.start_ang[first] * 1e-7,
+        rows.direction[first],
+        rows.kinetic_start_keV[first],
+        0,
+        observe_upstream,
     )
     for point, u, length, ct, delta in _cells(rows, order, subdivisions):
         base = ct - nx * point[0] - ny * point[1]
         change = delta - length * (nx * u[0] + ny * u[1])
         for axial, distance, wave in (
-            (g, thickness_mm - point[2], forward),
-            (-g, -point[2], backward),
+            (axial_film, near - point[2], forward),
+            (-axial_film, far - point[2], backward),
         ):
             phase = k * (base + axial * distance)
             span = k * (change - axial * u[2] * length)
@@ -189,9 +207,5 @@ def _joint_slab_field(
             amplitude += wave * project(u, axial) * weight[..., None]
     end = point + length * u
     kinetic = rows.kinetic_end_keV[last]
-    outgoing = exterior(end, u, kinetic, ct + delta, q)
-    if upstream:
-        amplitude -= transmitted * outgoing
-    else:
-        amplitude -= incident * outgoing + reflected * exterior(end, u, kinetic, ct + delta, -q)
+    amplitude -= endpoint(end, u, kinetic, ct + delta, upstream == observe_upstream)
     return amplitude * (k / (2 * np.pi)) * np.sqrt(ALPHA_FS / energy_eV)
