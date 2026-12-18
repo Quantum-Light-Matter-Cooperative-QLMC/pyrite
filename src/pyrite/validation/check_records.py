@@ -258,6 +258,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
         "cherenkov-joint-slab-field",
         "cherenkov-joint-face-energy",
         "cherenkov-guided-spectrum",
+        "cherenkov-finite-disk",
     ),
     "checks/axial_mcwf_precision_cuda.py": (),
     "checks/axial_split_step_precision_cuda.py": (),

@@ -122,6 +122,33 @@ detector distance. Keep finite geometries disabled until those residuals
 fit within the error allowance. The 4 mm transport width in the benchmark
 has no effect on the optical boundary conditions.
 
+### Finite disk comparison
+
+The [axisymmetric Maxwell reference](../../validation/radiation-physics/cherenkov-finite-disk.md)
+resolves a circular rim and both flat faces. It subtracts the uniform vacuum
+charge field before computing signed axial flux through an annulus.
+This flux can include evanescent interference. It has no detector calibration.
+
+Run `python -m checks.cherenkov_joint_692 --disk` in the remote default
+environment with one BLAS thread. At 2 eV, a straight axial electron at
+$0.8c$ crosses a lossless film one vacuum wavelength thick with index
+1.46. The aperture spans radii 0.5 to 2 wavelengths, at distances 1 and 2
+wavelengths from the exit. Hold this aperture fixed as the disk radius
+changes. Compare three calculations on each plane.
+
+- The propagating reference uses the complete reciprocal field. Its
+  complex amplitudes are checked against the joint scorer.
+- The Maxwell control (`radius_wavelengths=null`) continues the film
+  through the radial absorber. Its difference from the propagating result
+  includes omitted near fields and numerical error.
+- Disks of radius 1, 2, 4 and 8 wavelengths include fields from the rim.
+  Compare each with the control after refining the mesh and varying the
+  absorbing layer. Compare directly with the propagating reference for
+  the combined discrepancy.
+
+These comparisons isolate one normal passage. They give no rectangular
+clearance rule or broadband guarantee for transported trajectories.
+
 ## TR combination policy
 
 The [current integral](../../validation/radiation-physics/cherenkov-joint-slab-field.md)
@@ -148,6 +175,14 @@ the check, even for transparent material. The provisional screens reuse
 the internal study limits of 1% of continuous loss and photon energy at
 most 0.1% of the minimum passage kinetic energy. Passing them alone gives
 no production accuracy guarantee. These checks have no public selector.
+
+The [point-charge heating integral](../../validation/radiation-physics/cherenkov-finite-disk.md#why-local-loss-does-not-bound-total-heating)
+diverges logarithmically for positive local dielectric loss, however small.
+A grid cutoff would make a heating estimate depend on the mesh. To account
+for total loss, specify a microscopic response or a physical separation
+between energy already included in charged stopping and additional optical
+loss. In an explicitly lossless model the local heating term vanishes,
+but guided propagation and lateral scattering remain.
 
 ## Energy through both faces
 

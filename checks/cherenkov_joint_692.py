@@ -3,6 +3,8 @@
 Use --band on a remote CPU for the four-history paired reference study.
 Use --faces remotely for propagating energy on the same histories.
 Use --guided remotely for the lossless guided-mode comparison.
+Use --disk remotely for the separate centered finite-cylinder comparison.
+Validation: cherenkov-finite-disk
 Validation: cherenkov-guided-spectrum
 Validation: cherenkov-joint-face-energy
 Validation: cherenkov-joint-slab-field (infinite film only).
@@ -192,13 +194,52 @@ def _guided(batches, medium):
             )
 
 
+def _disk():
+    """Vary mesh, edge clearance and absorber width at fixed physical aperture."""
+    from tests.montecarlo.spectrum.test_cherenkov_disk import _propagating_reference, _study_flux
+
+    print(
+        json.dumps(
+            dict(
+                energy_eV=2,
+                beta=0.8,
+                index=1.46,
+                depth_wavelengths=1,
+                annulus_wavelengths=[0.5, 2],
+                distances_wavelengths=[1, 2],
+                propagating_photons_per_eV=_propagating_reference(2048).tolist(),
+            )
+        ),
+        flush=True,
+    )
+    for resolution, padding in ((32, 1), (48, 1), (64, 1), (64, 2), (96, 1), (128, 1)):
+        for radius in (None, 1, 2, 4, 8):
+            flux = _study_flux(radius, resolution, padding)
+            print(
+                json.dumps(
+                    dict(
+                        cells_per_wavelength=resolution,
+                        padding_wavelengths=padding,
+                        radius_wavelengths=radius,
+                        scattered_photons_per_eV=flux.tolist(),
+                    ),
+                    allow_nan=False,
+                ),
+                flush=True,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--band", action="store_true")
     study.add_argument("--faces", action="store_true")
     study.add_argument("--guided", action="store_true")
+    study.add_argument("--disk", action="store_true")
     args = parser.parse_args()
+    if args.disk:
+        _disk()
+        return
     medium, segments = _silica_pass(_DEPTH, 4, seed=29)
     rows, histories = _slab_histories(segments, 4, _DEPTH)
     batches = [

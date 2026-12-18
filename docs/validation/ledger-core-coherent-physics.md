@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
 
+## `cherenkov-finite-disk`
+
+- **Claim:** The axisymmetric scattered Maxwell field gives signed axial spectral flux across a downstream annulus for a centered normal crossing of a finite dielectric disk.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk.py::_disk_flux`
+- **Source:** Maxwell curl equations (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge field](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Uniform axial motion, scalar nonmagnetic disk in vacuum. Scattered field alone, including evanescent terms.
+- **Checks:** Unit index, spatial refinement, absorbing layer sensitivity and matched infinite-film comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-finite-disk.md). No rectangular or off-axis qualification.
+
 ## `cherenkov-guided-spectrum`
 
 - **Claim:** The power-normalized projection of a complete electron passage onto the discrete guided branches gives TE and TM guided photon densities per eV after azimuth integration.
