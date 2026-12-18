@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(faddegon_pb_geant4 CXX)
+find_package(Geant4 11.4.2 EXACT REQUIRED)
+add_executable(faddegon_pb_geant4 geant4.cc)
+target_compile_features(faddegon_pb_geant4 PRIVATE cxx_std_17)
+target_link_libraries(faddegon_pb_geant4 PRIVATE ${Geant4_LIBRARIES})
