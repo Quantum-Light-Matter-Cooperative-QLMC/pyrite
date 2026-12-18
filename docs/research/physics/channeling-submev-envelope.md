@@ -22,6 +22,7 @@ The [optical diagnostics](#optical-data-and-decision) use bonding charge.
 | Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
 | Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No scattering uncertainty bound. |
 | Diamond(111), 500 keV | 100 nm at 70 eV | [Aligned beam](#aligned-beam-at-70-ev) with 2 mrad rms divergence. Collisionless only. No absolute yield or separation of backgrounds. |
+| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. Momentum-transfer cutoff unresolved. |
 | Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
 | [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
 
@@ -643,6 +644,58 @@ and both optical environments, relative to the finer result.
 These are numerical differences for a single photon energy. They do
 not bound the contribution of the incident tails or the effects of
 scattering, capture, energy loss or uncertainty in the optical constants.
+
+### Thermal scattering at fixed direction
+
+Validation: [cr-submev-scattering-overlap](../../validation/channeling/cr-submev-scattering-overlap.md).
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering`.
+The record `docs/validation/check-records/channeling-submev/diamond-scattering.json`
+uses the same 500 keV electrons, 100 nm diamond(111) and central optical
+data at 70 eV. Here 50 and 250 mrad specify individual directions in
+the $xz$ plane, **not cone averages**. Only p polarization is included.
+
+The incident electron and the amplitude accumulated from earlier emission
+experience the same thermal diffuse scattering (TDS). Propagating their
+joint second moment keeps interference with both exterior paths. The
+periodic grid retains a finite range of momentum transfers and uses that
+range consistently for gain and loss. It can wrap large electron momenta
+back into the grid. Neither omitted transfers nor wrapping are physically
+controlled by conserving probability.
+
+For the single incident wave at $k/g=0.35$, compare the total power with
+TDS to the collisionless value at the same electron cutoff. The entries
+below are percentage changes at seven periods and 128 depth steps.
+The transfer cutoff limits the harmonic index of the kick kernel. The
+electron cutoff limits the relative plane-wave order of the states.
+
+| Electron cutoff | Transfer cutoff | 50 mrad (%) | 250 mrad (%) |
+| ---: | ---: | ---: | ---: |
+| 18 | 5 | −0.033 | −0.133 |
+| 18 | 9 | +0.675 | −0.159 |
+| 18 | 13 | +1.413 | −0.167 |
+| 24 | 13 | +1.411 | −0.167 |
+| 24 | 17 | +2.026 | −0.169 |
+
+At cutoffs 24 and 17, doubling to 256 steps changes the 50 mrad effect
+by only 0.0003 percentage points. Widening the transfer cutoff from 13
+to 17 changes it by 0.62 percentage points at 128 steps. The transfer
+range remains unresolved even where depth refinement looks stable.
+
+For the aligned 2 mrad rms beam at 250 mrad, the effect rises from
++0.00184% to +0.00422% when the transfer cutoff increases from 5 to 8
+at electron cutoff 10, five periods, 32 steps and 128 incident nodes.
+At transfer cutoff 8, doubling to 64 steps gives +0.00418%. These small
+numbers cannot justify omitting scattering. They include interface
+radiation, depend on the momentum window and exclude electronic losses.
+
+Across the recorded cases the electron trace differs from unity by
+less than $3\times10^{-13}$. With scattering switched off, two depth
+steps reproduce the coherent p-mode power to within $1.2\times10^{-14}$
+relative. These checks test the algorithm on its retained grid. The
+low-energy validity of the Born and Markov approximations, rare large
+kicks, capture and radiation outside this polarization and plane remain
+unresolved.
 
 ## Axial screen
 

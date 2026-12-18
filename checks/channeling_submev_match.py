@@ -142,6 +142,21 @@ def cone(initial, energy, eps, half_angle, order):
     }
 
 
+def incident_grid(nodes):
+    """Plane-normal wavevectors and masses within six sigma at 500 keV.
+
+    Gaussian tilt as in cr-initial-occupation (Azadegan Eq. 17 projection).
+    The integral of a constant tends to its value times erf(6/sqrt(2)).
+
+    Validation: cr-initial-occupation, cr-submev-transition-current
+    """
+    gamma, beta = longitudinal_kinematics(500_000)
+    sigma = 0.002 * gamma * beta * M_E_EV / HBARC_EV_ANG
+    x, w = np.polynomial.legendre.leggauss(nodes)
+    weights = 6 * w * np.exp(-0.5 * (6 * x) ** 2) / np.sqrt(2 * np.pi)
+    return 6 * sigma * x, weights
+
+
 def beam_average(profile, cutoff, nodes, order, eps, half_angle=0.25):
     """Average powers at 70 eV over a 2 mrad rms Gaussian plane-normal tilt.
 
@@ -152,12 +167,10 @@ def beam_average(profile, cutoff, nodes, order, eps, half_angle=0.25):
 
     Validation: cr-initial-occupation, cr-submev-transition-current
     """
-    gamma, beta = longitudinal_kinematics(500_000)
-    sigma = 0.002 * gamma * beta * M_E_EV / HBARC_EV_ANG
-    x, w = np.polynomial.legendre.leggauss(nodes)
-    weights = 6 * w * np.exp(-0.5 * (6 * x) ** 2) / np.sqrt(2 * np.pi)
+    gamma, _ = longitudinal_kinematics(500_000)
+    incident, weights = incident_grid(nodes)
     sums = dict.fromkeys(("transverse", "longitudinal", "cross", "total"), 0.0)
-    for k, weight in zip(6 * sigma * x, weights, strict=True):
+    for k, weight in zip(incident, weights, strict=True):
         initial = centred_states(profile, gamma, k, cutoff)
         row = cone(initial, 70, eps, half_angle, order)
         for key in sums:

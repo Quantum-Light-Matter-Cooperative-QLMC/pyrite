@@ -266,6 +266,7 @@ the same catalog, precision and GPU.
 | `channeling_submev_current.py` | Depth-dependent transverse current versus frozen entry in diamond(111) at 500 keV (#585). |
 | `channeling_submev_zone.py` | Boundary-split Bloch quadrature for diamond(111) 500 keV entry and frozen film response (#585). |
 | `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces and average over incident tilt (#585). |
+| `channeling_submev_scattering.py` | Test common thermal scattering on both electron histories of a matched p mode (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |
 | `physics_adapter_overhead.py` | Bounded default-physics CPU phase benchmark across matched source revisions; separate startup/warm timings, source keys, output hashes and RSS. No transport-validity claim; see [overhead evidence](../docs/repo-design/compute/physics-adapter-overhead.md). |
 | `cxr_reduction_benchmark.py` | Remote-GPU CUDA CXR reducer launch benchmark (#200): captures one production batch, then times the unchanged reducers with hashes, RSS and device details. Performance evidence only; no physics-validation verdict or ledger records. |
@@ -652,6 +653,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `channeling_submev_current.py` | Local CPU, single thread | Diamond optical fixture and bundled scattering inputs, run as a module | JSON relative response only |
 | `channeling_submev_zone.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON collisionless entry and relative film response |
 | `channeling_submev_match.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON all-band relative mode powers and interference |
+| `channeling_submev_scattering.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | JSON fixed-direction power, electron trace and cutoff sensitivity |
 | `coherent_flat_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Review |
 | `coherent_physical_population_remote.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Review |
 | `coherent_transverse_coherence.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |

@@ -1,0 +1,270 @@
+"""Planar thermal scattering in the matched diamond diagnostic (#585).
+
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering
+
+Validation: cr-submev-scattering-overlap
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import replace
+
+import numpy as np
+
+from checks.channeling_submev_match import centred_states, incident_grid, matched_mode
+from checks.channeling_submev_slab import _mean_phase, reciprocal_factors
+from checks.channeling_submev_width import response
+from pyrite.materials.channeling import planar_profile
+from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
+from pyrite.montecarlo.channeling import longitudinal_kinematics, tds_kernel
+from pyrite.montecarlo.spectrum.transition_radiation import _outgoing_root
+
+
+def _adjoint(a):
+    return a.conj().swapaxes(-1, -2)
+
+
+def scattering_step(kernel, cutoff, step_ang):
+    """Common thin-screen channel on the electron and photon histories.
+
+    The phase covariance in cr-lindblad-jump-operators gives the Gaussian
+    phase-difference characteristic function. Use only the retained TDS
+    covariance, symmetrized under momentum reversal, for both gain and loss.
+    Zero thickness gives the identity. No energy loss or y resolution.
+
+    Validation: cr-submev-scattering-overlap
+    """
+    size = 2 * cutoff + 1
+    cells = kernel.n_cells
+    covariance = kernel.cell_kernel(size).real
+    diagonal = np.diag(covariance[0])
+    factor = np.exp(step_ang * (covariance - (diagonal[:, None] + diagonal) / 2))
+    # Order residues in FFT order, with negative frequencies above N/2.
+    residues = np.fft.fftfreq(cells)
+    wave = residues[:, None] + np.arange(-cutoff, cutoff + 1)
+    basis = np.exp(2j * np.pi * np.arange(size)[:, None] * wave[:, None, :] / size) / np.sqrt(size)
+
+    def apply(rho):
+        # Common carrier and photon shift are external to these periodic grids.
+        blocks = rho.reshape(cells, 2, size, 2, size).transpose(0, 1, 3, 2, 4)
+        u = basis[:, None, None]
+        spatial = np.fft.fft(u @ blocks @ _adjoint(u), axis=0)
+        mixed = np.fft.ifft(spatial * factor[:, None, None], axis=0)
+        result = _adjoint(u) @ mixed @ u
+        return result.transpose(0, 1, 3, 2, 4).reshape(rho.shape)
+
+    return apply
+
+
+def _segments(profile, residues, k, cutoff, energy, eps, theta, length, steps):
+    """Exact coherent p-mode transfer per cell and exterior leg coefficients.
+
+    Schulz et al. Eq. (14), matched current of cr-submev-transition-current.
+    Hold the two electron Hamiltonians fixed between screens. The incident
+    sector carries the photon carrier. With one cell and no scattering the
+    sum of the two legs and the source block equals matched_mode at phi=0.
+
+    Validation: cr-submev-scattering-overlap
+    """
+    gamma, beta = longitudinal_kinematics(500_000)
+    mu, sine = np.cos(theta), np.sin(theta)
+    normal = _outgoing_root(eps - sine**2)
+    if normal == 0 or eps == 0:
+        raise ValueError("singular optical admittance")
+    optical = energy * length * normal
+    path = np.exp(1j * optical)
+    _, (factor, r) = reciprocal_factors(eps, mu, normal, path**2)
+    transmission = factor * path * (1 + r)
+    reflection = factor * (1 + r * path**2) - mu
+    qx = energy * sine
+    g = profile.g_inv_ang
+    centres = k + residues * g
+    px = HBARC_EV_ANG * (centres[:, None] + g * np.arange(-cutoff, cutoff + 1))
+    vx = (px - qx / 2) / (gamma * M_E_EV * beta)
+    free = length * (energy / beta - qx * vx)
+    vacuum = length * energy * mu
+    if np.any(free <= vacuum):
+        raise ValueError("free leg outside subluminal forward regime")
+    forward = (vx - sine / mu) / (1j * (free - vacuum))
+    backward = (vx + sine / mu) / (1j * (free + vacuum))
+    left = transmission * forward[0, cutoff]
+    right = -mu * forward - reflection * backward
+
+    def sector(shift, carrier):
+        states = [centred_states(profile, gamma, u - shift, cutoff) for u in centres]
+        vectors = np.stack([s.coefficients for s in states])
+        phases = length * (carrier - np.stack([s.energies_eV for s in states])) / beta
+        step = np.exp(1j * phases / steps)
+        return vectors, phases, step, (vectors * step[:, None, :]) @ _adjoint(vectors)
+
+    ci, pi, ei, ui = sector(0, energy)
+    cf, pf, ef, uf = sector(qx / HBARC_EV_ANG, 0)
+    phase = pi[:, None, :] - pf[:, :, None]
+    scale = factor / steps
+    direct = _adjoint(cf) @ ((vx - sine / normal)[:, :, None] * ci)
+    direct *= scale * ei[:, None, :] * _mean_phase((optical - phase) / steps)
+    reflected = _adjoint(cf) @ ((vx + sine / normal)[:, :, None] * ci)
+    reflected *= scale * r * ef[:, :, None] * _mean_phase((optical + phase) / steps)
+    down = cf @ direct @ _adjoint(ci)
+    up = cf @ reflected @ _adjoint(ci)
+    size = vx.shape[1]
+    transfer = np.zeros((len(residues), 2 * size, 2 * size), complex)
+    transfer[:, :size, :size] = ui
+    transfer[:, size:, size:] = uf
+
+    def advance(rho, index):
+        transfer[:, size:, :size] = (
+            np.exp(1j * optical * (1 - (index + 1) / steps)) * down
+            + np.exp(1j * optical * (1 + index / steps)) * up
+        )
+        return transfer @ rho @ _adjoint(transfer)
+
+    return left, advance, right
+
+
+def propagate(profile, kernel, k_inv_ang, cutoff, energy, eps, theta, thickness_nm, steps):
+    """Return dimensionless p-mode power and electron trace for a 500 keV wave.
+
+    Schulz et al. Eq. (14) with the common stochastic phase of
+    cr-lindblad-jump-operators. Carry the second moment of the incoming
+    electron and accumulated emission together, including the exterior
+    paths. Fixed speed, Markov TDS, photon in xz (phi=0), no y recoil.
+    Zero covariance recovers the coherent matched film, independently
+    of depth subdivision.
+
+    Validation: cr-submev-scattering-overlap
+    """
+    if not (
+        steps > 0 and thickness_nm > 0 and energy > 0 and 0 <= theta < np.pi / 2 and eps.imag >= 0
+    ):
+        raise ValueError(
+            "require positive steps, thickness and energy, passive film and forward mode"
+        )
+    cells = kernel.n_cells
+    if cells % 2 == 0 or not np.isclose(kernel.period_ang, profile.period_ang):
+        raise ValueError("require odd supercell count and matching period")
+    depth = thickness_nm * 10
+    left, advance, right = _segments(
+        profile,
+        np.fft.fftfreq(cells),
+        k_inv_ang,
+        cutoff,
+        energy,
+        eps,
+        theta,
+        depth / HBARC_EV_ANG,
+        steps,
+    )
+    size = 2 * cutoff + 1
+    initial = np.zeros(2 * size, complex)
+    initial[cutoff], initial[size + cutoff] = 1, left
+    rho = np.zeros((cells, 2 * size, 2 * size), complex)
+    rho[0] = np.outer(initial, initial.conj())
+    half = scattering_step(kernel, cutoff, depth / (2 * steps))
+    full = scattering_step(kernel, cutoff, depth / steps)
+    rho = half(rho)
+    for j in range(steps):
+        rho = advance(rho, j)
+        rho = half(rho) if j == steps - 1 else full(rho)
+    diagonal = np.diagonal(rho, axis1=1, axis2=2).real
+    before = diagonal[:, :size]
+    cross = np.diagonal(rho[:, :size, size:], axis1=1, axis2=2)
+    power = diagonal[:, size:] + abs(right) ** 2 * before + 2 * (right * cross).real
+    return float(power.sum()), float(before.sum())
+
+
+def compare(profile, kernel, cutoff, steps, nodes, eps, theta):
+    """Compare a single ray with and without retained TDS, at 70 eV."""
+    gamma, _ = longitudinal_kinematics(500_000)
+    if nodes:
+        incident, weights = incident_grid(nodes)
+    else:
+        incident, weights = [0.35 * profile.g_inv_ang], [1.0]
+    zero = replace(
+        kernel,
+        momentum_kernel=np.zeros_like(kernel.momentum_kernel),
+        diagonal_coefficients=np.zeros_like(kernel.diagonal_coefficients),
+    )
+    scattered = coherent = check = 0.0
+    max_trace_error = 0.0
+    for k, weight in zip(incident, weights, strict=True):
+        initial = centred_states(profile, gamma, k, cutoff)
+        final = centred_states(profile, gamma, k - 70 * np.sin(theta) / HBARC_EV_ANG, cutoff)
+        mode = matched_mode(initial, final, 70, eps, theta, 0, 100)
+        coherent += weight * np.sum(abs(mode[1].sum(axis=0)) ** 2)
+        power, trace = propagate(profile, kernel, k, cutoff, 70, eps, theta, 100, steps)
+        scattered += weight * power
+        max_trace_error = max(max_trace_error, abs(trace - 1))
+        free, _ = propagate(profile, zero, k, cutoff, 70, eps, theta, 100, 2)
+        check += weight * free
+    return {
+        "electron_cutoff": cutoff,
+        "transfer_cutoff": kernel.max_order,
+        "cells": kernel.n_cells,
+        "steps": steps,
+        "incident_nodes": nodes,
+        "theta_rad": theta,
+        "coherent": float(coherent),
+        "zero_scattering": float(check),
+        "with_tds": float(scattered),
+        "fractional_change": float(scattered / coherent - 1),
+        "max_trace_error": float(max_trace_error),
+    }
+
+
+def main():
+    profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
+    optics = response("diamond")
+    eps = optics.epsilon(70)
+    rows = []
+    for cells, h, m, steps in (
+        (7, 9, 12, 32),
+        (7, 9, 12, 64),
+        (7, 9, 12, 128),
+        (7, 9, 12, 256),
+        (3, 9, 12, 128),
+        (13, 9, 12, 128),
+        (7, 9, 18, 128),
+        (7, 5, 18, 128),
+        (7, 13, 18, 128),
+        (7, 13, 24, 128),
+        (7, 17, 24, 128),
+        (7, 17, 24, 256),
+    ):
+        kernel = tds_kernel(profile, 500_000, n_cells=cells, max_order=h)
+        for theta in (0.05, 0.25):
+            rows.append(compare(profile, kernel, m, steps, 0, eps, theta))
+    beam = []
+    for cells, h, m, steps, nodes in (
+        (3, 5, 8, 16, 64),
+        (3, 5, 8, 16, 128),
+        (3, 5, 8, 16, 256),
+        (3, 5, 8, 32, 128),
+        (5, 5, 8, 32, 128),
+        (5, 5, 10, 32, 128),
+        (5, 8, 10, 32, 128),
+        (5, 8, 10, 64, 128),
+    ):
+        kernel = tds_kernel(profile, 500_000, n_cells=cells, max_order=h)
+        beam.append(compare(profile, kernel, m, steps, nodes, eps, 0.25))
+    report = {
+        "medium": "diamond(111)",
+        "temperature_K": 293.15,
+        "bonding_charge": True,
+        "thickness_nm": 100,
+        "kinetic_keV": 500,
+        "energy_eV": 70,
+        "phi_rad": 0,
+        "polarization": "p",
+        "optical_sha256": optics.source_sha256,
+        "single_wave": {"incident_k_over_g": 0.35, "rows": rows},
+        "aligned_gaussian_beam": {"plane_normal_rms_rad": 0.002, "sigma_limit": 6, "rows": beam},
+    }
+    json.dump(report, sys.stdout, allow_nan=False, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()
