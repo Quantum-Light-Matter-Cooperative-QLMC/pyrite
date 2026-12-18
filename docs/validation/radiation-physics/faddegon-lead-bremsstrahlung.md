@@ -1,0 +1,543 @@
+# Measured bremsstrahlung from lead at 4°
+
+Faddegon, Ross, and Rogers measured the absolute photon spectrum at 4° from a
+thick Pb cylinder. The incident electron energy is 15.18 MeV after recalibration.
+For [issue #1042], the coupled Pb cylinder run gave 2.266 ± 0.191 photons
+per steradian per incident electron above 145 keV (Monte Carlo standard
+error), compared with 1.99 ± 0.10 measured (experimental standard
+uncertainty). The difference is 1.28 combined standard uncertainties.
+The Monte Carlo error exceeds the experimental uncertainty. The
+comparison leaves accuracy at the experiment's precision unresolved.
+[1991 measurement] · [2008 benchmark, Sections II.A–B]
+
+## Experimental geometry
+
+The origin is the intersection of the beam axis with the upstream Pb face.
+The beam travels in the positive $z$ direction, normally incident, with a
+0.35 cm spot diameter quoted at the Ti window. The benchmark used monoenergetic
+electrons for the nominal calculation and reported a 0.5% incident-energy
+uncertainty and an energy spread limited to 1.5%. The Pb density is
+11.34 g/cm³, and its 9.13 g/cm² areal thickness gives an axial thickness of
+0.805 cm. The cylinder radius is 1.583 cm.
+[2008 benchmark, Sections II.A–B]
+
+Gierga's MCNP input uses a 1.5829 cm Pb radius for the angular benchmark.
+The caption of the curve reproduced by Namito and Hirayama gives 11.75 g/cm²
+as the Pb radial areal density, which would imply 1.036 cm. The simulation
+uses the radius in Faddegon et al.'s reconstruction, consistent with the
+MCNP input. [Gierga thesis, Appendix A.2] · [Namito and Hirayama, Figure 10] ·
+[2008 benchmark, Sections II.A–B]
+
+| Region | Upstream $z$ (cm) | Downstream $z$ (cm) | Density (g/cm³) |
+|---|---:|---:|---:|
+| Ti exit window | −3.313 | −3.300 | 4.54 |
+| Air | −3.300 | −2.910 | 0.001205 |
+| Si transmission current monitor | −2.910 | −2.900 | 2.33 |
+| Air | −2.900 | −1.6051 | 0.001205 |
+| Stainless steel entrance window | −1.6051 | −1.6000 | 8.06 |
+| Vacuum | −1.6000 | 0 | 0 |
+| Pb target | 0 | 0.805 | 11.34 |
+
+The measurement includes photons produced upstream of the Pb. Air mass
+fractions are C 0.000124, N 0.756, O 0.232, and Ar 0.0128. The reported
+stainless steel mass fractions are C 0.001, Si 0.007, Cr 0.18, Mn 0.01,
+Fe 0.712, and Ni 0.09. The air fractions are rounded source values.
+[2008 benchmark, Sections II.A–B]
+
+## Observable and reference data
+
+A collimated NaI spectrometer recorded the photons. The experiment corrected
+the counts for pile-up, background, the detector response and efficiency, the
+collimator, and downstream material. Compare the corrected photon number
+fluence per MeV per incident electron in downstream vacuum, scaled to 1 m
+from the origin along the 4° direction. At that distance the value per m² is
+numerically equal to the value per steradian. Figure 8 of the 2008 paper plots
+energy fluence, so reproducing that figure requires multiplying the number
+fluence by photon energy. [1991 measurement] · [2008 benchmark, Sections II.A–B]
+
+The Pb collimator bore was 2.4 cm in diameter and the detector face was
+318–361 cm from the origin. The ratio of bore radius to that distance gives
+an angular scale of 0.19°–0.22°. The published correction maps the finite
+apparatus to vacuum fluence at a specified direction. The 1 m radius is a
+reporting convention. For comparison, G4–Med scored a 1°-wide annulus at
+1 m about each observation angle. The pilot's 3.5°–4.5° ring follows that
+convention. [2008 benchmark, Sections II.A–B] · [G4–Med scoring setup]
+
+CERN geant-val record 348438 identifies the beam as 15.18 MeV electrons, the
+target as Pb, and the angle as 4°. Its article metadata names the 1990
+forward study. The 4° angular scan belongs to the 1991 study. The raw JSON is
+preserved at `checks/faddegon_pb/geant-val-348438.json` with SHA-256
+`52e2fbfb3cc430af52b3b09aca0c2ae75399842776a18bdc147d89d32de0bfaf`.
+[CERN numerical record] · [1991 measurement]
+
+Namito and Hirayama also plot the 4° Pb measurement and cite NRC report
+PIRS 0245. Their plot allows a visual check of the curve. It gives no
+numerical bin limits, endpoint convention, or ordinate errors.
+[Namito and Hirayama, Figure 10]
+
+The export gives 56 photon-energy centers and symmetric ordinate errors.
+Its horizontal error fields are zero. The 2008 benchmark rebinned its
+simulations to the original variable-width measurement bins, which were
+chosen for approximately equal fluence and statistical precision per bin.
+LA-13440 Appendix B gives a candidate energy grid for rebinning, with
+a 0.140 MeV first edge and a 0.145 MeV photon cutoff.
+The grid reproduces the exported centers to their stated precision
+through several MeV, with small departures and extra CERN bins toward the
+endpoint. Multiplying the first 54 CERN ordinates in order by the widths on
+that grid from 0.145 to 15.63 MeV gives 1.996 photons per sr per incident
+electron, within 0.3% of the 4° yield in LA-13440 Table I,
+**1.99 photons per sr per incident electron**, with a **5%**
+experimental standard uncertainty. [LA-13440, Table I and Appendix B] ·
+[2008 benchmark, Sections II.F–G]
+
+CERN stores all visible ordinate errors under its systematic fields. The
+export supplies no covariance or definition of how these errors relate to
+the absolute yield uncertainty. Use the 5% uncertainty for the integrated
+observable. The 2008 paper quotes 3% for relative fluence across incident
+beam energies or observation angles out to 30°. It gives no covariance for
+the photon-energy bins at 4°. The spectral comparison retains the tabulated
+ordinate errors for pointwise reporting and leaves a covariance-based test open.
+The endpoint bins above the nominal incident energy remain in the raw
+record. Interpreting those bins requires the original response and binning
+convention. [CERN numerical record] · [2008 benchmark, Sections II.A–B] ·
+[LA-13440, Table I and Appendix B]
+
+## Integrated-yield benchmark manifest
+
+The measurement reference is the recalibrated 15.18 MeV Pb stack above.
+The primary comparison is the unfolded, absolute photon yield above
+145 keV at 4°, with a reference value of 1.99 photons per steradian per
+incident electron and 5% experimental standard uncertainty. The measurement
+already corrects for the NaI response and downstream material. Score
+photons in vacuum to compare with that corrected quantity. Use the
+reported integrated yield directly, so the primary comparison is independent
+of the reconstructed photon-energy bin edges.
+
+Estimate Monte Carlo uncertainty from independent incident primaries.
+Add its variance to the experimental variance when quantifying the
+residual. Report the beam, apparatus and numerical sensitivities separately.
+The bandwise comparisons use the candidate energy grid and remain
+provisional until the original bin edges and the spectral uncertainty
+convention are verified.
+
+The 2008 study estimated a 1% yield effect from the 0.5% beam-energy
+uncertainty. Its EGSnrc Pb comparison found less than 0.5% change from
+inverse-square scaling between 1 m and 3 m at 4° and farther off axis.
+The study estimated up to 2% from adopting a 1° angular bin based on
+the measured angular dependence. These estimates characterize the
+published setup and provide scales for the PyRITE checks.
+[2008 benchmark, Section II.G]
+
+## PyRITE pilot protocol
+
+The initial transport preflight stopped at the Ti exit window because the
+coupled cascade required shell inputs for Ti, air, stainless steel, and Pb.
+[Transport prerequisite] supplies those inputs and verifies the coupled energy
+ledgers through a representative Faddegon stack.
+
+`checks/faddegon_pb/pilot.py` uses the nominal 15.18 MeV beam and samples
+a uniform disk of diameter 0.35 cm. It follows explicit charged and photon
+histories through the upstream material, the target, and downstream vacuum.
+It uses bundled catalog compositions and a square footprint of side
+3.166 cm. In particular, the run used the 8.00 g/cm³ SS304 catalog proxy
+for the 8.06 g/cm³ window and the 11.350 g/cm³ catalog Pb for the
+11.34 g/cm³ experimental Pb. Beam energy spread, the cylindrical boundary,
+and the exact collimator acceptance remain approximations for this pilot.
+
+Each escaped photon is assigned to an energy bin and a ring on a sphere
+centered on the upstream Pb face. The primary score averages 3.5°–4.5°
+at 1 m. Two narrower rings from 3.75° to 4.25° compare the effect of bin width
+and moving the sphere from 1 m to 3.4 m. Divide the sum of photon counts by the
+number of primaries, the ring solid angle and the energy-bin width for the
+differential yield. The raw tallies retain the primary index for uncertainty
+estimates. The energy grid follows the LA-13440 example and uses the experiment's
+145 keV threshold for its first edge. [LA-13440, Table I and Appendix B]
+
+The pilot checks energy closure and estimates cost and sampling variance.
+Its spectrum is exploratory until the geometry and numerical sensitivities
+are bounded at the experimental precision.
+
+## Remote pilot results
+
+CPU array **22031** completed all eight shards with **1,024 incident
+electrons**. The yields integrate above 145 keV and are in photons per
+steradian per incident electron. The transport reused primary stream keys
+across batches.
+
+| Distance | Angular interval | Photon count | Yield |
+|---:|---:|---:|---:|
+| 1 m | 3.5°–4.5° | 3 | 0.383 |
+| 1 m | 3.75°–4.25° | 1 | 0.255 |
+| 3.4 m | 3.75°–4.25° | 1 | 0.255 |
+
+The 4° measurement is **1.99 ± 0.10** in the same units (experimental
+standard uncertainty). The yields above are descriptive. The repeated
+transport keys invalidate a standard error based on independent primaries.
+[LA-13440, Table I and Appendix B]
+
+The pinned code revision was `53486ba291ca9de77201f4bb0a863f2564f0cca7`.
+The deployment manifest SHA-256 was
+`db02b2da6e45458eedabd69540f3007e070c4fd8d112c9df31ddfabee2e2f650`.
+In the pinned `runtime-cpu` environment, each shard ran the command below
+with `shard` taking values 0 through 7. The first submission, array 22019,
+hit the host-memory guard with 64 primaries per batch. The retry used eight
+per batch and completed without truncation.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/pilot.py \
+  "pilot-22031-${shard}.npz" --batch-size 8 --batches 16 \
+  --first-batch "$((16 * shard))"
+```
+
+`checks/faddegon_pb/pilot-22031.npz` concatenates the per-primary counts in
+shard order and retains the bin edges, angular intervals, run settings and
+original shard hashes. Its SHA-256 is
+`c92df07878bdc33cbb424c7ffeeb909f08544f07c4a9a25ff56089c851e3b599`.
+
+## Coupled repeat with reused transport streams
+
+CPU array **23449** repeated the pilot recipe with a new range of batch seeds.
+The absorber stack includes the 1.6 cm vacuum gap. The run used
+shell-resolved soft/hard inelastic transport with a 30 keV
+inelastic separator, a 100 keV charged cutoff and bremsstrahlung separator,
+and a 145 keV photon cutoff. It follows photon scatter and photon-born
+charged feedback. The three scoring rings reuse each primary history.
+
+The pinned code revision is `7e694bbab5433da6dc624f2433b4fe9c47468de8`.
+The deployment manifest SHA-256 is
+`a92f5e179c375bdd6e982e53ea7197c503731bd2a38e47ea7f7d6bca7f9a102b`.
+In the pinned `runtime-cpu` environment each shard runs the command below,
+with `shard` taking values 0 through 31. Batch indices 128 through 1151
+each launch eight primaries. The seed for batch $j$ is $104200 + 2j$.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/pilot.py \
+  "coupled-${shard}.npz" --batch-size 8 --batches 32 \
+  --first-batch "$((128 + 32 * shard))"
+```
+
+All 32 shards completed, totaling **8,192 incident electrons**.
+`checks/faddegon_pb/coupled-23449.npz` concatenates their per-primary energy
+tallies and preserves the ring definitions, bin edges, shard settings and
+hashes. Its SHA-256 is
+`9be322d1b554665640d4df24b1a9c18adfb8ba6ce0d81a73fbfa7d1d87d6ced1`.
+
+| Distance | Angular interval | Photon count | Yield |
+|---:|---:|---:|---:|
+| 1 m | 3.5°–4.5° | 50 | 0.798 |
+| 1 m | 3.75°–4.25° | 11 | 0.351 |
+| 3.4 m | 3.75°–4.25° | 10 | 0.319 |
+
+The 50 photons in the widest ring included none at or above 4.200 MeV.
+Diagnostic job **23481** traced 32 eight-electron batches with the same
+deployment, starting at seed 1104200 and incrementing by two. There were
+64 emitted and 53 escaped photons above 4.200 MeV across all directions.
+All five emission-band counts were exact multiples of 32. The pilot
+passed the same eight explicit charged transport keys in every batch.
+The seed changed the beam positions and photon queue random streams, but
+the explicit keys governed charged transport. Both pilot arrays therefore
+have correlated charged histories and provide no uncertainty-qualified
+estimate of the measured yield. The pilot now derives the charged
+transport keys from the seed and within-batch primary index.
+
+## Coupled run with distinct transport streams
+
+All 32 shards of CPU array **23483** completed, totaling **8,192 incident
+electrons**. It used the same geometry, settings and shard command as
+23449. The 8,192 explicit transport keys are distinct, and repeating a
+batch seed reproduces its keys and launch positions.
+
+The pinned code revision was `abfc5efe3b73ab5c0bc956277fe71316a2293074`.
+The deployment manifest SHA-256 was
+`7370413719c6e0b131e2d643be41d76d992f46b19ebed48674483143d492372f`.
+`checks/faddegon_pb/coupled-23483.npz` concatenates the per-primary tallies
+in shard order and retains the rings, energy edges, settings and verified
+shard hashes. Its SHA-256 is
+`6eec7bb6a24dd16b3e8e4880eab5e488ebb5f4023afa3e5f711dd656896a8115`.
+
+Each primary's count above 145 keV is divided by the ring solid angle,
+$2\pi(\cos\theta_\mathrm{lo} - \cos\theta_\mathrm{hi})$. The table gives
+the mean and the sample standard error across primaries, in photons per
+steradian per incident electron.
+
+| Distance | Angular interval | Photon count | Yield ± MC standard error |
+|---:|---:|---:|---:|
+| 1 m | 3.5°–4.5° | 142 | 2.266 ± 0.191 |
+| 1 m | 3.75°–4.25° | 68 | 2.170 ± 0.262 |
+| 3.4 m | 3.75°–4.25° | 70 | 2.234 ± 0.266 |
+
+The primary ring gives 2.266 ± 0.191 against the measured 1.99 ± 0.10.
+The difference is 0.276 ± 0.216 when the Monte Carlo and experimental
+standard uncertainties are combined in quadrature. The comparison falls
+within two combined standard uncertainties. Narrowing the ring at 1 m
+changes the yield by −0.096 ± 0.187. Moving the narrow ring to 3.4 m
+changes it by +0.064 ± 0.143. These paired errors leave acceptance
+and distance effects unresolved at the experimental precision.
+[LA-13440, Table I and Appendix B]
+
+| Photon energy (MeV) | Photon count | Yield ± MC standard error |
+|---:|---:|---:|
+| 0.145–0.760 | 19 | 0.303 ± 0.069 |
+| 0.760–1.780 | 36 | 0.574 ± 0.098 |
+| 1.780–4.200 | 49 | 0.782 ± 0.111 |
+| 4.200–8.540 | 26 | 0.415 ± 0.081 |
+| 8.540–12.580 | 11 | 0.176 ± 0.053 |
+| 12.580–15.630 | 1 | 0.016 ± 0.016 |
+
+The coupled run recorded 38 photons at or above 4.200 MeV. Its lowest
+band gives 0.303 ± 0.069 versus the provisional reference of 0.346. The
+1.780–4.200 MeV band has the largest absolute difference, with 0.782 ±
+0.111 versus 0.573. The table gives sampling uncertainty only. Comparing
+these bands at the experimental precision still requires the source
+binning and covariance, a bound on the apparatus approximations, and a
+transport cutoff sensitivity. The difference from the direct-escape run
+also includes changes in geometry and charged transport, so it cannot
+isolate the contribution from photon scatter or charged feedback.
+
+### Paired sensitivity runs
+
+Two CPU arrays reuse the 8,192 primary launch samples and seeds from
+23483. Array **23518** changes the BremsLib hard photon separator
+from 100 to 50 keV. Both variants use 100 keV for charged termination and
+secondary production and 145 keV for photon transport and scoring.
+The separator test measures the effect of sampling radiative losses between
+50 and 100 keV on tracks that may also emit photons above 145 keV.
+Array **23519** replaces the 3.166 cm square footprint with a square of
+area equal to the measured Pb circle. This changes the lateral extent of
+all layers.
+
+Both arrays used revision `0d727809a6ff638656cd0a399a3e7e6cfecb8ea3` and
+deployment manifest SHA-256
+`20a28e655f72189f39f11adf5ff18dfaf696d1db788389b638dbaf1bf58c8dc8`.
+Each array used 32 shards of 32 eight-primary batches with `shard`
+taking values 0 through 31. In the pinned environment, run each variant
+with its corresponding command.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/pilot.py \
+  "cutoff-${shard}.npz" --batch-size 8 --batches 32 \
+  --first-batch "$((128 + 32 * shard))" --radiative-cutoff-keV 50
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/pilot.py \
+  "footprint-${shard}.npz" --batch-size 8 --batches 32 \
+  --first-batch "$((128 + 32 * shard))" --footprint-cm 2.8057944459834316
+```
+
+For each ring and energy interval, subtract the baseline counts from the
+variant counts for each primary, then divide by the ring solid angle.
+Report the mean and standard error of those paired differences.
+
+All 64 shards passed energy closure and were collected with verified SHA-256
+digests. `checks/faddegon_pb/sensitivity-23518-23519.npz` contains the
+per-primary counts in shard order in the `cutoff` and `footprint` arrays,
+with axes for ring, primary and energy bin. It also contains the common
+scoring axes, original shard hashes and settings. Its SHA-256 is
+`795a8cdce90ba95d530830fa2bbf50285684cb3e35f54e93f97f83a3dec47075`.
+
+| Energy interval (MeV), 1 m at 3.5°–4.5° | 50 keV separator yield | Paired change from 100 keV |
+|---|---:|---:|
+| Above 0.145 | 2.378 ± 0.196 | +0.112 ± 0.140 |
+| 0.145–0.760 | 0.367 ± 0.076 | +0.064 ± 0.093 |
+
+Values are photons per steradian per incident electron. The errors are
+Monte Carlo standard errors. The wide ring recorded 149 photons with the
+lower separator. The uncertainty of the paired change in integrated yield
+exceeds the measurement's 0.10 standard uncertainty. This run leaves the
+separator's effect at experimental precision unresolved.
+
+The equal-area square yielded identical per-primary energy tallies in all
+three rings. The circular cross section extends beyond that square's sides
+and excludes its corners.
+
+### Coupled Pb cylinder
+
+The CPU pilot's `--cylinder` option uses [coupled cylindrical transport] for
+the measured 1.583 cm Pb radius and 9.13 g/cm² areal thickness. It treats the
+upstream windows, transmission monitor, and air as laterally unbounded slabs
+and retains the 1.6 cm vacuum gap. It uses the bundled air and steel
+compositions, a monoenergetic beam, and the existing detector scoring rings.
+The published experiment corrected for the NaI response, collimator and
+downstream attenuation, so the comparison uses the corrected vacuum fluence.
+
+The baseline cylinder run uses the 100 keV hard bremsstrahlung separator and
+replays the primary launch schedule of the square-pilot baseline. Each shard
+processes 32 eight-primary batches, with `shard` from 0 through 31.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/pilot.py \
+  "cylinder-${shard}.npz" --cylinder --batch-size 8 --batches 32 \
+  --first-batch "$((128 + 32 * shard))"
+```
+
+CPU array **23591** completed all 32 shards. The code revision was
+`85ec2fde116c6cc825866a9f63cc3c4ae19e876b`, and the deployment manifest
+SHA-256 was `6af2a92ff7754c52ca33b657eb8cc2b4d1197b09469ded78af1bdc6158635714`.
+The archive `checks/faddegon_pb/cylinder-23591.npz` stores the per-primary
+counts in shard order, scoring axes, input and table pins, and verified
+shard hashes. Its SHA-256 is
+`bf34624bf564c23f6a61e3a9148ab09fefe4cdb48b69f3905c3675de8db2bd1c`.
+
+All per-primary energy bins in all three rings were identical to the
+earlier square-footprint run (23483) on the shared launch schedule. The
+1 m, 3.5°–4.5° ring retained 142 photons from 8,192 primaries. Its yield is
+13.9% above the measured value, with a residual of 0.276 ± 0.216 photons
+per steradian per incident electron after combining the Monte Carlo and
+experimental standard uncertainties in quadrature. Model bias and the
+transport separator effect at experimental precision remain unresolved.
+The energy-bin and endpoint conventions still limit the spectrum-wide
+comparison.
+
+## Production continuum
+
+The production BremsLib track-length estimator provides a direct-escape
+comparison at 4°. It scores the expected photon number from the differential
+cross section along the charged tracks, including segment-averaged attenuation
+on the ray to the observer. Sampled hard bremsstrahlung still changes the charged
+tracks when coupled radiative loss is enabled. The spectrum measures direct
+escape. Assign any photons scattered back into the observation or produced by
+photon-born charged particles a separate correction or uncertainty.
+
+A scalar `PointDetector(4)` gives a directional spectrum. Its `result.brem`
+density is already per steradian and per incident electron. Multiply the
+density by $10^6$ for the CERN differential units per MeV. Integrate the
+original per-eV density over the supported photon-energy interval for the
+yield above 145 keV. The API integrates node densities with piecewise-linear
+interpolation and also supports conservative rebinning to specified edges.
+
+```python
+yield_above_145_keV = result.brem.integrate((145e3, 15.18e6))
+assert yield_above_145_keV.complete
+photons_per_sr_per_electron = yield_above_145_keV.inside
+```
+
+A one-primary CPU smoke through `pyrite.simulate` with 33 log-spaced nodes
+from 145 keV to 15.18 MeV returned a finite spectrum and an integrated yield
+of 0.335 photons per sr per incident electron. The smoke used a contiguous
+`Stack` with the same material thicknesses as the pilot, collapsing the
+1.6 cm vacuum gap, a square footprint, and a Gaussian beam with the same
+transverse RMS width as the pilot's uniform disk. It used continuous
+collisional stopping with straggling, a 1 keV bremsstrahlung separator, the
+per-electron transport core, and seed 104200.
+The result verifies the entry point and units. It carries no estimate of
+Monte Carlo uncertainty. The standard case builder currently derives shell
+material keys from crystal radiators and rejects the passive absorber layers
+even when their shell data are installed. Preserving their material keys and
+the vacuum gap in the production case remains necessary for a matched
+comparison to the coupled pilot. Production scene transport across gaps
+is tracked in [issue #2049].
+
+### Batched production run
+
+`checks/faddegon_pb/production.py` uses `simulate_trajectories` and
+`score_spectra` to run the same production transport and continuum scorer
+with three point observations on each batch of tracks. The nominal
+comparison is at 4°. The 3.5° and 4.5° evaluations probe the change in
+directional fluence near 4° with the same statistical sample. The
+collimator-response average remains unresolved.
+
+Array **22050** completed all 16 shards and 128 batches of four primaries
+(512 electrons). It scored
+129 log-spaced nodes on $[0.145, 15.18]$ MeV. Comparing integrals with every
+second and fourth node retained probes energy quadrature on the same spectra.
+Batch-to-batch estimates use the sample standard deviation divided by the
+square root of the number of batches. Paired differences are formed within
+each batch before computing their standard errors.
+
+The pinned code revision was `db0ba0023efafe6f28f1dc08dcae817a526f9631`.
+The deployment manifest SHA-256 was
+`956fd80a2c15e26edf303eefdcb69dfcbdc3486555a12757d5283ef3d60e569a`.
+In the pinned `runtime-cpu` environment, each shard ran the command below
+with `shard` taking values 0 through 15.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/production.py \
+  "production-22050-${shard}.npz" --batch-size 4 --batches 8 \
+  --first-batch "$((8 * shard))"
+```
+
+`checks/faddegon_pb/production-22050.npz` retains the node densities,
+integrated yields, and seeds in batch order, with shard settings and hashes.
+Its SHA-256 is
+`8f936bc8e0e418adba53a8f277487252d9fc4076bad769ca4e2850a55bedb99a`.
+
+### Production results
+
+All yields are in photons per steradian per incident electron. PyRITE errors
+are Monte Carlo standard errors. The experimental uncertainty is listed
+separately.
+
+| Observation | Integrated yield above 145 keV |
+|---|---:|
+| PyRITE 3.5° | 2.060 ± 0.078 |
+| PyRITE 4° | 1.925 ± 0.078 |
+| PyRITE 4.5° | 1.795 ± 0.078 |
+| Faddegon 4° | 1.99 ± 0.10 |
+
+The 4° calculation is 3.3% below the measurement. The difference is within
+one combined standard uncertainty (0.127 photons per sr per incident
+electron, adding the quoted experimental and Monte Carlo variances). It
+leaves the accuracy of the approximate apparatus and the direct-escape
+model unresolved. [LA-13440, Table I and Appendix B]
+
+Compared with 4° on the same tracks, the 3.5° yield rises by 0.135 ± 0.012
+and the 4.5° yield falls by 0.129 ± 0.011. At 4°, retaining 65 or 33 nodes
+increases the integrated yield by 0.00065 or 0.00280, respectively, relative
+to the 129-node integral. These are checks of angular dependence and the
+sampled energy quadrature. They leave finite acceptance and apparatus
+effects open.
+
+A quadratic interpolation of each batch's three angular scores, averaged
+with solid-angle weights over the 3.5°–4.5° ring, changes the total by
+−0.0045 ± 0.0009 photons per sr per incident electron (−0.23%). The
+0.145–0.760 MeV change is −0.00058 ± 0.00011 (−0.21%). The interpolation
+weights at 3.5°, 4°, and 4.5° are 0.14587, 0.66667, and 0.18746.
+These paired estimates hold for a distant annulus and the production
+approximation. The effect of the finite distance and the original collimator
+correction remains separate.
+
+| Photon energy (MeV) | PyRITE 4° | Provisional CERN integral |
+|---|---:|---:|
+| 0.145–0.760 | 0.274 ± 0.011 | 0.346 |
+| 0.760–1.780 | 0.561 ± 0.022 | 0.590 |
+| 1.780–4.200 | 0.580 ± 0.024 | 0.573 |
+| 4.200–8.540 | 0.359 ± 0.015 | 0.347 |
+| 8.540–12.580 | 0.125 ± 0.005 | 0.119 |
+
+The first band is 21% below the provisional reference integral. The CERN
+integrals use ordinate values times the LA-13440 candidate bin widths.
+The exact energy binning and covariance remain unresolved. The broad band
+comparison stops at 12.58 MeV to avoid the uncertain reference endpoint
+convention. [CERN numerical record] · [LA-13440, Table I and Appendix B]
+
+In the first band, a linear interpolation between the published centers
+with a constant extension from 0.160 to 0.145 MeV gives 0.3452 photons per
+sr per incident electron. The variable-width estimate is 0.3458. Moving
+every CERN ordinate by its tabulated error in the same direction moves
+the variable-width integral by 0.0123. This is an envelope for shifts of
+that size, with no probability assigned to it. The band contains
+14.24% ± 0.09 percentage points (MC standard error, accounting for the
+shared batches) of the simulated total, versus 17.38% of the measured
+total using the provisional band integral. The difference persists when
+each spectrum is normalized by its own total. [CERN numerical record] ·
+[LA-13440, Table I and Appendix B]
+
+The published Geant4 11.1 benchmark also reported a deficit below about
+0.3 MeV and cited residual collimator effects and charged contamination
+as possible explanations there. In PyRITE's wider low-energy band, 0.052
+of the 0.072 photons per sr per incident electron shortfall lies between
+0.320 and 0.760 MeV. That sub-band retains a 16% deficit against the
+provisional reference. [G4–Med comparison, Section 3.5.3] · [CERN numerical record]
+
+[Transport prerequisite]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1887
+[coupled cylindrical transport]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2089
+[issue #1042]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1042
+[issue #2049]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2049
+[1991 measurement]: https://doi.org/10.1118/1.596667
+[Gierga thesis, Appendix A.2]: https://hdl.handle.net/1721.1/47683
+[Namito and Hirayama, Figure 10]: https://jopss.jaea.go.jp/pdfdata/JAERI-Conf-2000-018.pdf#page=214
+[2008 benchmark, Sections II.A–B]: https://pmc.ncbi.nlm.nih.gov/articles/PMC2736754/
+[2008 benchmark, Sections II.F–G]: https://doi.org/10.1118/1.2975150
+[2008 benchmark, Section II.G]: https://onlinelibrary.wiley.com/doi/pdfdirect/10.1118/1.2975150#page=6
+[G4–Med scoring setup]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8054528/
+[G4–Med comparison, Section 3.5.3]: https://doi.org/10.1002/mp.17678
+[CERN numerical record]: https://geant-val.cern.ch/api/get/348438
+[LA-13440, Table I and Appendix B]: https://mcnp.lanl.gov/pdf_files/TechReport_1999_LANL_LA-13440_GiergaAdams.pdf
