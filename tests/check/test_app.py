@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from pyrite.apps import check
+from pyrite.cli import command as pyrite_cli
 from pyrite.cli.commands import app_validation as check_cli
+from pyrite.console.dashboard import format_job_status
 from tests.helpers.cli import invoke
 
 
@@ -52,16 +54,16 @@ def test_remote_probe_checks_configured_host(monkeypatch):
     assert "BatchMode=yes" in calls[0][0]
 
 
-# Real launcher stdout from issue #40's log (`pyrite job attach`/`status`/`logs`
+# Real launcher stdout from issue #40's log (`pyrite remote job attach`/`status`/`logs`
 # hints trimmed to what the id extraction actually needs).
 _ZHAI_JOB_BANNER = (
     "\nJOB 20260816-084051-40a80198 · SUBMITTED\n"
     "  SLURM     1665\n"
     "  Host      remote-host\n"
     "  Workload  Zhai reproduction\n"
-    "  Monitor   pyrite job attach 20260816-084051-40a80198\n"
-    "  Status    pyrite job status 20260816-084051-40a80198 -vv\n"
-    "  Logs      pyrite job logs 20260816-084051-40a80198 --follow\n"
+    "  Monitor   pyrite remote job attach 20260816-084051-40a80198\n"
+    "  Status    pyrite remote job status 20260816-084051-40a80198 -vv\n"
+    "  Logs      pyrite remote job logs 20260816-084051-40a80198 --follow\n"
     "  Pull      pyrite remote pull --preset zhai  (after completion)\n"
 )
 
@@ -110,29 +112,33 @@ def test_start_remote_zhai_raises_when_banner_is_unparseable(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("report", "expected"),
+    ("persisted", "expected"),
     [
-        ("-- state --\nrunning zhai reproduction since 2026-07-11\n", "running"),
-        ("-- state --\ndone 2026-07-11T12:34:56\n", "done"),
-        ("-- state --\nfailed (exit 1)\nprocess: not running\n", "failed"),
+        ("running zhai reproduction since 2026-07-11", "running"),
+        ("done 2026-07-11T12:34:56", "done"),
+        ("FAILED (exit 1) 2026-07-11T12:34:56", "failed"),
     ],
 )
-def test_remote_zhai_status_parses_job_state(monkeypatch, report, expected):
+def test_remote_zhai_status_parses_job_state(monkeypatch, persisted, expected):
     captured = {}
+    jobid = "20260711-123456-40a80198"
+    # Render through the real status formatter so the parser cannot drift from it.
+    report = format_job_status({"JOB": jobid, "STATE": persisted}, 0)
 
     def fake_run(command, **kwargs):
         captured["command"] = command
-        return subprocess.CompletedProcess(command, 0, report, "")
+        return subprocess.CompletedProcess(command, 0, report + "\n", "")
 
     monkeypatch.setattr(check.subprocess, "run", fake_run)
 
-    state, output = check.remote_zhai_status("20260711-123456")
+    state, output = check.remote_zhai_status(jobid)
 
     assert state == expected
     assert output == report.rstrip()
-    # `pyrite remote status` is retired (commit fa3e0aa1); the live path is
-    # `pyrite job status <jobid>`, not nested under `remote`.
-    assert captured["command"][3:] == ["job", "status", "20260711-123456"]
+    assert captured["command"][3:] == ["remote", "job", "status", jobid]
+    # The command must exist in the live CLI, not just match this test.
+    result = invoke(pyrite_cli, [*captured["command"][3:], "--help"])
+    assert result.exit_code == 0, result.output
 
 
 def test_pull_remote_zhai_uses_live_remote_pull_path(monkeypatch):
