@@ -108,17 +108,25 @@ def test_diagnostics_include_empty_blocks_and_group_photons(monkeypatch):
     )
     scorer = _SCORER["DiagnosticForward"](request, [60], [], {})
 
-    def photons(self, rows, first, n):
-        self.n += n
-        if not first:
-            self._score(
-                np.array([0, 0, 1]),
-                np.array([12, 13, 14]),
-                np.array([1.0, 1.0, 0.7]),
-                np.array([True, False, True]),
-            )
-
-    monkeypatch.setattr(_SCORER["DiscreteForward"], "block", photons)
+    selected = dict(
+        electron_id=np.array([0, 0, 1]),
+        flight_id=np.array([0, 1, 0]),
+        substep_id=np.zeros(3, dtype=int),
+        hard_radiative_k_eV=np.array([12000, 13000, 14000]),
+        hard_radiative_direction=np.array([[0, 0, 1], [0, 0, 1], [np.sqrt(0.51), 0, 0.7]]),
+        r_mid=np.zeros((3, 3)),
+        L_ang=np.ones(3),
+        v_hat=np.zeros((3, 3)),
+    )
+    blocks = iter([selected, None])
+    monkeypatch.setattr(scorer, "_gather", lambda rows: next(blocks))
+    namespace = _SCORER["DiscreteForward"].block.__globals__
+    monkeypatch.setitem(namespace, "complete_hard_radiative_events", lambda *a, **kw: None)
+    monkeypatch.setitem(
+        namespace,
+        "scene_first_interactions_cuda",
+        lambda *a, **kw: {"layer": np.array([-1, 0, -1])},
+    )
     rows = dict(
         electron_id=np.array([1, 0]),
         event_kind=np.array([Event.EXIT_TOP, Event.EXIT_BOTTOM]),
@@ -127,6 +135,7 @@ def test_diagnostics_include_empty_blocks_and_group_photons(monkeypatch):
     scorer.start(33)
     scorer.block(rows, 0, 2)
     scorer.block(rows, 2, 2)
+    assert scorer.profile()["event_counts"] == {"candidates": 3, "in_cone": 3}
     stats = scorer.record()["diagnostics"]
     assert stats["transmitted"]["mean"] == stats["backscattered"]["mean"] == 0.5
     assert stats["transmitted_energy_keV"]["mean"] == 100

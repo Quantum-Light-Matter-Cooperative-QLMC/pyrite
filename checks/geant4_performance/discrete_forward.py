@@ -296,16 +296,18 @@ class DiagnosticForward(DiscreteForward):
         self.stats["transmitted_energy_keV"].add_block(
             np.where(fate == Event.EXIT_BOTTOM, energy, 0)
         )
-        self.counts = {stage: np.zeros(n) for stage in ("source", "escape")}
+        self.primary_counts = {stage: np.zeros(n) for stage in ("source", "escape")}
         super().block(rows, first, n)
-        for stage, values in self.counts.items():
+        for stage, values in self.primary_counts.items():
             self.stats[stage + "_yield"].add_block(values)
-        self.stats["source_escape_product"].add_block(self.counts["source"] * self.counts["escape"])
+        self.stats["source_escape_product"].add_block(
+            self.primary_counts["source"] * self.primary_counts["escape"]
+        )
 
     def _add(self, angle, stage, owner, bins, energy, weight=None):
         super()._add(angle, stage, owner, bins, energy, weight)
         if angle == self.request_angle:
-            np.add.at(self.counts[stage], owner, 1 if weight is None else weight)
+            np.add.at(self.primary_counts[stage], owner, 1 if weight is None else weight)
 
     def record(self):
         return dict(
