@@ -33,6 +33,8 @@ pixi run --locked test \
   tests/path/to/test.py -k test_name
 ```
 
+Avoid:
+
 - Snapshotting a large array when a physical invariant is the real contract.
 - Using a tolerance wide enough to hide the reported regression.
 - Sharing implementation helpers with the expected-value calculation.

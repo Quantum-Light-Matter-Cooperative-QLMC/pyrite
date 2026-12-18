@@ -1,6 +1,4 @@
 # Update Repository Map
 
-Use the mirrored `repo-orientation` skill, then run
-`pixi run pyrite-dev repo-map`.
-Update `docs/repo_map.md` for:
+Use the mirrored `repo-orientation` skill to update the repository map for:
 $ARGUMENTS
