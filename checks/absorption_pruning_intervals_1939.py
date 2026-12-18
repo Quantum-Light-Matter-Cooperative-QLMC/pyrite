@@ -8,6 +8,7 @@ box assumes the observed-error gate holds; it cannot certify that assumption.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -22,6 +23,10 @@ OFFSETS = (207, 205, 214, 208, 212, 202, 201, 215)
 ALPHA = 0.01 / (6 * 5)
 TARGET = {"max_centered_variance_share": 0.35, "min_realizations": 8}
 VOV_LIMIT = 0.25
+# At most one product, 512 additions, seven tree levels, 256 tile updates, two divisions.
+# Allow extra operations for host endpoints. eps is twice the unit roundoff.
+_ERROR = (1 + 512 + 7 + 256 + 2 + 8) * np.finfo(float).eps
+REDUCTION_GAMMA = _ERROR / (1 - _ERROR)
 
 
 def check_inputs(output, bound):
@@ -50,17 +55,18 @@ def node_boxes(output, bound):
     }
 
 
-def fp64_box(p, c, dispatch):
-    """Conditional reduction bound for the single-element W screen only.
-
-    Assume identical nonnegative retained terms, normal arithmetic and a
-    certificate covering computed dropped terms. This does not bound changes
-    in interpolation, device math or FP32 admission. Count all photon blocks
-    against the tile cap even though they update disjoint node ranges.
-    """
+def check_dispatch(dispatch, block_rows=None):
+    """Bound the number of tile additions to any one output node."""
     n = dispatch["spectrum_launches"]
+    depth = n
+    if block_rows is not None:
+        # Only use this refinement after verifying disjoint grid slices.
+        tiles = [(count + 65535) // 65536 for count in block_rows]
+        if sum(block_rows) != dispatch["scored_rows"] or sum(tiles) != n:
+            raise ValueError("kernel row or launch count differs")
+        depth = max(tiles)
     if not (
-        0 < n <= 256
+        0 < depth <= 256
         and n == dispatch["launches"] == dispatch["escape_geometry"]["single"]
         and dispatch["threads"] == 128
         and dispatch["row_tile"] == 65536
@@ -81,11 +87,19 @@ def fp64_box(p, c, dispatch):
         )
     ):
         raise ValueError("unadmitted FP64 dispatch")
+
+
+def fp64_box(p, c, dispatch):
+    """Conditional reduction bound for the single-element W screen only.
+
+    Assume identical nonnegative retained terms, normal arithmetic and a
+    certificate covering computed dropped terms. This does not bound changes
+    in interpolation, device math or FP32 admission. Count all photon blocks
+    against the tile cap even though they update disjoint node ranges.
+    """
+    check_dispatch(dispatch)
     check_inputs(p, c)
-    # At most one product, 512 additions, seven tree levels, 256 tile updates, two divisions.
-    # Allow extra operations for host endpoints. eps is twice the unit roundoff.
-    e = (1 + 512 + 7 + 256 + 2 + 8) * np.finfo(float).eps
-    g = e / (1 - e)
+    g = REDUCTION_GAMMA
     # Same unrounded retained sum R, omitted sum D in [0,C]. For normal arithmetic:
     # P=R*(1+deltaP), A=(R+D)*(1+deltaA), |delta|<=g.
     lo = np.maximum(0, np.nextafter(p * (1 - g) / (1 + g), -np.inf))
@@ -237,7 +251,68 @@ def audit_single(root, rows, retained, baseline, windows):
     return timing(rows)
 
 
-def replay(root, scales, *, single_fp64=False):
+def check_partition(p, full, dropped, certificate, dispatch):
+    """Audit independently reduced dropped contributions without subtracting spectra."""
+    lo, hi = fp64_box(p, certificate, dispatch)
+    if any(
+        x.shape != p.shape or not np.isfinite(x).all() or np.any(x < 0) for x in (full, dropped)
+    ):
+        raise ValueError("invalid partition scores")
+    if np.any((full < lo) | (full > hi)):
+        raise ValueError("full score outside conditional box")
+    # D and P each have one reduction error. Their sum has at most that
+    # same relative error since their contributions are nonnegative.
+    g = REDUCTION_GAMMA
+    if np.any(dropped / (1 - g) > certificate):
+        raise ValueError("dropped upper estimate exceeds certificate")
+    total = p + dropped
+    if np.any((full < total * (1 - g) / (1 + g)) | (full > total * (1 + g) / (1 - g))):
+        raise ValueError("partition does not reconstruct full score")
+    ratio = np.divide(dropped, certificate, out=np.zeros_like(p), where=certificate > 0)
+    return dict(positive_nodes=int(np.count_nonzero(dropped)), max_ratio=float(ratio.max()))
+
+
+def audit_terms(root, retained, baseline):
+    """Cross-check the device audit against earlier, uninstrumented single-score requests."""
+    result = {}
+    for offset, p, f in zip(OFFSETS, retained, baseline, strict=True):
+        logs = json.loads((root / f"{offset}.json").read_text())
+        blocks = logs["P"]["blocks"]
+        if not blocks or any(logs[k]["blocks"] != blocks for k in ("F", "D")):
+            raise ValueError("retained inputs differ")
+        if any(len(b["terms"]) != 13 or not 0 <= b["kept"] <= b["n"] for b in blocks):
+            raise ValueError("invalid kernel argument record")
+        with np.load(root / f"{offset}.npz", allow_pickle=False) as data:
+            for key, expected in (
+                ("grid", p["E_grid_brem"]),
+                ("P", p["brem_wide"]),
+                ("F", f["brem_wide"]),
+            ):
+                if not np.array_equal(data[key], expected):
+                    raise ValueError(f"changed {key} at offset {offset}")
+            # F and D retain all rows across eight disjoint photon blocks.
+            # Check the actual grid bytes before counting launches per block.
+            grid = data["grid"]
+            expected = [
+                hashlib.sha256(grid[i : i + 512].tobytes()).hexdigest()
+                for i in range(0, grid.size, 512)
+            ]
+            if [b["constants"][1] for b in blocks] != expected:
+                raise ValueError("unexpected photon block partition")
+            for k in "PFD":
+                counts = [b["kept" if k == "P" else "n"] for b in blocks]
+                check_dispatch(logs[k]["dispatch"], counts)
+                check_inputs(data["P"], data[k + "C"])
+            result[offset] = check_partition(
+                data["P"], data["F"], data["D"], p["brem_omission_bound"], logs["P"]["dispatch"]
+            )
+            result[offset]["blocks"] = len(blocks)
+    return result
+
+
+def replay(root, scales, *, single_fp64=False, terms=None):
+    if terms is not None and not single_fp64:
+        raise ValueError("term replay requires --single-fp64")
     design = root / "design.json"
     if (
         file_sha256(design) != "e783a2a2fb8b08628ff95ba9bb38fc1e9893f2b66b6eec50175abe4a8d3d64f4"
@@ -302,6 +377,8 @@ def replay(root, scales, *, single_fp64=False):
     report = {"offsets": OFFSETS, "analog": reference}
     if single_fp64:
         report["timing"] = audit_single(root, rows, retained, baseline, windows)
+    if terms is not None:
+        report["terms"] = audit_terms(terms, retained, baseline)
     for name, (low, high, lower, upper, decisions) in plans.items():
         outside = (analog < low) | (analog > high)
         report[name] = dict(
@@ -335,10 +412,13 @@ if __name__ == "__main__":
         action="store_true",
         help="Audit an A/F/P single-score archive against unpruned FP64",
     )
+    parser.add_argument(
+        "--terms", type=Path, help="Matched P/F/D kernel input and partition archive"
+    )
     args = parser.parse_args()
     print(
         json.dumps(
-            replay(args.archive, args.scales, single_fp64=args.single_fp64),
+            replay(args.archive, args.scales, single_fp64=args.single_fp64, terms=args.terms),
             indent=2,
             allow_nan=False,
         )

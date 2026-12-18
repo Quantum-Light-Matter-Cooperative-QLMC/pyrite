@@ -125,3 +125,48 @@ def test_timing_gate_uses_paired_auto_requests():
     assert not _CHECK["timing"](rows)["timing_pass"]
     with pytest.raises(ValueError, match="unexpected timing order"):
         _CHECK["timing"](rows[1:])
+
+
+def test_partition_resolves_contributions_lost_in_subtraction():
+    retained = np.array([1.0, 2.0])
+    dropped = np.array([1e-20, 0.0])
+    full = retained + dropped
+    assert np.array_equal(full, retained)
+    report = _CHECK["check_partition"](retained, full, dropped, 2 * dropped, _single_layer())
+    assert report == {"positive_nodes": 1, "max_ratio": 0.5}
+
+
+def test_partition_checks_drop_and_reconstruction_separately():
+    retained = np.ones(1)
+    dropped = np.array([1e-8])
+    with pytest.raises(ValueError, match="dropped upper"):
+        _CHECK["check_partition"](retained, retained + dropped, dropped, dropped, _single_layer())
+    with pytest.raises(ValueError, match="reconstruct"):
+        _CHECK["check_partition"](retained, retained, dropped, 2 * dropped, _single_layer())
+
+
+def test_changed_retained_kernel_input_rejected(tmp_path, monkeypatch):
+    import json
+
+    audit = _CHECK["audit_terms"]
+    monkeypatch.setitem(audit.__globals__, "OFFSETS", (207,))
+    logs = {k: {"blocks": [{"terms": ["a"] * 13}]} for k in "PFD"}
+    logs["F"]["blocks"][0]["terms"][6] = "b"
+    (tmp_path / "207.json").write_text(json.dumps(logs))
+    with pytest.raises(ValueError, match="retained inputs differ"):
+        audit(tmp_path, [{}], [{}])
+
+
+def test_disjoint_photon_blocks_bound_per_node_depth():
+    dispatch = _single_layer() | dict(
+        spectrum_launches=320,
+        launches=320,
+        escape_geometry={"single": 320},
+        scored_rows=320 * 65536,
+    )
+    verify = _CHECK["check_dispatch"]
+    verify(dispatch, [40 * 65536] * 8)
+    with pytest.raises(ValueError, match="unadmitted FP64 dispatch"):
+        verify(dispatch, [257 * 65536, 63 * 65536])
+    with pytest.raises(ValueError, match="launch count"):
+        verify(dispatch, [40 * 65536] * 7)
