@@ -12,6 +12,7 @@ from checks.channeling_submev_scattering import (
     phase_errors,
     propagate,
     scattering_step,
+    single_kick,
 )
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
@@ -195,3 +196,57 @@ def test_forward_block_exponential(profile, steps):
     power, trace = propagate(model, zero, 0.8, 2, 70, 1.0, 0.31, 100, steps, recoil_py_eV=50_000)
     assert power == pytest.approx(1.6930354626362885e-08, abs=2e-17, rel=0)
     assert trace == pytest.approx(1, abs=2e-14, rel=0)
+
+
+def test_single_kick_vacuum_endpoints(profile):
+    # A kink between two infinite free tracks gives the difference of
+    # their vacuum endpoint amplitudes, independent of kink position.
+    free = replace(profile, potential_eV=np.zeros_like(profile.potential_eV))
+    theta = 0.25
+
+    def endpoint(x, y):
+        zi, zf, j, _ = forward_orders(x * HBARC_EV_ANG, y * HBARC_EV_ANG, 70, 70 * np.sin(theta))
+        return (
+            (j * np.cos(theta) - np.sin(theta))
+            * HBARC_EV_ANG
+            / (1000 * (zi - zf - 70 * np.cos(theta)))
+        )
+
+    expected = (endpoint(1, 0) - endpoint(-39, 80)) ** 2
+    actual = single_kick(free, 1, 2, 1, theta, -40, 80, 8)
+    np.testing.assert_allclose(actual, np.full(9, expected), rtol=1e-10, atol=0)
+
+
+def test_kick_absorbing_film(profile):
+    # Independent Maxwell solve and direct integration in cr-submev-single-kick.
+    # Allow for shell subtraction and cancellation of the exterior amplitudes.
+    model = replace(profile, period_ang=2 * np.pi / 3, potential_eV=np.array([0, 2j, 1]))
+    actual = single_kick(model, 0.8, 2, 0.82 + 0.12j, 0.31, 2.3, -8.4, 4)
+    np.testing.assert_allclose(
+        actual,
+        [
+            0.00011136455624795167,
+            0.00011199405532557325,
+            0.00010924478790288012,
+            0.00011399776316484154,
+            0.00010362563842102123,
+        ],
+        rtol=0,
+        atol=2e-16,
+    )
+
+
+def test_kick_zero_and_forward_domain(profile):
+    kernel = tds_kernel(profile, 500_000, n_cells=1, max_order=1)
+    zero = replace(
+        kernel,
+        momentum_kernel=np.zeros_like(kernel.momentum_kernel),
+        diagonal_coefficients=np.zeros_like(kernel.diagonal_coefficients),
+    )
+    eps = 0.82 + 0.12j
+    reference, _ = propagate(profile, zero, 1, 3, 70, eps, 0.25, 100, 1, recoil_py_eV=0)
+    np.testing.assert_allclose(
+        single_kick(profile, 1, 3, eps, 0.25, 0, 0, 7), reference, rtol=1e-11, atol=0
+    )
+    with pytest.raises(ValueError, match="propagating forward"):
+        single_kick(profile, 1, 3, eps, 0.25, 0, 500, 7)

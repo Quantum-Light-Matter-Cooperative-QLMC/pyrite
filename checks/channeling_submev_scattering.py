@@ -125,6 +125,7 @@ def _segments(
     *,
     recoil_py_eV=None,
     incident=0,
+    matrices=False,
 ):
     """Exact coherent p-mode transfer per cell and exterior leg coefficients.
 
@@ -207,12 +208,19 @@ def _segments(
     transfer[:, :size, :size] = ui
     transfer[:, size:, size:] = uf
 
-    def advance(rho, index):
+    def matrix(index):
         transfer[:, size:, :size] = (
             np.exp(1j * optical * (1 - (index + 1) / steps)) * down
             + np.exp(1j * optical * (1 + index / steps)) * up
         )
-        return transfer @ rho @ _adjoint(transfer)
+        return transfer
+
+    if matrices:
+        return left, matrix, right
+
+    def advance(rho, index):
+        step = matrix(index)
+        return step @ rho @ _adjoint(step)
 
     return left, advance, right
 
@@ -442,16 +450,88 @@ def recoil_rows(profile, eps):
                 }
 
 
+def single_kick(profile, k_inv_ang, cutoff, eps, theta, dx, dy, steps):
+    """Dimensionless p power for a single kick at each depth j/steps.
+
+    Schulz et al. Eq. (14) with cr-submev-forward-recoil, 500 keV,
+    100 nm and 70 eV. Apply the same phase ramp (dx, dy in inverse Å)
+    to both sectors by translating their basis centres. Positive z
+    roots only. Zero shift recovers the unbroken film at every depth.
+
+    Validation: cr-submev-single-kick
+    """
+    if steps < 1 or not 0 <= theta < np.pi / 2 or eps.imag < 0:
+        raise ValueError("require positive steps, forward photon and passive film")
+
+    def path(x, y):
+        return _segments(
+            profile,
+            np.zeros(1),
+            x,
+            cutoff,
+            70,
+            eps,
+            theta,
+            1000 / HBARC_EV_ANG,
+            steps,
+            recoil_py_eV=y * HBARC_EV_ANG,
+            matrices=True,
+        )
+
+    left, before, _ = path(k_inv_ang, 0)
+    _, after, right = path(k_inv_ang + dx, dy)
+    size = 2 * cutoff + 1
+    prefix = np.zeros((steps + 1, 2 * size), complex)
+    prefix[0, cutoff], prefix[0, size + cutoff] = 1, left
+    for j in range(steps):
+        prefix[j + 1] = before(j)[0] @ prefix[j]
+
+    # Propagate the exit projection back to each kick plane. This is
+    # composition of linear maps, with no complex conjugation.
+    suffix = np.hstack((np.diag(right[0]), np.eye(size)))
+    power = np.empty(steps + 1)
+    for j in range(steps, -1, -1):
+        power[j] = np.sum(abs(suffix @ prefix[j]) ** 2)
+        if j:
+            suffix = suffix @ after(j - 1)[0]
+    return power
+
+
+def kick_rows(profile, eps):
+    """Sample both x signs and an out-of-plane shift beyond the joint window."""
+    for cutoff, steps in ((12, 128), (12, 256), (24, 256), (24, 512)):
+        for theta in (0.05, 0.25):
+            for dx, dy in ((0, 0), (-40, 0), (40, 0), (0, 80), (40, 80), (-40, 80)):
+                power = single_kick(
+                    profile, 0.35 * profile.g_inv_ang, cutoff, eps, theta, dx, dy, steps
+                )
+                yield dict(
+                    electron_cutoff=cutoff,
+                    steps=steps,
+                    theta_rad=theta,
+                    dx_inv_ang=dx,
+                    dy_inv_ang=dy,
+                    entrance=power[0],
+                    centre=power[steps // 2],
+                    exit=power[-1],
+                    uniform_depth_mean=np.trapezoid(power) / steps,
+                )
+
+
 def main():
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     eps = optics.epsilon(70)
-    if sys.argv[1:] not in ([], ["--boundary"], ["--recoil"]):
+    if sys.argv[1:] not in ([], ["--boundary"], ["--recoil"], ["--kick"]):
         raise SystemExit(
-            "usage: python -m checks.channeling_submev_scattering [--boundary | --recoil]"
+            "usage: python -m checks.channeling_submev_scattering [--boundary | --recoil | --kick]"
         )
     if sys.argv[1:]:
-        recoil = sys.argv[1] == "--recoil"
+        rows, settings = {
+            "--kick": (kick_rows, {}),
+            "--recoil": (recoil_rows, {"cells": 7, "padding": 18}),
+            "--boundary": (boundary_rows, {"cells": 7, "steps": 128}),
+        }[sys.argv[1]]
         json.dump(
             {
                 "medium": "diamond(111)",
@@ -464,9 +544,8 @@ def main():
                 "polarization": "p",
                 "optical_sha256": optics.source_sha256,
                 "incident_k_over_g": 0.35,
-                "cells": 7,
-                **({"padding": 18} if recoil else {"steps": 128}),
-                "rows": list(recoil_rows(profile, eps) if recoil else boundary_rows(profile, eps)),
+                **settings,
+                "rows": list(rows(profile, eps)),
             },
             sys.stdout,
             allow_nan=False,

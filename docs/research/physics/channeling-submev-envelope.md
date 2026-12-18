@@ -924,6 +924,43 @@ with a Fortran compiler and the vendored ELSEPA sources.
 pixi run --locked python -m checks.channeling_submev_tail
 ```
 
+## One large forward kick
+
+How much does a missed event matter for a photon? Keep the same
+500 keV diamond(111) incident wave ($k/g=0.35$), 100 nm film and
+70 eV p mode in the $xz$ plane. Apply [one prescribed shift](../../validation/channeling/cr-submev-single-kick.md)
+outside the order 9, 64 Å⁻¹ window. Average power uniformly over kick
+depth, including the interference with both exterior legs. The table
+divides each mean by the no-kick power at the same observation angle
+($1.8574\times10^{-5}$ and $1.3884\times10^{-4}$ respectively).
+
+| Shift $(d_x,d_y)$ in Å⁻¹ | 50 mrad | 250 mrad |
+| --- | ---: | ---: |
+| (−40, 0) | 7.062 | 1.035 |
+| (+40, 0) | 3.145 | 0.726 |
+| (0, 80) | 0.730 | 0.614 |
+| (+40, 80) | 2.866 | 0.602 |
+| (−40, 80) | 5.103 | 0.592 |
+
+For the negative x kick alone at 50 mrad the entrance and exit powers
+differ by a factor of 21. Uniform depth is a diagnostic choice. The
+actual collision rate can depend on the electron distribution. Raising
+the electron cutoff from 12 to 24 at 256 depth intervals changes the
+means by less than $6\times10^{-8}$ relative. Doubling the interval
+count at cutoff 24 changes them by less than $8\times10^{-6}$ relative.
+
+The direction and depth dependence prevent using the missed optical
+depth alone as a photon correction. These samples carry no angular
+weights. Backward events remain in the separate optical-depth budget
+above. The forward roots cannot describe their return to the entrance.
+The powers include interface radiation and do not isolate a line.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering --kick
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It
