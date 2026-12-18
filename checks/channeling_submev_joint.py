@@ -92,19 +92,23 @@ def partition_bins(bins, inner_order, inner_bin):
     return predicted, residual
 
 
-def joint_generator(kernel, bins, grid, width):
+def joint_generator(kernel, bins, grid, width, *, complex_gain=False):
     """Common screen generator in inverse Å for a padded periodic y grid.
 
     Fourier transform the signed gain as in cr-planar-exit-out-of-plane.
+    Preserve complex spatial gain for angular amplitudes. The original
+    projected comparison averages with the conjugate screen.
     Loss uses the zero-frequency diagonal for every frequency. At eta=0
     this reduces to the marginal screen of cr-submev-scattering-overlap.
 
-    Validation: cr-submev-joint-transfer
+    Validation: cr-submev-joint-transfer, cr-submev-angular-amplitudes
     """
     if width < 2 * len(bins) - 1:
         raise ValueError("y grid must resolve all signed transfers")
-    gain = np.stack([replace(kernel, momentum_kernel=b).cell_kernel(grid).real for b in bins])
-    diagonal = np.diag(gain.sum(axis=0)[0])
+    gain = np.stack([replace(kernel, momentum_kernel=b).cell_kernel(grid) for b in bins])
+    if not complex_gain:
+        gain = gain.real
+    diagonal = np.diag(gain.sum(axis=0)[0]).real
     cosine = np.cos(2 * np.pi * np.outer(np.fft.fftfreq(width), np.arange(len(bins))))
     return np.tensordot(cosine, gain, axes=1) - (diagonal[:, None] + diagonal) / 2
 
@@ -123,6 +127,7 @@ def joint_power(
     *,
     forward=True,
     y_padding=None,
+    complex_gain=False,
 ):
     """Resolve power and electron trace by final y bin for a 100 nm film.
 
@@ -131,7 +136,7 @@ def joint_power(
     p mode has q_y=0, so the sectors share each y kick. Start at p_y=0.
     In the quadratic limit the common y phase drops out of each block.
 
-    Validation: cr-submev-joint-transfer
+    Validation: cr-submev-joint-transfer, cr-submev-angular-amplitudes
     """
     if y_padding is None:
         y_padding = len(bins) - 1
@@ -154,7 +159,9 @@ def joint_power(
         recoil_py_eV=py if forward else None,
         incident=incident,
     )
-    generator = joint_generator(kernel, bins, 2 * (cutoff + padding) + 1, len(y) + 2 * y_padding)
+    generator = joint_generator(
+        kernel, bins, 2 * (cutoff + padding) + 1, len(y) + 2 * y_padding, complex_gain=complex_gain
+    )
     half = np.exp(generator * (500 / steps))
     outputs = _evolve(
         cutoff,

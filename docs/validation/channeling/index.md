@@ -23,6 +23,7 @@ cr-submev-transition-current
 cr-submev-scattering-overlap
 cr-submev-forward-recoil
 cr-submev-joint-transfer
+cr-submev-angular-amplitudes
 cr-submev-transfer-partition
 cr-submev-local-kick
 cr-submev-weighted-kick

@@ -1163,6 +1163,57 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-windows.json`
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --windows
 ```
 
+### Angular phases at fixed differential cross section
+
+The [finite forward comparison](../../validation/channeling/cr-submev-angular-amplitudes.md)
+uses the same diamond(111) wave, 500 keV incident energy, 100 nm film
+and 70 eV p mode. Turning off high-energy factorization in ELSEPA 2020
+(`IHEF=0`) gives complex direct and spin-flip amplitudes for a free
+carbon atom. Interpolate their real and imaginary parts linearly in
+the squared half-angle sine. Compare the unpolarized spin trace with
+a positive scalar amplitude equal to the square root of the same
+differential cross section. The two calculations have equal cell-mean
+depths. Their off-diagonal gains can differ, so each calculation takes
+its own spatial loss from the same gain.
+
+Use normal incidence for the collision law on both histories. Include
+longitudinal momentum transfer in the isotropic displacement average
+at each screen. Reset spin after each event. Keep the complex spatial
+gain and remove the two unmatched positive transfer bins. For order
+$H$ the common limits are $|q_x|\le (H+1/6)g$ and
+$|q_y|\le 128H/17$ in inverse Å, where $g$ is the reciprocal period.
+The film uses 16 depth steps and the same electron grid as the
+preceding window study. The change of aperture, scattering law and
+step count precludes attributing a difference from that study to
+phases alone.
+
+The last two columns give the change in matched photon power in
+parts per million relative to the scalar control.
+
+| Transfer order | Quadrature order | Mean depth | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: | ---: |
+| 13 | 8 | 0.0297587 | +69.129 | +12.406 |
+| 13 | 16 | 0.0297603 | +69.131 | +12.406 |
+| 17 | 8 | 0.0305088 | +71.676 | +12.977 |
+
+At order 13, doubling quadrature order changes the paired differences
+by less than 0.003 parts per million. At quadrature order 8, widening
+the transfer window changes the spin-traced power by +0.519% and
+−0.0245% respectively. The window matters more than the phase and spin
+choice at both angles. Electron trace loss is below 0.0000052.
+
+The comparison replaces the entire finite thermal gain once. It adds
+no separate tail. The power includes interface radiation. Neither
+grazing nor backward paths are evaluated. A free-atom amplitude applied
+at normal incidence cannot establish the scattering phase of a tilted
+crystal wave or bound the isolated line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-amplitudes.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

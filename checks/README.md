@@ -267,6 +267,7 @@ the same catalog, precision and GPU.
 | `channeling_submev_zone.py` | Boundary-split Bloch quadrature for diamond(111) 500 keV entry and frozen film response (#585). |
 | `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces and average over incident tilt (#585). |
 | `channeling_submev_joint.py` | Resolve joint thermal kicks and partition their covariance (`--partition`) in the matched diamond film (#585). |
+| `channeling_submev_amplitudes.py` | Compare complex free-carbon and scalar amplitudes at equal differential cross section in diamond(111) (#585). |
 | `channeling_submev_tail.py` | Compare diamond thermal transfer windows (`--windows`) against full-angle carbon panels and weight the forward photon response (`--power` uniform, `--local` density dependent, #585). |
 | `channeling_submev_scattering.py` | Test common thermal scattering on both electron histories of a matched p mode (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |
@@ -656,6 +657,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `channeling_submev_zone.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON collisionless entry and relative film response |
 | `channeling_submev_match.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON all-band relative mode powers and interference |
 | `channeling_submev_joint.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | Diagnostic JSON with matched fixed and diffusing in-plane momentum, power and trace loss |
+| `channeling_submev_amplitudes.py` | Local CPU, single thread | Vendored ELSEPA, Fortran compiler and diamond profile, run as a module | Diagnostic JSON with matched powers and finite forward depths |
 | `channeling_submev_tail.py` | Local CPU, single thread | Vendored ELSEPA, Fortran compiler and diamond profile, run as a module | Diagnostic JSON with single-scattering depths, matched window powers, transport moments or uniform and local first-order power changes |
 | `channeling_submev_scattering.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | JSON fixed-direction power, electron trace and cutoff sensitivity. Add `--boundary` for padded screens and free phase errors or `--recoil` for the matched forward comparison. Use `--kick` for depth-dependent single-kick power |
 | `coherent_flat_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Review |

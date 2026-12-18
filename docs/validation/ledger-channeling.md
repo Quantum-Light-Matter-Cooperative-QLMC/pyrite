@@ -305,6 +305,16 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-angular-amplitudes`
+
+- **Claim:** Finite forward thermal gain from normal-incidence free-atom complex amplitudes and a scalar equal-cross-section control. Compare unpolarized spin traces per collision with matched loss. Assume isotropic Gaussian displacements including longitudinal transfer, a single plane at fixed depth, and no spin memory.
+- **Code:** `checks/channeling_submev_amplitudes.py::{angular_gain,angular_bins}`, `checks/channeling_submev_joint.py::{joint_generator,joint_power}`
+- **Source:** ELSEPA 2020 `elsepa2020.f` DPWA and scatamp.dat (direct and spin-flip amplitudes), Pauli trace, [Einstein covariance](channeling/cr-lindblad-jump-operators.md), [angular measure](channeling/cr-submev-transfer-tail.md) and [common screen](channeling/cr-submev-joint-transfer.md).
+- **Status:** rederived
+- **Checks:** Zero variance, equal diagonals, positivity and common phase invariance.
+- **Anchor:** `tests/check/test_channeling_submev_amplitudes.py` checks internal limits.
+- **Notes:** #585. [Derivation](channeling/cr-submev-angular-amplitudes.md). Finite forward sensitivity only.
+
 ## `cr-submev-transfer-partition`
 
 - **Claim:** Orthogonal prediction from retained transfer orders splits each finite thermal covariance into two positive event channels with additive matched gain and loss. The residual is confined to exterior transfers for resolved inner rank.
