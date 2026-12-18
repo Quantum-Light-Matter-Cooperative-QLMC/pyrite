@@ -62,3 +62,66 @@ def test_bad_certificate_refused(bound):
         ValueError, match=r"invalid score or bound|certificate requires full-score audit"
     ):
         node_boxes(np.ones(1), np.array([bound]))
+
+
+def _single_layer():
+    return dict(
+        spectrum_launches=256,
+        launches=256,
+        escape_geometry={"single": 256},
+        threads=128,
+        row_tile=65536,
+        node_split=1,
+        reciprocal=True,
+        refusals={},
+        p0_launches=0,
+        p0_attenuation=False,
+        p0_coefficients="",
+        mixed_cells=False,
+        mixed_attenuation=False,
+        compound_launches=0,
+        reduce_launches=0,
+    )
+
+
+def test_fp64_contains_extreme_rounding_and_zero_omission():
+    retained = np.array([1.0, 2.0])
+    bound = np.array([1.0e-9, 0.0])
+    # Worst directed relative errors at every stage in opposite directions.
+    u = np.finfo(float).eps / 2
+    gamma = 778 * u / (1 - 778 * u)
+    for sign in (-1, 1):
+        p = retained * (1 + sign * gamma)
+        lo, hi = _CHECK["fp64_box"](p, bound, _single_layer())
+        for dropped in (0, bound):
+            analog = (retained + dropped) * (1 - sign * gamma)
+            assert np.all((lo <= analog) & (analog <= hi))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"node_split": 2},
+        {"threads": 64},
+        {"mixed_attenuation": True},
+        {"p0_launches": 1},
+        {"refusals": {"empty_population": 1}},
+        {"spectrum_launches": 257, "launches": 257, "escape_geometry": {"single": 257}},
+    ],
+)
+def test_fp64_rejects_uncovered_dispatch(change):
+    with pytest.raises(ValueError, match="unadmitted FP64 dispatch"):
+        _CHECK["fp64_box"](np.ones(1), np.zeros(1), _single_layer() | change)
+
+
+def test_timing_gate_uses_paired_auto_requests():
+    rows = [
+        dict(order=order, A={"seconds": 10.0}, F={"seconds": 20.0}, P={"seconds": 9.0})
+        for order in ["APF", "PFA", "FAP", "PAF", "AFP", "FPA", "APF", "PFA"]
+    ]
+    rows[0]["P"]["seconds"] = 11.0
+    assert _CHECK["timing"](rows)["timing_pass"]
+    rows[1]["P"]["seconds"] = 11.0
+    assert not _CHECK["timing"](rows)["timing_pass"]
+    with pytest.raises(ValueError, match="unexpected timing order"):
+        _CHECK["timing"](rows[1:])

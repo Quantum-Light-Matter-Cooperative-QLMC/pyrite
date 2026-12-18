@@ -24,8 +24,7 @@ TARGET = {"max_centered_variance_share": 0.35, "min_realizations": 8}
 VOV_LIMIT = 0.25
 
 
-def node_boxes(output, bound):
-    """Compare ideal omission with a sensitivity test for the production scorer."""
+def check_inputs(output, bound):
     if (
         output.shape != bound.shape
         or output.ndim != 1
@@ -33,17 +32,67 @@ def node_boxes(output, bound):
         or any(not np.isfinite(x).all() or np.any(x < 0) for x in (output, bound))
     ):
         raise ValueError("invalid score or bound")
-    # If |A-P| <= 1e-6 max(P, 1e-9 peak(A)) + 1e-12 peak(A), then
-    # peak(A) <= peak(P) + (1e-6 + 1e-12) peak(A) when peak(A) >= peak(P).
-    peak = output.max() / (1 - 1e-6 - 1e-12)
     # Apply a retained-peak screen before opening the analog archive.
     if np.any(bound > 1e-6 * np.maximum(output, 1e-9 * output.max())):
         raise ValueError("certificate requires full-score audit")
+
+
+def node_boxes(output, bound):
+    """Compare ideal omission with a sensitivity test for the production scorer."""
+    check_inputs(output, bound)
+    # If |A-P| <= 1e-6 max(P, 1e-9 peak(A)) + 1e-12 peak(A), then
+    # peak(A) <= peak(P) + (1e-6 + 1e-12) peak(A) when peak(A) >= peak(P).
+    peak = output.max() / (1 - 1e-6 - 1e-12)
     radius = 1e-6 * np.maximum(output, 1e-9 * peak) + 1e-12 * peak
     return {
         "omission_only": (output, output + bound),
         "conditional_node_gate": (np.maximum(output - radius, 0), output + radius),
     }
+
+
+def fp64_box(p, c, dispatch):
+    """Conditional reduction bound for the single-element W screen only.
+
+    Assume identical nonnegative retained terms, normal arithmetic and a
+    certificate covering computed dropped terms. This does not bound changes
+    in interpolation, device math or FP32 admission. Count all photon blocks
+    against the tile cap even though they update disjoint node ranges.
+    """
+    n = dispatch["spectrum_launches"]
+    if not (
+        0 < n <= 256
+        and n == dispatch["launches"] == dispatch["escape_geometry"]["single"]
+        and dispatch["threads"] == 128
+        and dispatch["row_tile"] == 65536
+        and dispatch["node_split"] == 1
+        and dispatch["reciprocal"]
+        and not any(
+            dispatch[k]
+            for k in (
+                "refusals",
+                "p0_launches",
+                "p0_attenuation",
+                "p0_coefficients",
+                "mixed_cells",
+                "mixed_attenuation",
+                "compound_launches",
+                "reduce_launches",
+            )
+        )
+    ):
+        raise ValueError("unadmitted FP64 dispatch")
+    check_inputs(p, c)
+    # At most one product, 512 additions, seven tree levels, 256 tile updates, two divisions.
+    # Allow extra operations for host endpoints. eps is twice the unit roundoff.
+    e = (1 + 512 + 7 + 256 + 2 + 8) * np.finfo(float).eps
+    g = e / (1 - e)
+    # Same unrounded retained sum R, omitted sum D in [0,C]. For normal arithmetic:
+    # P=R*(1+deltaP), A=(R+D)*(1+deltaA), |delta|<=g.
+    lo = np.maximum(0, np.nextafter(p * (1 - g) / (1 + g), -np.inf))
+    hi = np.nextafter((p / (1 - g) + c) * (1 + g), np.inf)
+    if not np.isfinite(hi).all():
+        raise ValueError("overflow")
+    return lo, hi
 
 
 def enclose(output, low, high, allowance):
@@ -143,7 +192,52 @@ def read_arm(root, rows, arm):
     return values
 
 
-def replay(root, scales):
+def timing(rows):
+    """Compare complete one-score calls, with auto as the declared baseline."""
+    if [row["order"] for row in rows] != ["APF", "PFA", "FAP", "PAF", "AFP", "FPA", "APF", "PFA"]:
+        raise ValueError("unexpected timing order")
+    times = np.array([[row[k]["seconds"] for row in rows] for k in "AFP"])
+    if not np.isfinite(times).all() or np.any(times <= 0):
+        raise ValueError("invalid elapsed time")
+    auto, full, pruned = times
+    wins = int(np.sum(pruned < auto))
+    reduction = float(np.median(1 - pruned / auto))
+    return dict(
+        median_seconds=dict(zip("AFP", np.median(times, axis=1).tolist(), strict=True)),
+        auto_over_pruned=float(np.median(auto / pruned)),
+        full_over_pruned=float(np.median(full / pruned)),
+        reduction=reduction,
+        wins=wins,
+        timing_pass=wins >= 7 and reduction >= 0.05,
+    )
+
+
+def audit_single(root, rows, retained, baseline, windows):
+    auto = read_arm(root, rows, "A")
+    for row, p, f, a in zip(rows, retained, baseline, auto, strict=True):
+        if row["audit"] != "ok" or not row["A"]["dispatch"]["p0_attenuation"]:
+            raise ValueError("failed paired audit or missing auto baseline")
+        check_omission(a, p)
+        lo, hi = fp64_box(p["brem_wide"], p["brem_omission_bound"], row["F"]["dispatch"])
+        grid = p["E_grid_brem"]
+        radius = np.maximum(p["brem_wide"] - lo, hi - p["brem_wide"])
+        if np.any(radius > 1e-6 * np.maximum(p["brem_wide"], 1e-9 * p["brem_wide"].max())):
+            raise ValueError("FP64 radius exceeds node budget")
+        for arm, fields in zip("AFP", (a, f, p), strict=True):
+            if set(row[arm]["sha256"]) != {"output"}:
+                raise ValueError("expected one output per arm")
+            observed = bands(grid, [fields["brem_wide"]], windows)[0]
+            np.testing.assert_allclose(
+                observed, [row[arm]["bands"][k] for k in windows], rtol=1e-12, atol=0
+            )
+        for key, values in zip(("low", "high"), bands(grid, [lo, hi], windows), strict=True):
+            np.testing.assert_allclose(
+                values, [row["P"][key][k] for k in windows], rtol=1e-12, atol=0
+            )
+    return timing(rows)
+
+
+def replay(root, scales, *, single_fp64=False):
     design = root / "design.json"
     if (
         file_sha256(design) != "e783a2a2fb8b08628ff95ba9bb38fc1e9893f2b66b6eec50175abe4a8d3d64f4"
@@ -172,7 +266,7 @@ def replay(root, scales):
     if any(
         r[arm]["stream"] != streams[r["offset"]] or r[arm]["draws"] != 128
         for r in rows
-        for arm in "AP"
+        for arm in ("AFP" if single_fp64 else "AP")
     ):
         raise ValueError("unmatched realization")
     retained = read_arm(root, rows, "P")
@@ -181,6 +275,11 @@ def replay(root, scales):
         raise ValueError("nonmonotone grid")
     output = bands(grid, [f["brem_wide"] for f in retained], windows)
     boxes = [node_boxes(f["brem_wide"], f["brem_omission_bound"]) for f in retained]
+    if single_fp64:
+        for b, f, row in zip(boxes, retained, rows, strict=True):
+            b["fp64_reduction"] = fp64_box(
+                f["brem_wide"], f["brem_omission_bound"], row["P"]["dispatch"]
+            )
     plans = {}
     for name in boxes[0]:
         low, high = np.array([b[name] for b in boxes]).transpose(1, 0, 2)
@@ -192,7 +291,7 @@ def replay(root, scales):
         plans[name] = (low, high, lower, upper, decisions)
 
     # First access to the withheld spectra. Never use P's full monitor.
-    baseline = read_arm(root, rows, "A")
+    baseline = read_arm(root, rows, "F" if single_fp64 else "A")
     if not np.array_equal(grid, baseline[0]["E_grid_brem"]):
         raise ValueError("analog grid differs")
     for a, p in zip(baseline, retained, strict=True):
@@ -201,6 +300,8 @@ def replay(root, scales):
     full = bands(grid, analog, windows)
     reference = {k: exact(output[:, j], full[:, j], limits[k]) for j, k in enumerate(windows)}
     report = {"offsets": OFFSETS, "analog": reference}
+    if single_fp64:
+        report["timing"] = audit_single(root, rows, retained, baseline, windows)
     for name, (low, high, lower, upper, decisions) in plans.items():
         outside = (analog < low) | (analog > high)
         report[name] = dict(
@@ -229,5 +330,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("scales", type=Path)
+    parser.add_argument(
+        "--single-fp64",
+        action="store_true",
+        help="Audit an A/F/P single-score archive against unpruned FP64",
+    )
     args = parser.parse_args()
-    print(json.dumps(replay(args.archive, args.scales), indent=2, allow_nan=False))
+    print(
+        json.dumps(
+            replay(args.archive, args.scales, single_fp64=args.single_fp64),
+            indent=2,
+            allow_nan=False,
+        )
+    )
