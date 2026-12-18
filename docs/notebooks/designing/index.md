@@ -1,8 +1,9 @@
 # Designing simulations
 
 Start by separating beam phase space, finite target geometry and crystal lattice
-orientation. The first notebook combines these choices in one small CPU example. The next
-shows how the emitted PXR/CBS spectrum depends on observation direction.
+orientation in a small CPU example. Align two drilled plates in 3D and trace
+a ray through them. Explore how the emitted PXR/CBS spectrum depends on
+observation direction.
 Then turn emitted photons into expected and acquired pixel counts.
 Compare filtered and unfiltered spectra with a realistic detector response to
 assess signal against background.
@@ -18,6 +19,7 @@ for exact inputs and result contracts, use the [Python API reference](../../refe
 :maxdepth: 1
 
 04-beams-crystals-target-geometry
+04a-aligning-3d-apertures
 05-angular-radiation-distributions
 06-detector-counts
 15-pxr-signal-background

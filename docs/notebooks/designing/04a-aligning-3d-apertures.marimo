@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "04a-aligning-3d-apertures.py",
+  "footer": "Explore the [3D viewer and export options](../../reference/python-api/geometry.md#inspect-assemblies-in-3d),\nreview the [CSG navigation checks](../../validation/ledger-transport-background.md#general-csg-navigation)\nor continue to [angular radiation distributions](05-angular-radiation-distributions.ipynb).",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "1fc87ac9ff16f61d1e94b481fb6b384931627c539b8c690dad0fccc2265882e6",
+  "computation_sha256": "dc9f6a38f1511993d647889e869b0c50bd7e88506ba8d35927aba7ae4bb97d9d",
+  "session_sha256": "d064bf2762da909971809a2b103791c2747991807fada7202fbff15dd2b5313a",
+  "pyrite_version": "0.40.1",
+  "backend": "cpu",
+  "marimo_version": "0.26.1"
+}
