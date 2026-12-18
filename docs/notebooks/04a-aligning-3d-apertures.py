@@ -1,0 +1,248 @@
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "endf-parserpy==0.17.0",
+#     "marimo>=0.26.1",
+#     "pyrite-mc==0.41.0",
+#     "matplotlib>=3.11",
+#     "numpy>=2",
+# ]
+# ///
+
+import marimo
+
+__generated_with = "0.26.1"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    import marimo as mo
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.colors import ListedColormap
+
+    from pyrite.detectors import PlanarPose
+    from pyrite.geometry import CSG, Assembly, Box, Cylinder, Placement, SubstanceRef
+
+    return (
+        Assembly,
+        Box,
+        CSG,
+        Cylinder,
+        ListedColormap,
+        Placement,
+        PlanarPose,
+        SubstanceRef,
+        mo,
+        np,
+        plt,
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # Align two apertures in 3D
+
+    Can a straight ray pass through both holes if the rear plate shifts sideways?
+    Build one drilled plate, place it twice and find a clear path along lab +z.
+    The default ray starts at x = y = 0. Predict which plate it hits first.
+
+    This deterministic CPU preview uses the experimental assembly API. All
+    distances are in mm. There are no random histories, seeds or material
+    tables to initialize. Use PyRITE 0.41.0 or later for the experimental
+    assembly tools.
+
+    ## Drill one plate
+
+    Constructive solid geometry (CSG) combines solids. A difference removes
+    the second solid from the first. The box takes full widths, while the
+    cylinder takes a radius and full length along local z. Both start at
+    the origin. Extend the cutter past both faces to make a through hole.
+    """)
+    return
+
+
+@app.cell
+def _(Box, CSG, Cylinder, SubstanceRef):
+    radius_mm = 1.2
+    plate = CSG(
+        "difference",
+        Box((8, 6, 1)),
+        Cylinder(radius_mm=radius_mm, length_mm=2),
+    )
+    aluminum = SubstanceRef("medium", "aluminum")
+    return aluminum, plate, radius_mm
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Place the plates and aim the ray
+
+    Keep the front plate at z = 0 and place the rear one at z = 4.
+    Each pose moves the entire solid, hole included. The placement keys
+    give the two copies distinct paths even though they share a shape.
+    Move the sliders in Marimo to change the alignment or the probe.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    offset = mo.ui.slider(0, 3, step=0.5, value=1.5, label="Rear plate x (mm)", show_value=True)
+    aim = mo.ui.slider(-1, 2, step=0.25, value=0, label="Ray x (mm)", show_value=True)
+    mo.vstack([offset, aim])
+    return aim, offset
+
+
+@app.cell
+def _(Assembly, Placement, PlanarPose, aluminum, offset, plate):
+    def mount(key, x, z):
+        return Placement(key, plate, PlanarPose((x, 0, z)), substance=aluminum, role="transport")
+
+    fixture = Assembly((mount("front", 0, 0), mount("rear", offset.value, 4)))
+    print(list(fixture.occurrences()))
+    return (fixture,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Stack sections into a 3D view
+
+    Sample horizontal slices every 0.25 mm. Each section has rows along y
+    and columns along x, so transpose it before stacking along z. Labels
+    0 and 1 identify the front and rear plates in occurrence order.
+    Vacuum is −1 and overlapping material is −2. Leave vacuum empty.
+
+    Look down on the **blue front plate** and **orange rear plate**.
+    The dashed line marks the probe, drawn over the surfaces so you can
+    follow it through the stack. The stepped rims come from sampling.
+    """)
+    return
+
+
+@app.cell
+def _(PlanarPose, fixture, np):
+    pitch = 0.25
+    edges = [np.arange(lo, hi + pitch, pitch) for lo, hi in [(-4, 7), (-3, 3), (-0.5, 4.5)]]
+    xs, ys, zs = [(e[1:] + e[:-1]) / 2 for e in edges]
+    volume = np.stack(
+        [fixture.section(PlanarPose((0, 0, z)), x_mm=xs, y_mm=ys).T for z in zs],
+        axis=2,
+    )
+    assert not np.any(volume == -2), "Check the plate spacing for overlaps"
+    return edges, volume
+
+
+@app.cell
+def _(aim, edges, np, plt, volume):
+    colors = ["#2679ab", "#ed9039"]
+    _fig = plt.figure(figsize=(8, 6), layout="constrained")
+    _ax = _fig.add_subplot(projection="3d")
+    _ax.voxels(
+        *np.meshgrid(*edges, indexing="ij"),
+        volume >= 0,
+        facecolors=np.asarray(colors)[volume],
+        linewidth=0,
+    )
+    _ax.plot([aim.value] * 2, [0, 0], [-1, 5], "k--", zorder=volume.size)
+    _ax.set(xlabel="x (mm)", ylabel="y (mm)", zlabel="z (mm)", zlim=(-1, 5))
+    _ax.set_box_aspect((11, 6, 6))
+    _ax.view_init(elev=32, azim=-65)
+    _fig  # noqa: B018
+    return (colors,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Cut along the ray
+
+    Rotate the section plane so its horizontal axis is lab x and its
+    vertical axis is lab z. The plane normal points along −y because
+    local y equals the normal crossed with local x. Center the view at
+    z = 2 and subtract that offset when supplying local coordinates.
+    Compare the dashed line with the two white openings.
+    """)
+    return
+
+
+@app.cell
+def _(ListedColormap, PlanarPose, aim, colors, fixture, np, plt):
+    plane = PlanarPose((0, 0, 2), normal=(0, -1, 0), x_axis=(1, 0, 0))
+    labels = fixture.section(plane, x_mm=np.arange(-3.99, 7, 0.02), y_mm=np.arange(-2.99, 3, 0.02))
+    _fig, _ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
+    _ax.imshow(
+        labels,
+        extent=(-4, 7, -1, 5),
+        origin="lower",
+        interpolation="nearest",
+        cmap=ListedColormap(["crimson", "white", *colors]),
+        vmin=-2,
+        vmax=1,
+    )
+    _ax.axvline(aim.value, ls="--", color="black")
+    _ax.set(xlabel="Lab x (mm)", ylabel="Lab z (mm)", title="Along the probe at y = 0 mm")
+    _fig  # noqa: B018
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Measure the path through metal
+
+    Use the continuous ray query to check the image. Start below both
+    plates at z = −1. A span with no paths is vacuum. A complete miss
+    returns an empty tuple. Distances to crossings are measured from the
+    ray origin, so add the starting z to recover the lab coordinate.
+
+    As an independent check, the ray lies inside both footprints throughout
+    the slider range. At y = 0 it crosses 1 mm of metal for each plate
+    whose hole center is more than one radius away in x.
+    """)
+    return
+
+
+@app.cell
+def _(aim, fixture, offset, radius_mm):
+    origin = (aim.value, 0, -1)
+    direction = (0, 0, 1)
+    spans = fixture.trace(origin, direction)
+    metal_mm = sum(s.length_mm for s in spans if s.paths)
+    for hit in fixture.crossings(origin, direction):
+        print(
+            f"z = {origin[2] + hit.distance_mm:g} mm   {hit.before or 'vacuum'} → {hit.after or 'vacuum'}"
+        )
+    print(f"Total aluminum path = {metal_mm:g} mm")
+    assert metal_mm == sum(abs(aim.value - x) > radius_mm for x in (0, offset.value))
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Find a clear path
+
+    At the defaults the ray clears the front hole and crosses the rear
+    plate from z = 3.5 to 4.5 mm. **Move the ray to x = 0.75 mm**.
+    It now sits 0.75 mm from each hole center, inside both 1.2 mm radii.
+    The metal path drops to zero.
+
+    Try a 2.5 mm offset. The centers are farther apart than the 2.4 mm
+    diameter, so no parallel ray can pass through both holes. To test a
+    ray through both centers you would need to change its direction and
+    account for the plate thickness.
+
+    A clear ray establishes a line of sight. Predicting transmission through
+    aluminum requires material and energy information. The placement role
+    alone does not establish that a transport backend accepts this assembly.
+    """)
+    return
+
+
+if __name__ == "__main__":
+    app.run()
