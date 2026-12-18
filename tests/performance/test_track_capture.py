@@ -931,3 +931,17 @@ def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
         settings, _ = forward_replay_rule(path)
         with pytest.raises(ValueError, match=match):
             harness["check_forward_stages"](settings | {"workload": "D"})
+
+
+def test_paired_forward_scores_require_a_numerical_d_population():
+    workload = runpy.run_path(str(HERE / "pyrite_bench.py"))["forward_workload"]
+    paired = dict(role="numerical", fine=["source_count", "escape_count"])
+    assert workload("D", paired) == "CD"
+    assert workload("D", dict(paired, fine=["escape_count"])) == "D"
+    for request, population in [
+        ("C", paired),
+        ("D", dict(paired, role="profiling")),
+        ("D", dict(paired, fine=["source_count"])),
+    ]:
+        with pytest.raises(ValueError, match="fine fields"):
+            workload(request, population)

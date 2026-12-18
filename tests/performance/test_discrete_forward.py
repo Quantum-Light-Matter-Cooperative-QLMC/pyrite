@@ -93,3 +93,55 @@ def test_linear_polar_ddcs_matches_analytic_cone_probability():
     )
     integral = intercept * (1.0 - minimum) + slope * (np.sin(half_angle) - half_angle * minimum)
     np.testing.assert_allclose(weights.mean(), 2.0 * np.pi * integral / total, rtol=1e-6)
+
+
+def test_diagnostics_include_empty_blocks_and_group_photons(monkeypatch):
+    import pytest
+
+    from pyrite.montecarlo.transport.events import SegmentEvent as Event
+
+    request = dict(
+        fine_edges_keV=[10, 300],
+        score_floor_keV=10,
+        acceptance=dict(half_angle_deg=30, min_cosine=0.866),
+        geometry=dict(width_x_mm=10, z_max_mm=0.1),
+    )
+    scorer = _SCORER["DiagnosticForward"](request, [60], [], {})
+
+    selected = dict(
+        electron_id=np.array([0, 0, 1]),
+        flight_id=np.array([0, 1, 0]),
+        substep_id=np.zeros(3, dtype=int),
+        hard_radiative_k_eV=np.array([12000, 13000, 14000]),
+        hard_radiative_direction=np.array([[0, 0, 1], [0, 0, 1], [np.sqrt(0.51), 0, 0.7]]),
+        r_mid=np.zeros((3, 3)),
+        L_ang=np.ones(3),
+        v_hat=np.zeros((3, 3)),
+    )
+    blocks = iter([selected, None])
+    monkeypatch.setattr(scorer, "_gather", lambda rows: next(blocks))
+    namespace = _SCORER["DiscreteForward"].block.__globals__
+    monkeypatch.setitem(namespace, "complete_hard_radiative_events", lambda *a, **kw: None)
+    monkeypatch.setitem(
+        namespace,
+        "scene_first_interactions_cuda",
+        lambda *a, **kw: {"layer": np.array([-1, 0, -1])},
+    )
+    rows = dict(
+        electron_id=np.array([1, 0]),
+        event_kind=np.array([Event.EXIT_TOP, Event.EXIT_BOTTOM]),
+        E_end_keV=np.array([10, 200]),
+    )
+    scorer.start(33)
+    scorer.block(rows, 0, 2)
+    scorer.block(rows, 2, 2)
+    assert scorer.profile()["event_counts"] == {"candidates": 3, "in_cone": 3}
+    stats = scorer.record()["diagnostics"]
+    assert stats["transmitted"]["mean"] == stats["backscattered"]["mean"] == 0.5
+    assert stats["transmitted_energy_keV"]["mean"] == 100
+    assert stats["source_yield"]["mean"] == stats["source_escape_product"]["mean"] == 0.5
+    assert stats["escape_yield"]["mean"] == 0.25
+    assert stats["escape_yield"]["effective_count"] == 1
+    assert stats["escape_yield"]["vov"] == pytest.approx(1 / 3)
+    with pytest.raises(RuntimeError, match="terminal"):
+        scorer.block(dict(rows, electron_id=np.array([0, 0])), 4, 2)
