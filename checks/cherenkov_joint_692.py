@@ -2,6 +2,8 @@
 
 Use --band on a remote CPU for the four-history paired reference study.
 Use --faces remotely for propagating energy on the same histories.
+Use --guided remotely for the lossless guided-mode comparison.
+Validation: cherenkov-guided-spectrum
 Validation: cherenkov-joint-face-energy
 Validation: cherenkov-joint-slab-field (infinite film only).
 """
@@ -18,6 +20,7 @@ import numpy as np
 
 from pyrite.montecarlo.spectrum._cherenkov_accounting import _joint_face_energy
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
+from pyrite.montecarlo.spectrum._cherenkov_guided import _guided_spectrum
 from tests.montecarlo.spectrum.test_cherenkov_slab_tracks import (
     _aperture_fields,
     _silica_pass,
@@ -149,11 +152,52 @@ def _faces(batches, medium):
         )
 
 
+def _guided(batches, medium):
+    """Hold clock resolution fixed as in --faces. No absorption estimate."""
+    print(
+        json.dumps(dict(approximation="Re(n) only", max_loss_tangent=medium.loss_tangent_max)),
+        flush=True,
+    )
+    for count, n_phi in ((33, 64), (33, 128), (65, 128)):
+        grid = np.linspace(*medium.band_eV, count)
+        indices = np.sqrt(medium.response.epsilon(grid)).real
+        for history, batch in enumerate(batches):
+            density = np.array(
+                [
+                    _guided_spectrum(
+                        batch,
+                        index=n,
+                        energy_eV=energy,
+                        thickness_mm=_DEPTH,
+                        subdivisions=2,
+                        n_phi=n_phi,
+                    )
+                    for energy, n in zip(grid, indices, strict=True)
+                ]
+            )
+            te, tm = np.trapezoid(grid[:, None] * density, grid, axis=0)
+            print(
+                json.dumps(
+                    dict(
+                        history=history,
+                        energies=count,
+                        n_phi=n_phi,
+                        cells_per_row=2,
+                        guided_te_eV=te,
+                        guided_tm_eV=tm,
+                    ),
+                    allow_nan=False,
+                ),
+                flush=True,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--band", action="store_true")
     study.add_argument("--faces", action="store_true")
+    study.add_argument("--guided", action="store_true")
     args = parser.parse_args()
     medium, segments = _silica_pass(_DEPTH, 4, seed=29)
     rows, histories = _slab_histories(segments, 4, _DEPTH)
@@ -174,6 +218,8 @@ def main():
     )
     if args.faces:
         _faces(batches, medium)
+    elif args.guided:
+        _guided(batches, medium)
     elif args.band:
         _band(batches, medium, rows, histories)
     else:

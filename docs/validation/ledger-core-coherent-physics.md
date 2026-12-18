@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
 
+## `cherenkov-guided-spectrum`
+
+- **Claim:** The power-normalized projection of a complete electron passage onto the discrete guided branches gives TE and TM guided photon densities per eV after azimuth integration.
+- **Code:** `montecarlo/spectrum/_cherenkov_guided.py`
+- **Source:** [Mode excitation from currents](https://backend.orbit.dtu.dk/ws/files/222973980/MFP_thesis_20180505_after_defence_A4.pdf#page=47), §4.2, Eq. (4.3), with Maxwell continuity and positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Real scalar refractive index at each frequency, nonmagnetic symmetric infinite film in vacuum, prescribed primary path with straight exterior legs.
+- **Checks:** Vacuum, normal incidence and a thick film with a trapped Cherenkov cone.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_guided.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-guided-spectrum.md). No finite sidewall or dissipation bound.
+
 ## `cherenkov-joint-face-energy`
 
 - **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
