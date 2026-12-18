@@ -163,8 +163,10 @@ exterior legs, with opposite endpoint signs.
 For each face, sum the squared s and p amplitudes, multiply by photon
 energy and integrate over the full band and the outward hemisphere.
 The private scorer uses trapezoids in eV, Gauss–Legendre integration in
-the outward direction cosine and uniform azimuths. The following checks
-exercise this prescription pending independent review.
+the outward direction cosine and uniform azimuths. The [independent derivation](../../validation/radiation-physics/cherenkov-joint-face-energy.md)
+covers propagating modes. The [accounting review](../../validation/radiation-physics/cherenkov-tr-component-accounting.md)
+assumes complete source supports and an independent bound on the remaining
+energy. The following checks exercise the face integrals.
 
 - For a 250 nm film with complex index 1.46 + 0.00001i, a straight electron
   at 0.92 times the speed of light and transverse direction cosine 0.28

@@ -34,22 +34,48 @@ def test_vacuum_cancellation_and_full_band_required():
             _joint_face_energy(_straight(), medium, band, **(options | dict(n_phi=order)))
 
 
-def test_upstream_return_vacuum_kink():
-    # Uniform legs cancel to the velocity jump. Phase is referenced to z=0.
-    beta = 0.8
+def _return_path(beta, v):
+    u = np.array([0.0, 0.0, 1.0])
+    returning_mm = -0.008 / v[2]
     kinetic = M_E_EV * (1 / np.sqrt(1 - beta**2) - 1) * 1e-3
-    u, v = np.array([0.0, 0.0, 1.0]), np.array([0.6, 0.0, -0.8])
     kink = u * 0.008
     segments = _rows(
         [kinetic] * 2,
         [kinetic] * 2,
-        [8e4, 1e5],
+        [8e4, returning_mm * 1e7],
         electron=[0, 0],
         v_hat=np.stack((u, v)),
-        r_mid=np.stack((kink / 2, kink + 0.005 * v)) * 1e7,
+        r_mid=np.stack((kink / 2, kink + returning_mm / 2 * v)) * 1e7,
         t_start_ang=np.array([0.0, 8e4 / beta]),
     )
     segments["event_kind"][-1] = EVENT_EXIT_TOP
+    return segments
+
+
+def test_normal_reversal_energy_per_hemisphere():
+    # Independent endpoint integral in cherenkov-joint-face-energy.md.
+    beta = 0.8
+    medium = _medium(1)
+    lo, hi = medium.band_eV
+    expected = ALPHA_FS * (hi - lo) / np.pi * ((1 + beta**2) * np.arctanh(beta) / beta - 1)
+    got = _joint_face_energy(
+        _return_path(beta, np.array([0.0, 0.0, -1.0])),
+        medium,
+        np.array([lo, hi]),
+        thickness_mm=_DEPTH,
+        subdivisions=2,
+        n_cos=32,
+        n_phi=4,
+    )
+    np.testing.assert_allclose(got, [expected, expected], rtol=1e-11, atol=0)
+
+
+def test_upstream_return_vacuum_kink():
+    # Uniform legs cancel to the velocity jump. Phase is referenced to z=0.
+    beta = 0.8
+    u, v = np.array([0.0, 0.0, 1.0]), np.array([0.6, 0.0, -0.8])
+    kink = u * 0.008
+    segments = _return_path(beta, v)
     energy = 2.0
     nx, ny = np.array([-0.6, 0.3]), np.array([0.3, -0.15])
     n = np.column_stack((nx, ny, -np.sqrt(1 - nx**2 - ny**2)))

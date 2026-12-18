@@ -80,22 +80,22 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
 - **Code:** `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`, `montecarlo/spectrum/_cherenkov_accounting.py::_joint_face_energy`
 - **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with the [downstream field normalization](radiation-physics/cherenkov-joint-slab-field.md).
-- **Status:** unverified
+- **Status:** rederived
 - **Assumptions:** Laterally infinite homogeneous reciprocal film in vacuum, prescribed single primary electron, straight exterior legs, full specified band. No detector weighting or guided-mode contribution.
 - **Checks:** Uniform vacuum cancellation, vacuum velocity jump returning through the entrance, independent planar-stack integration for an inclined weak-loss crossing, and grid refinement on a native silica history.
-- **Anchor:** Pending independent review. `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`.
-- **Notes:** [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
+- **Anchor:** Analytic vacuum reversal and independent stack checks in `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-joint-face-energy.md) at `c54baaefd`. [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
 
 ## `cherenkov-tr-component-accounting`
 
 - **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.
 - **Code:** `montecarlo/spectrum/_cherenkov_accounting.py`
 - **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §6.7).
-- **Status:** unverified
+- **Status:** rederived
 - **Assumptions:** One passage, complete disjoint outward energies and a separate conservative bound on the remainder in the same band. Uncoupled radiative transport.
 - **Checks:** Reject history, bunch and two-beam TR, overlapping source supports, missing residual energy bounds and excessive feedback or recoil. Zero radiation permits zero soft loss.
-- **Anchor:** Pending. Private policy tests in `tests/montecarlo/spectrum/test_cherenkov_accounting.py`.
-- **Notes:** [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). No validated residual bound or production call sites yet. The study cuts do not certify feedback accuracy.
+- **Anchor:** Private policy tests in `tests/montecarlo/spectrum/test_cherenkov_accounting.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-tr-component-accounting.md) at `c54baaefd`. [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). No validated residual bound or production call sites yet. The study cuts do not certify feedback accuracy.
 
 ## `cherenkov-optical-escape`
 

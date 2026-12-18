@@ -20,6 +20,8 @@ frank-tamm-homogeneous-dielectric
 cherenkov-track-integration
 cherenkov-optical-escape
 cherenkov-joint-slab-field
+cherenkov-joint-face-energy
+cherenkov-tr-component-accounting
 brem-source-comparison
 fixed-w-forward-bremsstrahlung
 brem-spectrum
