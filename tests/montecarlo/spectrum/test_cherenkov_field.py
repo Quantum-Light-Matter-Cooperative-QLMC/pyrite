@@ -199,3 +199,32 @@ def test_internal_phase_matching_is_regular():
     np.testing.assert_allclose(
         _field(segments, medium, nx, 0.0, subdivisions=16), field, rtol=1e-12
     )
+
+
+def test_accepted_joint_yield_against_refined_planar_stack():
+    """Inclined crossing, weak loss, finite far-field rectangle at 2 eV."""
+    segments = _straight()
+    index = 1.46 + 1e-5j
+
+    def accepted(nodes, *, stack):
+        x = np.linspace(-1, -0.2, nodes)
+        y = np.linspace(-0.4, 0.4, nodes)
+        radius = np.sqrt(1 + x[:, None] ** 2 + y**2)
+        nx, ny = x[:, None] / radius, y / radius
+        if stack:
+            density = planar_transition_radiation(
+                2.0,
+                np.stack((nx, ny, 1 / radius), axis=-1),
+                _BETA * segments["v_hat"][0],
+                [(index**2, _DEPTH * 1e7)],
+            )
+        else:
+            field = _field(segments, _medium(index.real, index.imag), nx, ny)
+            density = np.sum(np.abs(field) ** 2, axis=-1)
+        return np.trapezoid(np.trapezoid(density / radius**3, y), x)
+
+    # Resolve the independent integral to 1/1000 of the 5% study target.
+    reference = accepted(129, stack=True)
+    assert reference > 0
+    assert accepted(65, stack=True) == pytest.approx(reference, rel=5e-5, abs=0)
+    assert accepted(33, stack=False) == pytest.approx(reference, rel=5e-3, abs=0)

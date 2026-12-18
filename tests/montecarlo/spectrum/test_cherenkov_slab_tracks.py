@@ -9,6 +9,7 @@ import pytest
 from pyrite._planar_geometry import PlanarPose
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from pyrite.montecarlo.spectrum._cherenkov_slab_tracks import _slab_track_tally
 from pyrite.montecarlo.spectrum.cherenkov_tracks import cherenkov_track_rows
 from pyrite.montecarlo.transport import _simulate_trajectories
@@ -340,17 +341,48 @@ def test_native_history_against_finite_plane_propagating_field(record_property):
             vacuum_betas=betas,
         )[1]
 
+    # Validation: cherenkov-joint-slab-field. Compare the joint scorer
+    # on a coarser angular mesh to both refined reciprocal calculations.
+    def joint(nx, ny):
+        return _joint_slab_field(
+            segments, medium, nx, ny, energy_eV=energy, thickness_mm=thickness, subdivisions=2
+        )
+
     collected = []
-    for nodes in (384, 576):
+    for nodes, field in ((256, joint), (384, complete), (576, complete)):
         flux, spacing = _propagating_plane_flux(
-            complete, energy_eV=energy, distance_mm=distance, nodes=nodes
+            field, energy_eV=energy, distance_mm=distance, nodes=nodes
         )
         axis = (np.arange(len(flux)) - len(flux) // 2) * spacing
         low, high = axis - spacing / 2, axis + spacing / 2
         width_x = np.maximum(0, np.minimum(xhi, high) - np.maximum(xlo, low))
         width_y = np.maximum(0, np.minimum(yhi, high) - np.maximum(ylo, low))
         collected.append(width_x @ flux @ width_y)
-    assert collected[0] == pytest.approx(collected[1], rel=5e-4)
+    assert collected[1] == pytest.approx(collected[2], rel=5e-4)
+    record_property("joint_plane_photons_per_eV", collected[0])
+    record_property("reference_plane_photons_per_eV", collected[-1])
+    # Reserve one tenth of the 5% target for this mesh comparison alone.
+    assert collected[0] == pytest.approx(collected[-1], rel=0.005)
+
+    # Replacing the plane with the matching solid angle at the exit origin
+    # neglects transverse source extent and phase evolution.
+    slopes = (xlo / distance, xhi / distance, ylo / distance, yhi / distance)
+    far = [
+        _aperture_fields(
+            rows,
+            [(order, betas, exit_upstream)],
+            medium,
+            thickness,
+            slopes,
+            np.array([energy]),
+            nodes=n,
+            subdivisions=2,
+        )[0, 0, 1]
+        for n in (97, 145)
+    ]
+    assert far[0] == pytest.approx(far[1], rel=0.005)
+    record_property("far_to_plane_ratio", far[-1] / collected[-1])
+    assert abs(far[-1] / collected[-1] - 1) > 0.05
 
     rays = []
     for path_samples, azimuth_samples in ((2, 2048), (4, 4096)):
