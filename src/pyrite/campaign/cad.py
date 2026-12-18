@@ -30,15 +30,25 @@ type Record = dict[str, Any]
 
 
 def inspect_step(
-    path: Path | str, *, converter: Path | str, chord_mm: float, angle_rad: float
+    path: Path | str,
+    *,
+    converter: Path | str,
+    chord_mm: float,
+    angle_rad: float,
+    timeout_s: float | None = None,
 ) -> Record:
     """Convert one trusted, self-contained STEP file with the optional XDE tool.
 
     Request absolute linear deflection in mm and angular deflection in radians.
     These are tessellator inputs, not certified error bounds.
+    Set timeout_s to a positive finite number of seconds to limit conversion.
+    The default (None) waits indefinitely. On timeout the converter is killed,
+    temporary output is removed and ValueError is raised.
     """
     if not (_positive(chord_mm) and _positive(angle_rad) and angle_rad < math.pi):
         raise ValueError("expected positive finite chord_mm and 0 < angle_rad < pi")
+    if timeout_s is not None and not _positive(timeout_s):
+        raise ValueError("expected positive finite timeout_s or None")
     source = Path(path)
     if source.suffix.lower() not in (".stp", ".step"):
         raise ValueError("expected .step or .stp")
@@ -49,12 +59,18 @@ def inspect_step(
             result = subprocess.run(
                 [converter, source, str(chord_mm), str(angle_rad), output],
                 capture_output=True,
+                timeout=timeout_s,
                 text=True,
             )
             if result.returncode:
                 raise ValueError(f"STEP conversion failed: {result.stderr.strip()}")
             data = json.loads(output.read_text(encoding="utf8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        except (
+            subprocess.TimeoutExpired,
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as error:
             raise ValueError(f"STEP conversion failed: {error}") from error
         if not isinstance(data, dict):
             raise ValueError("STEP conversion failed: expected a JSON object")
