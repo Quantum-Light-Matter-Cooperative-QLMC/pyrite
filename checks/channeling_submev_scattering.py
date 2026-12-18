@@ -41,12 +41,24 @@ def scattering_step(kernel, cutoff, step_ang, *, padding=0):
         raise ValueError("require nonnegative padding")
     # Use only the retained columns of the wider unitary transform.
     # Its adjoint projects both sectors back without renormalization.
-    size = 2 * cutoff + 1
-    grid = size + 2 * padding
-    cells = kernel.n_cells
-    covariance = kernel.cell_kernel(grid).real
+    covariance = kernel.cell_kernel(2 * (cutoff + padding) + 1).real
     diagonal = np.diag(covariance[0])
     factor = np.exp(step_ang * (covariance - (diagonal[:, None] + diagonal) / 2))
+    return _screen(cutoff, factor)
+
+
+def _screen(cutoff, factor):
+    """Apply a common spatial multiplier, optionally Fourier transforming y too.
+
+    The first axis of a 4D factor is conjugate to the signed y bin.
+    Append zeros before the transform and project after inversion.
+    A unit multiplier leaves every retained block unchanged.
+
+    Validation: cr-submev-scattering-overlap, cr-submev-joint-transfer
+    """
+    size = 2 * cutoff + 1
+    cells, grid, _ = factor.shape[-3:]
+    multiplier = factor.reshape(-1, cells, 1, 1, grid, grid)
     # Order residues in FFT order, with negative frequencies above N/2.
     residues = np.fft.fftfreq(cells)
     wave = residues[:, None] + np.arange(-cutoff, cutoff + 1)
@@ -54,12 +66,17 @@ def scattering_step(kernel, cutoff, step_ang, *, padding=0):
 
     def apply(rho):
         # Common carrier and photon shift are external to these periodic grids.
-        blocks = rho.reshape(cells, 2, size, 2, size).transpose(0, 1, 3, 2, 4)
+        blocks = rho.reshape(-1, cells, 2, size, 2, size).transpose(0, 1, 2, 4, 3, 5)
         u = basis[:, None, None]
-        spatial = np.fft.fft(u @ blocks @ _adjoint(u), axis=0)
-        mixed = np.fft.ifft(spatial * factor[:, None, None], axis=0)
+        spatial = np.fft.fft(u @ blocks @ _adjoint(u), axis=1)
+        if factor.ndim == 4:
+            spatial = np.fft.fft(spatial, n=len(factor), axis=0)
+            spatial = np.fft.ifft(spatial * multiplier, axis=0)[: len(blocks)]
+        else:
+            spatial *= multiplier
+        mixed = np.fft.ifft(spatial, axis=1)
         result = _adjoint(u) @ mixed @ u
-        return result.transpose(0, 1, 3, 2, 4).reshape(rho.shape)
+        return result.transpose(0, 1, 2, 4, 3, 5).reshape(rho.shape)
 
     return apply
 
@@ -96,7 +113,18 @@ def forward_orders(px, py, energy, qx):
 
 
 def _segments(
-    profile, residues, k, cutoff, energy, eps, theta, length, steps, *, recoil_py_eV=None
+    profile,
+    residues,
+    k,
+    cutoff,
+    energy,
+    eps,
+    theta,
+    length,
+    steps,
+    *,
+    recoil_py_eV=None,
+    incident=0,
 ):
     """Exact coherent p-mode transfer per cell and exterior leg coefficients.
 
@@ -136,7 +164,7 @@ def _segments(
         raise ValueError("free leg outside subluminal forward regime")
     forward = (vx - sine / mu) / (1j * (free - vacuum))
     backward = (vx + sine / mu) / (1j * (free + vacuum))
-    left = transmission * forward[0, cutoff]
+    left = transmission * forward[incident, cutoff]
     right = -mu * forward - reflection * backward
 
     def quadratic(shift, carrier):
@@ -241,13 +269,22 @@ def propagate(
         steps,
         recoil_py_eV=recoil_py_eV,
     )
+    half = scattering_step(kernel, cutoff, depth / (2 * steps), padding=padding)
+    full = scattering_step(kernel, cutoff, depth / steps, padding=padding)
+    return _evolve(cutoff, steps, left, advance, right, half, full, resolved)
+
+
+def _evolve(cutoff, steps, left, advance, right, half, full, resolved, *, incident=0):
+    """Strang split the common screens and matched current as in propagate.
+
+    Validation: cr-submev-scattering-overlap
+    """
+    cells = len(right)
     size = 2 * cutoff + 1
     initial = np.zeros(2 * size, complex)
     initial[cutoff], initial[size + cutoff] = 1, left
     rho = np.zeros((cells, 2 * size, 2 * size), complex)
-    rho[0] = np.outer(initial, initial.conj())
-    half = scattering_step(kernel, cutoff, depth / (2 * steps), padding=padding)
-    full = scattering_step(kernel, cutoff, depth / steps, padding=padding)
+    rho[incident] = np.outer(initial, initial.conj())
     rho = half(rho)
     for j in range(steps):
         rho = advance(rho, j)

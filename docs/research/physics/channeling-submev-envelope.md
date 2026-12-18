@@ -805,6 +805,74 @@ A physical comparison needs the joint momentum history, including
 $y$ diffusion. The common potential approximation, large-transfer
 tail and backward electron waves also remain uncontrolled.
 
+### Joint thermal transfers
+
+Run the following command to reproduce
+`docs/validation/check-records/channeling-submev/diamond-joint.json`.
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_joint
+```
+
+For the same 500 keV incident wave, start at $p_y=0$. The 70 eV
+p-polarized photon lies in the $xz$ plane. Translation symmetry along
+$y$ keeps both histories in the same $p_y$ bin. A thermal kick moves
+them together. Each segment and the exit leg use the
+[forward vertex](../../validation/channeling/cr-submev-forward-recoil.md)
+at the momentum reached so far. This retains the correlation between
+the two transverse components of each kick.
+
+Let $C_j(x,x')$ be the real, reversal-symmetrized
+[thermal gain](../../validation/channeling/cr-lindblad-jump-operators.md)
+in inverse Å integrated over both signs of the $y$ transfer wave
+number nearest to $j\Delta$, for $j=0,\ldots,J$. Clip the last bin
+at $J\Delta$. With zero thermal cross covariance the two signs have
+equal weight. A shift by $\pm j$ bins multiplies the Fourier transform
+of the joint second moment by $\exp(\pm i j\Delta\eta)$, where $\eta$
+is conjugate distance in Å. Averaging the signs gives the
+[cosine transform](../../validation/channeling/cr-planar-exit-out-of-plane.md).
+For a screen of thickness $s$ in Å each block therefore acquires
+
+$$
+\exp\left[s\sum_{j=0}^J\left(
+C_j(x,x')\cos(j\Delta\eta)
+-\frac{C_j(x,x)+C_j(x',x')}{2}\right)\right].
+$$
+
+At $\eta=0$ the screen recovers the retained marginal. In quadratic
+propagation the common $y$ phase cancels, so summing the bins recovers
+the marginal calculation in the absence of boundary losses. With
+forward dispersion this cancellation fails. To isolate the difference,
+compare each joint power with a fixed $p_y=0$ calculation using exactly
+the same integrated gain and loss. Pad both momentum grids and discard
+outgoing weight after each screen without renormalizing.
+
+The table gives $100(P_{\rm joint}/P_{\rm fixed}-1)$ for diamond(111)
+at 100 nm, three residue cells, 64 steps, electron order 12, ten
+padding orders per side, $\Delta=4$ Å⁻¹, $J\Delta=64$ Å⁻¹ and
+$|p_y|/\hbar\le96$ Å⁻¹. The last column is the missing electron
+probability in the joint calculation.
+
+| Transfer order across planes | 50 mrad (%) | 250 mrad (%) | Trace loss |
+| ---: | ---: | ---: | ---: |
+| 5 | −0.02814 | −0.04025 | 4.9e−8 |
+| 9 | −0.04859 | −0.05512 | 8.5e−6 |
+
+At transfer order 5, electron order 8 and 32 steps, raising the
+in-plane transfer limit from 32 to 64 Å⁻¹ changes the 50 mrad shift
+from −0.01719% to −0.02799%. At the lower limit halving the bin
+spacing from 8 to 4 Å⁻¹ changes either shift by less than 0.001
+percentage points. With spacing 8 Å⁻¹, doubling the propagation
+window from 48 to 96 Å⁻¹ changes either shift by less than 0.00006
+points. At the higher transfer limit, doubling either padding separately
+changes the shifts by less than 0.00001 points.
+
+These finite-grid differences do not bound the omitted transfers.
+The rates still assume incident speed, first Born scattering and
+independent thermal displacements. The calculation includes interface
+radiation and omits electronic loss and backward electrons.
+See the [independent derivation](../../validation/channeling/cr-submev-joint-transfer.md) for the signed transfer and loss checks.
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

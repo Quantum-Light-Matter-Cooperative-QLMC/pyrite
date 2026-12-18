@@ -770,11 +770,30 @@ def tds_kernel(
     # stop below 1e-12.
     max_harmonic = int(np.ceil(np.sqrt(4.0 * 27.7 / a2_min) / g))
     sites = _site_densities(profile, max_harmonic)
+    q_y = _out_of_plane_panels(_geometric_edges(0.05, _Q_MAX_INV_ANG), out_of_plane_ang)
+    kernel = _tds_momentum(g, n_cells, max_order, sites, covariances, hbar_v, max_harmonic, q_y)
+    return ScatteringKernel(
+        label="tds",
+        period_ang=profile.period_ang,
+        n_cells=n_cells,
+        orders=np.arange(-max_order, max_order + 1),
+        momentum_kernel=kernel,
+        diagonal_coefficients=_tds_diagonal(profile, sites, covariances, hbar_v, max_harmonic),
+        hbar_v_eV_ang=hbar_v,
+    )
+
+
+def _tds_momentum(g, n_cells, max_order, sites, covariances, hbar_v, max_harmonic, q_y):
+    """Integrate the TDS gain over supplied positive y nodes and weights.
+
+    Same Einstein covariance as tds_kernel. Zero weights give zero gain.
+
+    Validation: cr-lindblad-jump-operators, cr-planar-exit-out-of-plane
+    """
     width = g / n_cells
     bins = _transfer_bins(n_cells, max_order)
     sub, sub_w = _GL[2]
     p = (bins[:, None] * width + 0.5 * width * sub[None, :]).ravel()
-    q_y = _out_of_plane_panels(_geometric_edges(0.05, _Q_MAX_INV_ANG), out_of_plane_ang)
     size = 2 * max_order + 1
     kernel = np.zeros((n_cells, size, size), dtype=complex)
     residue = bins % n_cells
@@ -799,15 +818,7 @@ def tds_kernel(
         kernel[residue[keep], ket_order[keep] + max_order, bra_order[keep] + max_order] += entry
     kernel /= hbar_v**2
     kernel = 0.5 * (kernel + np.conj(np.swapaxes(kernel, 1, 2)))
-    return ScatteringKernel(
-        label="tds",
-        period_ang=profile.period_ang,
-        n_cells=n_cells,
-        orders=np.arange(-max_order, max_order + 1),
-        momentum_kernel=kernel,
-        diagonal_coefficients=_tds_diagonal(profile, sites, covariances, hbar_v, max_harmonic),
-        hbar_v_eV_ang=hbar_v,
-    )
+    return kernel
 
 
 # ---------------------------------------------------------------------------
