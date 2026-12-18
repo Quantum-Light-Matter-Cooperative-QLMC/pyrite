@@ -1,6 +1,7 @@
 """Independent integrated-yield checks for the Pb measurement at 4° (#1042)."""
 
 import hashlib
+import json
 import math
 import runpy
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 BENCH = Path(__file__).resolve().parents[2] / "checks" / "faddegon_pb"
+BANDS_MEV = np.array([0.145, 0.760, 1.780, 4.200, 8.540, 12.580, 15.630])
 
 
 def test_reference_spheres():
@@ -53,3 +55,64 @@ def test_cylinder_integrated_yield():
     assert samples.mean() == pytest.approx(2.2660, abs=0.00005)
     assert error == pytest.approx(0.1912, abs=0.00005)
     assert residual == pytest.approx(1.28, abs=0.005)
+
+
+def test_matched_cylinder_bands():
+    archive = BENCH / "geant4-23631.npz"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
+        "f90542de071be1579242e3c61d43ca7f182f2157335821c155ffe610d42312fe"
+    )
+    with np.load(archive) as geant, np.load(BENCH / "cylinder-23591.npz") as pilot:
+        np.testing.assert_array_equal(geant["rings"], pilot["rings"])
+        edges = pilot["edges_MeV"]
+        counts = pilot["counts"][0]
+        hits = geant["hits"]
+        hits = hits[hits["ring"] == 0]
+        n = int(geant["shard_histories"]) * len(geant["shard_seeds"])
+
+    indices = np.searchsorted(edges, BANDS_MEV)
+    np.testing.assert_array_equal(edges[indices], BANDS_MEV)
+    omega = 4 * math.pi * math.sin(math.radians(4)) * math.sin(math.radians(0.5))
+    differences = []
+    errors = []
+    for left, right in zip(indices[:-1], indices[1:], strict=True):
+        selected = (hits["energy_eV"] >= edges[left] * 1e6) & (
+            hits["energy_eV"] < edges[right] * 1e6
+        )
+        geant_yield = np.bincount(hits["event"][selected], minlength=n) / omega
+        pilot_yield = counts[:, left:right].sum(axis=1) / omega
+        differences.append(pilot_yield.mean() - geant_yield.mean())
+        errors.append(
+            math.sqrt(pilot_yield.var(ddof=1) / len(pilot_yield) + geant_yield.var(ddof=1) / n)
+        )
+
+    # Published precision of the archived comparison, independent of the CERN grid.
+    np.testing.assert_allclose(
+        differences, [-0.022, 0.029, 0.246, 0.113, 0.068, -0.005], atol=0.0005
+    )
+    np.testing.assert_allclose(errors, [0.070, 0.099, 0.112, 0.082, 0.053, 0.016], atol=0.0005)
+    assert sum(differences) == pytest.approx(0.429, abs=0.0005)
+
+
+def test_provisional_reference_reconstructions():
+    record = BENCH / "geant-val-348438.json"
+    assert hashlib.sha256(record.read_bytes()).hexdigest() == (
+        "52e2fbfb3cc430af52b3b09aca0c2ae75399842776a18bdc147d89d32de0bfaf"
+    )
+    chart = json.loads(record.read_text())["chart"]
+    centers = np.array(chart["xValues"])
+    density = np.array(chart["yValues"])
+    with np.load(BENCH / "cylinder-23591.npz") as data:
+        edges = data["edges_MeV"]
+
+    # Exclude the band straddling the endpoint. Neither reconstruction is a
+    # source for the original edges or an experimental uncertainty estimate.
+    linear = []
+    candidate = []
+    for lo, hi in zip(BANDS_MEV[:-2], BANDS_MEV[1:-1], strict=True):
+        grid = np.r_[lo, centers[(centers > lo) & (centers < hi)], hi]
+        linear.append(np.trapezoid(np.interp(grid, centers, density), grid))
+        i, j = np.searchsorted(edges, [lo, hi])
+        candidate.append(np.diff(edges[i : j + 1]) @ density[i:j])
+    np.testing.assert_allclose(linear, [0.3452, 0.5903, 0.5734, 0.3463, 0.1184], atol=0.00005)
+    np.testing.assert_allclose(linear, candidate, atol=0.0007)

@@ -483,6 +483,40 @@ provisional reference of 0.346. The original spectral bins and uncertainty
 convention still limit the spectrum-wide comparison.
 [LA-13440, Table I and Appendix B]
 
+### Where the two simulations differ
+
+The 1 m, 3.5°–4.5° ring allows a direct comparison on the six bands
+already used for the coupled run. Sum the cylinder counts within each
+band for each incident electron. For Geant4, group the photon energies
+by incident electron in the same intervals, including primaries with
+zero hits. Subtract the two ring averages and combine the independent
+sampling standard errors in quadrature for the standard error.
+
+| Photon energy (MeV) | PyRITE hits | Geant4 hits | Geant4 yield ± MC error | PyRITE minus Geant4 ± MC error |
+|---|---:|---:|---:|---:|
+| 0.145–0.760 | 19 | 1,303 | 0.325 ± 0.009 | −0.022 ± 0.070 |
+| 0.760–1.780 | 36 | 2,189 | 0.546 ± 0.012 | +0.029 ± 0.099 |
+| 1.780–4.200 | 49 | 2,150 | 0.536 ± 0.012 | +0.246 ± 0.112 |
+| 4.200–8.540 | 26 | 1,211 | 0.302 ± 0.009 | +0.113 ± 0.082 |
+| 8.540–12.580 | 11 | 430 | 0.107 ± 0.005 | +0.068 ± 0.053 |
+| 12.580–15.630 | 1 | 84 | 0.021 ± 0.002 | −0.005 ± 0.016 |
+
+Yields and differences are photons per steradian per incident electron.
+The 1.780–4.200 MeV band accounts for 57% of the net difference of
+0.429. This band stood out after inspecting all six, so its size is
+exploratory. A repeat with independent histories can test whether the
+excess persists. The same primary can contribute to multiple bands.
+Compute the total error from the per-primary totals.
+
+As a check on the provisional experimental comparison, integrate a
+straight line between adjacent CERN centers, holding the first value
+constant down to 0.145 MeV. The first five bands give 0.3452, 0.5903,
+0.5734, 0.3463 and 0.1184. Each differs by less than 0.0007 from the
+candidate-width sum before rounding. This checks sensitivity to two
+reconstructions only. Neither establishes the bin limits or the
+experimental errors. The last band is omitted from this check because
+it crosses the nominal beam energy. [CERN numerical record]
+
 ## Production continuum
 
 The production BremsLib track-length estimator provides a direct-escape
