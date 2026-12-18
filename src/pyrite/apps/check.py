@@ -133,9 +133,9 @@ def start_remote_zhai(*, ne, ne_brem, ne_supp, tmd_azimuth, refresh=False):
 def remote_zhai_status(jobid):
     """Return a normalized state plus the complete remote status report."""
     # `pyrite remote status` is retired (commit fa3e0aa1); job status now
-    # lives under `pyrite job status <jobid>`.
+    # lives under `pyrite remote job status <jobid>`.
     completed = subprocess.run(
-        _cli("job", "status", jobid),
+        _remote_cli("job", "status", jobid),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -145,7 +145,7 @@ def remote_zhai_status(jobid):
     output = "\n".join(part for part in (completed.stdout, completed.stderr) if part).rstrip()
     if completed.returncode != 0:
         return "error", output
-    match = re.search(r"-- state --\s*\n([^\r\n]+)", completed.stdout)
+    match = re.search(r"^\s*State\s+(\S[^\r\n]*)", completed.stdout, re.MULTILINE)
     raw_state = match.group(1).strip().lower() if match else "unknown"
     state = next(
         (prefix for prefix in ("running", "done", "failed") if raw_state.startswith(prefix)),

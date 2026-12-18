@@ -47,9 +47,9 @@ Run before every submission; most failed remote runs were stale state.
 1. Run `pyrite remote sync` only when an explicit standalone sync is needed;
    submission syncs by default.
 2. Submit with `pyrite run [PROFILE] --remote`; use `-m MATERIAL` for one member.
-3. Observe with `pyrite job status`, `pyrite job logs --follow`, or `pyrite job attach`.
+3. Observe with `pyrite remote job status`, `pyrite remote job logs --follow`, or `pyrite remote job attach`.
 4. Pull results with `pyrite remote pull <profiles-or-stems...>`.
-5. Cancel with `pyrite job stop <job-id>`; later submission resumes checkpoints.
+5. Cancel with `pyrite remote job stop <job-id>`; later submission resumes checkpoints.
 
 Default ~60-minute SLURM chunks provide scheduler yield points and checkpoint
 resume; override with `pyrite run ... --remote --chunk-minutes N` (remote only). `--chunk-minutes 0` monopolizes one allocation;

@@ -41,7 +41,7 @@ Adjacent surfaces:
 - `src/pyrite/apps/anchor_figures.py` (1612 lines) — headless publication
   figure builder for the Zhai anchor, with caching and a validation table.
 - `checks/*.py` — standalone physics anchors printing `PASS`/`FAIL`.
-- `checks/cxr_analysis_feranchuk.ipynb` — the only `.ipynb`, explicitly legacy
+- `checks/feranchuk_analysis.ipynb` — the only `.ipynb`, explicitly legacy
   and frozen by the `notebook-workflow` skill contract.
 
 ### 1.2 Data layer

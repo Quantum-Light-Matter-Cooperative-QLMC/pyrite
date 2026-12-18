@@ -11,7 +11,7 @@ prose keep required format.
   `docs/repo-map/` detail page for the area you touch.
 - Use Serena for symbol-level navigation: definitions, references, callers, and
   call sites across the CLI/domain boundary. Use `rg` or direct reads for exact
-  text, non-code, generated files, and targeted searches. `src/` is ~128k LOC;
+  text, non-code, generated files, and targeted searches. `src/` is ~340k lines;
   prefer Serena for cross-file symbol relationships and avoid broad source dumps.
   Serena starts with `--project-from-cwd`, so every worktree is pre-activated:
   skip `activate_project`, onboarding, and the instructions manual unless
@@ -224,8 +224,8 @@ Do not add duplicate authored tutorials or separate HTML/provenance exports.
 
 ## Task dispatch
 
-- Use `triage` for new `>user<` prose, GitHub issues carrying no status
-  label, or `/triage <text>` direct input. It turns the task into a canonical
+- Use `triage` for new `>user<` prose, GitHub issues labeled `needs-triage` or
+  with no status label, or `/triage <text>` direct input. It turns the task into a canonical
   GitHub issue (executable body, area/type labels, `backlog`,
   native dependency relations), then stops for review. It never implements and
   creates no branches, worktrees, task docs, commits, or pushes.
@@ -244,11 +244,11 @@ Do not add duplicate authored tutorials or separate HTML/provenance exports.
   current branch only. Other agents publish by hand (see "Ship in checkpoints").
 - Example model tiers: Haiku/Luna → lite; Sonnet/Terra → normal;
   Opus/Sol/Fable/K3 → lead. Risk and scope override model label.
-- Use `repo-cleanup` for git hygiene. It fans cheap subagents out per item to
-  rebase task branches onto `main`, prune stale worktree/tracking entries,
-  remove clean worktrees on merged branches, `-d` delete fully merged locals,
-  and delete fully merged remote branches. Never pushes otherwise without
-  explicit instruction.
+- Use `repo-cleanup` for git hygiene. It rebases requested branches onto
+  `main`, prunes stale worktree/tracking entries, removes clean worktrees on
+  merged branches, and `-d` deletes fully merged locals. It deletes a merged
+  remote branch only with explicit authority, and never pushes otherwise
+  without explicit instruction.
 - Task type stays separate: workers also invoke matching CLI, notebook,
   physics, performance, docs, remote, regression, or scientific skill.
 - Direct user invocation of a worker skill permits task-local checkpoint

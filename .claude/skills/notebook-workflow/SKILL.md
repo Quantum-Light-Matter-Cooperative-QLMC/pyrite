@@ -16,7 +16,7 @@ This skill owns packaged Marimo applications and the legacy Jupyter check,
 - `trace_app.py`: direct transport/lattice viewer.
 - `validation_app.py`: validation studies.
 - `channeling_app.py`: quantum channeling solver demo.
-- `checks/cxr_analysis_feranchuk.ipynb`: only legacy Jupyter workflow.
+- `checks/feranchuk_analysis.ipynb`: only legacy Jupyter workflow.
 
 Put reusable logic in `src/pyrite/`; keep apps thin. Add no new `.ipynb`
 workflows. Keep legacy notebook output-free.

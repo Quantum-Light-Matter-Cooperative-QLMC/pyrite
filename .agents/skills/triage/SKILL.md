@@ -13,9 +13,8 @@ task docs, commit, or push. `dispatch-task` owns routing to a worker.
 
 - `/triage <text>`: triage only the supplied task text.
 - `/triage #<n>` or an issue URL: refine that issue.
-- `/triage` with no target: choose an open issue carrying no status label
-  (`needs-triage` or none)
-  (or new `>user<` prose) only when selection is unambiguous; otherwise report
+- `/triage` with no target: choose an open issue labeled `needs-triage` or with
+  no status label (or new `>user<` prose) only when selection is unambiguous; otherwise report
   the best candidates.
 
 ## Workflow
