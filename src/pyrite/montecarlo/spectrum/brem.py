@@ -839,11 +839,7 @@ def _jit_reduction_enabled() -> bool:
 def _prepare_brem_escape(
     segments, rows, n_hat, layers, groove, *, grid, stage, model, weights, certificate=None
 ):
-    """Prepare scored rows and attenuation, or keep source rows whole at unit transmission.
-
-    At zero optical depth, every piece has unit transmission and its length
-    fraction enters additively. Scoring the full source row uses the same
-    row energy and direction while avoiding its geometric subdivisions.
+    """Prepare attenuation or score whole rows when transmission is unity.
 
     Validation: segment-escape-average, bremslib-angular-model
     """
