@@ -3,6 +3,9 @@
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND, CUPY_BACKENDS
+from pyrite.detectors.optical_detector_schema import OpticalDetectorCalibration
+from pyrite.detectors.optical_elements import CalibratedJonesElement, apply_optical_elements
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
 from pyrite.detectors.optical_interferometer import IdealMartinPuplett, polarized_interferogram
 from pyrite.montecarlo.spectrum.optical_finite_collection import (
@@ -52,7 +55,9 @@ def test_paraxial_handoff_preserves_polarization_phase_and_photon_density():
 def test_derived_coherency_drives_calibrated_interferometer():
     fields = [_beam(0.8, x=1, y=1), _beam(1.2, x=1, y=1)]
     source = _coh(fields)
-    detector = CalibratedPulseEnergyDetector([0.5, 1.5], [0.5, 0.5], 1e12, "synthetic detector")
+    detector = CalibratedPulseEnergyDetector(
+        np.array([0.5, 1.5]), np.array([0.5, 0.5]), 1e12, "synthetic detector"
+    )
     scan = polarized_interferogram(
         source,
         [0, 1e-6],
@@ -93,3 +98,63 @@ def test_limited_angular_and_flux_error_settings_are_explicit():
         _coh([_beam(0.8), _beam(1.2)], max_angle_rad=np.pi)
     with pytest.raises(ValueError, match="max_flux_relative_error"):
         _coh([_beam(0.8), _beam(1.2)], max_flux_relative_error=0)
+
+
+def test_aperture_refinement_converges_in_calibrated_port_voltages():
+    # Two opposite transverse modes have equal kz, so propagation adds only
+    # a common phase. The retarder maps (1, i) onto the 45-degree input grid.
+    length = 32e-6
+    amplitude = 1e-16
+    energies = np.array([0.8, 1.2])
+    aperture = PlaneAcceptance("rectangle", width_m=length / 4, height_m=length / 2)
+    element = CalibratedJonesElement(
+        "lossy retarder", energies, np.stack([np.diag([0.5, -0.5j])] * 2), 0.06, "synthetic"
+    )
+    calibration = OpticalDetectorCalibration(
+        "energy_channel",
+        "synthetic absorber",
+        energies,
+        [0.4, 0.4],
+        {"pulse_gain_v_per_j": 1e12, "time_constant_s": 1e-3},
+    )
+    detector = calibration.build().detector
+    # Integral of cos²(2πx/L) over the rectangle, two field components,
+    # 1/4 intensity transmission, flat spectral energy density in J/eV.
+    area = length**2 * (1 / 8 + 1 / (4 * np.pi)) / 2
+    joules = 2 * amplitude**2 * area * 0.25 * (energies[1] - energies[0])
+    joules /= np.pi * 6.582119569e-16 * 376.730313412
+    expected_v = joules * 0.4 * 1e12
+
+    def scan_volts(n, xp):
+        dx = length / n
+        x = (np.arange(n) - (n - 1) / 2) * dx
+        ex = amplitude * np.broadcast_to(np.cos(2 * np.pi * x / length), (n, n))
+        field = xp.asarray(np.stack([ex, 1j * ex]))
+        fields = [ScreenSpectralField(e, dx, dx, field) for e in energies]
+        source = _coh(fields, aperture=aperture, max_angle_rad=0.05)
+        filtered = apply_optical_elements(source, [element], collection_half_angle_rad=0.05)
+        scan = polarized_interferogram(
+            filtered,
+            [0, 0.15e-6],
+            instrument=IdealMartinPuplett("synthetic MPI"),
+            detectors=(detector, detector),
+        )
+        assert element.response_sha256 in scan.metadata["source_provenance"]
+        assert scan.metadata["detector_response_sha256"] == [detector.response_sha256] * 2
+        assert isinstance(scan.reported_voltage_v_ports, xp.ndarray)
+        return scan.reported_voltage_v_ports
+
+    errors = []
+    for n in (32, 64, 128):
+        volts = scan_volts(n, np)
+        if BACKEND.name in CUPY_BACKENDS:
+            device = BACKEND.to_cpu(scan_volts(n, BACKEND.xp))
+            # FP64 FFT and reduction ordering, well below the mesh error.
+            np.testing.assert_allclose(device, volts, rtol=1e-11, atol=1e-12 * expected_v)
+        assert volts[0, 1] < expected_v * 1e-13
+        assert np.all(volts[1] > 0)
+        errors.append(np.max(np.abs(volts.sum(axis=1) / expected_v - 1)))
+    # Composite midpoint integration is second order. The cosine term's
+    # relative error is (2π/n)/sin(2π/n) - 1, weighted by 2/(π+2).
+    np.testing.assert_allclose(np.divide(errors[:-1], errors[1:]), 4, rtol=0.01)
+    assert errors[-1] < 1.6e-4
