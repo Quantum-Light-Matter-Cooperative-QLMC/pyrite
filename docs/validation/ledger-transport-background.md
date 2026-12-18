@@ -676,15 +676,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `faddegon-lead-bremsstrahlung`
 
-- **Claim:** The archived coupled Pb cylinder run at 15.18 MeV gives an integrated yield above 145 keV in the 1 m ring centered at 4° that exceeds the unfolded measurement by 1.28 combined standard uncertainties.
+- **Claim:** The independent coupled Pb cylinder repeat at 15.18 MeV gives an integrated yield above 145 keV in the 1 m ring centered at 4° that is below the unfolded measurement by 0.06 combined standard uncertainties.
 - **Code:** measurement only — `checks/faddegon_pb/pilot.py` against `montecarlo/transport/photon_coupling.py::track_coupled_histories`
 - **Source:** Faddegon et al. (1991), [angular measurement](https://doi.org/10.1118/1.596667), [2008 recalibration](https://doi.org/10.1118/1.2975150) and Gierga & Adams, LA-13440 Table I, Pb at 4° (1.99 photons per sr per incident electron, 5% standard uncertainty).
 - **Assumptions:** Monoenergetic beam, upstream slabs, bundled air and steel, vacuum escape, azimuthal symmetry over 3.5°–4.5°, independent incident electrons and independent experimental error.
 - **Limiting cases:** A central ray retains its polar angle at every radius. Constant counts per primary yield zero sampling variance.
 - **Status:** anchored
-- **Checks:** Independent sphere intersection, solid angle and per-primary variance derivation, checked against array 23591 (142 photons from 8,192 primaries).
+- **Checks:** Independent sphere intersection, solid angle and per-primary variance derivation, checked against array 23591 (142 photons from 8,192 primaries) and 24113 (994 photons from 65,536 independent primaries).
 - **Anchor:** `tests/validation/test_faddegon_pb.py` checks the live scorer and recomputes the archived residual against the published yield.
-- **Notes:** [Integrated comparison](radiation-physics/faddegon-lead-bremsstrahlung.md#independent-check-of-the-integrated-yield). The sampling error exceeds the experimental uncertainty. No accuracy claim for individual bins, other targets or other transport revisions.
+- **Notes:** [Integrated comparison](radiation-physics/faddegon-lead-bremsstrahlung.md#independent-check-of-the-integrated-yield). The [repeat](radiation-physics/faddegon-lead-bremsstrahlung.md#independent-cylinder-repeat) agrees within experimental uncertainty. Apparatus and separator effects remain separate. No accuracy claim for individual bins, other targets or other transport revisions.
 
 ## `photon-full-track-thick-brem`
 

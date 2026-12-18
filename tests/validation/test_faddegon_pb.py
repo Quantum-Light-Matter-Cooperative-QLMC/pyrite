@@ -33,36 +33,73 @@ def test_reference_spheres():
 def test_cylinder_charged_streams():
     # Arrays 22031 and 23449 reused charged keys despite different beam seeds.
     launch = runpy.run_path(str(BENCH / "pilot.py"))["launch_batch"]
-    keys = [launch(8, 104200 + 2 * batch)["key"] for batch in range(128, 1152)]
-    assert np.unique(np.concatenate(keys)).size == 8192
+    keys = [launch(8, 104200 + 2 * batch)["key"] for batch in range(128, 9344)]
+    assert np.unique(np.concatenate(keys)).size == 73728
 
 
-def test_cylinder_integrated_yield():
-    archive = BENCH / "cylinder-23591.npz"
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
-        "bf34624bf564c23f6a61e3a9148ab09fefe4cdb48b69f3905c3675de8db2bd1c"
-    )
+@pytest.mark.parametrize(
+    ("job", "digest", "multiplicity", "mean", "se", "pull"),
+    [
+        (
+            23591,
+            "bf34624bf564c23f6a61e3a9148ab09fefe4cdb48b69f3905c3675de8db2bd1c",
+            [8052, 138, 2],
+            2.2660,
+            0.1912,
+            1.28,
+        ),
+        (
+            24113,
+            "9d1c753e992dc88c43d5302b24b213ac40e776157932cf06a322481dc22f5631",
+            [64546, 986, 4],
+            1.9828,
+            0.0627,
+            -0.06,
+        ),
+    ],
+    ids=["original", "repeat"],
+)
+def test_cylinder_integrated_yield(job, digest, multiplicity, mean, se, pull):
+    archive = BENCH / f"cylinder-{job}.npz"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
     with np.load(archive) as data:
         np.testing.assert_array_equal(data["rings"][0], [100, 3.5, 4.5])
         np.testing.assert_array_equal(data["edges_MeV"][[0, -1]], [0.145, 15.63])
         counts = data["counts"][0].sum(axis=1)
-    np.testing.assert_array_equal(np.bincount(counts.astype(int)), [8052, 138, 2])
+    np.testing.assert_array_equal(np.bincount(counts.astype(int)), multiplicity)
     omega = 4 * math.pi * math.sin(math.radians(4)) * math.sin(math.radians(0.5))
     samples = counts / omega
     error = samples.std(ddof=1) / math.sqrt(samples.size)
     # LA-13440 Table I, Pb at 4°. Tolerances are half the last reported digit.
     residual = (samples.mean() - 1.99) / math.hypot(error, 0.05 * 1.99)
-    assert samples.mean() == pytest.approx(2.2660, abs=0.00005)
-    assert error == pytest.approx(0.1912, abs=0.00005)
-    assert residual == pytest.approx(1.28, abs=0.005)
+    assert samples.mean() == pytest.approx(mean, abs=0.00005)
+    assert error == pytest.approx(se, abs=0.00005)
+    assert residual == pytest.approx(pull, abs=0.005)
 
 
-def test_matched_cylinder_bands():
+@pytest.mark.parametrize(
+    ("job", "expected_differences", "expected_errors", "total"),
+    [
+        (
+            23591,
+            [-0.022, 0.029, 0.246, 0.113, 0.068, -0.005],
+            [0.070, 0.099, 0.112, 0.082, 0.053, 0.016],
+            0.429,
+        ),
+        (
+            24113,
+            [0.026, 0.112, -0.053, 0.047, 0.016, -0.003],
+            [0.028, 0.038, 0.033, 0.028, 0.017, 0.006],
+            0.146,
+        ),
+    ],
+)
+def test_matched_cylinder_bands(job, expected_differences, expected_errors, total):
     archive = BENCH / "geant4-23631.npz"
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
         "f90542de071be1579242e3c61d43ca7f182f2157335821c155ffe610d42312fe"
     )
-    with np.load(archive) as geant, np.load(BENCH / "cylinder-23591.npz") as pilot:
+    with np.load(archive) as geant, np.load(BENCH / f"cylinder-{job}.npz") as pilot:
         np.testing.assert_array_equal(geant["rings"], pilot["rings"])
         edges = pilot["edges_MeV"]
         counts = pilot["counts"][0]
@@ -87,11 +124,9 @@ def test_matched_cylinder_bands():
         )
 
     # Published precision of the archived comparison, independent of the CERN grid.
-    np.testing.assert_allclose(
-        differences, [-0.022, 0.029, 0.246, 0.113, 0.068, -0.005], atol=0.0005
-    )
-    np.testing.assert_allclose(errors, [0.070, 0.099, 0.112, 0.082, 0.053, 0.016], atol=0.0005)
-    assert sum(differences) == pytest.approx(0.429, abs=0.0005)
+    np.testing.assert_allclose(differences, expected_differences, atol=0.0005)
+    np.testing.assert_allclose(errors, expected_errors, atol=0.0005)
+    assert sum(differences) == pytest.approx(total, abs=0.0005)
 
 
 def test_provisional_reference_reconstructions():

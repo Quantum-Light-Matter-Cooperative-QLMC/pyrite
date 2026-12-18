@@ -2,12 +2,12 @@
 
 Faddegon, Ross, and Rogers measured the absolute photon spectrum at 4° from a
 thick Pb cylinder. The incident electron energy is 15.18 MeV after recalibration.
-For [issue #1042], the coupled Pb cylinder run gave 2.266 ± 0.191 photons
+For [issue #1042], the cylinder repeat gave 1.983 ± 0.063 photons
 per steradian per incident electron above 145 keV (Monte Carlo standard
 error), compared with 1.99 ± 0.10 measured (experimental standard
-uncertainty). The difference is 1.28 combined standard uncertainties.
-The Monte Carlo error exceeds the experimental uncertainty. The
-comparison leaves accuracy at the experiment's precision unresolved.
+uncertainty). The difference is 0.06 combined standard uncertainties.
+This agreement applies to the integrated yield. The spectral comparison
+remains provisional because the original bin and error conventions are unresolved.
 [1991 measurement] · [2008 benchmark, Sections II.A–B]
 
 ## Experimental geometry
@@ -504,8 +504,8 @@ sampling standard errors in quadrature for the standard error.
 Yields and differences are photons per steradian per incident electron.
 The 1.780–4.200 MeV band accounts for 57% of the net difference of
 0.429. This band stood out after inspecting all six, so its size is
-exploratory. A repeat with independent histories can test whether the
-excess persists. The same primary can contribute to multiple bands.
+exploratory. The [independent repeat](#independent-cylinder-repeat) tests
+whether the excess persists. The same primary can contribute to multiple bands.
 Compute the total error from the per-primary totals.
 
 As a check on the provisional experimental comparison, integrate a
@@ -516,6 +516,56 @@ candidate-width sum before rounding. This checks sensitivity to two
 reconstructions only. Neither establishes the bin limits or the
 experimental errors. The last band is omitted from this check because
 it crosses the nominal beam energy. [CERN numerical record]
+
+### Independent cylinder repeat
+
+Array **24113** used 65,536 new incident electrons with the same geometry,
+tables, cutoffs and annuli as 23591. The 128 shards used the cylinder
+command above with `--batches 64` and `--first-batch "$((1152 + 64 * shard))"`
+for shard indices 0 through 127. The launch schedule gives 73,728 distinct
+charged transport keys across the two arrays. The smoke (24112) reused
+the first production batch and is excluded. Results below use 24113 alone.
+
+All 128 jobs exited successfully at revision
+`48336db6a42567870e82dd3d15b3432dd4a72474`, deployment manifest SHA-256
+`f4e22ec212c90ef14cf6ef00394a56cf01c398b8743b8b7bb76c586488a30b92`.
+Each downloaded file matched its remote hash. The archive
+`checks/faddegon_pb/cylinder-24113.npz` retains the shard hashes,
+settings with output basenames, axes and exact per-primary counts in
+shard order as unsigned bytes. Its SHA-256 is
+`9d1c753e992dc88c43d5302b24b213ac40e776157932cf06a322481dc22f5631`.
+
+| Distance | Angular interval | Photons | Yield ± MC standard error |
+|---:|---:|---:|---:|
+| 1 m | 3.5°–4.5° | 994 | 1.983 ± 0.063 |
+| 1 m | 3.75°–4.25° | 495 | 1.975 ± 0.089 |
+| 3.4 m | 3.75°–4.25° | 508 | 2.027 ± 0.090 |
+
+In the primary ring, 986 electrons contributed one photon and four
+contributed two. Applying the same per-primary estimator gives a
+difference from the measurement of −0.007 ± 0.118 photons per steradian
+per incident electron (−0.36%, or −0.06 combined standard uncertainties).
+The integrated yield agrees within the experimental standard uncertainty.
+Narrowing the ring changes the estimate by −0.008 ± 0.063 and moving
+the narrow ring to 3.4 m changes it by +0.052 ± 0.047 (paired MC errors).
+These checks leave the apparatus approximations and separator sensitivity
+as separate limitations. The small observed residual cannot establish
+subpercent model accuracy. [LA-13440, Table I and Appendix B]
+
+The repeat exceeds Geant4 by 0.146 ± 0.066 (2.20 combined MC standard
+errors). The earlier excess in the 1.780–4.200 MeV band did **not**
+repeat. The largest positive difference now falls in 0.760–1.780 MeV.
+That observation is exploratory. Neither comparison assigns an
+experimental uncertainty to a spectral band.
+
+| Photon energy (MeV) | PyRITE yield ± MC error | PyRITE minus Geant4 ± MC error |
+|---|---:|---:|
+| 0.145–0.760 | 0.351 ± 0.026 | +0.026 ± 0.028 |
+| 0.760–1.780 | 0.658 ± 0.036 | +0.112 ± 0.038 |
+| 1.780–4.200 | 0.483 ± 0.031 | −0.053 ± 0.033 |
+| 4.200–8.540 | 0.349 ± 0.026 | +0.047 ± 0.028 |
+| 8.540–12.580 | 0.124 ± 0.016 | +0.016 ± 0.017 |
+| 12.580–15.630 | 0.018 ± 0.006 | −0.003 ± 0.006 |
 
 ## Production continuum
 
