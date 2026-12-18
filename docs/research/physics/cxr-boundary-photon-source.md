@@ -558,6 +558,7 @@ the same resolution before sampling. Until then the disk response, scattered
 yield and benefit of tracking remain undetermined. The closed
 [#527](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/527)
 line-kinematics results supply no correlated event law or stopping partition.
+The [event and recoil decision](cxr-intrinsic-event-feedback.md) covers both.
 
 ## One h-BN flight rules out sharp Wigner crossings (#2078)
 

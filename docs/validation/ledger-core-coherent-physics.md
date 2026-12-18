@@ -881,6 +881,30 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/materials/test_kinematic_validity.py::test_reference_parameters`, `::test_thick_silicon_and_thin_hopg`; `tests/campaign/test_kinematic_validity.py`
 - **Notes:** Issue #342. Fresh-context verifier rederived the scalar parameters and source-to-code agreement; analytic and Si/HOPG anchors pass. Central incident ray and scalar detector direction, vacuum optical kinematics. No certification over scattering, mosaic domains, energy spread or detector acceptance; the extinction flag only says that a Bragg exchange length is reachable. Optical-data misses are recorded explicitly. Thresholds are project policy. [Independent derivation](radiation-physics/kinematic-validity-envelope.md). Human sign-off belongs to #277.
 
+## `cxr-internal-source-coarse-graining`
+
+- **Claim:** research claim (#2079). For one reflection and polarization with a frequency-flat combined PXR+CBS coupling, the photon number per steradian integrated over the complete line is additive over transport time, with local rate $d^2N/(d\Omega\,dt)=(\alpha/2\pi)\,\omega_g\lvert A\rvert^2/D$, $D=1-\mathbf v\cdot\hat{\mathbf n}$. It does not depend on flight boundaries or inter-flight phases. The photon energy is not local: dividing a flight into $M$ incoherent rows keeps the number and divides the peak by $M$.
+- **Code:** measurement only — no production code; `checks/cxr_intrinsic_feedback_2079.py::{retarded_number,spectrum_of}` against `montecarlo/spectrum/cxr` (`mc_cxr_spectrum`)
+- **Source:** Feranchuk et al., Phys. Rev. E 62, 4225 (2000), finite-time field as in `coherent-formation-absorption`; Parseval in the retarded phase time $s=t-\hat{\mathbf n}\cdot\mathbf r(t)$. [Derivation](../research/physics/cxr-intrinsic-event-feedback.md#what-is-local)
+- **Assumptions:** prescribed track with $v<1$; coupling and prefactor frozen at the resonance, error $O(N^{-1}\ln(\Lambda/\omega_g))$ for $N$ periods crossed per flight and upper frequency $\Lambda$, away from absorption edges and Bragg poles; complete line including tails; no $\mathbf g\ne\mathbf g'$ terms; kinematic photon mode away from Bragg directions; Beer–Lambert damping as a local factor, intrinsic limit $\mu\to0$
+- **Limiting cases:** one uniform flight reduces to the integrated `finite-time-lineshape` yield $\propto t_L$; $\mu\to0$ gives the intrinsic number; $N\to\infty$ gives a sharp line
+- **Status:** rederived
+- **Checks:** brute-force frequency quadrature of a six-row track with random phases; production scorer split into 1, 2, 4 and 8 rows (number within 0.3%, peak $1/M$); h-BN benchmark length scales
+- **Anchor:** `tests/checks/test_cxr_intrinsic_feedback_2079.py::{test_number_is_local_and_blind_to_flight_phases,test_splitting_a_flight_keeps_number_but_not_the_peak}`
+- **Notes:** Issue #2079. No positive joint time and energy law follows, and no sampler is enabled. Fresh-context verification (2026-12-18) returned `rederived`; owner applied it. The tests pin identities, not the production scorer, so the row is not `anchored`. Human sign-off in #277. [Validation write-up](radiation-physics/cxr-internal-source-coarse-graining.md).
+
+## `cxr-intrinsic-event-feedback`
+
+- **Claim:** research decision (#2079). A combined intrinsic CXR debit must replace the orientation-mean lattice-coherent CBS share already inside the BremsLib radiative loss: $E_0=E_{\rm res}+Q_{\rm coll}+(Q_{\rm rad}-Q_{\rm share})+K_{\rm esc}+K_{\rm abs}$. Adding it to the full tables double-debits $Q_{\rm share}$. The PXR and PXR–CBS interference terms are in neither table. The electron final state off resonance, for a flight ended by a collision, and the overlap of reabsorbed PXR with collision loss are undetermined, so feedback stays disabled. In the 921 nm h-BN benchmark (20 keV, (00l), 50 eV to 20 keV) the intrinsic energy is $1.39\times10^{-2}$ eV per primary against 2785 eV collision and 0.72 eV tabulated radiative loss.
+- **Code:** measurement only — no production code; `checks/cxr_intrinsic_feedback_2079.py::energy_ledger` against `montecarlo/spectrum/cxr` (`mc_cxr_spectrum`) and `montecarlo/transport/hard_radiative.py::build_radiative_partition`
+- **Source:** energy conservation with a recoil-free lattice; share from `brem-lattice-coherent-fraction`; partition from `bremslib-radiative-partition`; combined amplitude from `cbs-amplitude` and `pxr-amplitude`. [Derivation](../research/physics/cxr-intrinsic-event-feedback.md#overlap-with-the-existing-stopping)
+- **Assumptions:** first-order emission, at most one photon per primary; BremsLib describes a static screened atom without polarization radiation; the share is an orientation mean; $Q_{\rm rad}-Q_{\rm share}$ is an expectation, or the loss realized from tables with the share removed; share and CXR cover the same reflections, energies and full sphere
+- **Limiting cases:** zero lattice coupling recovers the present transport; escape and reabsorption give the same electron residual; zero share recovers a plain added channel
+- **Status:** rederived
+- **Checks:** per-history closure for no photon, escaped and reabsorbed photons; benchmark energy budget on frozen rows; undamped reflection sums to 12 Å⁻¹
+- **Anchor:** `tests/checks/test_cxr_intrinsic_feedback_2079.py::test_ledger_closes_and_names_the_double_debit`
+- **Notes:** Issue #2079. No event is sampled and no energy is debited. Fresh-context verification (2026-12-18) returned `rederived` conditional on a corrected collision loss (2772 to 2785 eV), applied with its wording fixes; owner applied the status. Human sign-off in #277. [Validation write-up](radiation-physics/cxr-intrinsic-event-feedback.md).
+
 ## `cxr-high-order-kinematic-scope`
 
 - **Claim:** Scope of the incoherent first-order PXR/CBS line model for high-order reflections, on every non-forbidden reflection with $\lvert g\rvert\le 30$ Å⁻¹ in the #642 scenes (Si 300 keV / 10 µm; MoS₂ 2000 Å on 20 µm Si, 30 keV; 45° tilt). The scope rests on four statements.

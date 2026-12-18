@@ -36,6 +36,8 @@ bremslib-radiative-partition
 radiative-moment-interpolation
 cbs-amplitude
 cxr-stokes-output
+cxr-internal-source-coarse-graining
+cxr-intrinsic-event-feedback
 brem-lattice-coherent-fraction
 brem-lattice-share-isotropic
 characteristic-radiation
