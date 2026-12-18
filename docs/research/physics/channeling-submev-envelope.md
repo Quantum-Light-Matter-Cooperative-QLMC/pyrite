@@ -1,13 +1,35 @@
 # Sub-MeV channeling radiation: static screens
 
-Investigation for [#585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585).
-This page records where the existing static planar and axial models admit a
-bound→bound line below 1 MeV. It is a screening record, not a support envelope: no regime
-here is supported, and no validation status changes. Claims stay with
-`cr-transverse-eigenproblem`, `cr-dipole-matrix-element`,
-`cr-doppler-line-energy`, `cr-initial-occupation` and
-`cr-axial-2d-eigenproblem`. The [axial screen](#axial-screen) follows the
-planar one.
+This [research record for #585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585) combines static band screens with optical and
+collisionless film diagnostics. **No sub-MeV regime in this study is
+ready for production spectra.** The checks do not establish a universal
+electron-energy threshold or change run admission.
+
+## Interim support decision
+
+Read the beam energies as sampled points only. Bulk rows have no thickness
+model. The photon ranges describe the inputs or comparisons available at
+each step. The [planar screen](#planar-results) uses independent atoms.
+The [optical diagnostics](#optical-data-and-decision) use bonding charge.
+
+| Electron case | Thickness and photon scope | Decision and limiting evidence |
+| --- | --- | --- |
+| Si and diamond (100), (110), 30–1000 keV | Bulk, vacuum | No bound-to-bound pair in the static screen. This says nothing about capture or total radiation. |
+| Si(111), 30, 50, 100 keV | Bulk, fitted 9.93–40 eV | Phase diagnostic only. Strong extinction at the matches leaves the escaping signal unresolved. |
+| Si(111), 200, 300, 500 keV | Bulk, same fit | Refuse full-band inference. Even at 200 keV four of 15 sampled pair centres lie above the fit. |
+| Diamond(111), 30, 50, 100 keV | Bulk, vacuum | One bound band in the static screen. No bound-to-bound line there. |
+| Diamond(111), 200, 300 keV | Bulk, measured 29.86–122.26 eV | No central forward phase match in band. Raising the real index to its upper errors produces two at 300 keV. Physical absence remains unresolved. |
+| Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
+| Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No beam or scattering uncertainty bound. |
+| Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
+| [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
+
+Numerical refinements below concern each individual model. The
+[remaining physical uncertainties](#not-established) and absence of a
+sub-MeV spectral anchor prevent promotion of any of these rows.
+The underlying static claims remain `cr-transverse-eigenproblem`,
+`cr-dipole-matrix-element`, `cr-doppler-line-energy`, `cr-initial-occupation`
+and `cr-axial-2d-eigenproblem`.
 
 ## Planar method
 
@@ -498,7 +520,7 @@ matches $J_z$, so its distributional derivative has no sheet term.
 A window $W(z)$ applied to the bulk charge and both bulk current
 components instead leaves $W'(z)J_z$ in the continuity equation.
 Continuity alone cannot pick the interface radiation of a windowed
-source. The coherent diagnostic should propagate an incident vacuum
+source. The coherent diagnostic below propagates an incident vacuum
 state forward from the entrance and an outgoing vacuum state back
 from the exit to form the transition bilinear. Both states include
 the exterior free propagation.
@@ -527,11 +549,59 @@ at 50 mrad and 0.732 at 250 mrad in this resonant vacuum limit.
 These are fixed-angle values. For the interface check,
 turn off both the crystal potential and the optical contrast and
 require a straight free track to have zero emitted amplitude when
-the exterior legs are included. A full film calculation must still
+the exterior legs are included. A full beam calculation must still
 check the finite aperture, the common final-state cutoff, and
 whether the projected depth-dependent source can be joined to that
 boundary solution. The transverse-only overlap supplies no
 quantitative omission bound.
+
+## Coherent all-band film diagnostic
+
+Validation: [cr-submev-transition-current](../../validation/channeling/cr-submev-transition-current.md).
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_match`.
+The record `docs/validation/check-records/channeling-submev/diamond-match.json`
+uses a single incident plane wave at $k/g=0.35$ to probe a block with a
+bound pair away from the zone edge. This choice avoids folding the final
+wavevector for all sampled directions. The check rejects a fold that
+would require relabeling the outgoing orders. The electron has 500 keV
+kinetic energy. The 100 nm diamond(111) film uses bonding charge at
+293.15 K and the central measured dielectric table.
+
+Propagate all retained bands coherently, including the free legs. Sum
+over outgoing plane waves and polarizations after combining the complex
+transverse and longitudinal amplitudes. Average over solid angle in each
+cone. The table reports the signed cross term
+$2\operatorname{Re}\sum A_\perp^* A_z$ divided by the full squared
+amplitude, using the ratio of cone means. The vacuum comparison retains
+the electron potential and sets the optical permittivity to one.
+
+| Photon energy (eV) | Cone half-angle (mrad) | Film cross term (%) | Vacuum cross term (%) |
+| ---: | ---: | ---: | ---: |
+| 50 | 50 | −0.065 | −0.79 |
+| 70 | 50 | −0.093 | −0.79 |
+| 110 | 50 | −0.33 | −0.78 |
+| 50 | 250 | −0.066 | −21.0 |
+| 70 | 250 | −0.10 | −20.2 |
+| 110 | 250 | −2.78 | −17.4 |
+
+At 70 eV and 250 mrad the film total is about 30 times the vacuum
+total. The longitudinal contribution includes straight-charge interface
+radiation. A small fractional cross term in the film therefore gives no
+bound on the error from omitting the longitudinal current in an isolated
+line. Subtracting a straight-track intensity would also leave interference
+with radiation into the same final states.
+
+For these cone totals, doubling the direction-cosine and azimuth orders
+from 4 × 8 to 8 × 16 changes the result by less than $2\times10^{-6}$
+relative at plane-wave cutoff 12. Increasing that cutoff to 24 changes
+the finer result by less than $3\times10^{-7}$ relative. These differences
+test discretization at three energies. They exclude uncertainty from
+the optical data, incident beam distribution, scattering and the forward
+envelope approximation. The earlier projected 1→0 source uses a different
+ensemble and omits the free legs. Joining it to this calculation requires
+a common treatment of the boundary states and scattering. No absolute
+yield, background separation or support extension follows.
 
 ## Axial screen
 
