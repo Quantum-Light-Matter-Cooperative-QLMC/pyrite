@@ -231,6 +231,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/absorption_pruning_certificate_1939.py": ("absorption-pruning-escape-bound",),
     "checks/absorption_pruning_factorial_1939.py": ("absorption-pruning-escape-bound",),
     "checks/absorption_pruning_intervals_1939.py": (),
+    "checks/absorption_pruning_reference_1939.py": (),
     "checks/cxr_absorption_rejection_1569.py": (),
     "checks/fp64_launch_geometry_1575.py": (),
     "checks/continuum_device_memory_1577.py": (),
