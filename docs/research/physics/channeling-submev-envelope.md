@@ -1260,6 +1260,63 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-directions.js
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes --directions
 ```
 
+### Electron windows at fixed transfer cutoff
+
+The transfer cutoff limits each kick. The electron window instead
+limits the states retained between screens and at exit. To separate
+the two, hold the complex normal-incidence collision law fixed at
+$H=19$ and enlarge the electron window along each axis. Repeat the
+joint window of 26 orders and 26 bins at $H=17$ for a direct transfer
+comparison. Use the same 500 keV diamond(111) wave, 100 nm film,
+70 eV p mode, 16 steps and quadrature order eight as above.
+
+The electron basis keeps orders $-X$ through $X$ for each of three
+Bloch residues and bins $-Y$ through $Y$ along the planes. Adjust
+padding so the [joint screen](../../validation/channeling/cr-submev-joint-transfer.md)
+always uses 99 samples per cell and 99 frequencies along the planes.
+At $X=Y=29$ the retained indices span 176 steps of $g/3$ and 58
+steps of $128/17$ inverse Å. Periodic images are therefore at least
+$297-176=121$ and $99-58=41$ steps away. One loss harmonic or two
+gain shifts span at most 114 and 38 steps respectively along the
+two axes. These terms cannot wrap into the retained window. Higher
+powers in the screen exponential can still wrap.
+
+The table gives changes in total photon power relative to
+$(H,X,Y)=(19,20,20)$ in parts per million. Trace loss is the missing
+electron probability in parts per million. No power is rescaled to
+compensate for it.
+
+| $H$ | $X$ | $Y$ | Trace loss | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 26 | 26 | 0.531 | −2034.621 | +81.789 |
+| 19 | 20 | 20 | 8.486 | 0 | 0 |
+| 19 | 26 | 20 | 1.298 | +68.163 | +5.184 |
+| 19 | 20 | 26 | 8.312 | +0.327 | +0.053 |
+| 19 | 26 | 26 | 1.109 | +68.552 | +5.245 |
+| 19 | 29 | 29 | 0.376 | +77.122 | +5.765 |
+
+At order 19, changing only the padding from the preceding normal
+case at $(X,Y)=(20,20)$ changes power by less than $10^{-12}$
+relative at both angles. Widening the plane-normal electron basis
+accounts for most of the change from 20 to 26. This also changes the
+basis for coherent propagation. Trace loss alone cannot measure the
+error in photon power.
+
+At $(X,Y)=(26,26)$, raising the transfer cutoff from 17 to 19 changes
+power by +2107.46 and −76.54 parts per million at 50 and 250 mrad.
+By comparison, widening both electron windows from 26 to 29 at order
+19 changes power by +8.57 and +0.52 parts per million relative to
+the 26-window result. The electron window effect still exceeds the
+preceding carrier-direction shift at both angles. The larger sensitivity
+to the transfer cutoff persists. These comparisons give no bound on
+the missing large-angle radiation or the isolated line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-electron-windows.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes --electron-windows
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

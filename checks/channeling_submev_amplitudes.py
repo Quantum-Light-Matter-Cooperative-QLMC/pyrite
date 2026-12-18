@@ -142,23 +142,66 @@ def angular_bins(profile, kernel, panel, spacing, count, order, *, scalar, incid
         yield sites * block
 
 
-def record(*, directions=False):
-    """Compare phase choices or frozen collision directions at fixed entry."""
+def _electron_windows(h):
+    # Same 99-point transforms for all comparisons. Change only the
+    # retained orders, not the sampling of the collision generator.
+    extents = [(26, 26)] if h == 17 else [(20, 20), (26, 20), (20, 26), (26, 26), (29, 29)]
+    for x, y in extents:
+        yield dict(x_electron_order=x, y_window_bins=y, x_padding=49 - x, y_padding_bins=49 - y)
+
+
+def _film_modes(profile, kernel, bins, spacing, eps, grid):
+    """Sum over retained electron exits without rescaling the surviving trace."""
+    modes = []
+    for theta in (0.05, 0.25):
+        power, trace = joint_power(
+            profile,
+            kernel,
+            bins,
+            spacing,
+            grid["y_window_bins"],
+            grid["x_electron_order"],
+            grid["x_padding"],
+            16,
+            eps,
+            theta,
+            y_padding=grid["y_padding_bins"],
+            complex_gain=True,
+        )
+        modes.append(dict(theta_rad=theta, power=power.sum(), trace_loss=1 - trace.sum()))
+    return modes
+
+
+def record(*, directions=False, electron_windows=False):
+    """Compare phase choices, collision directions or electron windows at fixed entry."""
     panel, data = carbon_panel()
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     spacing = 128 / 17
     rows = []
-    settings = ((13, 8), (17, 8), (19, 8)) if directions else ((13, 8), (13, 16), (17, 8))
-    padding = 20 if directions else 19
-    y_padding = 19 if directions else 17
+    if electron_windows:
+        settings = ((17, 8), (19, 8))
+        collisions = [(False, 0.0)]
+    elif directions:
+        settings = ((13, 8), (17, 8), (19, 8))
+        collisions = [(False, t) for t in (0.0, 0.35, -0.65, 1.35)]
+    else:
+        settings = ((13, 8), (13, 16), (17, 8))
+        collisions = [(True, 0.0), (False, 0.0)]
+    common = (
+        dict(y_spacing_inv_ang=spacing)
+        if electron_windows
+        else dict(
+            x_electron_order=20,
+            x_padding=20 if directions else 19,
+            y_spacing_inv_ang=spacing,
+            y_window_bins=20,
+            y_padding_bins=19 if directions else 17,
+        )
+    )
     for h, order in settings:
         kernel = tds_kernel(profile, 500000, n_cells=3, max_order=h)
-        for scalar, tilt in (
-            [(False, t) for t in (0.0, 0.35, -0.65, 1.35)]
-            if directions
-            else [(True, 0.0), (False, 0.0)]
-        ):
+        for scalar, tilt in collisions:
             bins = list(
                 angular_bins(
                     profile,
@@ -171,35 +214,22 @@ def record(*, directions=False):
                     incident_x=tilt * profile.g_inv_ang,
                 )
             )
-            modes = []
-            for theta in (0.05, 0.25):
-                power, trace = joint_power(
-                    profile,
-                    kernel,
-                    bins,
-                    spacing,
-                    20,
-                    20,
-                    padding,
-                    16,
-                    optics.epsilon(70),
-                    theta,
-                    y_padding=y_padding,
-                    complex_gain=True,
-                )
-                modes.append(dict(theta_rad=theta, power=power.sum(), trace_loss=1 - trace.sum()))
-            rows.append(
-                dict(
-                    transfer_order=h,
-                    quadrature=order,
-                    scalar=scalar,
-                    mean_depth=1000 * np.trace(bins, axis1=-2, axis2=-1).real.sum(),
-                    min_eigenvalue_inv_ang=np.linalg.eigvalsh(bins).min(),
-                    modes=modes,
-                )
+            screen = dict(
+                transfer_order=h,
+                quadrature=order,
+                scalar=scalar,
+                mean_depth=1000 * np.trace(bins, axis1=-2, axis2=-1).real.sum(),
+                min_eigenvalue_inv_ang=np.linalg.eigvalsh(bins).min(),
             )
-            if directions:
-                rows[-1]["collision_kx_over_g"] = tilt
+            grids = _electron_windows(h) if electron_windows else [common]
+            for grid in grids:
+                modes = _film_modes(profile, kernel, bins, spacing, optics.epsilon(70), grid)
+                row = dict(**screen, modes=modes)
+                if electron_windows:
+                    row.update(grid)
+                if directions:
+                    row["collision_kx_over_g"] = tilt
+                rows.append(row)
     return dict(
         **data,
         medium="diamond(111)",
@@ -213,11 +243,7 @@ def record(*, directions=False):
         optical_sha256=optics.source_sha256,
         incident_k_over_g=0.35,
         cells=3,
-        x_electron_order=20,
-        x_padding=padding,
-        y_spacing_inv_ang=spacing,
-        y_window_bins=20,
-        y_padding_bins=y_padding,
+        **common,
         steps=16,
         rows=rows,
     )
@@ -225,7 +251,13 @@ def record(*, directions=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--directions", action="store_true", help="compare frozen collision directions"
     )
-    print(json.dumps(record(directions=parser.parse_args().directions), indent=2, allow_nan=False))
+    group.add_argument(
+        "--electron-windows",
+        action="store_true",
+        help="vary retained electron orders at fixed transform sizes",
+    )
+    print(json.dumps(record(**vars(parser.parse_args())), indent=2, allow_nan=False))

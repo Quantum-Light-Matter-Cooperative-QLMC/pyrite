@@ -106,3 +106,43 @@ def test_tilted_bin_depths():
     )
     with pytest.raises(ValueError, match="window"):
         list(angular_bins(profile, kernel, panel, k / 2, 2, 8, scalar=False))
+
+
+def test_electron_window_controls():
+    from checks.channeling_submev_amplitudes import _electron_windows
+
+    controls = {}
+    for h in (17, 19):
+        controls[h] = set()
+        for grid in _electron_windows(h):
+            x, y = grid["x_electron_order"], grid["y_window_bins"]
+            controls[h].add((x, y))
+            assert 2 * (x + grid["x_padding"]) + 1 == 99
+            assert 2 * (y + grid["y_padding_bins"]) + 1 == 99
+            # Three residues per x order. Keep periodic images beyond
+            # a loss harmonic or two gain shifts in either coordinate.
+            assert 3 * (2 * x + 1) - 1 + 2 * 3 * h < 3 * 99
+            assert 2 * y + 2 * h < 99
+    assert controls[17] & controls[19] == {(26, 26)}
+    assert {(20, 20), (20, 26), (26, 20), (26, 26), (29, 29)} <= controls[19]
+
+
+def test_electron_window_retains_zero_y_mode():
+    from checks.channeling_submev_amplitudes import _film_modes
+
+    profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
+    kernel = tds_kernel(profile, 500000, n_cells=1, max_order=1)
+    # A single +x kick channel cannot populate any other y bin.
+    # The finite x basis loses trace. Expanding y cannot restore it.
+    bins = [np.diag([0.0, 0.0, 1e-4])[None]]
+
+    def modes(y):
+        grid = dict(x_electron_order=2, x_padding=4, y_window_bins=y, y_padding_bins=4 - y)
+        return _film_modes(profile, kernel, bins, 8.0, 0.85 + 0.04j, grid)
+
+    for narrow, wide in zip(modes(0), modes(3), strict=True):
+        assert narrow["trace_loss"] > 1e-6
+        for field in ("power", "trace_loss"):
+            # Changing the number of independently propagated blocks
+            # can change summation and matrix roundoff.
+            np.testing.assert_allclose(narrow[field], wide[field], atol=3e-14, rtol=0)
