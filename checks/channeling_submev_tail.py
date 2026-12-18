@@ -157,7 +157,7 @@ def record():
     )
 
 
-def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order):
+def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order, *, variation=None):
     """First Poisson variation of the matched power for missed forward events.
 
     cr-submev-transfer-tail (normal incidence, isotropic independent displacements,
@@ -169,6 +169,8 @@ def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order):
     gives zero relative change. Return admitted and excluded forward depths
     and admitted relative change separately for each x sign.
 
+    Optional variation supplies the signed integrand directly.
+
     Validation: cr-submev-weighted-kick
     """
     x_minus, x_plus, y = sides
@@ -177,7 +179,11 @@ def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order):
         raise ValueError("require positive window and propagating baseline orders")
     if grid[0] != 0 or grid[-1] != 1 or np.any(np.diff(grid) <= 0) or np.any(values <= 0):
         raise ValueError("require full positive ELSEPA panel")
-    base = mean_power(0, 0)
+    if variation is None:
+        base = mean_power(0, 0)
+
+        def variation(x, y):
+            return mean_power(x, y) / base - 1
 
     def mu(r):
         return (r / k) ** 2 / (2 * (1 + np.sqrt(1 - (r / k) ** 2)))
@@ -210,14 +216,14 @@ def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order):
                 continue
             u, dt = depth(mu(start), split)
             radii = 2 * k * np.sqrt(u * (1 - u))
-            delta = [mean_power(r * c, r * s) / base - 1 for r in radii]
+            delta = [variation(r * c, r * s) for r in radii]
             admitted += weight * dt.sum()
             change += weight * (dt @ delta)
         result[label] = dict(admitted=admitted, excluded=excluded, relative_change=change)
     return result
 
 
-def power_record():
+def power_record(*, local=False):
     """Weight the 500 keV single-kick probe by the uniform carbon column.
 
     Use the two cr-submev-forward-recoil shells at 70 eV. Zero thermal
@@ -225,7 +231,7 @@ def power_record():
 
     Validation: cr-submev-weighted-kick
     """
-    from checks.channeling_submev_scattering import single_kick
+    from checks.channeling_submev_scattering import local_response, single_kick
     from checks.channeling_submev_width import response
 
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
@@ -245,14 +251,23 @@ def power_record():
     k, final = [np.sqrt(t * (t + 2 * M_E_EV)) / HBARC_EV_ANG for t in (500000, 499930)]
     rows = []
     # Hold the stricter cut fixed for one paired basis comparison.
-    for cutoff, domain, steps, order in (
+    cases = (
         (6, 6, 64, 8),
         (6, 6, 64, 16),
         (6, 6, 128, 16),
         (6, 12, 128, 16),
         (12, 12, 128, 16),
         (12, 12, 128, 24),
-    ):
+    )
+    if local:
+        cases = (
+            (6, 12, 128, 16),
+            (9, 12, 128, 16),
+            (12, 12, 64, 16),
+            (12, 12, 128, 16),
+            (12, 12, 128, 24),
+        )
+    for cutoff, domain, steps, order in cases:
         for theta in (0.05, 0.25):
             qx = 70 * np.sin(theta) / HBARC_EV_ANG
             lo, hi = (0.35 - domain) * g, (0.35 + domain) * g
@@ -262,17 +277,34 @@ def power_record():
                 power = single_kick(profile, 0.35 * g, cutoff, eps, theta, dx, dy, steps)
                 return np.trapezoid(power) / steps
 
+            extra = {}
+            variation = None
+            if local:
+                variation, rate = local_response(profile, 0.35 * g, cutoff, eps, theta, steps)
+                extra = dict(mean_density_ratio=rate)
             rows.append(
                 dict(
+                    **extra,
                     electron_cutoff=cutoff,
                     domain_cutoff=domain,
                     steps=steps,
                     order=order,
                     theta_rad=theta,
-                    **weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order),
+                    **weighted_kick(
+                        k,
+                        variance,
+                        column,
+                        sides,
+                        dcs,
+                        sectors,
+                        mean_power,
+                        order,
+                        variation=variation,
+                    ),
                 )
             )
     return dict(
+        **({"jump": "principal root of projected relative nuclear density"} if local else {}),
         medium="diamond(111)",
         temperature_K=293.15,
         bonding_charge=True,
@@ -295,6 +327,12 @@ def power_record():
 if __name__ == "__main__":
     import sys
 
-    if sys.argv[1:] not in ([], ["--power"]):
-        raise SystemExit("usage: python -m checks.channeling_submev_tail [--power]")
-    print(json.dumps(power_record() if sys.argv[1:] else record(), indent=2, allow_nan=False))
+    if sys.argv[1:] not in ([], ["--power"], ["--local"]):
+        raise SystemExit("usage: python -m checks.channeling_submev_tail [--power | --local]")
+    print(
+        json.dumps(
+            power_record(local=sys.argv[1] == "--local") if sys.argv[1:] else record(),
+            indent=2,
+            allow_nan=False,
+        )
+    )

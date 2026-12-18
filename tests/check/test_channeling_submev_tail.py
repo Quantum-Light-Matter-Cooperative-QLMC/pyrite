@@ -95,3 +95,68 @@ def test_weighted_kick_constant_and_frozen_limits():
         assert result["plus"]["relative_change"] == 0
         for key in ("admitted", "excluded"):
             assert (result["plus"][key] > 0) == bool(variance)
+
+
+def test_projected_density_phase_and_positivity():
+    from checks.channeling_submev_scattering import density_jump
+
+    # n(x) = 2 - sin(gx), integrate independently on a periodic grid.
+    phase = np.arange(16) * (2 * np.pi / 16)
+    wave = np.exp(1j * np.outer(phase, [-1, 0, 1]))
+    expected = wave.conj().T @ ((2 - np.sin(phase))[:, None] * wave) / 32
+    jump = density_jump(np.array([2, 0.5j, 0]), 1)
+    np.testing.assert_allclose(jump @ jump, expected, atol=3e-15, rtol=0)
+    assert np.linalg.eigvalsh(jump).min() > 0
+    with pytest.raises(ValueError, match="negative projected"):
+        density_jump(np.array([1, 2, 0]), 1)
+    with pytest.raises(ValueError, match="all density"):
+        density_jump(np.array([1, 0]), 1)
+
+
+def test_local_uniform_limit():
+    from dataclasses import replace
+
+    from checks.channeling_submev_scattering import local_response, single_kick
+
+    model = planar_profile("diamond", (1, 1, 1))
+    uniform = replace(model, nuclear_density=np.array([3, 0, 0, 0, 0]))
+    args = (uniform, 1, 2, 0.81 + 0.04j, 0.25)
+    change, rate = local_response(*args, 8)
+    assert rate == pytest.approx(1, abs=1e-13, rel=0)
+    assert abs(change(0, 0)) < 1e-14
+    base = np.trapezoid(single_kick(*args, 0, 0, 8))
+    shifted = np.trapezoid(single_kick(*args, -40, 80, 8))
+    assert change(-40, 80) == pytest.approx(shifted / base - 1, abs=1e-13, rel=0)
+
+
+def test_local_free_electron():
+    from dataclasses import replace
+
+    from checks.channeling_submev_scattering import local_response
+
+    model = planar_profile("diamond", (1, 1, 1))
+    free = replace(model, potential_eV=np.zeros_like(model.potential_eV))
+    with pytest.raises(ValueError, match="nonzero baseline"):
+        local_response(free, 1, 2, 1, 0.25, 8)
+    # A free plane wave samples the cell mean, even for nonuniform nuclei.
+    _, rate = local_response(free, 1, 2, 0.81 + 0.04j, 0.25, 8)
+    assert rate == pytest.approx(1, abs=1e-13, rel=0)
+
+
+def test_local_kick_scalar_reference():
+    # Independent three-order free-wave calculation in cr-submev-local-kick.
+    # Allow for cancellation in the subtraction of MeV longitudinal energies.
+    from dataclasses import replace
+
+    from checks.channeling_submev_scattering import local_response
+
+    profile = replace(
+        planar_profile("diamond", (1, 1, 1)),
+        period_ang=2 * np.pi / 3,
+        nuclear_density=np.array([1, 0.3j, 0]),
+        potential_eV=np.zeros(3, complex),
+    )
+    change, _ = local_response(profile, 0.8, 1, 0.82 + 0.12j, 0.31, 8)
+    np.testing.assert_allclose(
+        [change(0, 0), change(2.3, -8.4)], [-0.00004124220939, -0.01745769763], atol=1e-9, rtol=0
+    )

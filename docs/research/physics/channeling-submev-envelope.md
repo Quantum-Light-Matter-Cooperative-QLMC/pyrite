@@ -1010,6 +1010,49 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-weighted-kick
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --power
 ```
 
+## Sensitivity to scattering near the planes
+
+The uniform column can underestimate the effect of a large kick if
+the wave concentrates near nuclei. In the same 100 nm diamond(111)
+film the 500 keV incident wave samples **1.5103 times** the mean
+nuclear density, averaged over depth. To test sensitivity, assume the
+local kick rate follows that thermally smeared density. Keep the
+uniform calculation's angular law and cutoff 12 acceptance fixed.
+
+The [local-rate calculation](../../validation/channeling/cr-submev-local-kick.md)
+uses the square root of the projected relative density to mix orders
+at a kick. Both electron histories experience the same event. The
+corresponding loss interferes with the unperturbed amplitude. Simply
+multiplying the uniform result by 1.5103 misses both effects.
+
+| 70 eV p mode | Uniform rate | Local rate | Local negative x | Local positive x |
+| --- | ---: | ---: | ---: | ---: |
+| 50 mrad | +2.21207% | +3.39412% | +1.97274% | +1.42138% |
+| 250 mrad | −0.00475% | −0.00626% | −0.03451% | +0.02825% |
+
+Entries are first-order changes relative to total no-kick power.
+At 128 depth intervals and angular order 16, increasing the electron
+cutoff from 6 through 9 to 12 gives +3.35179%, +3.38551% and +3.39420%
+at 50 mrad. At 250 mrad the corresponding sums are −0.00811%, −0.00665%
+and −0.00624%. At cutoff 12, doubling the depth intervals from 64 to
+128 changes either sum by less than 0.00070 percentage points.
+Increasing angular order from 16 to 24 changes either by less than
+0.00009 points. Basis sensitivity remains larger, especially relative
+to the small residual at 250 mrad.
+
+This is a sensitivity test. The prescribed local rate lacks the
+transfer-dependent correlations of the thermal scattering kernel.
+Mixing orders also shifts actual transfers relative to the nominal
+rectangle used to select events. Combining this estimate with the
+small kicks would risk double counting. Neither estimate bounds the
+line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-local-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --local
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

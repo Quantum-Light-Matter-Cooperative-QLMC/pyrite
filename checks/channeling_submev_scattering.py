@@ -460,6 +460,16 @@ def single_kick(profile, k_inv_ang, cutoff, eps, theta, dx, dy, steps):
 
     Validation: cr-submev-single-kick
     """
+    prefix, path = _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps)
+    amplitudes = _exit_amplitudes(prefix, path, k_inv_ang + dx, dy)
+    return np.array([np.sum(abs(row) ** 2) for row in amplitudes])
+
+
+def _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps):
+    """Unbroken incident histories and matched path constructor.
+
+    Validation: cr-submev-single-kick
+    """
     if steps < 1 or not 0 <= theta < np.pi / 2 or eps.imag < 0:
         raise ValueError("require positive steps, forward photon and passive film")
 
@@ -479,22 +489,86 @@ def single_kick(profile, k_inv_ang, cutoff, eps, theta, dx, dy, steps):
         )
 
     left, before, _ = path(k_inv_ang, 0)
-    _, after, right = path(k_inv_ang + dx, dy)
     size = 2 * cutoff + 1
     prefix = np.zeros((steps + 1, 2 * size), complex)
     prefix[0, cutoff], prefix[0, size + cutoff] = 1, left
     for j in range(steps):
         prefix[j + 1] = before(j)[0] @ prefix[j]
 
+    return prefix, path
+
+
+def _exit_amplitudes(prefix, path, dx, dy):
+    """Matched projection for cr-submev-single-kick at each depth.
+
+    Validation: cr-submev-single-kick
+    """
+    steps = len(prefix) - 1
+    size = prefix.shape[1] // 2
+    _, after, right = path(dx, dy)
     # Propagate the exit projection back to each kick plane. This is
     # composition of linear maps, with no complex conjugation.
     suffix = np.hstack((np.diag(right[0]), np.eye(size)))
-    power = np.empty(steps + 1)
+    amplitudes = np.empty((steps + 1, size), complex)
     for j in range(steps, -1, -1):
-        power[j] = np.sum(abs(suffix @ prefix[j]) ** 2)
+        amplitudes[j] = suffix @ prefix[j]
         if j:
             suffix = suffix @ after(j - 1)[0]
-    return power
+    return amplitudes
+
+
+def density_jump(density, cutoff):
+    """Principal root of projected nuclear density divided by its mean.
+
+    Nonnegative-index Fourier coefficients (including zero) in inverse cubic Å.
+    GKSL local-rate ansatz, uniform density gives identity.
+
+    Validation: cr-submev-local-kick
+    """
+    from scipy.linalg import toeplitz
+
+    size = 2 * cutoff + 1
+    if len(density) < size or density[0].real <= 0:
+        raise ValueError("require positive mean and all density harmonics")
+    values, vectors = np.linalg.eigh(toeplitz(density[:size] / density[0]))
+    if values.min() < -1e-12:
+        raise ValueError("negative projected density")
+    return (vectors * np.sqrt(np.maximum(values, 0))) @ vectors.conj().T
+
+
+def local_response(profile, k_inv_ang, cutoff, eps, theta, steps):
+    """Return fractional power variation callback(dx, dy) and mean rate ratio.
+
+    Lindblad dissipator on both matched amplitudes (Schulz et al. Eq. 14),
+    with a shared density_jump and carrier shifts in inverse Å. Same film
+    as single_kick. Average uniformly in depth per unit uniform optical
+    depth. Uniform density recovers the single-kick ratio minus one.
+
+    Validation: cr-submev-local-kick
+    """
+    prefix, path = _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps)
+    if eps == 1 and not np.any(profile.potential_eV):
+        raise ValueError("require nonzero baseline power")
+    jump = density_jump(profile.nuclear_density, cutoff)
+
+    def apply(states):
+        blocks = states.reshape(steps + 1, 2, -1)
+        return (blocks @ jump.T).reshape(states.shape)
+
+    kicked = apply(prefix)
+    rates = np.sum(abs(kicked[:, : 2 * cutoff + 1]) ** 2, axis=1)
+    base = _exit_amplitudes(prefix, path, k_inv_ang, 0)
+    loss = _exit_amplitudes(apply(kicked), path, k_inv_ang, 0)
+    interference = np.sum((base.conj() * loss).real, axis=1)
+    norm = np.trapezoid(np.sum(abs(base) ** 2, axis=1))
+    if norm == 0:
+        raise ValueError("require nonzero baseline power")
+
+    def variation(dx, dy):
+        gain = _exit_amplitudes(kicked, path, k_inv_ang + dx, dy)
+        return np.trapezoid(np.sum(abs(gain) ** 2, axis=1) - interference) / norm
+
+    return variation, np.trapezoid(rates) / steps
 
 
 def kick_rows(profile, eps):
