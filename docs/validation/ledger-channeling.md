@@ -307,11 +307,11 @@ change the eigenproblem or introduce a new physical selection rule.
 
 ## `cr-submev-angular-amplitudes`
 
-- **Claim:** Finite forward thermal gain from normal-incidence free-atom complex amplitudes and a scalar equal-cross-section control. Compare unpolarized spin traces per collision with matched loss. Assume isotropic Gaussian displacements including longitudinal transfer, a single plane at fixed depth, and no spin memory.
+- **Claim:** Finite forward thermal gain per longitudinal Å from free-atom complex amplitudes at a frozen incident direction and a scalar equal-cross-section control. Compare unpolarized spin traces per collision with matched loss. Assume isotropic Gaussian displacements including longitudinal transfer, a single plane at fixed depth, and no spin memory.
 - **Code:** `checks/channeling_submev_amplitudes.py::{angular_gain,angular_bins}`, `checks/channeling_submev_joint.py::{joint_generator,joint_power}`
 - **Source:** ELSEPA 2020 `elsepa2020.f` DPWA and scatamp.dat (direct and spin-flip amplitudes), Pauli trace, [Einstein covariance](channeling/cr-lindblad-jump-operators.md), [angular measure](channeling/cr-submev-transfer-tail.md) and [common screen](channeling/cr-submev-joint-transfer.md).
 - **Status:** rederived
-- **Checks:** Zero variance, equal diagonals, positivity and common phase invariance.
+- **Checks:** Zero variance, equal diagonals, positivity, common phase invariance, tilted Pauli overlap and independent bin integrals.
 - **Anchor:** `tests/check/test_channeling_submev_amplitudes.py` checks internal limits.
 - **Notes:** #585. [Derivation](channeling/cr-submev-angular-amplitudes.md). Finite forward sensitivity only.
 

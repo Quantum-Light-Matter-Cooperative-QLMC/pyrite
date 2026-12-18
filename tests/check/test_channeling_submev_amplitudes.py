@@ -58,3 +58,51 @@ def test_symmetric_window():
     signed = weights.transpose(0, 2, 1).reshape(3, -1)[:, :-2]
     assert np.all(signed > 0)
     np.testing.assert_allclose(signed, signed[:, ::-1], rtol=1e-12)
+
+
+def test_tilted_gain():
+    # Incident (3,0,4), exits (0,0,5) and (4,0,3). Opposite spin axes.
+    x = np.array([-3.0, 1.0])
+    panel = np.array([0.0, 1.0]), np.ones(2), np.array([0.0, 10j])
+    gain = angular_gain(x, 0.0, 5.0, 0.1, panel, incident_x=3.0)
+    # mu = 0.1, 0.02. Transfer difference squared = 20.
+    expected = (1 - 0.2) * (np.exp(-1) - np.exp(-0.6)) / (20 * np.sqrt(0.6))
+    np.testing.assert_allclose(gain[0, 1], expected, rtol=1e-14)
+    np.testing.assert_allclose(gain[0, 0], 2 * (1 - np.exp(-1)) / 20, rtol=1e-14)
+    np.testing.assert_allclose(gain, angular_gain(-x, 0.0, 5.0, 0.1, panel, incident_x=-3.0))
+    with pytest.raises(ValueError, match="forward"):
+        angular_gain(x, 0.0, 5.0, 0.1, panel, incident_x=4.0)
+    with pytest.raises(ValueError, match="forward"):
+        angular_gain(x, 0.0, 5.0, 0.1, panel, incident_x=-5.0)
+
+
+def test_tilted_pauli_overlap():
+    # Explicit Pauli products in cr-submev-angular-amplitudes. Allow
+    # roundoff from changing frames and subtracting the coherent part.
+    panel = np.array([0.0, 0.5]), np.array([1 + 2j, 3 - 1j]), np.array([0.0, 4 + 1j])
+    x = np.array([-3.0, 1.0, 5.0])
+    gain = angular_gain(x, 2.0, 8.0, 0.03, panel, incident_x=2.0)
+    np.testing.assert_allclose(
+        gain[0, 2], -0.008881059181178113 - 0.005433127657410923j, rtol=2e-14
+    )
+    np.testing.assert_allclose(gain, angular_gain(x, -2.0, 8.0, 0.03, panel, incident_x=2.0))
+    assert np.linalg.eigvalsh(gain).min() >= -1e-16
+
+
+def test_tilted_bin_depths():
+    # Independent double integration over the signed rectangles in
+    # cr-submev-angular-amplitudes. Allow for quadrature and table rounding.
+    from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
+
+    k = np.sqrt(500000 * (500000 + 2 * M_E_EV)) / HBARC_EV_ANG
+    profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
+    kernel = tds_kernel(profile, 500000, n_cells=3, max_order=2)
+    panel = np.array([0.0, 1.0]), np.ones(2), np.zeros(2)
+    bins = list(angular_bins(profile, kernel, panel, 4, 2, 8, scalar=False, incident_x=0.6 * k))
+    np.testing.assert_allclose(
+        np.trace(bins, axis1=-2, axis2=-1).sum(axis=1),
+        [3.15437343867387e-6, 1.0393384526156662e-5, 9.129588320459314e-6],
+        rtol=1e-11,
+    )
+    with pytest.raises(ValueError, match="window"):
+        list(angular_bins(profile, kernel, panel, k / 2, 2, 8, scalar=False))

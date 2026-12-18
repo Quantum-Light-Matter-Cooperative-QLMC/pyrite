@@ -3,6 +3,7 @@
 Validation: cr-submev-angular-amplitudes
 """
 
+import argparse
 import json
 from dataclasses import replace
 from io import BytesIO
@@ -27,34 +28,46 @@ from pyrite.xsgen.sources import resolve_source, source_digest
 from pyrite.xsgen.toolchain import build
 
 
-def angular_gain(x, y, k, variance, panel, *, scalar=False):
+def angular_gain(x, y, k, variance, panel, *, scalar=False, incident_x=0.0):
     """Return gain per site per transverse momentum area [Å^4].
 
-    ELSEPA DPWA panel (mu, F, G) in Å, normal incidence, x orders on
+    ELSEPA DPWA panel (mu, F, G) in Å, frozen incident_x in Å^-1, x transfers on
     last axis and common positive y in Å^-1, beam k in Å^-1. Trace out
     spin per event or use a positive scalar of equal differential cross
-    section. Include forward solid angle and centered Einstein covariance
+    section. Include path per longitudinal Å, lab solid angle and
+    centered Einstein covariance
     (isotropic variance in Å²), before site harmonics and quadrature.
     Zero variance gives zero. See cr-submev-transfer-tail.
 
     Validation: cr-submev-angular-amplitudes
     """
-    radius = np.hypot(x, y)
-    if k <= 0 or variance < 0 or np.any(radius >= k):
+    radius = np.hypot(x + incident_x, y)
+    if not abs(incident_x) < k or variance < 0 or np.any(radius >= k):
         raise ValueError("require forward propagating orders and nonnegative variance")
     cosine = np.sqrt(1 - (radius / k) ** 2)
-    mu = (radius / k) ** 2 / (2 * (1 + cosine))
+    incoming = np.sqrt(1 - (incident_x / k) ** 2)
+    if incident_x:
+        # Rationalize k_z(in) - k_z(out). Rotate spin axes into the
+        # incident frame, but keep the angular Jacobian in the lab.
+        dz = (x * (x + 2 * incident_x) + y**2) / (k * (incoming + cosine))
+        mu = (x**2 + y**2 + dz**2) / (4 * k**2)
+        transverse = incoming * x + (incident_x / k) * dz
+    else:
+        mu = (radius / k) ** 2 / (2 * (1 + cosine))
+        dz = 2 * k * mu
+        transverse = x
     grid, direct, flip = panel
     f = np.interp(mu, grid, direct)
     g = np.interp(mu, grid, flip)
     if scalar:
         amplitudes = np.hypot(abs(f), abs(g))[..., None]
     else:
-        unit = np.divide(g, radius, out=np.zeros_like(g), where=radius > 0)
-        amplitudes = np.stack([f, -y * unit, x * unit], axis=-1)
-    amplitudes = amplitudes / (k * np.sqrt(cosine)[..., None])
+        axis_norm = np.hypot(transverse, y)
+        unit = np.divide(g, axis_norm, out=np.zeros_like(g), where=axis_norm > 0)
+        amplitudes = np.stack([f, -y * unit, transverse * unit], axis=-1)
+    amplitudes = amplitudes / (k * np.sqrt(incoming * cosine)[..., None])
     gram = amplitudes @ amplitudes.conj().swapaxes(-2, -1)
-    transfer = np.stack(np.broadcast_arrays(x, y, 2 * k * mu), axis=-1)
+    transfer = np.stack(np.broadcast_arrays(x, y, dz), axis=-1)
     diff = transfer[..., :, None, :] - transfer[..., None, :, :]
     coherent = np.exp(-2 * variance * k**2 * mu)
     return gram * (
@@ -88,7 +101,7 @@ def carbon_panel():
     )
 
 
-def angular_bins(profile, kernel, panel, spacing, count, order, *, scalar):
+def angular_bins(profile, kernel, panel, spacing, count, order, *, scalar, incident_x=0.0):
     """Integrate both y signs per bin and apply static site harmonics.
 
     Use cr-submev-joint-transfer bins trimmed to the common signed range.
@@ -107,15 +120,20 @@ def angular_bins(profile, kernel, panel, spacing, count, order, *, scalar):
     i = np.arange(2 * h + 1)
     sites = density[2 * h + i[:, None] - i]
     half = profile.g_inv_ang / (2 * kernel.n_cells)
+    if np.hypot(abs(incident_x) + h * profile.g_inv_ang + half, count * spacing) >= k:
+        raise ValueError("entire transfer window must be forward")
     nodes, weights = np.polynomial.legendre.leggauss(order)
     x = kernel.wavevectors()[None, :, :] + half * nodes[:, None, None]
+    # Discarded orders need not be propagating. Evaluate at a retained
+    # abscissa before zeroing the unused rows and columns below.
+    x[:, 1:, -1] = x[:, 1:, 0]
     edges = _geometric_edges(0.05, count * spacing)
     for j in range(count + 1):
         lo, hi = max(0, j - 0.5) * spacing, min(count, j + 0.5) * spacing
         ys, ws = _panels(np.unique(np.clip(edges, lo, hi)), order)
         block = np.zeros_like(kernel.momentum_kernel)
         for y, w in zip(ys, ws, strict=True):
-            gain = angular_gain(x, y, k, variance, panel, scalar=scalar)
+            gain = angular_gain(x, y, k, variance, panel, scalar=scalar, incident_x=incident_x)
             block += 2 * w * half * np.einsum("a,arij->rij", weights, gain)
         # Unsigned residues put the final positive bin of each nonzero
         # residue beyond the negative limit. Keep a symmetric principal block.
@@ -124,17 +142,35 @@ def angular_bins(profile, kernel, panel, spacing, count, order, *, scalar):
         yield sites * block
 
 
-def record():
-    """Compare equal-diagonal screens on the same finite forward aperture."""
+def record(*, directions=False):
+    """Compare phase choices or frozen collision directions at fixed entry."""
     panel, data = carbon_panel()
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     spacing = 128 / 17
     rows = []
-    for h, order in ((13, 8), (13, 16), (17, 8)):
+    settings = ((13, 8), (17, 8), (19, 8)) if directions else ((13, 8), (13, 16), (17, 8))
+    padding = 20 if directions else 19
+    y_padding = 19 if directions else 17
+    for h, order in settings:
         kernel = tds_kernel(profile, 500000, n_cells=3, max_order=h)
-        for scalar in (True, False):
-            bins = list(angular_bins(profile, kernel, panel, spacing, h, order, scalar=scalar))
+        for scalar, tilt in (
+            [(False, t) for t in (0.0, 0.35, -0.65, 1.35)]
+            if directions
+            else [(True, 0.0), (False, 0.0)]
+        ):
+            bins = list(
+                angular_bins(
+                    profile,
+                    kernel,
+                    panel,
+                    spacing,
+                    h,
+                    order,
+                    scalar=scalar,
+                    incident_x=tilt * profile.g_inv_ang,
+                )
+            )
             modes = []
             for theta in (0.05, 0.25):
                 power, trace = joint_power(
@@ -144,11 +180,11 @@ def record():
                     spacing,
                     20,
                     20,
-                    19,
+                    padding,
                     16,
                     optics.epsilon(70),
                     theta,
-                    y_padding=17,
+                    y_padding=y_padding,
                     complex_gain=True,
                 )
                 modes.append(dict(theta_rad=theta, power=power.sum(), trace_loss=1 - trace.sum()))
@@ -162,6 +198,8 @@ def record():
                     modes=modes,
                 )
             )
+            if directions:
+                rows[-1]["collision_kx_over_g"] = tilt
     return dict(
         **data,
         medium="diamond(111)",
@@ -176,14 +214,18 @@ def record():
         incident_k_over_g=0.35,
         cells=3,
         x_electron_order=20,
-        x_padding=19,
+        x_padding=padding,
         y_spacing_inv_ang=spacing,
         y_window_bins=20,
-        y_padding_bins=17,
+        y_padding_bins=y_padding,
         steps=16,
         rows=rows,
     )
 
 
 if __name__ == "__main__":
-    print(json.dumps(record(), indent=2, allow_nan=False))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--directions", action="store_true", help="compare frozen collision directions"
+    )
+    print(json.dumps(record(directions=parser.parse_args().directions), indent=2, allow_nan=False))

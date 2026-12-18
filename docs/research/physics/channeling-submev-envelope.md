@@ -1214,6 +1214,52 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-amplitudes.js
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes
 ```
 
+### Sensitivity to the assumed collision direction
+
+Keep the incident electron at $k_x/g=0.35$ throughout this comparison.
+Change only the incoming direction used to evaluate each thermal
+collision. The [frozen direction calculation](../../validation/channeling/cr-submev-angular-amplitudes.md)
+compares normal incidence with the incident carrier and its two
+adjacent diffraction orders. These are separate calculations with
+the same direction on both histories at every depth. They do not
+weight the orders by occupation or follow the direction after a kick.
+
+Use the preceding film, complex carbon amplitudes, quadrature order
+eight and the same transfer limits as functions of $H$. Increase
+the padding to 20 orders in $x$ and 19 bins in $y$ for all rows.
+Entries give the change in total photon power in parts per million
+relative to normal incidence at the same cutoff.
+
+| $H$ | Collision $a/g$ | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: |
+| 13 | 0.35 | +0.890 | +0.054 |
+| 13 | −0.65 | −1.747 | −0.143 |
+| 13 | 1.35 | +3.237 | +0.120 |
+| 17 | 0.35 | +1.324 | +0.077 |
+| 17 | −0.65 | −2.629 | −0.186 |
+| 17 | 1.35 | +4.754 | +0.211 |
+| 19 | 0.35 | +1.474 | +0.083 |
+| 19 | −0.65 | −2.943 | −0.195 |
+| 19 | 1.35 | +5.261 | +0.231 |
+
+At normal incidence the change from order 17 to 19 is +0.2081%
+at 50 mrad and −0.00786% at 250 mrad. Both exceed the spread from
+varying the collision direction. The directional differences themselves
+still vary with the window. Electron trace loss increases from about
+1.15 to 8.49 parts per million across the three cutoffs. At order 19
+the transfer limits approach the retained electron limits of 20 orders
+and 20 bins. A wider transfer study needs larger electron windows too.
+
+These differences describe one incident wave and include interface
+radiation. They give no bound on the contribution of scattered electrons
+at larger angles or on the yield of a channeling line.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-directions.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes --directions
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

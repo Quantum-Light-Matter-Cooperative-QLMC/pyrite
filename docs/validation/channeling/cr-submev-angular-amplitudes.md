@@ -3,7 +3,8 @@
 The claim `cr-submev-angular-amplitudes` compares two thermal gains at
 one plane of fixed depth. Both use the same free-atom differential cross
 section. Only one retains the angular phases and spin overlap.
-The electron arrives normally and loses spin memory after each collision.
+The collision law uses a fixed incident direction and resets spin after each event.
+First take normal incidence.
 
 ## Independent derivation
 
@@ -52,6 +53,33 @@ This Hermitian gain in Å⁴ is positive semidefinite as the entrywise
 product of a Gram matrix and a covariance. At $v=0$ it vanishes.
 Both diagonals equal $S_{ii}(1-e^{-4vk^2\mu_i})/(k^2c_i)$.
 The longitudinal difference contributes even at common $y$.
+
+## Frozen direction in the plane of observation
+
+Allow a fixed incoming wavevector $(a,0,h_0)$ with
+$h_0=\sqrt{k^2-a^2}>0$. Keep $x_i,y$ as **transfers** in the lab.
+For the elastic exit $(a+x_i,y,b_i)$ define
+
+$$
+b_i=\sqrt{k^2-(a+x_i)^2-y^2},\qquad
+d_i=b_i-h_0=-\frac{2ax_i+x_i^2+y^2}{b_i+h_0}.
+$$
+
+Require the whole retained rectangle to have $b_i>0$. Use
+$\mathbf Q_i=(x_i,y,d_i)$ and $\mu_i=\lVert\mathbf Q_i\rVert^2/(4k^2)$.
+In the frame with third axis along incidence and first axis
+$(h_0,0,-a)/k$, the outgoing transverse coordinates are
+$t_i=(h_0 x_i-a d_i)/k$ and $y$. Replace $x_i$ by $t_i$ in the spin
+normal and its norm only. The overlap remains even in $y$. At zero
+transfer the covariance vanishes and the normal can be set to zero.
+
+The lab exit gives $d\Omega=dx\,dy/(k b_i)$, while path length per
+unit film depth is $k/h_0$. Hence the denominator of $K_{ij}$ becomes
+$h_0\sqrt{b_i b_j}$. Site weighting and integration now give the
+rate per longitudinal Å. At $a=0$ this recovers the normal result.
+Both histories use the same fixed direction at each collision, even
+after kicks. This does not propagate a direction-dependent collision
+operator on a superposition of incoming orders.
 
 ## From orders to the screen
 
@@ -112,6 +140,19 @@ an imaginary part up to $1.48\times10^{-7}$ inverse Å. The maximum
 Hermiticity defect under coordinate exchange and cell-offset reversal
 was below $4\times10^{-21}$ inverse Å. The zero-frequency diagonal
 residual was below $4\times10^{-22}$ inverse Å.
+
+With the same linear panels and $a=2$ inverse Å, the independent
+Pauli calculation gives $K_{13}=-0.00888105918-0.00543312766i$ Å⁴.
+At $a=0,\pm2$ inverse Å the maximum absolute discrepancy across the
+three matrices was $1.4\times10^{-17}$ Å⁴.
+
+For the same diamond geometry and quadrature as above, set $m=2$,
+$a=0.6k$, $F=1$ Å and $G=0$. Independent double integration of
+the diagonal over $|x|\le(2+1/6)g$ and $|y|$ in the intervals
+$[0,2],[2,6],[6,8]$ in inverse Å gives rates of
+$3.15437344,10.39338453,9.12958832$ in units of $10^{-6}$ per
+longitudinal Å. The bin traces agreed within $1.2\times10^{-15}$
+relative before rounding.
 
 **Verdict.** Rederived for the finite forward model. These checks
 do not establish aperture convergence or a physical linewidth.
