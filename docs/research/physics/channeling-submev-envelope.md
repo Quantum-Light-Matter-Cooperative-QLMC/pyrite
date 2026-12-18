@@ -961,6 +961,55 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-kick.json` wi
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering --kick
 ```
 
+## Angular average of large forward kicks
+
+For the same diamond wave and film, the missed forward events change
+the total 70 eV p-mode power much more at 50 mrad than at 250 mrad.
+The [first-order calculation](../../validation/channeling/cr-submev-weighted-kick.md)
+weights the uniform-depth mean power **minus the no-kick power** by
+the diffuse carbon cross section outside the order 9, 64 Å⁻¹ window.
+Each entry is a percentage of no-kick power. The signs refer to
+horizontal momentum transfer.
+
+| Photon angle | Negative x | Positive x | Sum |
+| --- | ---: | ---: | ---: |
+| 50 mrad | +1.29853% | +0.91355% | +2.21207% |
+| 250 mrad | −0.01953% | +0.01478% | −0.00475% |
+
+At electron cutoff 12 and 128 depth intervals, raising the Gauss
+order from 16 to 24 in azimuth and log scattering variable changes
+the sums by less than 0.00018 percentage points. At order 16 and
+cutoff 6, doubling the depth intervals from 64 to 128 changes them
+by less than 0.00008 points. Increasing the cutoff from 6 to 12 at
+128 intervals changes the 250 mrad sum from −0.00391% to −0.00470%.
+The cancellation makes its relative precision poor.
+The change comes almost entirely from excluding more grazing angles.
+With the angular domain fixed at cutoff 12 (`domain_cutoff` in the
+record), the same basis refinement changes the sums by only 0.0000223
+percentage points or less at 50 mrad and less than 0.0000004 points
+at 250 mrad.
+
+Requiring every order to propagate before and after photon emission
+also shrinks the admitted angular range as the cutoff increases.
+At cutoff 12 the admitted optical depth is 0.00340814. The excluded
+forward depth is 0.00000509. Their sum agrees within 5 × 10⁻⁹ with
+the [log-interpolated ELSEPA budget](#large-transfer-budget).
+Neither grazing orders outside this domain nor backward events have
+a calculated photon power here.
+
+The estimate applies normal-incidence rates to a slightly tilted wave
+and includes interface radiation. Uniform independent sites omit the
+variation of scattering probability across a channel. The calculation
+does not combine a large kick with the retained small kicks. Adding
+this percentage to the joint calculation would require that coupling
+and a consistent angular law. No line yield or uncertainty bound follows.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-weighted-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --power
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

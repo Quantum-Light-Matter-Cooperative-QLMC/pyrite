@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from checks.channeling_submev_joint import transfer_bins
-from checks.channeling_submev_tail import aperture, integrate
+from checks.channeling_submev_tail import aperture, integrate, weighted_kick
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics, tds_kernel
@@ -59,3 +59,39 @@ def test_projected_depth_matches_joint_zero_harmonic():
     )
     # Allow for the two-node Cartesian x bins and polar aperture quadrature.
     assert depth == pytest.approx(polar["projected"]["retained"], abs=1e-7)
+
+
+def test_weighted_kick_isotropic_sphere():
+    # Saturated diffuse factor. Subtract the solid angle of a rectangle
+    # by integrating its projected area / cos(theta) in Cartesian coordinates.
+    from scipy.integrate import dblquad
+
+    dcs = np.array([0, 0.001, 1]), np.ones(3)
+    sides = (0.2, 0.4, 0.5)
+
+    def signed(x, y):
+        if not x and not y:
+            return 2
+        assert x < -0.2 or x > 0.4 or y > 0.5
+        assert x * x + y * y < 0.8**2
+        return 3 if x > 0 else 1
+
+    result = weighted_kick(1, 1e6, 1, sides, dcs, [(1, 0, 0), (0.8, 0, 0)], signed, 16)
+    for label, x, delta in (("minus", 0.2, -0.5), ("plus", 0.4, 0.5)):
+        rectangle, _ = dblquad(lambda y, x: 1 / np.sqrt(1 - x * x - y * y), 0, x, -0.5, 0.5)
+        row = result[label]
+        assert row["excluded"] == pytest.approx(0.6 * np.pi, abs=1e-12)
+        assert row["admitted"] == pytest.approx(0.4 * np.pi - rectangle, abs=1e-12)
+        assert row["relative_change"] == pytest.approx(delta * row["admitted"], abs=1e-12)
+
+
+def test_weighted_kick_constant_and_frozen_limits():
+    dcs = np.array([0, 0.001, 1]), np.ones(3)
+    for variance in (0, 1):
+        result = weighted_kick(
+            1, variance, 1, (0.4, 0.4, 0.5), dcs, [(1, -0.1, 0.1)], lambda x, y: 3, 8
+        )
+        assert result["plus"] == result["minus"]
+        assert result["plus"]["relative_change"] == 0
+        for key in ("admitted", "excluded"):
+            assert (result["plus"][key] > 0) == bool(variance)

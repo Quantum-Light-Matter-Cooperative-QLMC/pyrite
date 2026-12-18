@@ -157,5 +157,144 @@ def record():
     )
 
 
+def weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order):
+    """First Poisson variation of the matched power for missed forward events.
+
+    cr-submev-transfer-tail (normal incidence, isotropic independent displacements,
+    log-log positive ELSEPA panel), cr-submev-single-kick (Schulz et al. Eq. 14).
+    k and signed-side distances (negative x, positive x, y) in inverse Å,
+    variance in Å², column in inverse Å², dcs=(mu, Å²/sr). Each sector gives
+    (wave number, smallest and largest baseline x order), all in inverse Å.
+    mean_power(dx, dy) averages over depth and is even in dy. Constant power
+    gives zero relative change. Return admitted and excluded forward depths
+    and admitted relative change separately for each x sign.
+
+    Validation: cr-submev-weighted-kick
+    """
+    x_minus, x_plus, y = sides
+    grid, values = dcs
+    if min(sides) <= 0 or not sectors or not all(-p < lo <= hi < p for p, lo, hi in sectors):
+        raise ValueError("require positive window and propagating baseline orders")
+    if grid[0] != 0 or grid[-1] != 1 or np.any(np.diff(grid) <= 0) or np.any(values <= 0):
+        raise ValueError("require full positive ELSEPA panel")
+    base = mean_power(0, 0)
+
+    def mu(r):
+        return (r / k) ** 2 / (2 * (1 + np.sqrt(1 - (r / k) ** 2)))
+
+    def depth(a, b):
+        t, w = _panels([np.log(a), np.log(b)], order)
+        u = np.exp(t)
+        if a < grid[1]:
+            raise ValueError("window below first positive ELSEPA node")
+        cross = np.exp(np.interp(t, np.log(grid[1:]), np.log(values[1:])))
+        # dOmega = 2 dmu dphi, double for the reflected y half.
+        return u, 4 * column * w * u * cross * (-np.expm1(-4 * variance * k**2 * u))
+
+    result = {}
+    for label, sign, x in (("minus", -1, x_minus), ("plus", 1, x_plus)):
+        phi, weights = _panels([0, np.arctan2(y, x), np.pi / 2], order)
+        admitted = excluded = change = 0.0
+        for angle, weight in zip(phi, weights, strict=True):
+            c, s = sign * np.cos(angle), np.sin(angle)
+            start = min(x / abs(c), y / s)
+            if start >= k:
+                continue
+            # Squared transverse momentum is convex in baseline x order.
+            stop = min(
+                np.sqrt(p**2 - (b * s) ** 2) - b * c for p, lo, hi in sectors for b in (lo, hi)
+            )
+            split = mu(min(k, max(start, stop)))
+            excluded += weight * depth(split, 0.5)[1].sum()
+            if stop <= start:
+                continue
+            u, dt = depth(mu(start), split)
+            radii = 2 * k * np.sqrt(u * (1 - u))
+            delta = [mean_power(r * c, r * s) / base - 1 for r in radii]
+            admitted += weight * dt.sum()
+            change += weight * (dt @ delta)
+        result[label] = dict(admitted=admitted, excluded=excluded, relative_change=change)
+    return result
+
+
+def power_record():
+    """Weight the 500 keV single-kick probe by the uniform carbon column.
+
+    Use the two cr-submev-forward-recoil shells at 70 eV. Zero thermal
+    variance removes the entire diffuse contribution.
+
+    Validation: cr-submev-weighted-kick
+    """
+    from checks.channeling_submev_scattering import single_kick
+    from checks.channeling_submev_width import response
+
+    profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
+    optics = response("diamond")
+    eps = optics.epsilon(70)
+    variance, xy, yy = _transverse_covariances(profile)["C"]
+    if xy != 0 or variance != yy:
+        raise ValueError("require isotropic diamond")
+    column = 1000 * _site_densities(profile, 0)["C"][0].real
+    source = resolve_source("elsepa")
+    deck = ElsepaDeck.free_atom(6, (500000,))
+    (panel,) = run_panels(build(source, "elscata"), source, deck)
+    dcs = panel.mu, panel.dcs_cm2_sr * 1e16
+    g = profile.g_inv_ang
+    bins = _transfer_bins(3, 9)
+    sides = [(-bins[0] + 0.5) * g / 3, (bins[-1] + 0.5) * g / 3, 64]
+    k, final = [np.sqrt(t * (t + 2 * M_E_EV)) / HBARC_EV_ANG for t in (500000, 499930)]
+    rows = []
+    # Hold the stricter cut fixed for one paired basis comparison.
+    for cutoff, domain, steps, order in (
+        (6, 6, 64, 8),
+        (6, 6, 64, 16),
+        (6, 6, 128, 16),
+        (6, 12, 128, 16),
+        (12, 12, 128, 16),
+        (12, 12, 128, 24),
+    ):
+        for theta in (0.05, 0.25):
+            qx = 70 * np.sin(theta) / HBARC_EV_ANG
+            lo, hi = (0.35 - domain) * g, (0.35 + domain) * g
+            sectors = [(k, lo, hi), (final, lo - qx, hi - qx)]
+
+            def mean_power(dx, dy, cutoff=cutoff, theta=theta, steps=steps):
+                power = single_kick(profile, 0.35 * g, cutoff, eps, theta, dx, dy, steps)
+                return np.trapezoid(power) / steps
+
+            rows.append(
+                dict(
+                    electron_cutoff=cutoff,
+                    domain_cutoff=domain,
+                    steps=steps,
+                    order=order,
+                    theta_rad=theta,
+                    **weighted_kick(k, variance, column, sides, dcs, sectors, mean_power, order),
+                )
+            )
+    return dict(
+        medium="diamond(111)",
+        temperature_K=293.15,
+        bonding_charge=True,
+        thickness_nm=100,
+        kinetic_keV=500,
+        energy_eV=70,
+        phi_rad=0,
+        polarization="p",
+        incident_k_over_g=0.35,
+        optical_sha256=optics.source_sha256,
+        elsepa_digest=source_digest(source),
+        deck=deck.render(),
+        column_inv_ang2=column,
+        variance_ang2=variance,
+        sides_inv_ang=sides,
+        rows=rows,
+    )
+
+
 if __name__ == "__main__":
-    print(json.dumps(record(), indent=2, allow_nan=False))
+    import sys
+
+    if sys.argv[1:] not in ([], ["--power"]):
+        raise SystemExit("usage: python -m checks.channeling_submev_tail [--power]")
+    print(json.dumps(power_record() if sys.argv[1:] else record(), indent=2, allow_nan=False))

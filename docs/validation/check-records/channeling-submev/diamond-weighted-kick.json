@@ -1,0 +1,227 @@
+{
+  "medium": "diamond(111)",
+  "temperature_K": 293.15,
+  "bonding_charge": true,
+  "thickness_nm": 100,
+  "kinetic_keV": 500,
+  "energy_eV": 70,
+  "phi_rad": 0,
+  "polarization": "p",
+  "incident_k_over_g": 0.35,
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "elsepa_digest": "daf35c10075a85f724e04bfde064d7eb854d436abebce7c2e0c1e33520623f8b",
+  "deck": "IZ     6\nMNUCL  3\nNELEC  6\nMELEC  4\nMUFFIN 0\nIELEC  -1\nMEXCH  1\nMCPOL  0\nMABS   0\nIHEF   2\nEV     5.00000E+05\n",
+  "column_inv_ang2": 176.30056864288377,
+  "variance_ang2": 0.0018218263141282591,
+  "sides_inv_ang": [
+    27.96875771921105,
+    30.00284918969913,
+    64
+  ],
+  "rows": [
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 64,
+      "order": 8,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017986179956005974,
+        "excluded": 1.4430945050393647e-06,
+        "relative_change": 0.013007132949546106
+      },
+      "plus": {
+        "admitted": 0.001611567938405492,
+        "excluded": 1.5662327933368135e-06,
+        "relative_change": 0.009141436279978352
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 64,
+      "order": 8,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.0017986175878829853,
+        "excluded": 1.4435016540392016e-06,
+        "relative_change": -0.00019605665608817333
+      },
+      "plus": {
+        "admitted": 0.0016115683406018042,
+        "excluded": 1.5658306897299122e-06,
+        "relative_change": 0.0001610208976049854
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 64,
+      "order": 16,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017986391243868403,
+        "excluded": 1.4431016865883815e-06,
+        "relative_change": 0.01299332850437555
+      },
+      "plus": {
+        "admitted": 0.0016115776129815172,
+        "excluded": 1.5662326700389534e-06,
+        "relative_change": 0.009162758924425992
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 64,
+      "order": 16,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.0017986387207804683,
+        "excluded": 1.4435082618003344e-06,
+        "relative_change": -0.00019596487708059497
+      },
+      "plus": {
+        "admitted": 0.0016115780139973749,
+        "excluded": 1.5658305821278553e-06,
+        "relative_change": 0.00015698675214801931
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017986391243868403,
+        "excluded": 1.4431016865883815e-06,
+        "relative_change": 0.012993013569384728
+      },
+      "plus": {
+        "admitted": 0.0016115776129815172,
+        "excluded": 1.5662326700389534e-06,
+        "relative_change": 0.009162295438949997
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 6,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.0017986387207804683,
+        "excluded": 1.4435082618003344e-06,
+        "relative_change": -0.00019592994753541394
+      },
+      "plus": {
+        "admitted": 0.0016115780139973749,
+        "excluded": 1.5658305821278553e-06,
+        "relative_change": 0.0001567911642499868
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017976008682250412,
+        "excluded": 2.4843481277718425e-06,
+        "relative_change": 0.012984752430075183
+      },
+      "plus": {
+        "admitted": 0.0016105395921612877,
+        "excluded": 2.60674662756156e-06,
+        "relative_change": 0.009137930098502963
+      }
+    },
+    {
+      "electron_cutoff": 6,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.0017976004677819999,
+        "excluded": 2.484748278112753e-06,
+        "relative_change": -0.00019527134805230034
+      },
+      "plus": {
+        "admitted": 0.0016105399960846855,
+        "excluded": 2.6063432503110346e-06,
+        "relative_change": 0.00014832223932380765
+      }
+    },
+    {
+      "electron_cutoff": 12,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017976008682250412,
+        "excluded": 2.4843481277718425e-06,
+        "relative_change": 0.012984627106161455
+      },
+      "plus": {
+        "admitted": 0.0016105395921612877,
+        "excluded": 2.60674662756156e-06,
+        "relative_change": 0.009137833294991451
+      }
+    },
+    {
+      "electron_cutoff": 12,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 16,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.0017976004677819999,
+        "excluded": 2.484748278112753e-06,
+        "relative_change": -0.00019527362248007528
+      },
+      "plus": {
+        "admitted": 0.0016105399960846855,
+        "excluded": 2.6063432503110346e-06,
+        "relative_change": 0.00014832066098104357
+      }
+    },
+    {
+      "electron_cutoff": 12,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 24,
+      "theta_rad": 0.05,
+      "minus": {
+        "admitted": 0.0017975998263683101,
+        "excluded": 2.4843657760408484e-06,
+        "relative_change": 0.01298527824111568
+      },
+      "plus": {
+        "admitted": 0.001610537081140945,
+        "excluded": 2.6067463634752614e-06,
+        "relative_change": 0.009135460412119222
+      }
+    },
+    {
+      "electron_cutoff": 12,
+      "domain_cutoff": 12,
+      "steps": 128,
+      "order": 24,
+      "theta_rad": 0.25,
+      "minus": {
+        "admitted": 0.001797599426449766,
+        "excluded": 2.484766289785723e-06,
+        "relative_change": -0.00019527698463082921
+      },
+      "plus": {
+        "admitted": 0.001610537485234047,
+        "excluded": 2.606342994562588e-06,
+        "relative_change": 0.00014777888356857648
+      }
+    }
+  ]
+}
