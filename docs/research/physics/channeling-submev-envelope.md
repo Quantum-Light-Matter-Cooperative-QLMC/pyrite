@@ -873,6 +873,57 @@ independent thermal displacements. The calculation includes interface
 radiation and omits electronic loss and backward electrons.
 See the [independent derivation](../../validation/channeling/cr-submev-joint-transfer.md) for the signed transfer and loss checks.
 
+## Large-transfer budget
+
+At 500 keV the widest joint window omits **10.8% of the diffuse
+optical depth and 77.4% of its first transport moment** in a uniform
+100 nm diamond column. Rare large deflections carry much more weight
+in the moment. The small electron trace loss after propagation only
+tests the retained generator.
+
+Use the same 293.15 K diamond(111) profile and three residues as the
+joint calculation. For this check take a normally incident plane wave
+and average over sites. The signed transfer bins at order 9 extend
+from −27.97 to +30.00 Å⁻¹ including their outer half widths.
+Compare the projected scalar kernel with two full-angle elastic laws,
+a screened spin Born calculation and neutral free-carbon ELSEPA
+{cite:p}`salvat2005`. Both use the same independent isotropic thermal
+displacements. The [derivation](../../validation/channeling/cr-submev-transfer-tail.md)
+separates the backward hemisphere before applying the rectangle.
+
+The middle columns give dimensionless **missed forward** depths. The
+last column includes backward events in the omitted share of the
+ELSEPA moment weighted by $1-\cos\theta$.
+
+| x order | y limit (Å⁻¹) | Projected | Spin Born | ELSEPA | Moment omitted |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 32 | 0.008219 | 0.008167 | 0.008220 | 90.5% |
+| 5 | 64 | 0.007335 | 0.007284 | 0.007332 | 86.1% |
+| 9 | 64 | 0.003434 | 0.003385 | 0.003415 | 77.4% |
+
+At order 9 the ELSEPA retained depth is 0.02818. The backward depth
+is $3.66\times10^{-6}$ across all windows. Reducing the kinetic energy
+by the 70 eV photon energy changes the widest window's missed forward
+depth by 0.0046% in ELSEPA. This tests the rate at two speeds only.
+It excludes energy straggling and electronic stopping.
+
+The linear angular panels integrate to a raw elastic cross section
+about 0.315% above the vendor total. Switching to log-log interpolation
+between positive nodes changes the missed forward depths by less than
+0.12%. Raising the quadrature order from 8 to 16 changes the recorded
+depths and moments by less than $1.5\times10^{-8}$ absolute. The
+order-9 projected retained depth agrees with the Cartesian gain trace
+within $6\times10^{-10}$. These checks leave the crystalline scattering
+law, repeated kicks, return paths and interference unresolved. Neither
+the event fraction nor the moment bounds the change in photon power.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-tail.json`
+with a Fortran compiler and the vendored ELSEPA sources.
+
+```bash
+pixi run --locked python -m checks.channeling_submev_tail
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

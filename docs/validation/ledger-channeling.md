@@ -305,6 +305,16 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-transfer-tail`
+
+- **Claim:** Partition the single-scattering optical depth and first angular transport moment of a uniform diamond column into retained forward, missed forward and backward contributions using the transverse projection of the elastic sphere. Compare with the projected scalar depth.
+- **Code:** `checks/channeling_submev_tail.py::{aperture,integrate,record}`
+- **Source:** [Zero harmonic](channeling/cr-lindblad-jump-operators.md), [ELSEPA 2020 native DCS](ledger-transport-background.md#elsepa-vendor-reference), free Dirac projector trace and elastic solid angle in the [derivation](channeling/cr-submev-transfer-tail.md).
+- **Status:** rederived
+- **Checks:** Units, horizontal reflection, zero variance, full-sphere isotropic moments and Cartesian projected depth.
+- **Anchor:** `tests/check/test_channeling_submev_tail.py` checks analytic and numerical limits only.
+- **Notes:** #585. [Diamond comparison](../research/physics/channeling-submev-envelope.md#large-transfer-budget). Uniform independent sites at normal incidence. No photon yield bound.
+
 ## `cr-submev-joint-transfer`
 
 - **Claim:** In a planar Markov film, propagate the joint second moment by signed in-plane momentum bin. For even thermal transfer, each bin of the x covariance contributes a cosine-weighted gain and an unweighted loss on every history block. Use the instantaneous common y momentum for forward propagation and the exit current of an xz photon.

@@ -23,6 +23,7 @@ cr-submev-transition-current
 cr-submev-scattering-overlap
 cr-submev-forward-recoil
 cr-submev-joint-transfer
+cr-submev-transfer-tail
 cr-recoil-line-energy
 cr-mean-inner-potential
 cr-plane-incidence
