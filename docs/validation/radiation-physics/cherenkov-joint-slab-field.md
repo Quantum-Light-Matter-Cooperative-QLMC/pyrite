@@ -1,0 +1,149 @@
+# Joint downstream field of a single slab
+
+Validation: cherenkov-joint-slab-field
+
+## Observable and source
+
+For one continuous electron entering at $z=0$ and leaving at either face of a
+laterally infinite, homogeneous, isotropic, nonmagnetic film of thickness $d$,
+find the two complex downstream amplitudes at the $z=d$ reference plane.
+The squared moduli sum to photons per eV per vacuum steradian. Assume a
+prescribed path, straight uniform exterior legs, reciprocal passive weak-loss
+optics and a propagating vacuum observation direction.
+
+[Chi et al., Eq. (2)](https://doi.org/10.1038/s41377-024-01712-x)
+use a reciprocal optical field integrated along a straight electron line.
+Their printed factor $e^{-i\omega z/v}$ corresponds to $t=-z/v$ for
+positive speed $v$ in the transform used here. For a general oriented path
+the sign follows directly by transforming the point current with
+$e^{+i\omega t}$ (time dependence $e^{-i\omega t}$). With electron charge
+$-e$, the current integrated against a unit incident reciprocal solution
+$\mathbf{F}_j$ gives $-e I_j$, where
+
+$$
+I_j=\int e^{i\omega t}\mathbf{F}_j(\mathbf{r})\cdot d\mathbf{r}.
+$$
+
+Lorentz reciprocity exchanges source and detector without complex conjugation.
+The outgoing vacuum Green function gives spectral field magnitude
+$\mu_0 e\omega |I_j|/(4\pi R)$ at distance $R$. Positive-frequency Parseval
+multiplies its square by $R^2/(\pi\mu_0 c)$ for energy per angular frequency
+per steradian. Divide by $\hbar\omega$ and change variables to photon energy
+$E=\hbar\omega$. Up to a common phase,
+
+$$
+A_j=\sqrt{\frac{\alpha}{4\pi^2 E}}\,k I_j,\qquad k=E/(\hbar c).
+$$
+
+With $E$ in eV and $\hbar c$ in eV mm, $k I_j$ is dimensionless.
+
+## Reciprocal scattering solution
+
+Write the observation direction as $u\hat{\mathbf{r}}+w\hat{\mathbf{z}}$,
+where $u=\sqrt{n_x^2+n_y^2}$, $w=\sqrt{1-u^2}$ and the radial unit vector
+points along the transverse projection (choose a fixed transverse axis on axis).
+All waves share $e^{-iku\hat{\mathbf{r}}\cdot\mathbf{r}}$.
+For relative permittivity $\epsilon$, let $q=\sqrt{\epsilon-u^2}$ on the passive
+branch. A wave with axial wavenumber $\sigma kq$, $\sigma=\pm1$, has
+electric vectors per unit tangential field and normalized admittances
+
+$$
+\mathbf{f}_s=\hat{\mathbf{z}}\times\hat{\mathbf{r}},\quad
+\mathbf{f}_p=\hat{\mathbf{r}}+\sigma(u/q)\hat{\mathbf{z}},\quad
+Y_s=q,\quad Y_p=\epsilon/q.
+$$
+
+These follow from transversality and the magnetic field proportional to the
+wavevector cross electric field. Set $q=w$ in vacuum. The reciprocal incident
+wave has $\sigma=-1$ and tangential magnitude $b_s=1$ or $b_p=w$,
+so the incident p vector has axial component $-u$.
+
+For either polarization label vacuum and film by 0 and 1. Tangential
+continuity gives $1+r_{ab}=t_{ab}$ and $Y_a(1-r_{ab})=Y_b t_{ab}$.
+Let $r=r_{10}=(Y_1-Y_0)/(Y_1+Y_0)$ and $P=e^{ikqd}$.
+The left-going film coefficient at $d$ obeys $B=b(1-r)+r^2P^2 B$.
+Thus the axial factors multiplying the corresponding electric vectors are
+
+$$
+\begin{aligned}
+z>d &: \quad b e^{-ikw(z-d)},\quad
+[-br+(1+r)rP^2B]e^{ikw(z-d)},\\
+0<z<d &: \quad B e^{ikq(d-z)},\quad rPB e^{ikqz},\\
+z<0 &: \quad (1+r)PB e^{-ikwz}.
+\end{aligned}
+$$
+
+Each pair lists the negative axial wave first. Both internal propagation
+distances are nonnegative, so passive loss attenuates both waves.
+
+## Path integration and filters
+
+On a straight cell of length $L$ with linear Lorentz factor, the elapsed
+clock length follows by integrating $\gamma/\sqrt{\gamma^2-1}$ over distance,
+
+$$
+c\Delta t=L\frac{\gamma_a+\gamma_b}
+{\sqrt{\gamma_a^2-1}+\sqrt{\gamma_b^2-1}}.
+$$
+
+Interpolate the clock linearly within each subdivision. With the initial
+scalar wave factor including time denoted by $C$, the cell contributes
+
+$$
+C(\mathbf{f}_j\cdot\Delta\mathbf{r})
+\frac{e^{iD}-1}{iD},\quad
+D=k(c\Delta t-u\hat{\mathbf{r}}\cdot\Delta\mathbf{r}+\sigma q\Delta z).
+$$
+
+At phase matching the ratio tends to one. For a vacuum leg with oriented
+unit tangent $\hat{\mathbf{v}}$, speed $\beta c$ and phase slope
+$h=k(1/\beta-u\hat{\mathbf{r}}\cdot\hat{\mathbf{v}}+\sigma w\hat v_z)$,
+adiabatic damping at infinity yields
+$C(\mathbf{f}_j\cdot\hat{\mathbf{v}})/(ih)$ at entry and its negative
+evaluated at departure, using the waves on that side of the film.
+For uniform motion in vacuum, $r=0$ and the finite integral equals the
+departure primitive minus the entry primitive. The two exterior terms
+cancel it exactly. For normal motion the azimuthal projection vanishes.
+All terms add before squaring, preserving interference between interface,
+bulk and trajectory contributions.
+
+## Implementation comparison
+
+In `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`,
+`rho`, `q` and `g` denote $u,w,q$ respectively. The implementation
+restricts $\operatorname{Re}\epsilon\ge1$. Its `forward` and `backward`
+are $B$ and $rPB$. Tangential continuity yields `transmitted` directly
+and gives `reflected` as $B+rP^2B-b$, equivalent by the equation for $B$.
+The argument `axial` is $-\sigma q$ in the film, so both the longitudinal
+p projection and the phase increment have the required signs.
+For a growing integrand the code evaluates the same integral from the other
+end using $e^{iD}(e^{-iD}-1)/(-iD)$. The upstream return subtracts only
+the transmitted primitive. Downstream departure subtracts both incident
+and reflected primitives.
+
+The clock in `_cells` uses kinetic energy in keV converted to eV before
+division by the rest energy, giving $\gamma-1$. Both track lengths and
+`HC_EV_ANG` use the same angstrom-to-mm conversion. The final factor
+$k\sqrt{\alpha/E}/(2\pi)$ matches the vacuum flux normalization.
+No fitted constants or tabulated reference data enter this comparison.
+
+For a normal straight trajectory with $\beta=1/2$, $\epsilon=1.8$,
+$(n_x,n_y)=(0.6,0)$ and $kd=5\pi/6$, the internal phase factor is $P=-1$.
+For p polarization $r=1/11$, $B=11/15$, the reflected amplitude is zero
+and the transmitted amplitude is $-4/5$. Combining the two exterior legs
+and the two film waves gives
+
+$$
+kI_s=0,\qquad
+kI_p=\frac{1+e^{5\pi i/3}}{i}
+\left(\frac12-\frac{11}{24}+\frac1{96}\right)
+=\frac{5(1+e^{5\pi i/3})}{96i}.
+$$
+
+At 2 eV with two clock cells, the absolute deviation in $kI_p$ was
+less than $5\times10^{-16}$ and the s amplitude was zero. This comparison
+uses the same rounded physical constants as the implementation.
+
+The symbolic comparison supports **rederived** for the prescribed
+piecewise clock. Convergence to a continuously varying speed requires
+a separate refinement check.

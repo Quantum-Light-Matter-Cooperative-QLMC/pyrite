@@ -19,6 +19,7 @@ optical-ctr-population
 frank-tamm-homogeneous-dielectric
 cherenkov-track-integration
 cherenkov-optical-escape
+cherenkov-joint-slab-field
 brem-source-comparison
 fixed-w-forward-bremsstrahlung
 brem-spectrum
