@@ -64,6 +64,32 @@ def test_reject_substeps_and_incomplete_prefix():
             study.flight_masses(rows | patch, np.array([0.0, 0.0, 1.0]))
 
 
+def test_device_audit_masses_reach_the_host(monkeypatch):
+    class DeviceArray:
+        """Like CuPy, refuse implicit conversion to NumPy."""
+
+        def __array__(self, *args, **kwargs):
+            raise TypeError("implicit conversion to NumPy")
+
+        def __float__(self):
+            return 2.5
+
+    device, host = DeviceArray(), np.array([0.5, 2.0])
+
+    def score(*args, truncation_audit, **kwargs):
+        truncation_audit["electron_spectral_mass"] = [device]
+        truncation_audit["band_mass"] = device
+
+    monkeypatch.setattr(study, "mc_cxr_spectrum", score)
+    monkeypatch.setattr(study, "_to_cpu", lambda value: host if value is device else value)
+    rows = dict(Ne=1, L_ang=np.ones(2), flight_id=np.arange(2), substep_id=np.zeros(2))
+    n = np.array([0.0, 0.0, 1.0])
+    np.testing.assert_array_equal(study.flight_masses(rows, n), host)
+    np.testing.assert_array_equal(
+        study.direct_band(rows, [n, -n], np.array([1.0, 2.0])), [2.5, 5.0]
+    )
+
+
 @pytest.mark.parametrize(
     "center,width", [(250.0, 1.0), (650.35, 4.0), (1500.0, 0.03), (1600.0, 12.0)]
 )
