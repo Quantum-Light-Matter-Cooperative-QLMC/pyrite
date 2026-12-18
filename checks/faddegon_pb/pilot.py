@@ -1,4 +1,7 @@
-"""CPU/CUDA coupled-scene pilot for the Faddegon Pb angular benchmark (#1042)."""
+"""CPU/CUDA coupled-scene pilot for the Faddegon Pb angular benchmark (#1042).
+
+Validation: faddegon-lead-bremsstrahlung
+"""
 
 import argparse
 import json

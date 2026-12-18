@@ -386,6 +386,53 @@ transport separator effect at experimental precision remain unresolved.
 The energy-bin and endpoint conventions still limit the spectrum-wide
 comparison.
 
+### Independent check of the integrated yield
+
+The [1991 measurement] reports corrected photon numbers above 145 keV.
+For a unit direction $u$ from position $x$ relative to the reference
+origin inside a sphere of radius $R$, the outward intersection satisfies
+$|x+tu|^2=R^2$. The positive root is
+$t=\sqrt{(x\cdot u)^2+R^2-|x|^2}-x\cdot u$.
+Its polar cosine is $(x_z+t u_z)/R$. A ray from the center therefore
+scores at its launch angle at either radius. Integrating the solid angle
+element over all azimuths between polar angles $a$ and $b$ gives
+$\Omega=2\pi(\cos a-\cos b)$, positive for the stated rings and
+$4\pi$ for the full sphere.
+
+Let $C_i$ count all accepted photons from incident electron $i$, including
+zero counts. The ring average and its sampling variance estimate are
+
+$$
+Y=\frac{\sum_i C_i}{N\Omega},\qquad
+u_{\rm MC}^2=\frac{\sum_i C_i^2-(\sum_i C_i)^2/N}{N(N-1)\Omega^2}.
+$$
+
+The units of $Y$ and its standard error are photons per steradian per
+incident electron. Equal counts for every electron give zero sample
+variance. Summing counts before squaring retains correlations between
+photons from one electron. No energy width enters this integral.
+For independent simulation and measurement errors, the signed residual
+in standard uncertainties is $(Y-1.99)/\sqrt{u_{\rm MC}^2+(0.05\times1.99)^2}$.
+The reference and relative uncertainty come from the Pb row at 4° in
+[LA-13440, Table I and Appendix B]. The [2008 benchmark, Sections II.A–B]
+gives the experimental uncertainty at one standard deviation.
+
+The pilot's `score_rings` uses this positive root after converting
+ångströms to cm. It accepts angles in $(a,b]$ and bins photon weights
+by primary after converting eV to MeV. The simulated grid spans
+0.145–15.63 MeV, covering the physical endpoint of this beam.
+For array 23591 the solid angle is 0.00764956 sr. Of 8,192 electrons,
+8,052 contributed zero photons, 138 contributed one and two contributed
+two. Thus the first and second count sums are 142 and 146. These give
+$Y=2.2660$, $u_{\rm MC}=0.1912$ and a standardized residual of +1.28.
+The result lies outside the experimental one-standard-deviation interval
+alone and within two combined standard uncertainties. The latter includes
+sampling noise, so it cannot establish 5% model accuracy.
+
+Recheck the archived comparison and the current ring scorer with
+`pixi run --locked test tests/validation/test_faddegon_pb.py`.
+This check does not rerun transport.
+
 ### Geant4 comparison
 
 The Geant4 11.4.2 run uses the same 15.18 MeV beam and 0.35 cm uniform
