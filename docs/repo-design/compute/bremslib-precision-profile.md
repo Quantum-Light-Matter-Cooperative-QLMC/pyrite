@@ -579,6 +579,44 @@ The raw reports' revision field resolved the enclosing lab checkout.
 The deployment stamp, source hashes, and imported module path identify
 the pinned payload. The harness now bounds Git discovery at the deployment.
 
+### Device certificate on frozen tungsten histories
+
+The device pass in `checks/absorption_pruning_certificate_1939.py` accumulates
+an [omission bound](../../validation/radiation-physics/absorption-pruning-escape-bound.md)
+during final continuum scoring. The comparison below charges capture and
+readback. It excludes transport and the independent unpruned monitor.
+
+The original 16 × 16 cells at a transmission threshold of `1e-8` exceeded
+the node budget at six of 3,814 nodes on both devices for 128 primaries.
+At 8 × 8 the historical fixture passed, but two new CUDA tuning realizations
+failed. One still exceeded the budget with exact depths. Lowering the
+threshold to `1e-9` retained more contributions and passed both tuning
+realizations with 8 × 8 cells. The node allowance stayed fixed.
+
+Jobs 23852 and 23853 replayed the original seed-11 trajectories at 1 MeV
+through 1 mm of W with this stricter setting. Each row reports eight paired
+rounds. The ratio divides analog time by certified score time. Overhead
+divides the incremental certificate cost by analog time. Both columns give
+paired medians.
+
+| Device | Primaries | Ratio | Overhead | Certified score wins |
+|---|---:|---:|---:|---:|
+| RTX 5080 | 128 | 2.578 | 2.96% | 8/8 |
+| Radeon 8060S | 128 | 2.360 | 6.22% | 8/8 |
+| RTX 5080 | 2 | 0.506 | 56.73% | 0/8 |
+| Radeon 8060S | 2 | 1.119 | 25.22% | 8/8 |
+
+All four cases passed containment, numerical allowances and bitwise
+retained-score parity. Both small cases exceeded the 25% overhead gate.
+The lab archive `~/runs/1939/6431ba302264/` holds the matched inputs'
+digests, outputs and timings. The other material controls used `1e-8`
+on `64c08089db59` and cannot qualify the stricter setting.
+
+For a request that needs an unpruned monitor on the same grid, the analog
+score can supply the final spectrum directly. The paired qualification
+worker pays for that score plus a second certified score. A score-only
+ratio therefore cannot establish a reduction in time to reliable precision.
+
 ## Earlier continuum screens (#1888)
 
 | Arm | Measured disposition |
