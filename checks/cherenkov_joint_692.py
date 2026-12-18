@@ -1,6 +1,8 @@
 """Warm CPU replay benchmark. Run with pixi run --locked python -m checks.cherenkov_joint_692.
 
 Use --band on a remote CPU for the four-history paired reference study.
+Use --faces remotely for propagating energy on the same histories.
+Validation: cherenkov-joint-face-energy
 Validation: cherenkov-joint-slab-field (infinite film only).
 """
 
@@ -14,6 +16,7 @@ import tracemalloc
 
 import numpy as np
 
+from pyrite.montecarlo.spectrum._cherenkov_accounting import _joint_face_energy
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from tests.montecarlo.spectrum.test_cherenkov_slab_tracks import (
     _aperture_fields,
@@ -107,9 +110,50 @@ def _band(batches, medium, rows, histories):
         np.testing.assert_allclose(joint, complete, rtol=1e-8, atol=0)
 
 
+def _faces(batches, medium):
+    loss = np.array([1e3 * np.sum(batch["E_start_keV"] - batch["E_end_keV"]) for batch in batches])
+    if not np.all(np.isfinite(loss) & (loss > 0)):
+        raise ValueError("expected positive continuous losses for the silica benchmark")
+    # Vary angles first, then energies at fixed clock resolution.
+    for count, n_cos, n_phi in ((33, 64, 64), (33, 128, 96), (65, 128, 96), (65, 192, 128)):
+        grid = np.linspace(*medium.band_eV, count)
+        faces = np.array(
+            [
+                _joint_face_energy(
+                    batch,
+                    medium,
+                    grid,
+                    thickness_mm=_DEPTH,
+                    subdivisions=2,
+                    n_cos=n_cos,
+                    n_phi=n_phi,
+                )
+                for batch in batches
+            ]
+        )
+        print(
+            json.dumps(
+                dict(
+                    energies=count,
+                    n_cos=n_cos,
+                    n_phi=n_phi,
+                    cells_per_row=2,
+                    downstream_eV=faces[:, 0].tolist(),
+                    upstream_eV=faces[:, 1].tolist(),
+                    soft_loss_eV=loss.tolist(),
+                    propagating_fraction_of_loss=(faces.sum(axis=1) / loss).tolist(),
+                ),
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--band", action="store_true")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--band", action="store_true")
+    study.add_argument("--faces", action="store_true")
     args = parser.parse_args()
     medium, segments = _silica_pass(_DEPTH, 4, seed=29)
     rows, histories = _slab_histories(segments, 4, _DEPTH)
@@ -128,7 +172,9 @@ def main():
         [len(order) for order, _, _ in histories],
         flush=True,
     )
-    if args.band:
+    if args.faces:
+        _faces(batches, medium)
+    elif args.band:
         _band(batches, medium, rows, histories)
     else:
         _benchmark(batches[0], medium)
