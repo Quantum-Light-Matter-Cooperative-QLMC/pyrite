@@ -3,7 +3,7 @@
 # dependencies = [
 #     "endf-parserpy==0.17.0",
 #     "marimo>=0.26.1",
-#     "pyrite-mc[nvidia,optimization]==0.40.1",
+#     "pyrite-mc[nvidia,optimization]==0.41.0",
 #     "matplotlib>=3.11",
 #     "numpy>=2",
 # ]
