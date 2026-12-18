@@ -1053,6 +1053,58 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-local-kick.js
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --local
 ```
 
+### Partition of the finite thermal covariance
+
+Orders on opposite sides of the window can share a fluctuating atomic
+source. Dropping the cross terms changes scattering near the planes.
+Keeping them in the difference between full and hard-truncated gains
+can give a negative rate. For example, a positive matrix with a zero
+diagonal entry must have a zero row there, by the two-order principal
+minor test.
+
+The [orthogonal partition](../../validation/channeling/cr-submev-transfer-partition.md)
+instead retains every source direction visible in the inner orders.
+This **predicted** channel includes correlated exterior amplitudes.
+The residual adds independent source directions. Each has its own
+matched loss. Their generators add before propagation, so the **full**
+calculation includes repeated scattering by both. The **hard** control
+keeps only the inner principal block with its own loss.
+
+Use the same 500 keV wave and 70 eV p mode in 100 nm diamond(111).
+For each of three residues the inner orders run from −9 to 9 before
+momentum reversal averaging. The spacing along $y$ is $128/17$ in
+inverse Å, placing the upper edge of bin eight at 64 in inverse Å.
+Include transfers through bin 13 and propagate through bin 16 on
+each side with 13 bins of padding and 15 padding orders along $x$.
+The mean depth is the cell average of the integrated diagonal gain,
+equivalently the sum of momentum traces times 1000 Å.
+
+Changes in total mode power relative to the hard control are
+
+| Transfer order | Electron order | Steps | Predicted 50 mrad | Full 50 mrad | Predicted 250 mrad | Full 250 mrad |
+| --- | --- | --- | --- | --- | --- | --- |
+| 11 | 16 | 32 | +0.32879% | +0.34074% | −0.01770% | −0.02944% |
+| 13 | 16 | 32 | +0.62085% | +0.64448% | −0.03048% | −0.04380% |
+| 13 | 18 | 64 | +0.62614% | +0.64994% | −0.03067% | −0.04407% |
+
+At order 13 the hard, predicted and full mean depths are 0.0280735,
+0.0295124 and 0.0297459. Most of the extra depth belongs to sources
+already present inside the window. The residual still contributes
+about 30% of the power change at 250 mrad in the last row. On that
+grid the generators sum to the full generator within
+$1.7\times10^{-19}$ in inverse Å and the full electron trace loss
+is $3.2\times10^{-6}$. Raising the transfer order from 11 to 13
+changes both full shifts more than the joint electron and step
+refinement. The tail remains unresolved. This finite forward Born
+calculation includes interface radiation and cannot be added to the
+free-carbon angular estimate or used as a line yield bound.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-partition.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_joint --partition
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It

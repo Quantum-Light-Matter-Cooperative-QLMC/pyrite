@@ -266,7 +266,7 @@ the same catalog, precision and GPU.
 | `channeling_submev_current.py` | Depth-dependent transverse current versus frozen entry in diamond(111) at 500 keV (#585). |
 | `channeling_submev_zone.py` | Boundary-split Bloch quadrature for diamond(111) 500 keV entry and frozen film response (#585). |
 | `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces and average over incident tilt (#585). |
-| `channeling_submev_joint.py` | Resolve joint thermal kicks in the matched diamond film (#585). |
+| `channeling_submev_joint.py` | Resolve joint thermal kicks and partition their covariance (`--partition`) in the matched diamond film (#585). |
 | `channeling_submev_tail.py` | Compare omitted diamond thermal scattering against full-angle carbon panels and weight the forward photon response (`--power` uniform, `--local` density dependent, #585). |
 | `channeling_submev_scattering.py` | Test common thermal scattering on both electron histories of a matched p mode (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |

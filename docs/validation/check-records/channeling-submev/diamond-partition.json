@@ -1,0 +1,213 @@
+{
+  "medium": "diamond(111)",
+  "temperature_K": 293.15,
+  "bonding_charge": true,
+  "kinetic_keV": 500,
+  "thickness_nm": 100,
+  "energy_eV": 70,
+  "phi_rad": 0,
+  "polarization": "p",
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "incident_k_over_g": 0.35,
+  "cells": 3,
+  "rows": [
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 1.8679654727961336e-05,
+      "trace_loss": 6.690687911481419e-07,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 0.00013849888922356024,
+      "trace_loss": 6.690687911481419e-07,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "predicted",
+      "mean_depth": 0.028960595824421682,
+      "power": 1.8741071204345594e-05,
+      "trace_loss": 3.284495299737955e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "predicted",
+      "mean_depth": 0.028960595824421682,
+      "power": 0.00013847437809245508,
+      "trace_loss": 3.284495299737955e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "full",
+      "mean_depth": 0.02916484050821775,
+      "power": 1.8743303898472583e-05,
+      "trace_loss": 3.563933050676482e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 11,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "full",
+      "mean_depth": 0.02916484050821775,
+      "power": 0.0001384581146575943,
+      "trace_loss": 3.563933050676482e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4805364311739669e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 1.8679654727961336e-05,
+      "trace_loss": 6.690687911481419e-07,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 0.00013849888922356024,
+      "trace_loss": 6.690687911481419e-07,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "predicted",
+      "mean_depth": 0.029512374034810746,
+      "power": 1.8795627258703765e-05,
+      "trace_loss": 6.924515958295352e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "predicted",
+      "mean_depth": 0.029512374034810746,
+      "power": 0.00013845668136419992,
+      "trace_loss": 6.924515958295352e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.05,
+      "channel": "full",
+      "mean_depth": 0.029745864945159795,
+      "power": 1.880004198657158e-05,
+      "trace_loss": 7.478012623463037e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 16,
+      "steps": 32,
+      "theta_rad": 0.25,
+      "channel": "full",
+      "mean_depth": 0.029745864945159795,
+      "power": 0.00013843822464820976,
+      "trace_loss": 7.478012623463037e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.05,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 1.8679248525065685e-05,
+      "trace_loss": 6.266333607563013e-08,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.25,
+      "channel": "hard",
+      "mean_depth": 0.028073473156639668,
+      "power": 0.0001384968448057105,
+      "trace_loss": 6.266333607563013e-08,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.05,
+      "channel": "predicted",
+      "mean_depth": 0.029512374034810746,
+      "power": 1.879620713373213e-05,
+      "trace_loss": 2.821147466969265e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.25,
+      "channel": "predicted",
+      "mean_depth": 0.029512374034810746,
+      "power": 0.00013845436520413387,
+      "trace_loss": 2.821147466969265e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.05,
+      "channel": "full",
+      "mean_depth": 0.029745864945159795,
+      "power": 1.880065257363225e-05,
+      "trace_loss": 3.1505812790877386e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    },
+    {
+      "x_transfer_order": 13,
+      "x_electron_order": 18,
+      "steps": 64,
+      "theta_rad": 0.25,
+      "channel": "full",
+      "mean_depth": 0.029745864945159795,
+      "power": 0.00013843580426301164,
+      "trace_loss": 3.1505812790877386e-06,
+      "min_residual_eigenvalue_inv_ang": -1.4812439418161958e-21
+    }
+  ]
+}
