@@ -386,6 +386,56 @@ transport separator effect at experimental precision remain unresolved.
 The energy-bin and endpoint conventions still limit the spectrum-wide
 comparison.
 
+### Geant4 comparison
+
+The Geant4 11.4.2 run uses the same 15.18 MeV beam and 0.35 cm uniform
+spot, Pb cylinder, upstream layers, vacuum gap, and elemental number
+densities as array 23591. The upstream slabs extend to the lateral bounds
+of the 7 m vacuum world. The scorer counts outward crossings of the same
+reference-sphere annuli by photons above 145 keV and keeps each photon's
+energy and primary index.
+
+Geant4 uses its Option 4 electromagnetic physics, a 1 µm secondary
+production range cut, and a 100 keV lowest electron energy. The production
+range cut is separate from the scoring threshold and the PyRITE hard
+bremsstrahlung separator. The run includes photon scattering and
+secondary transport. [Geant4 production thresholds]
+
+Inputs are in `checks/faddegon_pb/geant4-case.txt`. The pinned
+`checks/faddegon_pb/geant4.sbatch` job uses the repository's [Geant4 build
+pin]. It builds the benchmark executable and runs an 8,192-primary smoke
+followed by 16 independent shards of 32,768 primary electrons. The production
+shards use seeds $1042000 + 1009i$ for shard indices $i$ from 0 through 15.
+Set `G4_PREFIX` to the Geant4 installation and `OUTPUT` to a new directory.
+If the supplemental data are staged separately, set `G4_AUX_DATA` to the
+root containing PhotonEvaporation 6.1.2, RadioactiveDecay 6.1.2 and
+G4PARTICLEXS 4.2. The batch script records the Geant4 library and data hashes.
+
+Job **23631** completed all 524,288 production primaries. The revision was
+`976e29e815f63943692acc7a968de0c666052227`. The deployment manifest SHA-256
+was `cd1eeaf66f0fe817ad02e2c1c20255c32446a3b2e49c864a7da8fe5e4a270d58`.
+`checks/faddegon_pb/geant4-23631.npz` contains the photon energies and primary
+indices, input and library hashes, Geant4 data inventory, seeds, and verified
+source shard hashes. Its SHA-256 is
+`f90542de071be1579242e3c61d43ca7f182f2157335821c155ffe610d42312fe`.
+
+| Distance | Angular interval | Photon count | Yield ± MC standard error |
+|---:|---:|---:|---:|
+| 1 m | 3.5°–4.5° | 7,367 | 1.837 ± 0.021 |
+| 1 m | 3.75°–4.25° | 3,760 | 1.875 ± 0.031 |
+| 3.4 m | 3.75°–4.25° | 3,768 | 1.879 ± 0.031 |
+
+Yields are in photons per steradian per incident electron above 145 keV.
+In the primary ring, Geant4 is 7.7% below the measured 1.99 ± 0.10, a
+difference of 1.50 combined standard uncertainties. The Geant4 estimate is
+0.429 ± 0.192 lower than PyRITE's 2.266 ± 0.191 when combining the independent
+Monte Carlo standard errors. The Geant4 paired changes are +0.038 ± 0.021
+on narrowing the ring at 1 m and +0.004 ± 0.016 on moving the narrow ring to
+3.4 m. The 0.145–0.760 MeV Geant4 yield is 0.325 ± 0.009 versus the
+provisional reference of 0.346. The original spectral bins and uncertainty
+convention still limit the spectrum-wide comparison.
+[LA-13440, Table I and Appendix B]
+
 ## Production continuum
 
 The production BremsLib track-length estimator provides a direct-escape
@@ -539,5 +589,7 @@ provisional reference. [G4–Med comparison, Section 3.5.3] · [CERN numerical r
 [2008 benchmark, Section II.G]: https://onlinelibrary.wiley.com/doi/pdfdirect/10.1118/1.2975150#page=6
 [G4–Med scoring setup]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8054528/
 [G4–Med comparison, Section 3.5.3]: https://doi.org/10.1002/mp.17678
+[Geant4 build pin]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/6656730a617a00dee1c05c1cadb7de9007662708/checks/full_track_bremslib/GEANT4_BUILD.md
+[Geant4 production thresholds]: https://geant4.web.cern.ch/documentation/dev/bfad_html/ForApplicationDevelopers/TrackingAndPhysics/thresholdVScut.html
 [CERN numerical record]: https://geant-val.cern.ch/api/get/348438
 [LA-13440, Table I and Appendix B]: https://mcnp.lanl.gov/pdf_files/TechReport_1999_LANL_LA-13440_GiergaAdams.pdf
