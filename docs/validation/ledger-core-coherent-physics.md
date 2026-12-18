@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
 
+## `cherenkov-tr-component-accounting`
+
+- **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.
+- **Code:** `montecarlo/spectrum/_cherenkov_accounting.py`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §6.7).
+- **Status:** unverified
+- **Assumptions:** One passage, complete disjoint outward energies and a separate conservative bound on the remainder in the same band. Uncoupled radiative transport.
+- **Checks:** Reject history, bunch and two-beam TR, overlapping source supports, missing residual energy bounds and excessive feedback or recoil. Zero radiation permits zero soft loss.
+- **Anchor:** Pending. Private policy tests in `tests/montecarlo/spectrum/test_cherenkov_accounting.py`.
+- **Notes:** [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). No validated residual bound or production call sites yet. The study cuts do not certify feedback accuracy.
+
 ## `cherenkov-optical-escape`
 
 - **Claim:** For a prescribed local Frank–Tamm cone in a homogeneous weak-loss rectangular slab, a real-index Snell/Fresnel interface after Beer–Lambert attenuation partitions each ray into first-pass escape, absorption and retained reflection. A finite downstream rectangle collects the transmitted rays that intersect it, integrated with their incident cone-azimuth measure. Transport-row tallies sum these fractions weighted by the cell-integrated Frank–Tamm source.
