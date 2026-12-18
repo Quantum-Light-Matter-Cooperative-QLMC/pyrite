@@ -224,8 +224,8 @@ Do not add duplicate authored tutorials or separate HTML/provenance exports.
 
 ## Task dispatch
 
-- Use `triage` for new `>user<` prose, GitHub issues carrying no status
-  label, or `/triage <text>` direct input. It turns the task into a canonical
+- Use `triage` for new `>user<` prose, GitHub issues labeled `needs-triage` or
+  with no status label, or `/triage <text>` direct input. It turns the task into a canonical
   GitHub issue (executable body, area/type labels, `backlog`,
   native dependency relations), then stops for review. It never implements and
   creates no branches, worktrees, task docs, commits, or pushes.
