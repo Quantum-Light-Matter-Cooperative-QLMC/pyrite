@@ -1,7 +1,7 @@
 # Sub-MeV channeling radiation: static screens
 
 This [research record for #585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585) combines static band screens with optical and
-collisionless film diagnostics. **No sub-MeV regime in this study is
+film diagnostics with and without thermal scattering. **No sub-MeV regime in this study is
 ready for production spectra.** The checks do not establish a universal
 electron-energy threshold or change run admission.
 
@@ -22,7 +22,7 @@ The [optical diagnostics](#optical-data-and-decision) use bonding charge.
 | Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
 | Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No scattering uncertainty bound. |
 | Diamond(111), 500 keV | 100 nm at 70 eV | [Aligned beam](#aligned-beam-at-70-ev) with 2 mrad rms divergence. Collisionless only. No absolute yield or separation of backgrounds. |
-| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. Momentum-transfer cutoff unresolved. |
+| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. [Widening the transfer window](#transfer-limits-in-both-directions) changes 50 mrad power by 0.50%. The tail remains unresolved. |
 | Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
 | [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
 
@@ -875,7 +875,7 @@ See the [independent derivation](../../validation/channeling/cr-submev-joint-tra
 
 ## Large-transfer budget
 
-At 500 keV the widest joint window omits **10.8% of the diffuse
+At 500 keV the order-9 window through 64 Å⁻¹ omits **10.8% of the diffuse
 optical depth and 77.4% of its first transport moment** in a uniform
 100 nm diamond column. Rare large deflections carry much more weight
 in the moment. The small electron trace loss after propagation only
@@ -903,7 +903,7 @@ ELSEPA moment weighted by $1-\cos\theta$.
 
 At order 9 the ELSEPA retained depth is 0.02818. The backward depth
 is $3.66\times10^{-6}$ across all windows. Reducing the kinetic energy
-by the 70 eV photon energy changes the widest window's missed forward
+by the 70 eV photon energy changes that window's missed forward
 depth by 0.0046% in ELSEPA. This tests the rate at two speeds only.
 It excludes energy straggling and electronic stopping.
 
@@ -1103,6 +1103,64 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-partition.jso
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_joint --partition
+```
+
+### Transfer limits in both directions
+
+Vary the two transfer limits independently in the **full** thermal
+screen. Use the same incident wave, film and photon as in the partition
+test. Fix the electron order and the number of positive electron bins
+along $y$ at 20 each, with 19 orders and 17 bins of padding respectively.
+Use 32 steps. Each transfer grid ends at the centre of its last positive
+bin, so the two integrations stop at 97.882 and 128 Å⁻¹. Taking the
+first 14 bins of the wider grid would include an extra half bin.
+
+The power columns give changes relative to the first row at each angle.
+The depth is the dimensionless cell mean for the projected screen.
+The final columns use the [free-carbon comparison](#large-transfer-budget)
+at normal incidence with linear interpolation. The missed depth counts
+forward events only. The omitted share of the first transport moment
+also includes backward events.
+
+| x order | y bins per side | Mean depth | 50 mrad | 250 mrad | Missed depth | Moment omitted |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 13 | 13 | 0.029746 | 0 | 0 | 0.001736 | 67.16% |
+| 13 | 17 | 0.029800 | +0.00278% | −0.00479% | 0.001682 | 65.37% |
+| 17 | 13 | 0.030386 | +0.49587% | −0.01791% | 0.001093 | 61.82% |
+| 17 | 17 | 0.030452 | +0.50437% | −0.02367% | 0.001026 | 59.57% |
+
+The plane-normal transfer limit dominates the change at 50 mrad.
+At 250 mrad both directions matter. Even the widest window misses
+3.26% of the free-carbon diffuse depth and 59.57% of its transport
+moment. The electron trace loss stays below 0.000005 in all four
+runs. It measures leakage from the electron grid after applying the
+selected transfers and cannot bound the omitted power.
+
+The polar integral of the projected retained depth agrees with the
+Cartesian trace within 3.1 parts in a billion in absolute depth.
+Raising the angular budget quadrature order from 8 to 16 changes
+depths and moments by less than 5 parts in a billion absolute.
+
+**Matching decision.** For the uniform depth budget, count only the
+complement of the full rectangle in the forward angular integral.
+The three residues give unequal signed limits along $x$. Reversal
+averaging weights the rectangle and its reflection equally, which
+preserves the depth for an azimuthally uniform law. Adding the entire
+exterior of the inner rectangle to the predicted channel would count
+transfers already represented there. At order 13 the predicted channel
+already carries 0.001439 of depth beyond the hard control.
+
+The free-carbon differential cross section supplies probabilities.
+It leaves the relative phases between different transfer orders
+undetermined. A scalar replacement cannot establish their crystalline
+covariance or its effect on the matched current. Keep the angular
+budget separate from the photon power. Grazing and backward photon
+contributions remain unresolved.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-windows.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --windows
 ```
 
 ## Axial screen
