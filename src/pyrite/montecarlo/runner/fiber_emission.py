@@ -68,8 +68,6 @@ def _refusal(case: Mapping[str, Any]) -> str | None:
         (case.get("reflection_selection") is not None, "owns its reflection domain"),
         (case.get("line_quadrature") != "bin-mean", "scores bin-mean lines"),
         ((case.get("line_grid_policy") or {}).get("windows"), "does not support feature windows"),
-        (case.get("line_roulette") is not None, "does not support line roulette"),
-        (case.get("cone_split") is not None, "does not support cone splitting"),
         (case.get("channeling") not in (None, "off"), "requires ordinary Born-line transport"),
         (case.get("transport_mode") == "mixed", "requires ordinary Born-line transport"),
         (case.get("transition_radiation") is not None, "does not support transition radiation"),
@@ -145,6 +143,10 @@ def validate_fiber_case(case: Mapping[str, Any]) -> None:
         return
     if (reason := _refusal(case)) is not None:
         raise ValueError(f"full-fiber CXR {reason} (#1483)")
+    if case.get("cone_split") is not None or case.get("line_roulette") is not None:
+        from ..._line_roulette import validate_fiber_reduction
+
+        validate_fiber_reduction(case)
     model = FiberCXRModel.from_case_record(case[FIBER_CASE_KEY], reflection_batch_size=batch)
     if model.numerics.roll_sampling == "history":
         _validate_history_case(case)

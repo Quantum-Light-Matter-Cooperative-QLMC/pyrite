@@ -131,7 +131,7 @@ primary mass, not from independently squared copies. The unthinned audit
 retains the transport weights; continuum and characteristic scoring do not
 use the line-roulette decisions. The model is opt-in and has no measured
 FOM qualification yet. Artifact streaming, windowed grids,
-reflection selection, analytic mosaic broadening, full fiber and multilayer routes remain refused.
+reflection selection, analytic mosaic broadening and multilayer routes remain refused.
 
 For fixed counts on an explicit grid, the combined model also accepts
 `mosaic_route="mc"` and `mosaic_route="mc-sampled"` with fixed reflections.
@@ -145,6 +145,20 @@ unqualified for this combination.
 and non-basal HOPG lines with explicit miscuts and individual copy weights.
 It checks conditional moments over 2,048 roulette seeds at fixed transport
 and orientation. This does not measure between-transport variance.
+
+Full-fiber HOPG also supports fixed counts and explicit grids with
+quadrature roll and optional deterministic mosaic. Use the default roulette
+model without splitting and the split-primary model with splitting. The
+screen includes the basal rows once and each non-basal row at every sector
+midpoint with weight $1/N_{\rm roll}$. The full reflection domain still
+determines the BremsLib lattice subtraction, even for discarded histories.
+History roll and joint sampled tilt remain outside this combination.
+
+`tests/montecarlo/runner/test_fiber_roulette.py` checks the weighted screen
+against separate basal and non-basal calls, then compares the analog,
+split-only, roulette-only and combined paths on a 30 keV CPU fixture.
+These checks establish normalization and block invariance. They provide
+no evidence of a speedup or resolved-feature precision.
 
 For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
 and no extra reference pass. For `resonance-population`, the invariant

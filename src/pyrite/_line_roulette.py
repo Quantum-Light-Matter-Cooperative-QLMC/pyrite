@@ -80,6 +80,22 @@ class LineRoulette:
             validate_reference_roulette_case(case)
         if self.model == SPLIT_ROULETTE_MODEL:
             validate_split_roulette_case(case)
+        if case.get("cxr_fiber") is not None:
+            validate_fiber_reduction(case)
+
+
+def validate_fiber_reduction(case: Mapping[str, Any]) -> None:
+    """Only complete, deterministic roll domains at fixed count and bandwidth."""
+    domain = case["cxr_fiber"]
+    if not isinstance(domain, Mapping) or not domain.get("model"):
+        raise ValueError("variance reduction requires a resolved cxr_fiber domain")
+    if (
+        domain.get("roll_sampling", "quadrature") != "quadrature"
+        or case.get("mosaic_mc_sampling") is not None
+    ):
+        raise ValueError("full-fiber variance reduction requires deterministic roll and mosaic")
+    if case.get("adaptive_precision") is not None or case.get("line_grid_policy") is not None:
+        raise ValueError("full-fiber variance reduction requires fixed counts and an explicit grid")
 
 
 def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
@@ -96,7 +112,6 @@ def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
         )
     for key in (
         "reflection_selection",
-        "cxr_fiber",
         "transition_radiation",
         "layer_radiators",
     ):
@@ -167,6 +182,10 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
     if payload is None:
         return None
     policy = LineRoulette.from_dict(payload)
+    if case.get("cxr_fiber") is not None:
+        raise ValueError(
+            "adaptive line roulette requires a fixed non-fiber reflection domain; use fixed counts"
+        )
     policy.validate_case(case)
     if case.get("reflection_selection") is not None:
         raise ValueError("reflection selection with line roulette requires fixed counts")
@@ -183,7 +202,6 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
         (settings.batch_means_band_eV is not None, "no batch-means diagnostics"),
         ("cxr" not in settings.observables, "a CXR stopping observable"),
         (case.get("mosaic_mc_sampling") is not None, "deterministic orientations"),
-        (case.get("cxr_fiber") is not None, "a fixed non-fiber reflection domain"),
         (
             case.get("cone_split") is not None and policy.model != SPLIT_ROULETTE_MODEL,
             "analog transport or the split-primary line roulette model",
