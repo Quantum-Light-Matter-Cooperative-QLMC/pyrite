@@ -151,3 +151,26 @@ def test_provisional_reference_reconstructions():
         candidate.append(np.diff(edges[i : j + 1]) @ density[i:j])
     np.testing.assert_allclose(linear, [0.3452, 0.5903, 0.5734, 0.3463, 0.1184], atol=0.00005)
     np.testing.assert_allclose(linear, candidate, atol=0.0007)
+
+
+def test_air_only_escape():
+    archive = BENCH / "air-24546-24548.npz"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
+        "15abd0fe40fb51aa977d74a742db66b23cf325aaef4ff62aa83a5b1197923d30"
+    )
+    with np.load(archive) as data:
+        assert data["primaries"] == 32 * 262144
+        np.testing.assert_array_equal(data["rings"], [[100, 3.5, 4.5], [100, 0, 10], [100, 0, 180]])
+        # PyRITE stores sparse ring, primary, bin, count tuples. Geant4
+        # stores one primary, ring, energy (eV) tuple per crossing.
+        ring, _, bins, counts = data["pyrite"].T
+        event, g4_ring, energy = data["geant4"].T
+        edges = data["edges_MeV"]
+        np.testing.assert_array_equal(edges[[0, 10, 18]], [0.145, 0.760, 1.780])
+        assert np.all((event >= 0) & (event < data["primaries"]))
+        assert np.all(energy > 145000)
+        np.testing.assert_array_equal(np.bincount(ring, weights=counts), [210, 2359, 2507])
+        np.testing.assert_array_equal(np.bincount(g4_ring.astype(int)), [214, 2196, 2382])
+        selected = (ring == 0) & (bins >= 10) & (bins < 18)
+        assert counts[selected].sum() == 42
+        assert np.count_nonzero((g4_ring == 0) & (energy >= 760000) & (energy < 1780000)) == 57

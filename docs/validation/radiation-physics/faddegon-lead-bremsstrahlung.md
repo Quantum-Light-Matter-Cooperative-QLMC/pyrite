@@ -567,6 +567,60 @@ experimental uncertainty to a spectral band.
 | 8.540–12.580 | 0.124 ± 0.016 | +0.016 ± 0.017 |
 | 12.580–15.630 | 0.018 ± 0.006 | −0.003 ± 0.006 |
 
+### Air slabs in vacuum
+
+To isolate photons produced in air, remove every solid from the cylinder
+benchmark. Keep the two air slabs at −3.300 to −2.910 cm and −2.900 to
+−1.6051 cm, a total of 1.6849 cm of air. Keep the vacuum gap between
+them, the 15.18 MeV incident beam and the 0.35 cm spot at −3.314 cm.
+The air extends 700 cm across both transverse dimensions. Score photons
+above 145 keV crossing the 1 m sphere outwards. The 4° ring lies inside
+the 10° cone, and both are included in the full sphere. The three counts
+therefore overlap.
+
+Each engine transported 8,388,608 incident electrons in 32 independent
+shards. Geant4 job **24546** used the verified executable, libraries and
+data of 23631. Use the archived case text with 262,144 histories per
+shard and seed `1042000 + 1009 * (64 + shard)` for shards 0–31.
+PyRITE array **24548** used the same pinned deployment as 24113.
+In `checks/faddegon_pb/pilot.py`, select only the two `air` rows of
+`STACK_CM`, set `RINGS` to the archived radii and angles, and call
+`prepare_scene("cpu", False, 700., 100000.)`. For each shard, use
+`run_batch(stage, 512, 104200 + 2 * batch, "cpu")` for 512 successive
+batches starting at `20000 + 512 * shard`. Exclude smoke job 24547.
+
+The archive `checks/faddegon_pb/air-24546-24548.npz` contains the
+Geant4 case text and crossings (primary, ring, energy in eV), sparse
+PyRITE counts (ring, primary, energy bin, multiplicity), material pins,
+scoring axes and SHA-256 hashes for all 64 production shards.
+Its SHA-256 is
+`15abd0fe40fb51aa977d74a742db66b23cf325aaef4ff62aa83a5b1197923d30`.
+Use the per-primary estimator above with zero-hit electrons included.
+For the full sphere report the count per incident electron without
+dividing by solid angle.
+
+| Acceptance | PyRITE hits | Geant4 hits | PyRITE yield ± MC error | Geant4 yield ± MC error |
+|---|---:|---:|---:|---:|
+| 3.5°–4.5° | 210 | 214 | 0.003273 ± 0.000226 | 0.003335 ± 0.000228 |
+| 0°–10° | 2,359 | 2,196 | 0.002946 ± 0.000061 | 0.002742 ± 0.000059 |
+| Full sphere | 2,507 | 2,382 | 0.000299 ± 0.000006 | 0.000284 ± 0.000006 |
+
+The first two rows give photons per steradian per incident electron
+above 145 keV. The last gives photons per incident electron. The
+signed PyRITE minus Geant4 differences are −0.19, +2.42 and +1.79
+combined MC standard errors respectively. The 10° cone shows a
+7.4% excess in PyRITE. These overlapping views do not provide
+independent tests of that difference.
+
+In the 0.760–1.780 MeV band, the 4° ring recorded 42 photons in PyRITE
+and 57 in Geant4. The yields were 0.000655 ± 0.000101 and
+0.000888 ± 0.000118 photons per steradian per incident electron.
+The isolated PyRITE yield is about 0.1% of the 0.658 from the full
+cylinder apparatus in 24113. This comparison isolates photons escaping
+from air alone. It cannot separate the effects of air on the charged
+particles entering the Pb, secondary particles returning to the air,
+or sampling fluctuations in a full-apparatus comparison.
+
 ## Production continuum
 
 The production BremsLib track-length estimator provides a direct-escape
