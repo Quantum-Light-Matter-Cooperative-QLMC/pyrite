@@ -138,13 +138,19 @@ def _mean_and_se(values):
     }
 
 
-def run(material, histories, angles, nodes, seed, radius):
+def run(material, histories, angles, nodes, seed, radius, e146=False):
     Z, density, mass, kinetic, thickness_um = MATERIALS[material]
+    if e146:
+        if material != "Au":
+            raise ValueError("E146 requires the 8 GeV Au beam")
+        thickness_um = (3.0, 3.8, 4.6, 22.54, 23, 23.46, 196, 200, 204)
     depths = 1e4 * np.asarray(thickness_um)
     material_density = density * 6.02214076e23 / mass
     gamma = 1.0 + kinetic / REST_EV
     plasma_eV = 28.816 * np.sqrt(density * Z / mass)
     limits_eV = (1e5, 1e6) if material == "W" else (2e5, 2e6)
+    if e146:
+        limits_eV = (1e4, 4e7)
     lower, upper = np.log(limits_eV)
     x, w = np.polynomial.legendre.leggauss(nodes)
     w *= (upper - lower) / 2
@@ -194,6 +200,7 @@ def run(material, histories, angles, nodes, seed, radius):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--material", choices=MATERIALS, default="W")
+    parser.add_argument("--e146", action="store_true", help="extended Au depths and energy band")
     parser.add_argument("--histories", type=int, default=256)
     parser.add_argument("--angles", type=int, default=192)
     parser.add_argument("--nodes", type=int, default=12)
