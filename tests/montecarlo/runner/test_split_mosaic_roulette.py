@@ -51,10 +51,11 @@ def _direct_primary(case, transport, parent, tilts):
 
     grid = transport["E_grid"]
     primary = transport["segs"]
-    record = primary["cone_split"]
+    record = primary.get("cone_split")
     members = [(primary, parent, 1.0)]
-    for copy in np.flatnonzero(record["parent"] == parent):
-        members.append((record["copies"], copy, record["weight"][copy]))
+    if record is not None:
+        for copy in np.flatnonzero(record["parent"] == parent):
+            members.append((record["copies"], copy, record["weight"][copy]))
     spec = np.zeros_like(grid)
     mass = 0.0
     for segments, index, weight in members:
@@ -153,10 +154,14 @@ def test_mosaic_refuses_unqualified_combinations(sampled):
 
 
 @host_backend_only("copy renumbering exercises retained NumPy segments")
-def test_history_roulette_survives_copy_renumbering():
+@pytest.mark.parametrize("fiber", [False, True])
+def test_history_roulette_survives_copy_renumbering(fiber):
+    from tests.montecarlo.runner.test_cone_split_option import _with_history_roll
     from tests.montecarlo.spectrum.test_line_roulette import _score
 
     case = _case(True)
+    if fiber:
+        case = _with_history_roll(case)
     with pytest.warns(ConeSplitLowGainWarning):
         transport = runner._transport_case(case, transport_core="per-electron")
     segments = transport["segs"]

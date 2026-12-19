@@ -784,6 +784,14 @@ def _sampled_mosaic_split(n):
     }
 
 
+def _with_history_roll(case):
+    from pyrite.config import FiberAverage
+    from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
+
+    domain = FiberCXRModel.from_numerics(FiberAverage(cutoff_invang=4, roll_sampling="history"))
+    return {**case, "cxr_fiber": domain.case_record(), "cxr_fiber_batch_size": 8}
+
+
 def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
@@ -822,10 +830,16 @@ def _assert_same_streamed_split(actual, reference):
 
 @host_backend_only("bitwise restart comparison uses deterministic host reductions")
 @pytest.mark.parametrize(
-    "phase_to_interrupt", ["scoring", pytest.param("stopping", marks=pytest.mark.slow), "grid"]
+    "phase_to_interrupt,fiber",
+    [
+        ("scoring", False),
+        ("scoring", True),
+        pytest.param("stopping", False, marks=pytest.mark.slow),
+        ("grid", False),
+    ],
 )
 def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
-    monkeypatch, tmp_path, phase_to_interrupt
+    monkeypatch, tmp_path, phase_to_interrupt, fiber
 ):
     from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
     from pyrite.montecarlo.runner import block_transport, cxr_grid
@@ -833,6 +847,8 @@ def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
 
     adaptive = phase_to_interrupt != "scoring"
     case = _sampled_mosaic_split(24 if adaptive else 16)
+    if fiber:
+        case = _with_history_roll(case)
     monkeypatch.delenv("PYRITE_STREAM_CHECKPOINT_DIR", raising=False)
     if adaptive:
         case["line_grid_policy"] = resolve_cxr_grid_policy(
@@ -894,12 +910,14 @@ def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
 
 
 @host_backend_only("bitwise retry comparison uses deterministic host reductions")
-@pytest.mark.parametrize("roulette", [False, True])
-def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch, roulette):
+@pytest.mark.parametrize("roulette,fiber", [(False, False), (True, False), (True, True)])
+def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch, roulette, fiber):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.transport import TransportStepLimitError
 
     case = _sampled_mosaic_split(24)
+    if fiber:
+        case = _with_history_roll(case)
     if roulette:
         from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
 

@@ -1,6 +1,7 @@
 """Fixed-grid HOPG four-arm checks for #1535.
 
 Validation: cxr-fiber-intensity-average
+Validation: mosaic-mc-sampled
 Validation: detector-cone-variance-reduction
 Validation: line-scoring-roulette
 """
@@ -18,13 +19,26 @@ from pyrite.montecarlo.runner.fiber_emission import fiber_domain
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 from tests.helpers import host_backend_only
-from tests.montecarlo.runner.test_cone_split_option import POLICY
+from tests.montecarlo.runner.test_cone_split_option import (
+    POLICY,
+    _sampled_mosaic_split,
+    _with_history_roll,
+)
 from tests.montecarlo.runner.test_fiber_streamed_1490 import GRID, _assert_parity, _case
 from tests.montecarlo.runner.test_split_line_roulette import _policy
+from tests.montecarlo.runner.test_split_line_roulette_streamed import _assert_roulette_parity
 
 
-def _arm(split, floor):
-    case = {**_case(GRID), "Ne": 16, "Ne_brem": 16}
+def _arm(split, floor, mode="quadrature"):
+    if mode == "quadrature":
+        case = {**_case(GRID), "Ne": 16, "Ne_brem": 16}
+    else:
+        case = _with_history_roll(_sampled_mosaic_split(16))
+        case.pop("cone_split")
+        if mode != "joint":
+            case.pop("mosaic_mc_sampling")
+        if mode == "roll":
+            case["mosaic_mc_fwhm_rad"] = None
     if split:
         case["cone_split"] = POLICY.to_dict()
     if floor is not None:
@@ -36,20 +50,23 @@ def _arm(split, floor):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("split", [False, True])
-def test_full_fiber_roulette(split):
-    case = _arm(split, 0.5)
+@pytest.mark.parametrize("mode", ["quadrature", "roll", "roll-mc", "joint"])
+def test_full_fiber_roulette(split, mode):
+    case = _arm(split, 0.5, mode)
     with warnings.catch_warnings(), bin_reduction_override("pairs"):
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         transport = runner._transport_case(case, transport_core="per-electron")
-        analog = runner._spectrum_case(_arm(split, None), transport)
-        unthinned = runner._spectrum_case(_arm(split, 1.0), transport)
+        analog = runner._spectrum_case(_arm(split, None, mode), transport)
+        unthinned = runner._spectrum_case(_arm(split, 1.0, mode), transport)
         retained = runner._spectrum_case(case, transport)
         streamed = run_case_streamed(case, 5, transport_core="per-electron")
     _assert_parity(unthinned, analog, atol_scale=1e-12)
     _assert_parity(streamed, retained, atol_scale=1e-12)
     if split:
         assert retained["cone_split"]["copies"] > 0
+        assert retained["cone_split"] == streamed["cone_split"]
     record = retained["line_roulette"]
+    _assert_roulette_parity(streamed, retained)
     assert record["primaries"] == case["Ne"]
     assert record["added_mass_variance"] > 0
     assert record["line_mass_analog"] == pytest.approx(
@@ -122,14 +139,66 @@ def test_screen_fold_matches_direct_rolls(split):
 
 
 @pytest.mark.parametrize("split", [False, True])
-def test_fiber_roulette_refuses_unqualified_routes(split):
-    from pyrite.config import FiberAverage
-    from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
+@pytest.mark.parametrize("joint", [False, True])
+@host_backend_only("scalar orientation reference uses host fp64 reductions")
+def test_history_screen_and_spectrum_match_explicit_orientations(split, joint):
+    from pyrite.montecarlo.runner.line_roulette import LineScreen
+    from pyrite.montecarlo.spectrum.cxr._fiber_history import HistoryRollSeed
+    from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts
+    from tests.montecarlo.runner.test_split_mosaic_roulette import (
+        _check_conditional_moments,
+        _direct_primary,
+    )
+    from tests.montecarlo.spectrum.test_line_roulette import _score
 
+    case = _arm(split, 0.5, "joint" if joint else "roll")
+    domain = fiber_domain(case)
+    n = case["Ne"]
+    angles = HistoryRollSeed(case["seed"]).for_ids(np.arange(n))
+    tilts = (
+        history_tilts(case["seed"], np.arange(n), case["mosaic_mc_fwhm_rad"], 2)
+        if joint
+        else np.zeros((n, 1, 2))
+    )
+    base = dict(case)
+    for key in (
+        "line_roulette",
+        "cone_split",
+        "cxr_fiber",
+        "cxr_fiber_batch_size",
+        "mosaic_mc_sampling",
+        "mosaic_mc_fwhm_rad",
+    ):
+        base.pop(key, None)
+    base["B_ang2"] = domain._thermal_lookup().__getitem__
+    screen = LineScreen(case, n)
+    with warnings.catch_warnings(), bin_reduction_override("pairs"), np.errstate(over="ignore"):
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        actual = _score(case, transport, screen)
+        mass = np.zeros(n)
+        spectra = np.zeros((n, len(actual)))
+        for basal in (True, False):
+            hkls = [h for h in domain.hkls if (h[:2] == (0, 0)) == basal]
+            subtotal = np.zeros(n)
+            for i, angle in enumerate(angles):
+                part = dict(base, hkl_list=hkls, azimuth_rad=0 if basal else angle)
+                subtotal[i], value = _direct_primary(part, transport, i, tilts[i])
+                spectra[i] += value
+            assert subtotal.sum() > 0
+            mass += subtotal
+    np.testing.assert_allclose(screen.mass, mass, rtol=1e-10, atol=1e-12 * mass.max())
+    expected = (screen.kept / screen.probability) @ spectra / n
+    assert expected.max() > 0
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-9 * expected.max())
+    _check_conditional_moments(screen, mass)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_fiber_roulette_refuses_unqualified_routes(split):
     case = _arm(split, 0.5)
-    history = FiberCXRModel.from_numerics(FiberAverage(cutoff_invang=4, roll_sampling="history"))
-    with pytest.raises(ValueError, match="deterministic roll"):
-        Case(**{**case, "cxr_fiber": history.case_record()})
+    with pytest.raises(ValueError, match="roll_sampling"):
+        Case(**{**_arm(split, 0.5, "joint"), "cxr_fiber": case["cxr_fiber"]})
     with pytest.raises(ValueError, match="explicit grid"):
         Case(
             **{
@@ -145,3 +214,34 @@ def test_split_fiber_refuses_external_adaptive_settings():
 
     with pytest.raises(ValueError, match="fixed counts"):
         _settings().validate_case(_arm(True, None))
+
+
+def test_history_reduction_refuses_grouped_flights_and_cascades():
+    with pytest.raises(ValueError, match="ungrouped flights"):
+        Case(**{**_arm(True, None, "roll"), "max_dE_frac": 0.01})
+    with pytest.raises(ValueError, match="without cascades"):
+        Case(**{**_arm(False, 0.5, "joint"), "secondary_threshold_eV": 1000.0})
+
+
+@host_backend_only("artifact replay compares host fp64 line reductions")
+def test_joint_roulette_replay_and_restart_boundaries(tmp_path):
+    from pyrite.montecarlo.trajectories import read_trajectory_artifact, write_trajectory_artifact
+
+    case = _arm(False, 0.5, "joint")
+    transport = runner._transport_case(case, transport_core="per-electron")
+    inputs = {k: v for k, v in transport.items() if k != "segs"}
+    path = write_trajectory_artifact(
+        tmp_path / "joint.h5", transport["segs"], case=case, spectrum_inputs=inputs
+    )
+    artifact = read_trajectory_artifact(path)
+    assert artifact.case["cxr_fiber"] == case["cxr_fiber"]
+    with bin_reduction_override("pairs"):
+        expected = runner._spectrum_case(case, transport)
+        for replay in (
+            runner.spectrum_from_artifact(artifact),
+            runner.stream_spectrum_from_artifact(path, max_segments=1),
+        ):
+            _assert_parity(replay, expected, atol_scale=1e-12)
+            _assert_roulette_parity(replay, expected)
+    with pytest.raises(ValueError, match="without line-scoring roulette"):
+        run_case_streamed(case, 5, transport_core="per-electron", checkpoint_dir=tmp_path)

@@ -85,15 +85,21 @@ class LineRoulette:
 
 
 def validate_fiber_reduction(case: Mapping[str, Any]) -> None:
-    """Only complete, deterministic roll domains at fixed count and bandwidth."""
+    """Only complete additive fiber domains at fixed count and bandwidth."""
     domain = case["cxr_fiber"]
     if not isinstance(domain, Mapping) or not domain.get("model"):
         raise ValueError("variance reduction requires a resolved cxr_fiber domain")
-    if (
-        domain.get("roll_sampling", "quadrature") != "quadrature"
-        or case.get("mosaic_mc_sampling") is not None
+    roll = domain.get("roll_sampling", "quadrature")
+    if roll not in ("quadrature", "history"):
+        raise ValueError("full-fiber variance reduction requires quadrature or history roll")
+    if case.get("mosaic_mc_sampling") is not None and not (
+        roll == "history" and case["mosaic_mc_sampling"] == "history"
     ):
-        raise ValueError("full-fiber variance reduction requires deterministic roll and mosaic")
+        raise ValueError("sampled fiber mosaic requires roll_sampling='history'")
+    if case.get("max_dE_frac") is not None or case.get("secondary_threshold_eV") is not None:
+        raise ValueError(
+            "full-fiber variance reduction requires ungrouped flights without cascades"
+        )
     if case.get("adaptive_precision") is not None or case.get("line_grid_policy") is not None:
         raise ValueError("full-fiber variance reduction requires fixed counts and an explicit grid")
 

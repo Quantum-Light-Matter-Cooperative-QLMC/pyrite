@@ -359,6 +359,10 @@ def fiber_lines(
     tables = _fiber_tables(table_cache)
     if domain.model.numerics.roll_sampling == "history":
         _validate_history_case(case)
+        # The emission adapter scores copies separately at their stratum
+        # weight. Pass only this primary population to the native roll scorer.
+        if case.get("cone_split") is not None and segs.get("cone_split") is not None:
+            segs = {k: v for k, v in segs.items() if k != "cone_split"}
         return _history_lines(
             segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables, audit
         )

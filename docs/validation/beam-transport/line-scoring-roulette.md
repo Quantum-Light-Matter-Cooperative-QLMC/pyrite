@@ -146,19 +146,32 @@ and non-basal HOPG lines with explicit miscuts and individual copy weights.
 It checks conditional moments over 2,048 roulette seeds at fixed transport
 and orientation. This does not measure between-transport variance.
 
-Full-fiber HOPG also supports fixed counts and explicit grids with
-quadrature roll and optional deterministic mosaic. Use the default roulette
-model without splitting and the split-primary model with splitting. The
-screen includes the basal rows once and each non-basal row at every sector
-midpoint with weight $1/N_{\rm roll}$. The full reflection domain still
-determines the BremsLib lattice subtraction, even for discarded histories.
-History roll and joint sampled tilt remain outside this combination.
+Full-fiber HOPG supports fixed counts and explicit bin-mean grids.
+Use the default roulette model without splitting and the split-primary
+model with splitting. The screen counts basal rows once per tilt. For
+non-basal rows, quadrature uses every sector midpoint at weight
+$1/N_{\rm roll}$. With `FiberAverage(cutoff_invang=4, roll_sampling="history")`, one
+sector roll per incident primary applies to every non-basal reflection and
+copy. Either roll rule accepts deterministic tilt quadrature. Only history
+roll accepts `mosaic_route="mc-sampled"` here. All $K$ sampled tilts have
+weight $1/K$ and share the primary's roll. The case records the roll RNG
+version in `cxr_fiber.roll_rng`. BremsLib lattice subtraction always uses
+the full reflection domain, even for discarded histories.
 
 `tests/montecarlo/runner/test_fiber_roulette.py` checks the weighted screen
-against separate basal and non-basal calls, then compares the analog,
-split-only, roulette-only and combined paths on a 30 keV CPU fixture.
-These checks establish normalization and block invariance. They provide
-no evidence of a speedup or resolved-feature precision.
+against separate basal and non-basal calls and reconstructs history spectra
+from explicit azimuths, miscuts and copy weights. The 30 keV CPU checks
+cover all four arms. At roulette floor one the result must reproduce the
+unthinned spectrum on the same transport. At floor one half the tests
+check the conditional mass moments over 2,048 draw seeds.
+
+The joint CPU tests cover copy renumbering and live block retry. Split-only
+scoring can resume from a committed block. Line roulette still refuses
+durable block restart. Trajectory replay with roulette is tested without
+splitting because capture does not store split copies. Adaptive stopping,
+automatic grids, grouped flights and cascades are outside this fiber
+combination. These checks establish neither equal-precision gains nor
+resolved-feature precision.
 
 For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
 and no extra reference pass. For `resonance-population`, the invariant

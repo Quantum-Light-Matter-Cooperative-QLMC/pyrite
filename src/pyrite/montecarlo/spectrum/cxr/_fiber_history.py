@@ -1,7 +1,7 @@
 """Experimental per-primary fiber roll on the existing per-hkl line route.
 
-One supplied offset per incident primary, indexed by the retained global
-``elec_id``. No random state is consumed here. Coupling tables are independent
+One supplied offset per incident primary, inherited by its cone-split
+copies. No random state is consumed here. Coupling tables are independent
 of roll; only the reciprocal vector and polarization pair vary by history.
 The campaign scorer also uses this route for automatic grid and mass audits.
 """
@@ -105,9 +105,8 @@ def _validate_history_mosaic(request, rolls):
 def _validate_primary_rolls(request, rolls):
     """Validate global primary identity or an explicit sector-roll array."""
     if isinstance(rolls, HistoryRollSeed):
-        # Ordinary transport has a shared global ID in both columns. Refuse
-        # lineage/renumbering routes rather than assigning the wrong roll.
-
+        # The two columns must agree within each population. Copy strata
+        # carry the global primary lookup separately from their tally IDs.
         ids = xp.asarray(request.segments["elec_id"])
         root_ids = request.segments.get("electron_id")
         if ids.ndim != 1 or ids.dtype.kind not in "iu" or bool(xp.any(ids < 0)):
@@ -358,20 +357,27 @@ def _prepared_history_rows(st, route):
 
     rolls = st.request._fiber_history_rolls
     sampled = st.mosaic_sampled
+    parents = st.request.segments.get("_mosaic_copy_parents")
     if (
-        route in ("cuda-fused-reuse-v1", "cuda-fused-batch-v1")
+        (parents is not None or route in ("cuda-fused-reuse-v1", "cuda-fused-batch-v1"))
         and isinstance(rolls, HistoryRollSeed)
         and sampled is not None
         and sampled.primary_ids is not None
     ):
-        # mosaic_orientations already applied the adaptive global-ID offset.
+        # mosaic_orientations already resolved the parent or adaptive offset.
         # Its sorted unique IDs and inverse map address exactly these rows.
         ids = sampled.primary_ids
         angles = memo_population(
             "roll", ids, (rolls.seed,), lambda: rolls.for_ids(ids), bytes_per_id=8
         )
         return xp.asarray(angles), xp.asarray(sampled.row_history).reshape(-1)
-    ids = orientation_primary_ids(st.seg_elec_id, st.request.truncation_audit)
+    # Keep copy IDs for mass bins. Only the roll draw follows the global
+    # parent, including after a row subset or a nonzero block start (#1535).
+    ids = (
+        orientation_primary_ids(st.seg_elec_id, st.request.truncation_audit)
+        if parents is None
+        else xp.asarray(parents)[st.seg_elec_id]
+    )
     return primary_roll_rows(ids, rolls, xp=xp)
 
 
