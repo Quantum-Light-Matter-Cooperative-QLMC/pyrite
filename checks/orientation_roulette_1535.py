@@ -27,6 +27,8 @@ from pyrite.montecarlo.runner import run_case
 from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
 
 ARMS = ("analog", "split", "combined", "roulette")
+HISTORY_ROUTES = ("roll", "roll-mc", "joint")
+FIBER_ROUTES = ("fiber", "fiber-mc", *HISTORY_ROUTES)
 
 
 def scene(energy, route, n):
@@ -43,14 +45,17 @@ def scene(energy, route, n):
         n_electrons=n,
         n_electrons_brem=n,
         energy_bins=EnergyBins(cxr=np.arange(200.0, 12000.0, 10.0)),
-        mosaic=route in ("mc", "mc-sampled"),
-        mosaic_route="mc-sampled" if route == "mc-sampled" else "mc",
+        mosaic=route in ("mc", "mc-sampled", "fiber-mc", "roll-mc", "joint"),
+        mosaic_route="mc-sampled" if route in ("mc-sampled", "joint") else "mc",
         mosaic_nodes=2,
     )
     case = dict(build_cases(sweep, n_electrons=n, n_electrons_brem=n)[0])
     case["line_quadrature"] = "bin-mean"
-    if route == "fiber":
-        model = FiberCXRModel.from_numerics(FiberAverage(cutoff_invang=4, azimuth_count=2))
+    if route in FIBER_ROUTES:
+        sampling = "history" if route in HISTORY_ROUTES else "quadrature"
+        model = FiberCXRModel.from_numerics(
+            FiberAverage(cutoff_invang=4, azimuth_count=2, roll_sampling=sampling)
+        )
         case["cxr_fiber"] = model.case_record()
     return case
 
@@ -81,6 +86,16 @@ def measure(base, arm, seed):
     if not total > 0:
         raise ValueError("no line signal in the chosen band")
     center = float(weight @ grid / total)
+    # Unlike yield_band, these are whole-profile masses. Compare roulette
+    # with its own unthinned screen, conditional on this transport and seed.
+    screen = result.get("line_roulette")
+    audit = {}
+    if screen is not None:
+        n = case["Ne"]
+        audit = dict(
+            mass_error=(screen["line_mass_estimate"] - screen["line_mass_analog"]) / n,
+            predicted_variance=screen["added_mass_variance"] / n**2,
+        )
     return dict(
         arm=arm,
         seed=seed,
@@ -91,6 +106,22 @@ def measure(base, arm, seed):
         centroid_eV=center,
         rms_width_eV=float(np.sqrt(weight @ (grid - center) ** 2 / total)),
         spectrum=spec.tolist(),
+        **audit,
+    )
+
+
+def _mass_check(sample):
+    """Independent-seed residuals for the mean and conditional second moment."""
+    errors = np.array([r["mass_error"] for r in sample])
+    predicted = np.array([r["predicted_variance"] for r in sample])
+    residuals = errors**2 - predicted
+    return dict(
+        mean_error=float(errors.mean()),
+        mean_error_se=float(errors.std(ddof=1) / np.sqrt(len(sample))),
+        mean_squared_error=float(np.mean(errors**2)),
+        mean_predicted_variance=float(predicted.mean()),
+        second_moment_delta=float(residuals.mean()),
+        second_moment_se=float(residuals.std(ddof=1) / np.sqrt(len(sample))),
     )
 
 
@@ -100,6 +131,8 @@ def summary(rows):
         sample = [r for r in rows if r["arm"] == arm]
         times = [r["seconds"] for r in sample]
         report = dict(seconds=float(np.mean(times)), sd_seconds=float(np.std(times, ddof=1)))
+        if "mass_error" in sample[0]:
+            report["whole_profile_roulette"] = _mass_check(sample)
         for key in ("yield_band", "centroid_eV", "rms_width_eV"):
             values = np.array([r[key] for r in sample])
             reference = np.array([r[key] for r in rows if r["arm"] == "analog"])
@@ -124,7 +157,9 @@ def summary(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--energy-keV", type=int, choices=(30, 300, 5000), required=True)
-    parser.add_argument("--route", choices=("control", "mc", "mc-sampled", "fiber"), required=True)
+    parser.add_argument(
+        "--route", choices=("control", "mc", "mc-sampled", *FIBER_ROUTES), required=True
+    )
     parser.add_argument("--histories", type=int, default=128)
     parser.add_argument("--seeds", type=int, default=16)
     parser.add_argument("--out", type=Path, required=True)
