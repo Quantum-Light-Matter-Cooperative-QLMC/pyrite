@@ -379,3 +379,120 @@ clipped low band in Fig. 11(f). The finite-foil estimates use linear
 interpolation of yield per log energy in log energy at bin centers.
 Bulk estimates difference the integral rates at bin edges. See the
 [comparison and qualifications](../../docs/validation/beam-transport/high-energy-full-track.md).
+
+## Held-out cases and response study (#2065)
+
+Use the pinned CPU deployment `558851bcfff7` for simulation, with the
+#440 dependencies above. Set the catalog and cache explicitly, run the
+deployment preflight and point `PYRITE_SELTZER_BERGER_TABLE` at the
+verified EGSnrc copy of BREME.DAT (`nist_brems.data`, SHA-256
+`1e931fc20b1605a617e3c6db1a6abf53b7408c5641619c1ece2d6bfcbb4194ff`).
+Setup job 25056 checked W, Si and Au. Use Slurm allocations for the
+ensembles below. The reductions use this checkout. `RAW` denotes one
+absolute staging directory assembled from the two CPU nodes.
+
+### Primary comparisons
+
+Generate `make_macros.py --held-out` in the staging directory via the
+project runner. Index cases from 0 in the order
+`w_3000mev`, `w_10000mev`, `si_3000mev`, `si_10000mev`.
+In each directory below save the exact macro as `run.mac` and gzip
+the TestEm5 output as `CASE.log.gz`. Use the Geant4 11.4.2 builds above
+(EMLOW 8.8, single worker, 100,000 histories, secondaries killed).
+
+| Job | Directory for case index i | Configuration |
+|---|---|---|
+| 25066 | `g0`–`g3` | Tracking and emission patches, macro unchanged |
+| 25066 | `g4`–`g7` (i + 4) | Insert `/process/inactivate ePairProd` directly after `/run/initialize` |
+| 25173 | `rel4`–`rel7` | Same pair-off macro, bulk-control build with `PYRITE_G4_BREM_CONTROL=rel`, LPM enabled |
+
+TestEm5 executable SHA-256 for 25066 was
+`e3d141a2b0a75516c90ff192890f2c34f0939e890238ebd2bf99c6537d98d5f9`.
+For 25173 it was
+`04c7ee38b98a4deea36adce42784f6e02ba57258e8e2224f45084e7d1450f1ba`.
+The positron keeps its original switch. Check the **electron** model
+block in each run.
+
+Use the same four cases with `CORE=highenergy-flight` (25064) and
+`CORE=highenergy-refined` (25065), each with `J=0` through 9. Use
+only the former for 99, 100 and 101 MeV, W and Si, `J=0` and 1 (25068).
+For example, set `CASE=w_99mev` for the first switch case. Each task
+runs 200 batches of 50 primaries, seed 44000 plus batch index.
+
+```bash
+export PYRITE_MC_BACKEND=cpu
+pixi run --locked -e runtime-cpu python checks/mev_full_track/pyrite_bench.py \
+  "$CASE" 10000 "$((200 * J))" "$RAW/${CASE}_${CORE}_$J.npz" --transport-core "$CORE"
+```
+
+### Stopping and threshold controls
+
+Return to the #440 case order (W 300, W 1000, Si 300, Si 1000 MeV).
+Job 25041 added `/process/inactivate eBrem` after initialization to the
+pair-off macros and used the standard binary. Store `CASE.log.gz` at
+the top level of `RAW`. Job 25096 used 20 electrons per pair-off macro
+and left bremsstrahlung active. In a separate TestEm5 build include
+`<cmath>` and `<iomanip>` in `Run.cc` and insert the following immediately
+after `dEdxFull = emCalculator.ComputeTotalDEDX(fEkin, fParticle, material);`.
+Save stdout to `CASE.txt`.
+
+```cpp
+for (auto T : {std::nextafter(fEkin, 0.), fEkin}) {
+  for (auto cut : {990*eV, 1*keV, 10*keV}) {
+    auto ion = emCalculator.ComputeDEDX(T, fParticle, "eIoni", material, T);
+    auto brem = emCalculator.ComputeDEDX(T, fParticle, "eBrem", material, cut);
+    G4cout << "STOP2065 " << std::setprecision(17) << T/MeV << " " << cut/eV
+           << " " << ion*length/keV << " " << brem*length/keV << G4endl;
+  }
+}
+```
+
+Job 25046 used the EGSnrc v2026 NIST procedure above with shard 0
+(10,000 histories). Change Si `rho = 2.329` to `rho = 2.330`.
+Use `ap = 0.001` MeV for `e0.log.gz` through `e3.log.gz` and
+`ap = 0.010` MeV for `e4.log.gz` through `e7.log.gz`, all in `RAW`.
+Keep the original seeds and 10 keV electron stop.
+
+### E146 replicates and local reduction
+
+For group `G=0,1,2` use `R=22,3.13,80`, respectively. Each task uses
+one of `J=0,1,2,3`. Job 25067 supplies the even-indexed files only.
+Job 25152 supplies the last two replicates per cone. The discarded
+consecutive seeds would reuse the previous replicate's angular seed
+for elastic sampling. Keep all thicknesses and apertures paired.
+
+```bash
+name=foil$((4 * G + 2 * J))
+if (( J >= 2 )); then name=extra$((2 * G + J - 2)); fi
+pixi run --locked -e runtime-cpu python checks/mev_full_track/finite_foil.py \
+  --material Au --e146 --histories 128 --nodes 56 --angles 128 \
+  --seed "$((20650 + 2 * J))" --radius "$R" > "$RAW/$name.json"
+```
+
+From the repo root use the same E146 source archive as above.
+The commands write local copies for comparison with `reference/` and
+`results/qualification.json`. The qualification command records failed
+gates in JSON. Its exit code reports reduction success.
+
+```bash
+tar xf scratch/e146/source.tar.gz -C scratch/e146 fig4.ps
+export PYRITE_MC_BACKEND=cpu OPENBLAS_NUM_THREADS=1
+pixi run --locked python -m checks.mev_full_track.model_audit \
+  --diagnostics --output scratch/handoff.json
+pixi run --locked python -m checks.mev_full_track.model_audit \
+  "$RAW" --matched --output scratch/matched.json
+pixi run --locked python -m checks.mev_full_track.model_audit \
+  "$RAW" scratch/e146 --foil --output scratch/e146_response.json
+pixi run --locked python checks/mev_full_track/compare.py qualify "$RAW" \
+  --output scratch/qualification.json
+pixi run --locked test tests/montecarlo/transport/test_mev_full_track.py
+```
+
+In `handoff.json` the moments are hard cross section (cm²), soft and
+total first moments (eV cm²). Polar medians use fractions 0.001, 0.5
+and 0.99. In `e146_response.json` rows follow increasing thickness
+(3, 3.8, 4.6, 22.54, 23, 23.46, 196, 200, 204 µm). Ratios append
+200 minus 23 µm. Controls retain the three nominal depths and subtraction.
+Columns use the three windows above. See the [held-out comparisons](../../docs/validation/beam-transport/high-energy-full-track.md#held-out-primary-tracks)
+for the scope of the gates and the [response study](../../docs/validation/beam-transport/high-energy-full-track.md#response-sensitivity)
+for the detector assumptions.

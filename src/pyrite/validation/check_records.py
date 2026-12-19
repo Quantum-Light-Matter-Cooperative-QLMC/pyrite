@@ -15,7 +15,13 @@ Verdict = Literal["pass", "fail", "skip"]
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/mev_full_track/finite_foil.py": ("finite-foil-soft-radiation",),
     "checks/mev_full_track/flight_coherence.py": (),  # #440 fixed-energy pilot, no validation gate
-    "checks/mev_full_track/model_audit.py": (),  # #440 report-only model comparisons
+    "checks/mev_full_track/model_audit.py": (
+        "e146-response",
+        "high-energy-full-track",
+        "sbethe-corrected-stopping",
+        "seltzer-berger-partition",
+        "high-energy-brem-angular",
+    ),
     "checks/mev_full_track/patch_brem_model.py": (),  # #440 external model selection
     "checks/w_transport_tails/capture_pyrite.py": (),
     "checks/w_transport_tails/merge.py": (),

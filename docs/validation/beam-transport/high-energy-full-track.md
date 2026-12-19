@@ -2,7 +2,8 @@
 
 Validation: `high-energy-full-track`. **Discrepancy**. The experimental
 [slab reference](high-energy-slab.md) passed 28 of 32 fixed comparisons.
-The FP64 flight-loop candidate passed 30 of 32.
+The FP64 flight-loop candidate passed 30 of 32 at 300 MeV and 1 GeV,
+then [16 of 32 at 3 and 10 GeV](#held-out-primary-tracks).
 This evidence applies to the single-primary benchmark. Production transport
 still ends at 100 MeV.
 
@@ -90,6 +91,104 @@ to read the committed candidate JSON files. The candidate follows
 primary electrons and scores their photon creation. The cascade and
 full-track acceptance gates remain open.
 
+## Held-out primary tracks
+
+[Issue #2065](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2065)
+specified two more launch energies, the eight unchanged gates and a
+paired numerical control before launch. The samples are normal-incidence
+electrons on amorphous W (100 µm, 19.3 g/cm³) and Si (1 mm, 2.329 g/cm³
+in PyRITE and 2.330 in TestEm5). Each arm contains 100,000 primaries per
+case. All use the earlier geometry and cuts. The 9.55 GeV electron
+production threshold exceeds the maximum 5 GeV Møller transfer even at
+10 GeV. Secondaries are killed after scoring primary emissions.
+
+The Geant4 11.4.2 electron model readback switches from PenIoni and
+PenBrem to MollerBhabha and eBremLPM above 1 GeV, tabulated through
+100 TeV. WentzelVIUni and Coulomb scattering apply above 100 MeV.
+The 10 GeV point is the upper end of the PyRITE radiation source.
+The EGSnrc build audited below stops at 1001 MeV and supplies no
+reference here. A configured range establishes which code ran. It
+confers no accuracy guarantee.
+
+Job 25064 against 25066 gives **16 of 32** native passes. The entries
+below are PyRITE / TestEm5. Count means include zero-photon primaries.
+The mean loss is conditional on transmission. Parentheses give one SE
+on the final digits.
+
+| Target | GeV | Pass | Count ≥100 keV | Loss (MeV) | Residual (keV) |
+|---|---:|---:|---:|---:|---:|
+| W | 3 | 3/8 | 0.3033(17) / 0.3684(19) | 82.4(11) / 104.0(12) | 314.03 / 450(43) |
+| W | 10 | 3/8 | 0.2846(17) / 0.3052(18) | 276.2(35) / 294.5(36) | 327.92 / 791(133) |
+| Si | 3 | 4/8 | 0.1280(11) / 0.1523(12) | 32.0(7) / 39.2(7) | 507.68 / 594(38) |
+| Si | 10 | 6/8 | 0.1294(11) / 0.1367(12) | 106.0(22) / 109.8(22) | 529.06 / 668(37) |
+
+| Target | GeV | Mean exit angle (mrad) | RMS (mrad) | Total primary photon energy (MeV) |
+|---|---:|---:|---:|---:|
+| W | 3 | 1.038(13) / 1.116(23) | 4.24(105) / 7.46(180) | 82.1(11) / 103.6(12) |
+| W | 10 | 0.317(5) / 0.328(6) | 1.69(43) / 1.94(42) | 275.9(35) / 293.7(36) |
+| Si | 3 | 0.544(3) / 0.564(4) | 0.987(85) / 1.332(197) | 31.5(7) / 38.6(7) |
+| Si | 10 | 0.164(1) / 0.168(1) | 0.340(43) / 0.348(43) | 105.4(22) / 109.2(22) |
+
+Validation: `high-energy-full-track-mean-angle`. For each transmitted
+primary take $\arccos(p_z/|\mathbf p|)$ in radians and then average.
+A forward undeflected track gives zero. The sample standard deviation
+divided by the square root of the transmitted count gives the SE. The
+eight mean-angle gates for this candidate at 0.3, 1, 3 and 10 GeV
+are pinned separately from the aggregate discrepancy.
+
+The residual is incident kinetic energy minus exit kinetic energy
+and the sum of recorded photon energies. The raw check found no energy creation. The stored
+`results/qualification.json` includes exit and photon sums, minimum
+residual, counts, both photon-energy cuts, angles and SEs in eV and
+radians. A fresh reduction reproduced all 64 native and no-pair decisions
+and the 32 additional control decisions below. Gated estimates agreed
+within $5\times10^{-13}$ relative. No control replaces a native result.
+
+* **Counts.** Reject absolute yields. All four ≥100 keV counts fail,
+  from 4.48 to 25.16 combined SE low. Counts at 1 and 10 keV remain
+  diagnostics. Created photons cannot be interpreted as calorimeter hits.
+* **Energy.** Transmitted loss and both photon-energy sums (≥10 and
+  ≥100 keV) pass only at Si 10 GeV among these four cases. Use that
+  point as a regression reference for this geometry only.
+* **Residual.** Only Si 3 GeV passes, with a large uncertainty.
+  Residuals above 1 MeV occur 29, 61, 16 and 40 times respectively
+  in native TestEm5 and never in the flight or no-pair arm. Disabling
+  direct pairs after initialization brings all four means within
+  1.2% and raises the pass count to 19/32. There are no per-event pair
+  tags. Do not use the residual as a local dose or a collision measurement.
+* **Angles and transmission.** All twelve gates pass. Use mean angles
+  as checks at these points. W at 3 GeV passes only on statistical
+  tolerance (2.92 SE). The RMS errors leave the tails weakly constrained.
+  Only two native W primaries at 3 GeV fail to transmit, versus none
+  in PyRITE. Zero against zero elsewhere gives no rare-event precision.
+
+Job 25173 also disables direct pairs and moves the Geant4 **electron**
+PenBrem to eBremLPM transition and LPM threshold from 1 GeV to 100 MeV.
+This diagnostic passes 32/32. Count ratios rise to 0.981, 0.984, 0.971
+and 0.978 in table order. W at 3 GeV has a ≥100 keV photon-energy ratio
+of 0.94983 and passes at 2.87 SE. In W at 3 GeV the number of primaries
+emitting at least once drops from 30,808 to 26,644 against the otherwise
+identical no-pair control. This change in first-emission incidence
+shows sensitivity even for beams launched well above both switches.
+It does not isolate the LPM term or select a preferred model.
+
+Job 25065 doubled the upper radiative grid from 40 to 80 intervals per
+decade at fixed FP64 precision. Compare pooled changes to the larger
+of 1% of baseline magnitude and three paired SEs. Estimate SE from
+the sample standard deviation of ten common-seed shard differences
+divided by $\sqrt{10}$. For the nonlinear RMS this estimates the
+dispersion of shard RMS differences. A paired jackknife on pooled RMS
+gave the same four decisions. No flag triggered. At 10 GeV in W the
+loss shift of $-117.84\pm4.56$ eV clears three SEs but falls well below
+1%. Counts above the gated threshold were identical and
+the largest relative shift among nonzero gated estimates was
+$8.71\times10^{-7}$. This tests grid sensitivity only. It gives no
+reduced-precision or hardware portability guarantee.
+
+Keep production at 100 MeV. The tests constrain individual observables
+at the listed thicknesses and energies. They leave intermediate energies,
+thickness scaling, showers and aligned targets unqualified.
+
 ## Crossing 100 MeV
 
 Compare the exact partitions at 100 MeV and the next larger FP64 kinetic
@@ -117,6 +216,64 @@ radiative stopping discontinuous. The [source comparison](../radiation-physics/b
 tests the extension moment against a 6% band. That band does not establish
 pointwise continuity or select a preferred spectrum. These results keep
 the switch visible when interpreting scans across 100 MeV.
+
+### Overlap and adjacent energies
+
+The vacuum scan forces each energy law separately at a common kinetic
+energy and 1 keV cut. Values are percent changes from BremsLib to
+Seltzer–Berger. The last two energies below 100 MeV test incident-energy
+interpolation. Both tables have nodes at 50, 80 and 100 MeV.
+
+| Beam (MeV) | W hard rate | W total stopping | Si hard rate | Si total stopping |
+|---:|---:|---:|---:|---:|
+| 30 | −2.59 | −2.51 | −3.89 | −3.34 |
+| 50 | −2.47 | −3.94 | −3.77 | −2.86 |
+| 80 | −2.45 | −4.43 | −4.04 | −3.12 |
+| 90 | −2.36 | −4.50 | −4.07 | −3.16 |
+| 99 | −2.28 | −4.56 | −4.09 | −3.18 |
+| 100 | −2.27 | −4.57 | −4.09 | −3.19 |
+
+Resampling the lower spectrum onto the upper photon's fractional knots
+plus the cut changes the 100 MeV hard-rate comparison by −0.07 percentage
+points in W and −0.19 in Si. This tests sensitivity to photon interpolation.
+The differences on common source nodes and below the reconstructed tip
+persist. The earlier tip and suppression controls isolate separate effects.
+
+At 99,999,999.99999999, 100,000,000 and 100,000,000.00000001 eV,
+the first two calls select BremsLib and the third selects Seltzer–Berger.
+An independent integration at four cuts from 1 keV through 93.7 MeV
+in vacuum and with a 31.05 eV plasma energy reproduced the moments
+within $10^{-12}$ relative and the energy quantiles within $10^{-12}$
+in cumulative probability. At the highest cut the W vacuum hard rate
+on the lower side exceeds the upper by 8.01%. The 6% comparison applies
+only to the total first moment.
+
+At fixed $k/T$, the relative boost and finite-fraction correction ratio
+both tend to one. Independent angular integration recovered unit
+probability within $2\times10^{-12}$. Across the switch, tested polar
+quantiles changed by less than $6\times10^{-14}$ rad. At $k/T=0.5$
+the two limiting median angles are both 6.254 mrad for W and 5.940 mrad
+for Si. The distribution of sampled photon energies still changes.
+
+Job 25068 used 20,000 common-seed FP64 primaries at each launch energy
+and the same two targets. Entries give photons created above the 1 keV
+cut per primary and total photon energy per primary. Parentheses give
+the standard error on the last digits. The three columns are correlated.
+
+| Target and observable | 99 MeV | 100 MeV | 101 MeV |
+|---|---:|---:|---:|
+| W count | 0.3162(40) | 0.3162(40) | 0.3097(39) |
+| W energy (MeV) | 2.636(75) | 2.665(76) | 2.563(74) |
+| Si count | 0.1386(26) | 0.1386(26) | 0.1337(26) |
+| Si energy (MeV) | 0.958(45) | 0.969(46) | 0.952(46) |
+
+Retain the explicit switch in the experimental path. No independent
+measurement selects a blending law. The shared Seltzer–Berger input in
+ESTAR radiative stopping precludes using that agreement to select one.
+The [partition](../radiation-physics/seltzer-berger-partition.md) and
+[conditional angular transfer](../radiation-physics/high-energy-brem-angular.md)
+anchors cover numerical consistency only.
+
 
 ## Native EGSnrc cross-check
 
@@ -350,6 +507,52 @@ of 1–2% for collision stopping above 100 keV exceeds the observed offsets.
 Agreement with ESTAR cannot resolve the accuracy of the
 [relativistic shell treatment](https://doi.org/10.1103/PhysRevA.106.032809).
 
+### Matched collision and subcut losses
+
+Use 19.3 g/cm³ and 727 eV for W, 2.330 g/cm³ and 173 eV for Si.
+Geant4 uses the latter density in TestEm5. Recomputing the SBETHE deck
+at that value increases the Si launch loss by 0.193 and 0.202 keV at
+300 MeV and 1 GeV. A separate 1% increase of the mean excitation energy
+with the density correction recomputed left all four original losses
+unchanged at the 0.001 keV output resolution.
+
+| Target | Energy | SBETHE | PenIoni | ESTAR | EGSnrc 1 keV | EGSnrc 10 keV |
+|---|---:|---:|---:|---:|---:|---:|
+| W | 300 MeV | 287.221 | 289.035 | 289.114 | 289.087 | 289.436 |
+| W | 1 GeV | 301.535 | 304.228 | 304.168 | 304.271 | 304.627 |
+| Si | 300 MeV | 466.949 | 467.478 | 467.398 | 467.425 | 467.555 |
+| Si | 1 GeV | 488.491 | 489.080 | 489.067 | 489.032 | 489.174 |
+
+All entries are keV. The first three are unrestricted collision stopping
+at launch times the normal thickness. Job 25096 used Geant4 11.4.2
+[process-specific stopping](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/utils/src/G4EmCalculator.cc#L328-L392)
+with the electron cut at the incident kinetic energy. The value just
+below the 1 GeV boundary agreed with the value at it. Disabling discrete
+bremsstrahlung and direct pairs **after** initialization (job 25041)
+still gave a median 304.267 keV in W. PenBrem contributes 0.03820 keV
+below 990 eV and 0.03859 keV below 1 keV. The suppressed PyRITE loss
+below 1 keV is $5.2\times10^{-7}$ keV. The cut convention alone cannot
+account for the 2.693 keV collision difference.
+
+The EGSnrc columns are medians for no recorded photons among 10,000
+primaries per setting, with unrestricted collision loss, restricted
+radiation and the same 10 keV electron stop (job 25046). Raising the
+photon threshold changes the selection as well as the continuous loss.
+For 1 GeV W the selected counts are 5,956 and 6,515. The median increases
+by 0.356 keV against a vacuum Seltzer–Berger launch increment of
+0.347 keV. Subtracting the 1 keV vacuum estimate gives about 304.233 keV.
+This is a diagnostic estimate of collision loss. EGSnrc computes its
+density correction with ESTAR and its NIST arm shares radiative inputs.
+
+The [independent shell and density calculation](sbethe-corrected-stopping.md#elemental-launch-losses)
+finds opposite shifts of +2.843 and −0.112 keV for removing the W shell
+term and replacing only the density correction at 1 GeV. Keep both
+corrections. A useful discriminating measurement would isolate unrestricted
+collision loss in amorphous W with sub-percent uncertainty including
+areal density and radiative subtraction. The NIST compilation and the
+photon spectra in E146 do not supply that constraint.
+
+
 ## Fixed-track suppression controls
 
 Fold each radiation law through the same saved primary track-length
@@ -461,6 +664,24 @@ absorption and recoil. The scattering-only component still has a
 finite path length. Thickness contrasts and the explicit interface
 term test different parts of the finite-foil calculation.
 
+An independent derivation puts $Q=1+|\mathbf u-\mathbf v|^2+\chi^2$.
+In energy units, the phase gradient follows from
+$(k\cdot p)/p^0=k(1-\beta_k\mathbf n\cdot\boldsymbol\beta)
+\simeq kQ/(2\gamma^2)$. The additive plasma term in Eq. (34) has
+dimensions of energy and contributes $(\hbar\omega_p)^2/(2k)$ to this
+quotient. Up to a common rotation the transverse numerator is
+$(\mathbf u-\mathbf v)/\gamma$, giving $2\gamma$ times the outgoing
+minus incoming current at each jump. The prefactor
+$\alpha/(4\pi^2)$ times $(2\gamma)^2\,d\Omega$ becomes
+$\alpha\,d^2u/\pi^2$.
+
+For a forward ray $\mathbf u=(1,0)$ and $\chi^2=1$, change the slope
+from $(0,0)$ to $(3,0)$ at 1 Å and exit at 2 Å. With phase coefficient
+$\pi/3$ per Å the phases are $\pi$ and $3\pi$. Scattering and combined
+boundary amplitudes are $2/3$ and $-1/10$. The four intensities
+(scattering, boundary, cross term and total) reproduce
+$(4/9,1/100,-2/15,289/900)$ within $6\times10^{-17}$ before normalization.
+
 ### Tungsten thickness and gold comparison
 
 Jobs 23325 and 23329 ran revision `6a67836d5801`. The W result below
@@ -556,6 +777,93 @@ points are correlated. The comparisons support bulk suppression while
 leaving the surface treatment and absolute normalization unresolved.
 The reduction and reproduction instructions are in
 `checks/mev_full_track/model_audit.py` and the adjacent README.
+
+### Response sensitivity
+
+Validation: `e146-response`. For the [8 GeV E146 setup, Secs. III–VII
+and Fig. 4(b)](https://arxiv.org/pdf/hep-ex/9703016), estimate the
+**measured energy per incident electron** in the same windows. Keep the
+original extracted ratios above. No fit or normalization to the data
+enters the fold. The 22/$\gamma$ circular cone approximates the outer
+1.4 mrad half-width of the BGO array at 50 m. The central crystal and
+a wide cone give separate acceptance tests. These cones omit the square
+edges, missing corners and position-dependent cluster selection.
+
+Interpolate the phase-resolved $dN/d\ln k$ in log energy on a 2 keV
+lattice $k_j=jh$ over 10 keV–40 MeV. For Au thickness $t$ in mm,
+use EPDL narrow-beam coefficients in inverse mm to give the rate
+
+$$
+v_j=\frac{h}{k_j}\frac{dN}{d\ln k}(k_j)
+\exp[-\mu_{\rm Au}(k_j)ft-\mu_{\rm Al}(k_j)\,0.64].
+$$
+
+This treats interactions as removal. Use $f=1/2$ and test emission at
+both surfaces. A coherent source has no unique escape depth. For
+independent Poisson counts, multiplying their generating functions gives
+$\exp[\sum_j v_j(z^j-1)]$. The coefficient at $z^m$ counts primaries
+with summed energy $mh$, including the empty event at zero. Evaluate by
+FFT with 16-fold padding. Wrap requires at least 17 photons at a mean
+below one. Multiply by the zero-event probability for photons above
+40 MeV from the launch-energy bulk partition with both suppressions.
+This approximate veto omits energy degradation, leakage and path-to-path
+correlations. The single-photon control drops both summation and veto.
+
+For deposited energy $E$ in keV, smear with a Gaussian of mean $gE$
+and standard deviation $g\sqrt{30E}$, using unit gain and 30 keV per
+photoelectron. Integrate 25 bins per decade from 200 keV. Each neighbor
+gets weight $\mathrm{clip}(\log_{10}(5000/k),0,1)/4$ at bin center $k$
+in keV. Add the measured solid blank histogram after smearing,
+$3.763\times10^{-4}$ counts per electron over the full plotted range.
+Use the natural-log bin width $\ln(10)/25$ consistent with the quoted
+fractional bandwidth. The dashed alternative gives $3.830\times10^{-4}$.
+A common blank cancels when subtracting the two absolute spectra before
+forming ratios. Signal–blank coincidences are neglected.
+
+| Au | Low ratio | Middle ratio | Higher-energy ratio |
+|---|---:|---:|---:|
+| 3.8 µm | 1.613 ± 0.029 | 1.095 ± 0.005 | 0.977 ± 0.004 |
+| 23 µm | 1.895 ± 0.050 | 1.059 ± 0.008 | 0.704 ± 0.005 |
+| 200 µm | 0.320 ± 0.002 | 0.538 ± 0.002 | 0.603 ± 0.001 |
+| 200 minus 23 µm | −0.233 ± 0.005 | 0.355 ± 0.003 | 0.581 ± 0.002 |
+
+Errors are delete-one jackknife SEs over four independent 128-history
+replicates, paired across thicknesses. Each uses 128 angular samples
+and 56 photon energies. Halving the lattice spacing changes these ratios
+by less than 0.000033. Independent Poisson convolution and Gaussian
+integration agreed with the implementation within $6\times10^{-16}$
+on test spectra. The negative difference is a signed subtraction in a
+band clipped in the data. Omitting the veto gives −0.045 there. Omitting
+pileup too gives +0.028 and raises the subtracted higher ratio to 0.654.
+
+The 200 µm and subtracted higher ratios approach the extracted 0.623
+and 0.592. At 23 µm the low ratio still exceeds 1.511. Changing effective
+thickness by ±2% gives 1.884–1.908 there and 0.316–0.324 at 200 µm.
+At 3.8 µm none of the following one-at-a-time controls reaches 0.615.
+
+| 3.8 µm sensitivity | Low ratio |
+|---|---:|
+| Thickness stress test, 3.0–4.6 µm | 1.512–1.680 |
+| Cone radius 3.13 to 80 in inverse Lorentz factors | 1.289–1.623 |
+| Full to zero Au path | 1.606–1.620 |
+| Gain 0.9 to 1.1 | 1.493–1.751 |
+| Double light variance | 1.799 |
+| Single photon | 1.597 |
+| No blank or dashed blank | 1.545 or 1.604 |
+
+Reproducing the thin-foil ratio by changing only the relative efficiency
+of the two final windows would require a factor $0.615/1.613=0.381$.
+Dropping the interfaces and their interference instead gives 0.292,
+but then predicts just 0.180 at 23 µm. Thus the phase treatment matters,
+and deleting it fails the thickness comparison. The thickness and gain
+ranges are sensitivity tests. E146 quotes 9% systematic uncertainty
+below 5 MeV at 8 GeV (including 7% clustering and 4% backgrounds)
+and 4.6% above. Those cross-section uncertainties cannot be propagated
+as independent errors on smoothed ratios. The thinnest-foil discrepancy
+remains open. Resolving it requires unsmoothed target and blank spectra,
+their covariance and subtraction weights, the thickness map, and the
+energy- and position-dependent response including trigger and clustering.
+These inputs were unavailable in the retrieved source.
 
 ## Paired silicon line pilot
 

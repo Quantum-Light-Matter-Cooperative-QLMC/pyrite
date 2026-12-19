@@ -135,3 +135,39 @@ It gives 119.78, 75.214, 38.410 and 22.561 $\mathrm{MeV\,cm^2/g}$ at 1, 2, 5 and
 With `PYRITE_EXTERN_CODES_TESTS=1`, `tests/xsgen/test_extern_codes.py` passed all SBETHE tests, including the normalization-invariance and ESTAR anchors (23 passed). The one failure, `test_direction_resolved_ddcs_reproduces_the_vendor_interpolation` for the Au 2.5 MeV, 10° case, is a bremsstrahlung DDCS check; commit `d66c326d` touches no bremsstrahlung code.
 
 No divergent factor, weight or normalization was found. The modified `CSHC` supports `rederived`.
+
+## Elemental launch losses
+
+A fresh derivation from Salvat's electron branch of `BETHE` used
+$m=m_e c^2$, $\tau=T/m$, $\gamma=1+\tau$ and $q=\tau/\gamma$.
+For normal thickness $t$ in cm, density $\rho$ in g/cm³ and molar
+mass $A$ in g/mol, define $B=4\pi r_e^2 m N_A\rho t Z/(A\beta^2)$.
+With $r_e$ in cm and $m$ in keV this coefficient is in keV. The
+positive collision loss at fixed launch energy is
+
+$$
+\begin{aligned}
+2L &= \ln\left[(m/I)^2\tau^2(\gamma+1)/2\right]+\gamma^{-2}
+       +q^2/8-(1-q^2)\ln 2,\\
+\Delta T &= B\left[L-C/Z-\delta_F/2\right].
+\end{aligned}
+$$
+
+Use the same energy unit for $I$ and $m$. Both corrections enter with a
+minus sign and the loss vanishes with thickness. Reconstructing $C/Z$
+from `eshcor` and `S0T` with elemental weight one, then using printed
+$\delta_F$, reproduces the following launch shifts at the original
+benchmark densities. Each column changes one term only.
+
+| Element | MeV | Remove shell (keV) | Remove density (keV) | Substitute ESTAR density term (keV) |
+|---|---:|---:|---:|---:|
+| W | 300 | +2.3603 | +88.16 | −0.5038 |
+| W | 1000 | +2.8433 | +116.44 | −0.1116 |
+| Si | 300 | +0.5089 | +148.41 | +0.0125 |
+| Si | 1000 | +0.5877 | +191.17 | +0.0831 |
+
+The independently calculated corrected and no-shell losses agree with
+the native columns within 0.00068 keV, allowing 0.0005 keV for print
+rounding plus $B\times5\times10^{-6}$ for the density term.
+The [matched comparison](high-energy-full-track.md#matched-collision-and-subcut-losses)
+separates radiative cuts from this calculation.

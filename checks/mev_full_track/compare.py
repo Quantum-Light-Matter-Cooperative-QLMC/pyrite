@@ -90,6 +90,7 @@ def observables(E0_eV, fate, E_exit_eV, cos_exit, photon_primary, photon_k_eV):
     """Per-primary observables, their means and standard errors, and spectra.
 
     ``fate``: 0 transmitted, 1 reflected, 2 absorbed, 3 side exit.
+    Validation: high-energy-full-track-mean-angle
     """
     n = fate.size
     k_sum = np.bincount(photon_primary, weights=photon_k_eV, minlength=n)
@@ -154,7 +155,7 @@ def _geant4_arrays(log_path):
     return fate, E_exit, cos_exit, ph[:, 0].astype(np.int64), ph[:, 1]
 
 
-def _egs_arrays(log_path, case, seed, *, brems="BH"):
+def _egs_arrays(log_path, case, seed, *, brems="BH", density=None, cut_MeV=0.001):
     """Read EGSnrc v2026 primary fates and creation scores, converting MeV to eV.
 
     Validation: high-energy-full-track
@@ -163,10 +164,10 @@ def _egs_arrays(log_path, case, seed, *, brems="BH"):
         log = f.read()
     target, energy = HIGH_CASES[case]
     rm = 0.51099896430969238
-    rho = TARGETS[target][1]
+    rho = TARGETS[target][1] if density is None else density
     brems_id, _ = EGS_BREMS[brems]
     for tag, expected in [
-        ("audit", [rm, rm + 0.01, 0.001, rho, energy, 1, brems_id, 1, 0]),
+        ("audit", [rm, rm + 0.01, cut_MeV, rho, energy, 1, brems_id, 1, 0]),
         ("transport", [rm + 0.01, energy + 0.01, 0.05, 1e6, 1, 0]),
     ]:
         rows = re.findall(rf"^PYRITE {tag} (.+)$", log, re.MULTILINE)
@@ -211,7 +212,7 @@ def _egs_arrays(log_path, case, seed, *, brems="BH"):
     k = ph[:, 1] * 1e6
     if not (
         np.all((primary >= 0) & (primary < 10000))
-        and np.all((k >= 1e3) & (k <= energy * 1e6))
+        and np.all((k >= cut_MeV * 1e6) & (k <= energy * 1e6))
         and np.all(np.abs(cosines) <= 1 + 1e-10)
         and np.all((exits >= 0) & (exits <= energy * 1e6))
     ):
@@ -271,6 +272,15 @@ def _bulk_model_readback(log_path, model, lpm):
             elif electron_brem:
                 header.append(line)
     block = "".join(header)
+    if model == "native":
+        required = (
+            "LPM flag: 1 for E > 1 GeV",
+            "PenBrem : Emin=    0 eV  Emax=    1 GeV",
+            "eBremLPM : Emin=    1 GeV Emax=  100 TeV",
+        )
+        if not all(token in block for token in required):
+            raise ValueError(f"{log_path}: unexpected native electron bremsstrahlung readback")
+        return
     upper = "eBremLPM" if model == "rel" else "eBremSB"
     patterns = (
         (
@@ -328,6 +338,40 @@ def _result_path(case, variant):
     return RESULTS / (f"{case}.json" if variant == "pyrite" else f"{case}_{variant}.json")
 
 
+def _read_shards(shards, case, E0, variant, *, strict):
+    parts, offset, track, metas = [], 0, None, []
+    for shard, path in enumerate(shards):
+        with np.load(path) as d:
+            parts.append(
+                (
+                    d["fate"],
+                    d["E_exit_eV"],
+                    d["cos_exit"],
+                    d["photon_primary"] + offset,
+                    d["photon_k_eV"],
+                )
+            )
+            offset += d["fate"].size
+            track = d["track_length_um"] if track is None else track + d["track_length_um"]
+            meta = json.loads(str(d["meta"]))
+            if strict and (
+                meta["case"] != case
+                or meta["first_batch"] != 200 * shard
+                or meta["Ne"] != 10000
+                or not np.array_equal(d["track_edges_keV"], np.linspace(0, E0 * 1e3, 1001))
+                or d["fate"].size != 10000
+                or meta["transport_core"] != variant
+            ):
+                raise ValueError(f"{path}: wrong high-energy shard or batch range")
+            if strict and metas:
+                varying = {"first_batch", "runtime_s"}
+                keys = (set(meta) | set(metas[0])) - varying
+                if any(meta.get(k) != metas[0].get(k) for k in keys):
+                    raise ValueError(f"{path}: inconsistent physics metadata")
+            metas.append(meta)
+    return parts, track, metas
+
+
 def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
     RESULTS.mkdir(exist_ok=True)
     for case, (_, E0) in cases.items():
@@ -341,36 +385,7 @@ def reduce_pyrite(raw_dir, variant="pyrite", cases=CASES):
         if not shards:
             print(f"{case}: no shards")
             continue
-        parts, offset, track, metas = [], 0, None, []
-        for shard, path in enumerate(shards):
-            with np.load(path) as d:
-                parts.append(
-                    (
-                        d["fate"],
-                        d["E_exit_eV"],
-                        d["cos_exit"],
-                        d["photon_primary"] + offset,
-                        d["photon_k_eV"],
-                    )
-                )
-                offset += d["fate"].size
-                track = d["track_length_um"] if track is None else track + d["track_length_um"]
-                meta = json.loads(str(d["meta"]))
-                if case in HIGH_CASES and (
-                    meta["case"] != case
-                    or meta["first_batch"] != 200 * shard
-                    or meta["Ne"] != 10000
-                    or not np.array_equal(d["track_edges_keV"], np.linspace(0, E0 * 1e3, 1001))
-                    or d["fate"].size != 10000
-                    or meta["transport_core"] != variant
-                ):
-                    raise ValueError(f"{path}: wrong high-energy shard or batch range")
-                if case in HIGH_CASES and metas:
-                    varying = {"first_batch", "runtime_s"}
-                    keys = (set(meta) | set(metas[0])) - varying
-                    if any(meta.get(k) != metas[0].get(k) for k in keys):
-                        raise ValueError(f"{path}: inconsistent physics metadata")
-                metas.append(meta)
+        parts, track, metas = _read_shards(shards, case, E0, variant, strict=case in HIGH_CASES)
         fate, E_exit, cos_exit, ph_primary, ph_k = (
             np.concatenate(c) for c in zip(*parts, strict=True)
         )
@@ -521,6 +536,157 @@ def compare_nist():
     return report
 
 
+def _summary(beam, arrays):
+    """Compact primary moments and a separate energy audit (energies in eV)."""
+    fate, exits, cosines, ids, k = arrays
+    n = len(fate)
+    if not (
+        all(x.shape == (n,) for x in (fate, exits, cosines))
+        and np.all(np.isin(fate, (0, 1, 2, 3)))
+        and np.all((exits >= 0) & (exits <= beam))
+        and np.all(np.abs(cosines) <= 1 + 1e-10)
+        and np.all((ids >= 0) & (ids < n))
+        and np.all((k > 0) & (k <= beam))
+    ):
+        raise ValueError("invalid primary or photon records")
+    photons = np.bincount(ids, weights=k, minlength=n)
+    residual = beam - exits - photons
+    if np.min(residual) < -0.01:
+        raise ValueError("outgoing energy exceeds incident beam")
+    result = observables(beam, *arrays)
+    del result["hist"], result["edges"]
+    result.update(
+        exit_eV=_mean_se(exits),
+        photons_eV=_mean_se(photons),
+        min_residual_eV=float(residual.min()),
+        emitting_primaries=int(np.count_nonzero(photons)),
+        residual_above_1MeV=int(np.count_nonzero(residual > 1e6)),
+    )
+    return result
+
+
+def _held_out_reference(directory, case, energy, target, pairs, *, early_switch=False):
+    macro = (directory / "run.mac").read_text().splitlines()
+    off = "/process/inactivate ePairProd"
+    if (
+        (off in macro) == pairs
+        or f"/gun/energy {energy} MeV" not in macro
+        or (
+            not pairs
+            and not macro.index("/run/initialize")
+            < macro.index(off)
+            < macro.index("/run/beamOn 100000")
+        )
+    ):
+        raise ValueError(f"wrong pair setting or launch for {case}")
+    path = directory / f"{case}.log.gz"
+    with gzip.open(path, "rt") as f:
+        log = f.read()
+    target_text = "100 um  of Tungsten" if target == "w" else "1 mm  of Silicon"
+    expected = [
+        "geant4-11-04-patch-02",
+        f"The run was 100000 e- of {energy // 1000} GeV through {target_text}",
+        "Energy thresholds :  gamma  990 eV     e-  9.54965 GeV",
+    ]
+    _bulk_model_readback(path, "rel" if early_switch else "native", True)
+    ion = re.search(r"^eIoni:\s+for e- .*?\n\n", log, re.MULTILINE | re.DOTALL)
+    if (
+        not ion
+        or "MollerBhabha : Emin=    1 GeV Emax=  100 TeV" not in ion[0]
+        or ("PYRITE BREM_CONTROL rel 100 MeV" in log) != early_switch
+        or not all(token in log for token in expected)
+    ):
+        raise ValueError(f"unexpected reference models, cuts or geometry for {case}")
+    arrays = _geant4_arrays(path)
+    if (
+        log.count("EXIT ") != 100000
+        or len(arrays[0]) != 100000
+        or len(arrays[3]) != log.count("EBREM ")
+    ):
+        raise ValueError(f"incomplete or duplicate scores for {case}")
+    return _summary(energy * 1e6, arrays)
+
+
+def _flight_summary(raw, case, energy, variant, count):
+    paths = [raw / f"{case}_{variant}_{j}.npz" for j in range(count)]
+    parts, _, metas = _read_shards(paths, case, energy, variant, strict=True)
+    arrays = tuple(np.concatenate(c) for c in zip(*parts, strict=True))
+    pooled = _summary(energy * 1e6, arrays)
+    pooled["physics"] = {
+        k: v for k, v in metas[0].items() if k not in {"case", "first_batch", "Ne", "runtime_s"}
+    }
+    batches = []
+    for j, (fate, exits, angles, ids, k) in enumerate(parts):
+        per_shard = _summary(energy * 1e6, (fate, exits, angles, ids - 10000 * j, k))
+        batches.append([per_shard[name][0] for name in GATED])
+    return pooled, np.array(batches)
+
+
+def qualification(raw):
+    """Retain the eight native gates and both control arms separately.
+
+    Paired SE uses ten independent common-seed shard differences. The
+    pooled comparison always uses the original per-primary estimators.
+    Validation: high-energy-full-track
+    """
+    records = {}
+    for target, energy in ((t, e) for t in TARGETS for e in (3000, 10000, 99, 100, 101)):
+        case = f"{target}_{energy}mev"
+        holdout = energy > 1000
+        baseline, primary = _flight_summary(
+            raw, case, energy, "highenergy-flight", 10 if holdout else 2
+        )
+        row = records[case] = dict(beam_eV=energy * 1e6, flight=baseline)
+        if not holdout:
+            continue
+        ref_index = (2 if target == "si" else 0) + int(energy == 10000)
+        for arm, prefix, offset in (
+            ("testem5", "g", 0),
+            ("no_pairs", "g", 4),
+            ("early_switch", "rel", 4),
+        ):
+            reference = _held_out_reference(
+                raw / f"{prefix}{ref_index + offset}",
+                case,
+                energy,
+                target,
+                offset == 0,
+                early_switch=arm == "early_switch",
+            )
+            row[arm] = reference
+            row[f"{arm}_failures"] = [
+                name for name in GATED if not _gate(baseline[name], reference[name])[0]
+            ]
+        refined, control = _flight_summary(raw, case, energy, "highenergy-refined", 10)
+        flight_physics, control_physics = baseline["physics"], refined["physics"]
+        # A paired grid study must change only the core tag and the moment table.
+        nominal = flight_physics["radiative"]
+        changed = control_physics["radiative"]["moment_table_sha256"]
+        if changed == nominal["moment_table_sha256"] or control_physics != dict(
+            flight_physics,
+            transport_core="highenergy-refined",
+            radiative=dict(nominal, moment_table_sha256=changed),
+        ):
+            raise ValueError(f"{case}: unmatched refinement metadata")
+        row["refined"] = refined
+        row["paired_se"] = dict(
+            zip(GATED, (control - primary).std(axis=0, ddof=1) / np.sqrt(10), strict=True)
+        )
+        row["refinement_flags"] = [
+            name
+            for name in GATED
+            if abs(refined[name][0] - baseline[name][0])
+            > max(0.01 * abs(baseline[name][0]), 3 * row["paired_se"][name])
+        ]
+    return records
+
+
+def _gate(ours, reference):
+    (a, sa), (b, sb) = ours, reference
+    sigma = float(np.hypot(sa, sb))
+    return abs(a - b) <= max(REL_TOLERANCE * abs(b), 3 * sigma), sigma
+
+
 def compare(output, variant="pyrite"):
     report, failed = [], False
     for case in HIGH_CASES if variant in ("highenergy", "highenergy-flight") else CASES:
@@ -539,9 +705,7 @@ def compare(output, variant="pyrite"):
         row = {"case": case, "gated": {}, "reported": {}}
         for name in GATED:
             (a, sa), (b, sb) = ours[name], ref[name]
-            sigma = float(np.hypot(sa, sb))
-            allowed = max(REL_TOLERANCE * abs(b), 3.0 * sigma)
-            ok = abs(a - b) <= allowed
+            ok, sigma = _gate(ours[name], ref[name])
             failed |= not ok
             row["gated"][name] = dict(
                 pyrite=a,
@@ -632,6 +796,7 @@ def main(argv=None):
         choices=(
             "compare",
             "compare-nist",
+            "qualify",
             "reduce-geant4",
             "reduce-geant4-bulk",
             "reduce-geant4-sb-only",
@@ -651,6 +816,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.egs_brems != "BH" and args.mode != "reduce-egsnrc":
         parser.error("--egs-brems requires reduce-egsnrc")
+    if args.mode == "qualify":
+        if args.raw_dir is None or not args.output:
+            parser.error("qualify needs RAW_DIR and --output")
+        Path(args.output).write_text(
+            json.dumps(qualification(args.raw_dir), indent=2, allow_nan=False) + "\n"
+        )
+        return 0
     if args.mode in ("suppression", "compare-nist"):
         suppression_variant = (
             "highenergy-flight" if args.variant == "highenergy-flight" else "highenergy"

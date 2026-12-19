@@ -1,0 +1,2211 @@
+{
+  "w_3000mev": {
+    "beam_eV": 3000000000.0,
+    "flight": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        314031.4468407576,
+        5.253898652435246
+      ],
+      "transmitted_loss_eV": [
+        82448823.88287808,
+        1053250.187952885
+      ],
+      "theta_mean_rad": [
+        0.0010376933400522302,
+        1.3001638264933532e-05
+      ],
+      "theta_rms_rad": [
+        0.004240388918791479,
+        0.0010490684945915292
+      ],
+      "photon_count_ge_1keV": [
+        0.30437,
+        0.001746745414247715
+      ],
+      "photon_energy_ge_1keV_eV": [
+        82134792.43603732,
+        1053254.3179231416
+      ],
+      "photon_count_ge_10keV": [
+        0.30437,
+        0.001746745414247715
+      ],
+      "photon_energy_ge_10keV_eV": [
+        82134792.43603732,
+        1053254.3179231416
+      ],
+      "photon_count_ge_100keV": [
+        0.30326,
+        0.0017430903899801281
+      ],
+      "photon_energy_ge_100keV_eV": [
+        82134723.57333714,
+        1053254.1957847711
+      ],
+      "photon_count_ge_1MeV": [
+        0.2727,
+        0.0016461999270264826
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        82118280.36242564,
+        1053249.8860536146
+      ],
+      "exit_eV": [
+        2917551176.1171227,
+        1053250.187952885
+      ],
+      "photons_eV": [
+        82134792.43603732,
+        1053254.3179231416
+      ],
+      "min_residual_eV": 247543.32308721542,
+      "emitting_primaries": 26232,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "68eec76fc7c1676e7560f0bb4d6fef3a5e2770effbb167eae1d57e2bb378101b"
+        }
+      }
+    },
+    "testem5": {
+      "primaries": 100000,
+      "n_transmitted": 99998,
+      "n_reflected": 1,
+      "n_absorbed": 1,
+      "n_side": 0,
+      "not_transmitted": [
+        2e-05,
+        1.4142064912168937e-05
+      ],
+      "deposit_eV": [
+        450012.2586052374,
+        43131.953277845416
+      ],
+      "transmitted_loss_eV": [
+        103987378.02336319,
+        1184832.1449515033
+      ],
+      "theta_mean_rad": [
+        0.001115523892922293,
+        2.3322122008723438e-05
+      ],
+      "theta_rms_rad": [
+        0.007458880565509394,
+        0.001802014154039542
+      ],
+      "photon_count_ge_1keV": [
+        0.37066,
+        0.0019269532364558706
+      ],
+      "photon_energy_ge_1keV_eV": [
+        103595268.22710809,
+        1184845.1584444921
+      ],
+      "photon_count_ge_10keV": [
+        0.37008,
+        0.0019220418513780555
+      ],
+      "photon_energy_ge_10keV_eV": [
+        103595265.91492052,
+        1184845.115330421
+      ],
+      "photon_count_ge_100keV": [
+        0.36842,
+        0.0019155948765428744
+      ],
+      "photon_energy_ge_100keV_eV": [
+        103595167.84090777,
+        1184844.584738355
+      ],
+      "photon_count_ge_1MeV": [
+        0.33332,
+        0.0018182438879612273
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        103575741.32420453,
+        1184839.1775474127
+      ],
+      "exit_eV": [
+        2895954719.4944363,
+        1185515.6646031204
+      ],
+      "photons_eV": [
+        103595268.24695797,
+        1184845.1588433543
+      ],
+      "min_residual_eV": 230600.77074575424,
+      "emitting_primaries": 30928,
+      "residual_above_1MeV": 29
+    },
+    "testem5_failures": [
+      "deposit_eV",
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "no_pairs": {
+      "primaries": 100000,
+      "n_transmitted": 99997,
+      "n_reflected": 2,
+      "n_absorbed": 1,
+      "n_side": 0,
+      "not_transmitted": [
+        3e-05,
+        1.7320334868009895e-05
+      ],
+      "deposit_eV": [
+        317183.60382019484,
+        8.023465904937758
+      ],
+      "transmitted_loss_eV": [
+        102366829.55873887,
+        1170368.7778667253
+      ],
+      "theta_mean_rad": [
+        0.0011063497638959796,
+        2.063368784302638e-05
+      ],
+      "theta_rms_rad": [
+        0.006617946373620908,
+        0.0014198300498732485
+      ],
+      "photon_count_ge_1keV": [
+        0.37028,
+        0.0019355528098315468
+      ],
+      "photon_energy_ge_1keV_eV": [
+        102136553.75593048,
+        1171413.441506296
+      ],
+      "photon_count_ge_10keV": [
+        0.36976,
+        0.0019311169607579863
+      ],
+      "photon_energy_ge_10keV_eV": [
+        102136551.24715865,
+        1171413.3938789496
+      ],
+      "photon_count_ge_100keV": [
+        0.3682,
+        0.0019237787318831894
+      ],
+      "photon_energy_ge_100keV_eV": [
+        102136466.5172648,
+        1171412.8912221016
+      ],
+      "photon_count_ge_1MeV": [
+        0.33277,
+        0.0018240544242827373
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        102116992.03831123,
+        1171408.8016855333
+      ],
+      "exit_eV": [
+        2897546262.6402493,
+        1171408.7657277894
+      ],
+      "photons_eV": [
+        102136553.75593048,
+        1171413.441506296
+      ],
+      "min_residual_eV": 94153.64813375473,
+      "emitting_primaries": 30808,
+      "residual_above_1MeV": 0
+    },
+    "no_pairs_failures": [
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "early_switch": {
+      "primaries": 100000,
+      "n_transmitted": 99997,
+      "n_reflected": 2,
+      "n_absorbed": 1,
+      "n_side": 0,
+      "not_transmitted": [
+        3e-05,
+        1.7320334868009895e-05
+      ],
+      "deposit_eV": [
+        317233.2415926247,
+        7.627869281375611
+      ],
+      "transmitted_loss_eV": [
+        86702691.51515271,
+        1082234.3463209374
+      ],
+      "theta_mean_rad": [
+        0.0010916536662477045,
+        2.025016251046563e-05
+      ],
+      "theta_rms_rad": [
+        0.006495919921052908,
+        0.0015789556112604508
+      ],
+      "photon_count_ge_1keV": [
+        0.31011,
+        0.001762512111586594
+      ],
+      "photon_energy_ge_1keV_eV": [
+        86472835.58840246,
+        1083381.3367070858
+      ],
+      "photon_count_ge_10keV": [
+        0.31006,
+        0.0017621745136592363
+      ],
+      "photon_energy_ge_10keV_eV": [
+        86472835.35795578,
+        1083381.3340974941
+      ],
+      "photon_count_ge_100keV": [
+        0.3091,
+        0.0017582954291097271
+      ],
+      "photon_energy_ge_100keV_eV": [
+        86472774.43344134,
+        1083381.0943494414
+      ],
+      "photon_count_ge_1MeV": [
+        0.27912,
+        0.0016679172867623726
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        86456464.60073344,
+        1083377.8385170023
+      ],
+      "exit_eV": [
+        2913209931.170005,
+        1083377.0295978633
+      ],
+      "photons_eV": [
+        86472835.58840246,
+        1083381.3367070858
+      ],
+      "min_residual_eV": 100026.30685377121,
+      "emitting_primaries": 26644,
+      "residual_above_1MeV": 0
+    },
+    "early_switch_failures": [],
+    "refined": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        314031.4469446442,
+        5.253897520153743
+      ],
+      "transmitted_loss_eV": [
+        82448781.38431706,
+        1053249.8604615482
+      ],
+      "theta_mean_rad": [
+        0.0010376932291080178,
+        1.300162827883807e-05
+      ],
+      "theta_rms_rad": [
+        0.004240385829792722,
+        0.001049069105427528
+      ],
+      "photon_count_ge_1keV": [
+        0.30437,
+        0.001746745414247715
+      ],
+      "photon_energy_ge_1keV_eV": [
+        82134749.93737242,
+        1053253.9904311306
+      ],
+      "photon_count_ge_10keV": [
+        0.30437,
+        0.001746745414247715
+      ],
+      "photon_energy_ge_10keV_eV": [
+        82134749.93737242,
+        1053253.9904311306
+      ],
+      "photon_count_ge_100keV": [
+        0.30326,
+        0.0017430903899801281
+      ],
+      "photon_energy_ge_100keV_eV": [
+        82134681.07465027,
+        1053253.8682926008
+      ],
+      "photon_count_ge_1MeV": [
+        0.2727,
+        0.0016461999270264826
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        82118237.89145194,
+        1053249.5587559573
+      ],
+      "exit_eV": [
+        2917551218.6156826,
+        1053249.8604615482
+      ],
+      "photons_eV": [
+        82134749.93737242,
+        1053253.9904311306
+      ],
+      "min_residual_eV": 247543.3232793808,
+      "emitting_primaries": 26232,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-refined",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "2199a989e9882c42cbff9574d5cffa9f3d5f3b544e63d2213f03b71d0b26131a"
+        }
+      }
+    },
+    "paired_se": {
+      "not_transmitted": 0.0,
+      "deposit_eV": 6.458926656414776e-06,
+      "transmitted_loss_eV": 1.6507373279686877,
+      "theta_mean_rad": 6.139080079896541e-11,
+      "theta_rms_rad": 3.591671914927846e-09,
+      "photon_energy_ge_10keV_eV": 1.6507415778580041,
+      "photon_energy_ge_100keV_eV": 1.6507437334011212,
+      "photon_count_ge_100keV": 0.0
+    },
+    "refinement_flags": []
+  },
+  "w_10000mev": {
+    "beam_eV": 10000000000.0,
+    "flight": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        327923.045080618,
+        5.290295772726166
+      ],
+      "transmitted_loss_eV": [
+        276242511.37000185,
+        3535229.794463823
+      ],
+      "theta_mean_rad": [
+        0.0003168314080522615,
+        5.260820609454784e-06
+      ],
+      "theta_rms_rad": [
+        0.001693510499932408,
+        0.00042938169218637284
+      ],
+      "photon_count_ge_1keV": [
+        0.28479,
+        0.0016914713032598857
+      ],
+      "photon_energy_ge_1keV_eV": [
+        275914588.32492125,
+        3535233.9517953307
+      ],
+      "photon_count_ge_10keV": [
+        0.28479,
+        0.0016914713032598857
+      ],
+      "photon_energy_ge_10keV_eV": [
+        275914588.32492125,
+        3535233.9517953307
+      ],
+      "photon_count_ge_100keV": [
+        0.28462,
+        0.0016903085894094231
+      ],
+      "photon_energy_ge_100keV_eV": [
+        275914575.1325293,
+        3535233.811613837
+      ],
+      "photon_count_ge_1MeV": [
+        0.2774,
+        0.0016661092878924814
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        275910075.37273365,
+        3535229.8438798306
+      ],
+      "exit_eV": [
+        9723757488.629997,
+        3535229.794463823
+      ],
+      "photons_eV": [
+        275914588.32492125,
+        3535233.9517953307
+      ],
+      "min_residual_eV": 262573.3547897339,
+      "emitting_primaries": 24760,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "41105d74dcf87dd8b5921ec03c803564eb885e12315fbdc702500c4f2b428764"
+        }
+      }
+    },
+    "testem5": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        791410.3988559121,
+        132542.36628661194
+      ],
+      "transmitted_loss_eV": [
+        294525303.63611525,
+        3623580.4182533147
+      ],
+      "theta_mean_rad": [
+        0.0003284970085438499,
+        6.042503842807744e-06
+      ],
+      "theta_rms_rad": [
+        0.0019388292967159858,
+        0.00041719495023961027
+      ],
+      "photon_count_ge_1keV": [
+        0.30554,
+        0.001754731852688253
+      ],
+      "photon_energy_ge_1keV_eV": [
+        293733893.23725927,
+        3621099.3896791157
+      ],
+      "photon_count_ge_10keV": [
+        0.30547,
+        0.0017540842508601431
+      ],
+      "photon_energy_ge_10keV_eV": [
+        293733892.88073766,
+        3621099.380624848
+      ],
+      "photon_count_ge_100keV": [
+        0.3052,
+        0.001752301431147922
+      ],
+      "photon_energy_ge_100keV_eV": [
+        293733879.09572303,
+        3621099.1806774684
+      ],
+      "photon_count_ge_1MeV": [
+        0.2983,
+        0.0017296245303562731
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        293729644.5648727,
+        3621094.853242658
+      ],
+      "exit_eV": [
+        9705474696.363886,
+        3623580.4182533147
+      ],
+      "photons_eV": [
+        293733893.23725927,
+        3621099.3896791157
+      ],
+      "min_residual_eV": 225002.34700584412,
+      "emitting_primaries": 26243,
+      "residual_above_1MeV": 61
+    },
+    "testem5_failures": [
+      "deposit_eV",
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "no_pairs": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        331630.2130601089,
+        5.747040681399433
+      ],
+      "transmitted_loss_eV": [
+        303889137.51489305,
+        3702460.9718582868
+      ],
+      "theta_mean_rad": [
+        0.00031917779703519096,
+        2.8932840163950065e-06
+      ],
+      "theta_rms_rad": [
+        0.0009690073967625429,
+        0.00010593966559749437
+      ],
+      "photon_count_ge_1keV": [
+        0.30645,
+        0.0017588675081282024
+      ],
+      "photon_energy_ge_1keV_eV": [
+        303557507.301833,
+        3702465.492372481
+      ],
+      "photon_count_ge_10keV": [
+        0.30633,
+        0.001757711639178072
+      ],
+      "photon_energy_ge_10keV_eV": [
+        303557506.80729055,
+        3702465.4800027907
+      ],
+      "photon_count_ge_100keV": [
+        0.30609,
+        0.0017559669567504769
+      ],
+      "photon_energy_ge_100keV_eV": [
+        303557495.89132166,
+        3702465.3443642072
+      ],
+      "photon_count_ge_1MeV": [
+        0.2993,
+        0.0017340776136758418
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        303553295.2426029,
+        3702463.1742936275
+      ],
+      "exit_eV": [
+        9696110862.485107,
+        3702460.9718582868
+      ],
+      "photons_eV": [
+        303557507.301833,
+        3702465.492372481
+      ],
+      "min_residual_eV": 265042.4961051941,
+      "emitting_primaries": 26285,
+      "residual_above_1MeV": 0
+    },
+    "no_pairs_failures": [
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "early_switch": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        331644.56473334634,
+        5.642758812284347
+      ],
+      "transmitted_loss_eV": [
+        288702347.9127097,
+        3616646.1963677085
+      ],
+      "theta_mean_rad": [
+        0.0003184682853907216,
+        2.9514949685935223e-06
+      ],
+      "theta_rms_rad": [
+        0.0009861772621797993,
+        0.00010677382627026868
+      ],
+      "photon_count_ge_1keV": [
+        0.28936,
+        0.001705677870340696
+      ],
+      "photon_energy_ge_1keV_eV": [
+        288370703.3479763,
+        3616650.6210415303
+      ],
+      "photon_count_ge_10keV": [
+        0.28933,
+        0.0017053476458206201
+      ],
+      "photon_energy_ge_10keV_eV": [
+        288370703.1277572,
+        3616650.6151679405
+      ],
+      "photon_count_ge_100keV": [
+        0.28921,
+        0.0017046714692421471
+      ],
+      "photon_energy_ge_100keV_eV": [
+        288370696.19922405,
+        3616650.573473907
+      ],
+      "photon_count_ge_1MeV": [
+        0.28292,
+        0.0016839807284856137
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        288366793.23101884,
+        3616648.3860298735
+      ],
+      "exit_eV": [
+        9711297652.08729,
+        3616646.1963677085
+      ],
+      "photons_eV": [
+        288370703.3479763,
+        3616650.6210415303
+      ],
+      "min_residual_eV": 265276.7427883148,
+      "emitting_primaries": 25062,
+      "residual_above_1MeV": 0
+    },
+    "early_switch_failures": [],
+    "refined": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        327923.0451744482,
+        5.290294377084334
+      ],
+      "transmitted_loss_eV": [
+        276242393.5303609,
+        3535228.7891161907
+      ],
+      "theta_mean_rad": [
+        0.0003168313624619692,
+        5.2608158892630385e-06
+      ],
+      "theta_rms_rad": [
+        0.0016935090251096782,
+        0.0004293820050680243
+      ],
+      "photon_count_ge_1keV": [
+        0.28479,
+        0.0016914713032598857
+      ],
+      "photon_energy_ge_1keV_eV": [
+        275914470.48518646,
+        3535232.946446887
+      ],
+      "photon_count_ge_10keV": [
+        0.28479,
+        0.0016914713032598857
+      ],
+      "photon_energy_ge_10keV_eV": [
+        275914470.48518646,
+        3535232.946446887
+      ],
+      "photon_count_ge_100keV": [
+        0.28462,
+        0.0016903085894094231
+      ],
+      "photon_energy_ge_100keV_eV": [
+        275914457.2927857,
+        3535232.806265297
+      ],
+      "photon_count_ge_1MeV": [
+        0.2774,
+        0.0016661092878924814
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        275909957.53670204,
+        3535228.8385704514
+      ],
+      "exit_eV": [
+        9723757606.46964,
+        3535228.7891161907
+      ],
+      "photons_eV": [
+        275914470.48518646,
+        3535232.946446887
+      ],
+      "min_residual_eV": 262573.35482788086,
+      "emitting_primaries": 24760,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-refined",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "391abb1ad03d7cdd8732eac5d0956a31e835e7e6fd72cd21faf11fd7102e9aa9"
+        }
+      }
+    },
+    "paired_se": {
+      "not_transmitted": 0.0,
+      "deposit_eV": 5.781761946001412e-06,
+      "transmitted_loss_eV": 4.5550566965666635,
+      "theta_mean_rad": 2.5476567224607833e-11,
+      "theta_rms_rad": 1.931879654784788e-09,
+      "photon_energy_ge_10keV_eV": 4.555058479759501,
+      "photon_energy_ge_100keV_eV": 4.555056947099393,
+      "photon_count_ge_100keV": 0.0
+    },
+    "refinement_flags": []
+  },
+  "w_99mev": {
+    "beam_eV": 99000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 19998,
+      "n_reflected": 1,
+      "n_absorbed": 1,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0001,
+        7.070891024120918e-05
+      ],
+      "deposit_eV": [
+        273028.9670624694,
+        65.81016831572036
+      ],
+      "transmitted_loss_eV": [
+        2899950.4312517084,
+        74582.88136533341
+      ],
+      "theta_mean_rad": [
+        0.030150378547488477,
+        0.00022041017560288798
+      ],
+      "theta_rms_rad": [
+        0.043364876280305976,
+        0.0014280190614235468
+      ],
+      "photon_count_ge_1keV": [
+        0.31615,
+        0.003954837659379409
+      ],
+      "photon_energy_ge_1keV_eV": [
+        2636468.480142228,
+        74885.27441848465
+      ],
+      "photon_count_ge_10keV": [
+        0.30835,
+        0.0038954168696853785
+      ],
+      "photon_energy_ge_10keV_eV": [
+        2636418.778014998,
+        74885.18340235706
+      ],
+      "photon_count_ge_100keV": [
+        0.2413,
+        0.0034371945268359145
+      ],
+      "photon_energy_ge_100keV_eV": [
+        2633342.6083082384,
+        74885.46481740805
+      ],
+      "photon_count_ge_1MeV": [
+        0.15105,
+        0.0027197545345557217
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        2597530.2129385946,
+        74878.95447861416
+      ],
+      "exit_eV": [
+        96090502.5527953,
+        74880.34562746955
+      ],
+      "photons_eV": [
+        2636468.480142228,
+        74885.27441848465
+      ],
+      "min_residual_eV": 225920.35523048043,
+      "emitting_primaries": 5447,
+      "residual_above_1MeV": 1,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "b82541a9e6152c352b3341f3fe7fb5fe8eaf196ddbca1767123741307ca19809"
+        }
+      }
+    }
+  },
+  "w_100mev": {
+    "beam_eV": 100000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 19999,
+      "n_reflected": 1,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        5e-05,
+        4.9999999999999996e-05
+      ],
+      "deposit_eV": [
+        273121.4202761741,
+        30.208682237503506
+      ],
+      "transmitted_loss_eV": [
+        2932994.3921265714,
+        75524.32672672164
+      ],
+      "theta_mean_rad": [
+        0.029884755176424607,
+        0.00022074775106036077
+      ],
+      "theta_rms_rad": [
+        0.04321565138673466,
+        0.001447872990104923
+      ],
+      "photon_count_ge_1keV": [
+        0.31615,
+        0.003954837659379409
+      ],
+      "photon_energy_ge_1keV_eV": [
+        2664662.6977224573,
+        75679.774965026
+      ],
+      "photon_count_ge_10keV": [
+        0.30835,
+        0.0038954168696853785
+      ],
+      "photon_energy_ge_10keV_eV": [
+        2664612.515597754,
+        75679.6834830764
+      ],
+      "photon_count_ge_100keV": [
+        0.24195,
+        0.003441090224056396
+      ],
+      "photon_energy_ge_100keV_eV": [
+        2661570.4488956635,
+        75679.86757037553
+      ],
+      "photon_count_ge_1MeV": [
+        0.1514,
+        0.0027247519545200226
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        2625670.148818671,
+        75674.71051212237
+      ],
+      "exit_eV": [
+        97062215.88200137,
+        75672.2869289764
+      ],
+      "photons_eV": [
+        2664662.6977224573,
+        75679.774965026
+      ],
+      "min_residual_eV": 225892.35623162985,
+      "emitting_primaries": 5447,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "b82541a9e6152c352b3341f3fe7fb5fe8eaf196ddbca1767123741307ca19809"
+        }
+      }
+    }
+  },
+  "w_101mev": {
+    "beam_eV": 101000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 19999,
+      "n_reflected": 1,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        5e-05,
+        4.9999999999999996e-05
+      ],
+      "deposit_eV": [
+        273244.2633142987,
+        19.038892694031883
+      ],
+      "transmitted_loss_eV": [
+        2830998.447370222,
+        73632.20792999609
+      ],
+      "theta_mean_rad": [
+        0.029320467059767312,
+        0.00021523964971878324
+      ],
+      "theta_rms_rad": [
+        0.042262977517096074,
+        0.0015230683754463845
+      ],
+      "photon_count_ge_1keV": [
+        0.3097,
+        0.003920467319491409
+      ],
+      "photon_energy_ge_1keV_eV": [
+        2562595.124605603,
+        73796.09377488698
+      ],
+      "photon_count_ge_10keV": [
+        0.3023,
+        0.0038654213967080878
+      ],
+      "photon_energy_ge_10keV_eV": [
+        2562547.718441147,
+        73796.03593528921
+      ],
+      "photon_count_ge_100keV": [
+        0.2375,
+        0.0034191039781791776
+      ],
+      "photon_energy_ge_100keV_eV": [
+        2559562.7398756337,
+        73796.2990903969
+      ],
+      "photon_count_ge_1MeV": [
+        0.14865,
+        0.0027061088348866004
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        2524328.921796885,
+        73792.73756185333
+      ],
+      "exit_eV": [
+        98164160.6120801,
+        73787.49609417065
+      ],
+      "photons_eV": [
+        2562595.124605603,
+        73796.09377488698
+      ],
+      "min_residual_eV": 225814.97356896102,
+      "emitting_primaries": 5342,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.06322199557658834,
+        "thickness_ang": 1000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            80.31695920801326
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "b82541a9e6152c352b3341f3fe7fb5fe8eaf196ddbca1767123741307ca19809"
+        }
+      }
+    }
+  },
+  "si_3000mev": {
+    "beam_eV": 3000000000.0,
+    "flight": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        507676.0145500067,
+        4.814162247258947
+      ],
+      "transmitted_loss_eV": [
+        31958112.647347216,
+        656601.163587071
+      ],
+      "theta_mean_rad": [
+        0.0005436643875612794,
+        2.6036052065621067e-06
+      ],
+      "theta_rms_rad": [
+        0.0009866307286447347,
+        8.447060993226153e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.13021,
+        0.00113787807196776
+      ],
+      "photon_energy_ge_1keV_eV": [
+        31450436.632797208,
+        656604.9479052512
+      ],
+      "photon_count_ge_10keV": [
+        0.1302,
+        0.0011378455725297122
+      ],
+      "photon_energy_ge_10keV_eV": [
+        31450436.567620467,
+        656604.9479364671
+      ],
+      "photon_count_ge_100keV": [
+        0.12795,
+        0.001127830082506647
+      ],
+      "photon_energy_ge_100keV_eV": [
+        31450290.993327033,
+        656604.8965336337
+      ],
+      "photon_count_ge_1MeV": [
+        0.10459,
+        0.001018194326342895
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        31439477.375251837,
+        656604.3974792488
+      ],
+      "exit_eV": [
+        2968041887.3526525,
+        656601.163587071
+      ],
+      "photons_eV": [
+        31450436.632797208,
+        656604.9479052512
+      ],
+      "min_residual_eV": 426712.80416822433,
+      "emitting_primaries": 12242,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "776e28857a226fe51e4d341ed25609d65dbd3be4492047417b6ad8c23aa483f2"
+        }
+      }
+    },
+    "testem5": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        594151.7790401564,
+        37450.41066946937
+      ],
+      "transmitted_loss_eV": [
+        39171691.68823553,
+        732483.9618546721
+      ],
+      "theta_mean_rad": [
+        0.0005641206984389224,
+        3.814967903184462e-06
+      ],
+      "theta_rms_rad": [
+        0.0013317716090455903,
+        0.0001967058393983655
+      ],
+      "photon_count_ge_1keV": [
+        0.15471,
+        0.0012450556857573102
+      ],
+      "photon_energy_ge_1keV_eV": [
+        38577539.90919537,
+        731529.9145772886
+      ],
+      "photon_count_ge_10keV": [
+        0.15463,
+        0.0012444320459997688
+      ],
+      "photon_energy_ge_10keV_eV": [
+        38577539.60252608,
+        731529.9102050005
+      ],
+      "photon_count_ge_100keV": [
+        0.15234,
+        0.0012332641458359737
+      ],
+      "photon_energy_ge_100keV_eV": [
+        38577394.364733905,
+        731529.8041413808
+      ],
+      "photon_count_ge_1MeV": [
+        0.12561,
+        0.0011192559163739379
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        38564973.387181535,
+        731527.4778910606
+      ],
+      "exit_eV": [
+        2960828308.3117642,
+        732483.9618546722
+      ],
+      "photons_eV": [
+        38577539.90919537,
+        731529.9145772886
+      ],
+      "min_residual_eV": 421989.6967806816,
+      "emitting_primaries": 14321,
+      "residual_above_1MeV": 16
+    },
+    "testem5_failures": [
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "no_pairs": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        508525.12224561966,
+        6.3071566993100765
+      ],
+      "transmitted_loss_eV": [
+        37654787.752415255,
+        718511.5626150763
+      ],
+      "theta_mean_rad": [
+        0.000559488725464193,
+        2.9084659203860516e-06
+      ],
+      "theta_rms_rad": [
+        0.001076539165916524,
+        0.00010559006309326226
+      ],
+      "photon_count_ge_1keV": [
+        0.15421,
+        0.0012459969037212093
+      ],
+      "photon_energy_ge_1keV_eV": [
+        37146262.63016964,
+        718515.7727174725
+      ],
+      "photon_count_ge_10keV": [
+        0.15411,
+        0.001244916293236526
+      ],
+      "photon_energy_ge_10keV_eV": [
+        37146262.19371618,
+        718515.7611732915
+      ],
+      "photon_count_ge_100keV": [
+        0.15168,
+        0.0012331857051838683
+      ],
+      "photon_energy_ge_100keV_eV": [
+        37146108.67976344,
+        718515.5294356974
+      ],
+      "photon_count_ge_1MeV": [
+        0.12446,
+        0.0011158447629914079
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        37133343.027974,
+        718515.7170871198
+      ],
+      "exit_eV": [
+        2962345212.247585,
+        718511.5626150762
+      ],
+      "photons_eV": [
+        37146262.63016964,
+        718515.7727174725
+      ],
+      "min_residual_eV": 424263.4098534584,
+      "emitting_primaries": 14242,
+      "residual_above_1MeV": 0
+    },
+    "no_pairs_failures": [
+      "transmitted_loss_eV",
+      "photon_energy_ge_10keV_eV",
+      "photon_energy_ge_100keV_eV",
+      "photon_count_ge_100keV"
+    ],
+    "early_switch": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        508546.12481751066,
+        6.06441763607676
+      ],
+      "transmitted_loss_eV": [
+        32841309.33332619,
+        674251.3595939907
+      ],
+      "theta_mean_rad": [
+        0.0005568873033998726,
+        2.799858637895771e-06
+      ],
+      "theta_rms_rad": [
+        0.0010459619824350912,
+        9.968502822558443e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.13394,
+        0.0011614707289219737
+      ],
+      "photon_energy_ge_1keV_eV": [
+        32332763.208508685,
+        674255.3304538353
+      ],
+      "photon_count_ge_10keV": [
+        0.13392,
+        0.0011613215845226621
+      ],
+      "photon_energy_ge_10keV_eV": [
+        32332763.0857244,
+        674255.3289790981
+      ],
+      "photon_count_ge_100keV": [
+        0.13182,
+        0.00115093358734604
+      ],
+      "photon_energy_ge_100keV_eV": [
+        32332631.455996774,
+        674255.2199289185
+      ],
+      "photon_count_ge_1MeV": [
+        0.10798,
+        0.0010392372184154883
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        32321490.360187404,
+        674253.9603006507
+      ],
+      "exit_eV": [
+        2967158690.666673,
+        674251.3595939907
+      ],
+      "photons_eV": [
+        32332763.208508685,
+        674255.3304538353
+      ],
+      "min_residual_eV": 424797.4655265808,
+      "emitting_primaries": 12488,
+      "residual_above_1MeV": 0
+    },
+    "early_switch_failures": [],
+    "refined": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        507676.01454719657,
+        4.8141623876956725
+      ],
+      "transmitted_loss_eV": [
+        31958112.883879814,
+        656601.17045998
+      ],
+      "theta_mean_rad": [
+        0.0005436643887926268,
+        2.6036050142326424e-06
+      ],
+      "theta_rms_rad": [
+        0.0009866306785702168,
+        8.447057764916297e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.13021,
+        0.00113787807196776
+      ],
+      "photon_energy_ge_1keV_eV": [
+        31450436.869332623,
+        656604.954778291
+      ],
+      "photon_count_ge_10keV": [
+        0.1302,
+        0.0011378455725297122
+      ],
+      "photon_energy_ge_10keV_eV": [
+        31450436.80415588,
+        656604.9548095068
+      ],
+      "photon_count_ge_100keV": [
+        0.12795,
+        0.001127830082506647
+      ],
+      "photon_energy_ge_100keV_eV": [
+        31450291.22986286,
+        656604.9034066792
+      ],
+      "photon_count_ge_1MeV": [
+        0.10459,
+        0.001018194326342895
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        31439477.611164235,
+        656604.4043239929
+      ],
+      "exit_eV": [
+        2968041887.11612,
+        656601.17045998
+      ],
+      "photons_eV": [
+        31450436.869332623,
+        656604.954778291
+      ],
+      "min_residual_eV": 426712.80658721924,
+      "emitting_primaries": 12242,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-refined",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "6243c4810f87382c39020d36c8e294675e0ae0e9fd3d3e8ee369cf8d116183a0"
+        }
+      }
+    },
+    "paired_se": {
+      "not_transmitted": 0.0,
+      "deposit_eV": 2.2986337014581267e-06,
+      "transmitted_loss_eV": 0.1656787608500041,
+      "theta_mean_rad": 2.442754170731653e-12,
+      "theta_rms_rad": 2.429820908047317e-11,
+      "photon_energy_ge_10keV_eV": 0.16568051806376421,
+      "photon_energy_ge_100keV_eV": 0.16568050641979434,
+      "photon_count_ge_100keV": 0.0
+    },
+    "refinement_flags": []
+  },
+  "si_10000mev": {
+    "beam_eV": 10000000000.0,
+    "flight": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        529062.478759544,
+        4.875044398066823
+      ],
+      "transmitted_loss_eV": [
+        105949585.12850584,
+        2201451.625229053
+      ],
+      "theta_mean_rad": [
+        0.00016379251313198342,
+        9.437920268413987e-07
+      ],
+      "theta_rms_rad": [
+        0.0003404429990580517,
+        4.270298925804631e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.12961,
+        0.0011348679915538997
+      ],
+      "photon_energy_ge_1keV_eV": [
+        105420522.64974628,
+        2201455.456115467
+      ],
+      "photon_count_ge_10keV": [
+        0.12961,
+        0.0011348679915538997
+      ],
+      "photon_energy_ge_10keV_eV": [
+        105420522.64974628,
+        2201455.456115467
+      ],
+      "photon_count_ge_100keV": [
+        0.12942,
+        0.001134247548454486
+      ],
+      "photon_energy_ge_100keV_eV": [
+        105420510.59048826,
+        2201455.461888366
+      ],
+      "photon_count_ge_1MeV": [
+        0.11964,
+        0.001089162323414498
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        105414862.51195316,
+        2201454.1825412735
+      ],
+      "exit_eV": [
+        9894050414.871494,
+        2201451.625229053
+      ],
+      "photons_eV": [
+        105420522.64974628,
+        2201455.456115467
+      ],
+      "min_residual_eV": 448709.9950580597,
+      "emitting_primaries": 12192,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "23010fa3791d46d3deb778fb5f8615a8fd599d80c10b853a3bb38295fd7634d8"
+        }
+      }
+    },
+    "testem5": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        668471.1637292887,
+        37103.13546218375
+      ],
+      "transmitted_loss_eV": [
+        109848333.24743895,
+        2239382.3545123744
+      ],
+      "theta_mean_rad": [
+        0.00016802579563803742,
+        9.65233451469905e-07
+      ],
+      "theta_rms_rad": [
+        0.0003484240202796447,
+        4.26100433517292e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.13689,
+        0.0011718895051369487
+      ],
+      "photon_energy_ge_1keV_eV": [
+        109179862.08370964,
+        2239131.1575597664
+      ],
+      "photon_count_ge_10keV": [
+        0.13689,
+        0.0011718895051369487
+      ],
+      "photon_energy_ge_10keV_eV": [
+        109179862.08370964,
+        2239131.1575597664
+      ],
+      "photon_count_ge_100keV": [
+        0.13672,
+        0.0011707647598476942
+      ],
+      "photon_energy_ge_100keV_eV": [
+        109179850.85488921,
+        2239131.069286951
+      ],
+      "photon_count_ge_1MeV": [
+        0.12741,
+        0.0011305660974914326
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        109174355.68833902,
+        2239129.5471032304
+      ],
+      "exit_eV": [
+        9890151666.75256,
+        2239382.3545123744
+      ],
+      "photons_eV": [
+        109179862.08370964,
+        2239131.1575597664
+      ],
+      "min_residual_eV": 438154.6047039032,
+      "emitting_primaries": 12777,
+      "residual_above_1MeV": 40
+    },
+    "testem5_failures": [
+      "deposit_eV",
+      "photon_count_ge_100keV"
+    ],
+    "no_pairs": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        530012.0787400842,
+        5.5660329168794345
+      ],
+      "transmitted_loss_eV": [
+        112237162.53200158,
+        2296158.615023205
+      ],
+      "theta_mean_rad": [
+        0.00016910544082189652,
+        1.7465895280066173e-06
+      ],
+      "theta_rms_rad": [
+        0.0005776253954552435,
+        0.00020536493567596713
+      ],
+      "photon_count_ge_1keV": [
+        0.1384,
+        0.0011786722583835283
+      ],
+      "photon_energy_ge_1keV_eV": [
+        111707150.45326148,
+        2296162.7147581833
+      ],
+      "photon_count_ge_10keV": [
+        0.13837,
+        0.0011783256406924
+      ],
+      "photon_energy_ge_10keV_eV": [
+        111707150.26906687,
+        2296162.709755008
+      ],
+      "photon_count_ge_100keV": [
+        0.13813,
+        0.0011769090373299125
+      ],
+      "photon_energy_ge_100keV_eV": [
+        111707134.08798383,
+        2296162.623589829
+      ],
+      "photon_count_ge_1MeV": [
+        0.12808,
+        0.001132063581111731
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        111701098.60427369,
+        2296162.717195928
+      ],
+      "exit_eV": [
+        9887762837.467997,
+        2296158.615023205
+      ],
+      "photons_eV": [
+        111707150.45326148,
+        2296162.7147581833
+      ],
+      "min_residual_eV": 446590.6421852112,
+      "emitting_primaries": 12903,
+      "residual_above_1MeV": 0
+    },
+    "no_pairs_failures": [
+      "photon_count_ge_100keV"
+    ],
+    "early_switch": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        530018.6964948787,
+        5.47438626338057
+      ],
+      "transmitted_loss_eV": [
+        107018952.15374348,
+        2234011.2998455744
+      ],
+      "theta_mean_rad": [
+        0.00016921755460852178,
+        1.930773754819111e-06
+      ],
+      "theta_rms_rad": [
+        0.0006335768162821496,
+        0.000202462688701815
+      ],
+      "photon_count_ge_1keV": [
+        0.13258,
+        0.0011517112052884628
+      ],
+      "photon_energy_ge_1keV_eV": [
+        106488933.4572486,
+        2234015.3387576016
+      ],
+      "photon_count_ge_10keV": [
+        0.13257,
+        0.0011515924681292972
+      ],
+      "photon_energy_ge_10keV_eV": [
+        106488933.39013368,
+        2234015.3384839413
+      ],
+      "photon_count_ge_100keV": [
+        0.13237,
+        0.0011506063922778716
+      ],
+      "photon_energy_ge_100keV_eV": [
+        106488919.060754,
+        2234015.3159319926
+      ],
+      "photon_count_ge_1MeV": [
+        0.12281,
+        0.0011065664389872118
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        106483165.9830784,
+        2234015.181065925
+      ],
+      "exit_eV": [
+        9892981047.846258,
+        2234011.2998455744
+      ],
+      "photons_eV": [
+        106488933.4572486,
+        2234015.3387576016
+      ],
+      "min_residual_eV": 446691.19007873535,
+      "emitting_primaries": 12415,
+      "residual_above_1MeV": 0
+    },
+    "early_switch_failures": [],
+    "refined": {
+      "primaries": 100000,
+      "n_transmitted": 100000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        529062.4787591185,
+        4.875044398683475
+      ],
+      "transmitted_loss_eV": [
+        105949585.64603913,
+        2201451.6302317753
+      ],
+      "theta_mean_rad": [
+        0.00016379251299086925,
+        9.437920024332438e-07
+      ],
+      "theta_rms_rad": [
+        0.0003404429922236841,
+        4.270298647864821e-05
+      ],
+      "photon_count_ge_1keV": [
+        0.12961,
+        0.0011348679915538997
+      ],
+      "photon_energy_ge_1keV_eV": [
+        105420523.16728,
+        2201455.46111819
+      ],
+      "photon_count_ge_10keV": [
+        0.12961,
+        0.0011348679915538997
+      ],
+      "photon_energy_ge_10keV_eV": [
+        105420523.16728,
+        2201455.46111819
+      ],
+      "photon_count_ge_100keV": [
+        0.12942,
+        0.001134247548454486
+      ],
+      "photon_energy_ge_100keV_eV": [
+        105420511.10802199,
+        2201455.466891089
+      ],
+      "photon_count_ge_1MeV": [
+        0.11964,
+        0.001089162323414498
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        105414863.0294684,
+        2201454.1875431743
+      ],
+      "exit_eV": [
+        9894050414.353962,
+        2201451.6302317753
+      ],
+      "photons_eV": [
+        105420523.16728,
+        2201455.46111819
+      ],
+      "min_residual_eV": 448709.9955558777,
+      "emitting_primaries": 12192,
+      "residual_above_1MeV": 0,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-refined",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "73ed3f8c749969a5e46b5187733368796135a1adb4c463c7d6cfd1391df06187"
+        }
+      }
+    },
+    "paired_se": {
+      "not_transmitted": 0.0,
+      "deposit_eV": 1.0178285592633342e-07,
+      "transmitted_loss_eV": 0.095314175889175,
+      "theta_mean_rad": 7.4096863681755e-14,
+      "theta_rms_rad": 2.32995349039254e-12,
+      "photon_energy_ge_10keV_eV": 0.09531427205503354,
+      "photon_energy_ge_100keV_eV": 0.09531427301364595,
+      "photon_count_ge_100keV": 0.0
+    },
+    "refinement_flags": []
+  },
+  "si_99mev": {
+    "beam_eV": 99000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 20000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        446251.77797869424,
+        38.80471489860848
+      ],
+      "transmitted_loss_eV": [
+        1404693.2986766933,
+        45179.546134252676
+      ],
+      "theta_mean_rad": [
+        0.016353929917294112,
+        0.00012457765306506208
+      ],
+      "theta_rms_rad": [
+        0.024038039375375513,
+        0.0017981414882151411
+      ],
+      "photon_count_ge_1keV": [
+        0.13855,
+        0.002620694235677609
+      ],
+      "photon_energy_ge_1keV_eV": [
+        958441.5206979992,
+        45187.31550541223
+      ],
+      "photon_count_ge_10keV": [
+        0.1276,
+        0.002511220283321551
+      ],
+      "photon_energy_ge_10keV_eV": [
+        958377.9428735342,
+        45187.30894852393
+      ],
+      "photon_count_ge_100keV": [
+        0.0931,
+        0.002137018446900288
+      ],
+      "photon_energy_ge_100keV_eV": [
+        956991.6843498703,
+        45188.03739947972
+      ],
+      "photon_count_ge_1MeV": [
+        0.0569,
+        0.0016802561301876425
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        942584.421938335,
+        45180.68648042338
+      ],
+      "exit_eV": [
+        97595306.70132332,
+        45179.54613425268
+      ],
+      "photons_eV": [
+        958441.5206979992,
+        45187.31550541223
+      ],
+      "min_residual_eV": 382814.1829507947,
+      "emitting_primaries": 2595,
+      "residual_above_1MeV": 1,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "f787ac0196174bdc0117d6737909bfe2f08445ace9498c504023287576079ec0"
+        }
+      }
+    }
+  },
+  "si_100mev": {
+    "beam_eV": 100000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 20000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        446438.4894020216,
+        35.36001277408765
+      ],
+      "transmitted_loss_eV": [
+        1415240.9330018763,
+        45663.65374043672
+      ],
+      "theta_mean_rad": [
+        0.01619074590690732,
+        0.00012301811746406318
+      ],
+      "theta_rms_rad": [
+        0.02376540056579844,
+        0.0017474856423356484
+      ],
+      "photon_count_ge_1keV": [
+        0.13855,
+        0.002620694235677609
+      ],
+      "photon_energy_ge_1keV_eV": [
+        968802.4435998548,
+        45671.42266381367
+      ],
+      "photon_count_ge_10keV": [
+        0.12785,
+        0.0025130727509828656
+      ],
+      "photon_energy_ge_10keV_eV": [
+        968740.7654654018,
+        45671.41341776388
+      ],
+      "photon_count_ge_100keV": [
+        0.09325,
+        0.0021384458194039255
+      ],
+      "photon_energy_ge_100keV_eV": [
+        967353.0021156744,
+        45672.1371602848
+      ],
+      "photon_count_ge_1MeV": [
+        0.05695,
+        0.0016809152711565922
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        952829.316374537,
+        45664.70988740782
+      ],
+      "exit_eV": [
+        98584759.06699812,
+        45663.65374043672
+      ],
+      "photons_eV": [
+        968802.4435998548,
+        45671.42266381367
+      ],
+      "min_residual_eV": 382998.3089273125,
+      "emitting_primaries": 2595,
+      "residual_above_1MeV": 1,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "f787ac0196174bdc0117d6737909bfe2f08445ace9498c504023287576079ec0"
+        }
+      }
+    }
+  },
+  "si_101mev": {
+    "beam_eV": 101000000.0,
+    "flight": {
+      "primaries": 20000,
+      "n_transmitted": 20000,
+      "n_reflected": 0,
+      "n_absorbed": 0,
+      "n_side": 0,
+      "not_transmitted": [
+        0.0,
+        0.0
+      ],
+      "deposit_eV": [
+        446639.10168600385,
+        44.242235584977664
+      ],
+      "transmitted_loss_eV": [
+        1398741.5902937022,
+        45503.29838996932
+      ],
+      "theta_mean_rad": [
+        0.01598149025753455,
+        0.00012428380041850143
+      ],
+      "theta_rms_rad": [
+        0.02375545927398465,
+        0.0018994282630815337
+      ],
+      "photon_count_ge_1keV": [
+        0.1337,
+        0.0025780899571953204
+      ],
+      "photon_energy_ge_1keV_eV": [
+        952102.4886076982,
+        45511.05688813432
+      ],
+      "photon_count_ge_10keV": [
+        0.12335,
+        0.00247124345769723
+      ],
+      "photon_energy_ge_10keV_eV": [
+        952042.5511541542,
+        45511.04977989872
+      ],
+      "photon_count_ge_100keV": [
+        0.0901,
+        0.0021057828036292834
+      ],
+      "photon_energy_ge_100keV_eV": [
+        950706.5259820286,
+        45511.830447871034
+      ],
+      "photon_count_ge_1MeV": [
+        0.0553,
+        0.0016574778615846071
+      ],
+      "photon_energy_ge_1MeV_eV": [
+        936566.1228608829,
+        45504.391283856894
+      ],
+      "exit_eV": [
+        99601258.4097063,
+        45503.29838996932
+      ],
+      "photons_eV": [
+        952102.4886076982,
+        45511.05688813432
+      ],
+      "min_residual_eV": 381480.3623174429,
+      "emitting_primaries": 2507,
+      "residual_above_1MeV": 1,
+      "physics": {
+        "density_per_ang3": 0.049942993373787194,
+        "thickness_ang": 10000000.0,
+        "sbethe": "extended-electron-10GeV",
+        "elsepa": "joined-HEBORN-10-per-decade",
+        "elastic_override": null,
+        "transport_core": "highenergy-flight",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "radiative": {
+          "model": "bremslib-seltzer-berger-candidate",
+          "dielectric_model": "ter-mikaelian-v1",
+          "plasma_energy_eV_by_layer": [
+            31.049785193007793
+          ],
+          "cutoff_eV": 1000.0,
+          "moment_model": "dual-bank-radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+          "moment_table_sha256": "f787ac0196174bdc0117d6737909bfe2f08445ace9498c504023287576079ec0"
+        }
+      }
+    }
+  }
+}
