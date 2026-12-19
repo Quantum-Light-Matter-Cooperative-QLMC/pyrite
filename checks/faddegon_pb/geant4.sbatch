@@ -34,14 +34,15 @@ for dataset in "$G4LEDATA" "$G4ENSDFSTATEDATA" "$G4LEVELGAMMADATA" "$G4RADIOACTI
   )
 done > "$OUTPUT/geant4-data.sha256"
 export LD_LIBRARY_PATH="$G4_PREFIX/lib"
-"$BENCHMARK_EXE" "$CASE_FILE" 8192 10421 "$OUTPUT/smoke.csv" > "$OUTPUT/smoke.log" 2>&1
+if [[ ${TAG_LAYERS:-0} == 1 ]]; then export TAG_FLAG=--tag-layers; else export TAG_FLAG=""; fi
+"$BENCHMARK_EXE" "$CASE_FILE" 8192 10421 "$OUTPUT/smoke.csv" ${TAG_FLAG:+"$TAG_FLAG"} > "$OUTPUT/smoke.log" 2>&1
 grep -q '^complete 8192 seed 10421 ' "$OUTPUT/smoke.log"
 test "$(wc -l < "$OUTPUT/smoke.csv")" -gt 1
 seq 0 15 | xargs -n 1 -P "$SLURM_CPUS_PER_TASK" bash -c '
   set -euo pipefail
   shard=$1
   seed=$((1042000 + 1009 * shard))
-  "$BENCHMARK_EXE" "$CASE_FILE" 32768 "$seed" "$OUTPUT/shard-$shard.csv" \
+  "$BENCHMARK_EXE" "$CASE_FILE" 32768 "$seed" "$OUTPUT/shard-$shard.csv" ${TAG_FLAG:+"$TAG_FLAG"} \
     > "$OUTPUT/shard-$shard.log" 2>&1
   grep -q "^complete 32768 seed $seed " "$OUTPUT/shard-$shard.log"
 ' run-shard

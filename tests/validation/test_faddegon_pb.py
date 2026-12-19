@@ -174,3 +174,29 @@ def test_air_only_escape():
         selected = (ring == 0) & (bins >= 10) & (bins < 18)
         assert counts[selected].sum() == 42
         assert np.count_nonzero((g4_ring == 0) & (energy >= 760000) & (energy < 1780000)) == 57
+
+
+def test_birth_layer_follows_scatter_and_resets_on_feedback():
+    from types import SimpleNamespace
+
+    pilot = runpy.run_path(str(BENCH / "pilot.py"))
+    daughter = pilot["daughter_stream_key"]
+    # The root is produced in air. A charged descendant radiates in lead.
+    photons = {
+        "parent": np.array([0]),
+        "ordinal": np.array([0]),
+        "energy_eV": np.array([1e6]),
+        "position_ang": np.array([[0, 0, 0.2e8]]),
+    }
+    trace = pilot["LayerTrace"](lambda rows, seed: SimpleNamespace(photons=photons))
+    root = np.uint64(11)
+    trace.record([root], np.array([[0, 0, -3.1e8]]))
+    scattered = daughter(root, 0)
+    recoil = daughter(scattered, 1)
+    trace({"key": np.array([recoil])}, 21)
+    feedback = daughter(recoil, 0)
+    trace.scatter({"key": [root, scattered, feedback]})
+    assert trace.birth[daughter(scattered, 0)] == 1
+    assert trace.birth[daughter(feedback, 0)] == 5
+    with pytest.raises(ValueError, match="ambiguous emission"):
+        trace.record([np.uint64(13)], np.array([[0, 0, -1e8]]))
