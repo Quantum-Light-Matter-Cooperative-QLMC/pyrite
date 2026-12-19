@@ -11,6 +11,7 @@ for sources, criteria and limitations, follow each record or the
 alexs-adu-conversion
 alexs-charge-diffusion
 alexs-qe-absorption
+cxr-photon-detector-estimator
 detector-angular-acceptance
 detector-sensor-acceptance
 detector-slit-acceptance
