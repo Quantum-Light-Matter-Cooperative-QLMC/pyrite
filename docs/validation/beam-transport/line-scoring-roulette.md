@@ -131,7 +131,20 @@ primary mass, not from independently squared copies. The unthinned audit
 retains the transport weights; continuum and characteristic scoring do not
 use the line-roulette decisions. The model is opt-in and has no measured
 FOM qualification yet. Artifact streaming, windowed grids,
-reflection selection, mosaic, full fiber and multilayer routes remain refused.
+reflection selection, analytic mosaic broadening, full fiber and multilayer routes remain refused.
+
+For fixed counts on an explicit grid, the combined model also accepts
+`mosaic_route="mc"` and `mosaic_route="mc-sampled"` with fixed reflections.
+The former sums the Gauss–Hermite product rule before selection. The latter
+reuses each incident primary’s seeded tilt draws across reflections, copies,
+the mass screen and the selected rows. Copy IDs address weight and mass bins
+only. Adaptive stopping, automatic grids and durable block restart remain
+unqualified for this combination.
+
+`tests/montecarlo/runner/test_split_mosaic_roulette.py` reconstructs basal
+and non-basal HOPG lines with explicit miscuts and individual copy weights.
+It checks conditional moments over 2,048 roulette seeds at fixed transport
+and orientation. This does not measure between-transport variance.
 
 For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
 and no extra reference pass. For `resonance-population`, the invariant

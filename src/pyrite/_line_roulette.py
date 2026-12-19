@@ -97,15 +97,20 @@ def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
     for key in (
         "reflection_selection",
         "cxr_fiber",
-        "mosaic_mc_sampling",
         "transition_radiation",
         "layer_radiators",
     ):
         if case.get(key) is not None:
             raise ValueError(f"split-primary line roulette does not support {key}")
-    for key in ("mosaic_fwhm_rad", "mosaic_mc_fwhm_rad"):
-        if case.get(key):
-            raise ValueError(f"split-primary line roulette does not support {key}")
+    if case.get("mosaic_fwhm_rad"):
+        raise ValueError("split-primary line roulette does not support analytic mosaic_fwhm_rad")
+    sampling = case.get("mosaic_mc_sampling")
+    if sampling is not None and (sampling != "history" or not case.get("mosaic_mc_fwhm_rad")):
+        raise ValueError("split-primary mosaic_mc_sampling requires history and a mosaic width")
+    if case.get("mosaic_mc_fwhm_rad") and (
+        case.get("adaptive_precision") is not None or case.get("line_grid_policy") is not None
+    ):
+        raise ValueError("split-primary mosaic roulette requires fixed counts and an explicit grid")
     if case.get("cxr_source") == "none" or case.get("transport_mode") == "mixed":
         raise ValueError("split-primary line roulette requires native incoherent CXR")
 
@@ -166,6 +171,10 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
     if case.get("reflection_selection") is not None:
         raise ValueError("reflection selection with line roulette requires fixed counts")
     unsupported = (
+        (
+            policy.model == SPLIT_ROULETTE_MODEL and bool(case.get("mosaic_mc_fwhm_rad")),
+            "no split-primary mosaic",
+        ),
         (
             case.get("line_grid_policy") is not None and adaptive_roulette_grid_band(case) is None,
             "an explicit line grid, non-windowed kinematic-ceiling grid, or reference-band model",
