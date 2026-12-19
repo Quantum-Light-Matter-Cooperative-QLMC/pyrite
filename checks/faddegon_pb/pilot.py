@@ -6,6 +6,7 @@ Validation: faddegon-lead-bremsstrahlung
 import argparse
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from pyrite.montecarlo.transport.photon_coupling import (
     coupled_ledger_residual_eV,
     track_coupled_histories,
 )
+from pyrite.montecarlo.transport.photon_histories import daughter_stream_key, photon_stream_key
 from pyrite.montecarlo.transport.photon_navigation import PhotonCylinder
 from pyrite.montecarlo.transport.photon_reentry import scene_feedback_stage
 from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables, table_identity
@@ -179,7 +181,82 @@ def launch_batch(n, seed):
     }
 
 
-def score_rings(exits, n):
+class LayerTrace:
+    """Passive CPU observer for the cylinder. All indices refer to STACK_CM.
+
+    A scattered photon keeps its emission layer. A photon emitted by a
+    feedback electron or positron gets its own layer, even when the root
+    source_kind belongs to another material. No transport draws are added.
+    """
+
+    def __init__(self, stage):
+        self.stage = stage
+        self.birth = {}
+        self.crossings = []
+        self.entries = []
+
+    def __getattr__(self, name):
+        return getattr(self.stage, name)
+
+    def initial(self, primary, seed):
+        """Observe forward entries at the Pb front before photon feedback."""
+        lead = self.stage.regions[-1]
+
+        def observe(rows, visit_seed):
+            front = (np.abs(rows["position_ang"][:, 2]) < 1e-6) & (rows["direction"][:, 2] > 0)
+            self.entries.extend(
+                np.column_stack(
+                    (
+                        rows["species"][front],
+                        rows["kinetic_eV"][front],
+                        rows["direction"][front, 2],
+                    )
+                )
+            )
+            return lead.stage(rows, visit_seed)
+
+        regions = (*self.stage.regions[:-1], replace(lead, stage=observe))
+        return replace(self.stage, regions=regions)(primary, seed)
+
+    def __call__(self, rows, seed):
+        """Record the launch key of each photon from charged feedback."""
+        result = self.stage(rows, seed)
+        photons = result.photons
+        keep = photons["energy_eV"] > PHOTON_CUTOFF_EV
+        parent = rows["key"][photons["parent"][keep]]
+        keys = daughter_stream_key(parent, photons["ordinal"][keep])
+        self.record(keys, photons["position_ang"][keep])
+        return result
+
+    def record(self, keys, positions):
+        for key, z in zip(keys, positions[:, 2] / ANG_PER_CM, strict=True):
+            # The slabs are disjoint in z. Fail on a gap or ambiguous interface.
+            layers = [i for i, (_, lo, hi) in enumerate(STACK_CM) if lo <= z <= hi]
+            if len(layers) != 1 or key in self.birth:
+                raise ValueError(f"ambiguous emission at z={z} cm or duplicate photon key")
+            self.birth[key] = layers[0]
+
+    def scatter(self, interactions):
+        # Compton and Rayleigh continuations are daughter zero in queue order.
+        # Vacancy photons from this stack lie below the scoring threshold.
+        for key in interactions["key"]:
+            self.birth[daughter_stream_key(key, 0)] = self.birth[key]
+
+    def score(self, exits, accepted, ring):
+        for i in np.flatnonzero(accepted):
+            self.crossings.append(
+                (
+                    exits["history_id"][i],
+                    ring,
+                    exits["energy_eV"][i],
+                    self.birth[exits["key"][i]],
+                    exits["round"][i],
+                    exits["generation"][i],
+                )
+            )
+
+
+def score_rings(exits, n, trace=None):
     """Count escapes by primary, energy and polar angle on reference spheres."""
     position_cm = exits["position_ang"] / ANG_PER_CM
     direction = exits["direction"]
@@ -191,6 +268,8 @@ def score_rings(exits, n):
         cosine = (position_cm[:, 2] + distance * direction[:, 2]) / radius
         cos_upper, cos_lower = np.cos(np.deg2rad([upper, lower]))
         accepted = (cosine >= cos_upper) & (cosine < cos_lower)
+        if trace is not None:
+            trace.score(exits, accepted, len(values))
         histogram, _, _ = np.histogram2d(
             exits["history_id"][accepted],
             exits["energy_eV"][accepted] * 1e-6,
@@ -201,15 +280,18 @@ def score_rings(exits, n):
     return np.stack(values)
 
 
-def run_batch(stage, n, seed, backend):
+def run_batch(stage, n, seed, backend, trace=None):
     primary = launch_batch(n, seed)
-    charged = stage(primary, seed)
+    charged = stage(primary, seed) if trace is None else trace.initial(primary, seed)
     total = charged.escaped_eV + charged.deposited_eV + charged.binding_eV + charged.radiated_eV
     np.testing.assert_allclose(total, primary["kinetic_eV"], rtol=2e-12, atol=1e-8)
     photons = charged.photons
     keep = photons["energy_eV"] > PHOTON_CUTOFF_EV
     if not np.any(keep):
         return np.zeros((len(RINGS), n, len(EDGES_MEV) - 1))
+    if trace is not None:
+        keys = photon_stream_key(seed + 1, photons["parent"][keep], photons["ordinal"][keep])
+        trace.record(keys, photons["position_ang"][keep])
     coupled = track_coupled_histories(
         photons["position_ang"][keep],
         photons["direction"][keep],
@@ -221,7 +303,7 @@ def run_batch(stage, n, seed, backend):
         boxes=stage.boxes,
         seed=seed + 1,
         photon_cutoff_eV=PHOTON_CUTOFF_EV,
-        charged_stage=stage,
+        charged_stage=stage if trace is None else trace,
         width_ang=stage.width_ang,
         height_ang=stage.height_ang,
         backend=backend,
@@ -229,7 +311,9 @@ def run_batch(stage, n, seed, backend):
     np.testing.assert_allclose(coupled_ledger_residual_eV(coupled.ledger), 0.0, atol=1e-6)
     if np.any(coupled.charged["fate"] == "unresolved"):
         raise RuntimeError("photon-born charged feedback exhausted its round budget")
-    return score_rings(coupled.exits, n)
+    if trace is not None:
+        trace.scatter(coupled.interactions)
+    return score_rings(coupled.exits, n, trace)
 
 
 def main():
@@ -240,6 +324,11 @@ def main():
     parser.add_argument("--first-batch", type=int, default=0)
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--vacuum-air", action="store_true")
+    parser.add_argument(
+        "--tag-layers",
+        action="store_true",
+        help="Record photon birth layers and forward charged entries at Pb.",
+    )
     footprint = parser.add_mutually_exclusive_group()
     footprint.add_argument("--footprint-cm", type=float)
     footprint.add_argument(
@@ -249,6 +338,8 @@ def main():
     args = parser.parse_args()
     if args.batch_size < 1 or args.batches < 1 or args.first_batch < 0:
         parser.error("positive batch size and count, and a nonnegative first batch, are required")
+    if args.tag_layers and not args.cylinder:
+        parser.error("--tag-layers requires --cylinder")
     if args.cylinder and args.backend != "cpu":
         parser.error("the Pb cylinder requires the CPU backend")
     footprint_cm = 2 * RADIUS_CM if args.footprint_cm is None else args.footprint_cm
@@ -264,12 +355,28 @@ def main():
         args.backend, args.vacuum_air, footprint_cm, radiative_cutoff_eV, cylinder=args.cylinder
     )
     counts = []
+    crossings, entries = [], []
     for batch in range(args.first_batch, args.first_batch + args.batches):
-        tally = run_batch(stage, args.batch_size, 104200 + 2 * batch, args.backend)
+        trace = LayerTrace(stage) if args.tag_layers else None
+        tally = run_batch(stage, args.batch_size, 104200 + 2 * batch, args.backend, trace)
+        if trace is not None:
+            offset = (batch - args.first_batch) * args.batch_size
+            crossings.extend((offset + h, *row) for h, *row in trace.crossings)
+            entries.extend((batch, *row) for row in trace.entries)
         counts.append(tally)
         print(f"batch {batch}: ring totals {tally.sum(axis=(1, 2)).tolist()}", flush=True)
+    extra = {}
+    if args.tag_layers:
+        extra = dict(
+            crossings=np.asarray(crossings).reshape(-1, 6),
+            entries=np.asarray(entries).reshape(-1, 4),
+            layers=json.dumps(STACK_CM),
+        )
+    else:
+        del args.tag_layers
     np.savez_compressed(
         args.output,
+        **extra,
         counts=np.concatenate(counts, axis=1),
         rings=RINGS,
         edges_MeV=EDGES_MEV,

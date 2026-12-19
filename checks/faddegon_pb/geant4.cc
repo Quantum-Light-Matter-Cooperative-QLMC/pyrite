@@ -22,6 +22,7 @@
 #include "G4VUserDetectorConstruction.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
 #include "G4Version.hh"
+#include "G4VProcess.hh"
 #include "Randomize.hh"
 
 #include <cmath>
@@ -181,8 +182,8 @@ public:
 
 class Scorer : public G4UserSteppingAction {
 public:
-    Scorer(const Case& setup, const Events& event, std::ostream& output)
-        : setup_(setup), event_(event), output_(output) {}
+    Scorer(const Case& setup, const Events& event, std::ostream& output, bool tag)
+        : setup_(setup), event_(event), output_(output), tag_(tag) {}
     void UserSteppingAction(const G4Step* step) override {
         const auto* pre = step->GetPreStepPoint();
         const double energy = pre->GetKineticEnergy() / eV;
@@ -204,7 +205,15 @@ public:
             if (distance <= 0. || distance > length) continue;
             const double cosine = (start.z() + distance * direction.z()) / ring.radius;
             if (cosine >= ring.cosine_low && cosine < ring.cosine_high) {
-                output_ << event_.id << ',' << i << ',' << energy << '\n';
+                output_ << event_.id << ',' << i << ',' << energy;
+                if (tag_) {
+                    const auto* track = step->GetTrack();
+                    const auto* volume = track->GetLogicalVolumeAtVertex();
+                    const auto* creator = track->GetCreatorProcess();
+                    output_ << ',' << (volume ? volume->GetName() : "unknown")
+                            << ',' << (creator ? creator->GetProcessName() : "unknown");
+                }
+                output_ << '\n';
             }
         }
     }
@@ -212,12 +221,14 @@ private:
     const Case& setup_;
     const Events& event_;
     std::ostream& output_;
+    bool tag_;
 };
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 5) {
-        std::cerr << "usage: faddegon_pb_geant4 CASE HISTORIES SEED OUTPUT.csv\n";
+    const bool tag = argc == 6 && std::string(argv[5]) == "--tag-layers";
+    if (argc != 5 && !tag) {
+        std::cerr << "usage: faddegon_pb_geant4 CASE HISTORIES SEED OUTPUT.csv [--tag-layers]\n";
         return 2;
     }
     const Case setup(argv[1]);
@@ -226,7 +237,8 @@ int main(int argc, char** argv) {
     if (histories <= 0 || seed <= 0) return 2;
     std::ofstream output(argv[4]);
     output.exceptions(std::ios::badbit | std::ios::failbit);
-    output << "event,ring,energy_eV\n" << std::setprecision(17);
+    output << "event,ring,energy_eV" << (tag ? ",birth_volume,creator" : "") << '\n'
+           << std::setprecision(17);
 
     G4Random::setTheSeed(seed);
     G4RunManager run;
@@ -235,7 +247,7 @@ int main(int argc, char** argv) {
     auto* events = new Events();
     run.SetUserAction(new Gun(setup));
     run.SetUserAction(events);
-    run.SetUserAction(new Scorer(setup, *events, output));
+    run.SetUserAction(new Scorer(setup, *events, output, tag));
     run.Initialize();
     // Overlap probes and initialization must not consume the production stream.
     G4Random::setTheSeed(seed);
