@@ -157,6 +157,39 @@ The pilot checks energy closure and estimates cost and sampling variance.
 Its spectrum is exploratory until the geometry and numerical sensitivities
 are bounded at the experimental precision.
 
+### Radiation processes and production tags
+
+Neither the coupled PyRITE runs nor the Geant4 comparisons enable
+Cherenkov or transition radiation. The PyRITE pilot samples hard
+bremsstrahlung with BremsLib and tracks photons and charged descendants.
+It does not call the separate Cherenkov or transition-radiation scorers.
+The production continuum calculation below reports only the
+bremsstrahlung component. The Geant4 executable registers only
+[Geant4 11.4.2 electromagnetic Option 4](https://github.com/Geant4/geant4/blob/v11.4.2/source/physics_lists/constructors/electromagnetic/src/G4EmStandardPhysics_option4.cc)
+and accepts gamma tracks above 145 keV. The omission of these processes
+is a property of the simulation setup. The runs do not measure their
+physical contribution.
+
+For the coupled cylinder, add `--tag-layers` to the pilot command to
+record `crossings` and `entries` alongside the original tallies. Each
+crossing gives the shard-local primary index, ring index, photon energy
+in eV, birth layer index into `layers`, charged feedback round and photon
+generation in that round. Layer numbers keep their full-stack indices
+when air is removed. A scattered photon retains its birth layer. Radiation
+from a photon-born charged particle starts a new tag at its own emission
+point. Each entry gives the batch number, species, kinetic energy in eV
+and forward direction cosine of a charged particle crossing the Pb front
+face before photon feedback. These rows include charged secondaries and
+can contain multiple entries per incident electron.
+
+Set `TAG_LAYERS=1` in the Geant4 batch environment, or append
+`--tag-layers` to the executable command. The two extra CSV columns
+record the photon track's vertex volume and creator process. Geant4
+numbers volumes in input order, so compare material names across cases.
+Check the original per-primary counts or photon records before interpreting
+the tags. A change in a Pb-born yield when air is removed can include
+changes in the incident charged population and subsequent photon transport.
+
 ## Remote pilot results
 
 CPU array **22031** completed all eight shards with **1,024 incident
