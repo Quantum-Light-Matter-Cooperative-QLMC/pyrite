@@ -109,14 +109,31 @@ The explicit `reference-band-two-stratum-v2` model separates the two domains. Le
 
 For fixed-count v1 scoring with a measured-bandwidth ceiling, the mass screen and every weighted reduction must use the same ceiling-expanded resonance keep window. Each weighted call gets a private audit containing only the keep-window settings; only the mass-only screen contributes to the analog audit. This applies to both single-domain and partitioned reflection scoring. Historical v1 results made with a ceiling audit before this correction should be recomputed rather than reused as qualification evidence. This does not admit adaptive v1 measured-bandwidth scoring.
 
-Run provenance records the policy, threshold, retained counts, `line_mass_analog`, `line_mass_estimate` and `added_mass_variance`. These masses are unnormalized sums over the population. They count the full profile of each kept line, including any part beyond the grid ends, so they are not the integral of the spectrum over the axis; the two differed by $5\times10^{-4}$ on a 6759-node grid.
+The `line_roulette` record reports the analog sum `line_mass_analog` and its
+weighted estimate `line_mass_estimate` in photons/sr. Both include tails
+outside the axis. The analog plug-in estimate `analog_mass_variance` and
+conditional `added_mass_variance` have units of (photons/sr)². Divide the
+masses by the incident count `primaries` and the variances by its square
+to describe the per-primary mean. With one primary the analog variance is
+unknown. A measured reference band has separate `production_*` fields for
+the final axis. Older records may contain only the analog relative error.
+
+These variances describe whole profiles. On one 6759-node grid their mass
+differed from the in-axis integral by $5\times10^{-4}$ in relative terms.
+For an energy bin, a detector response or a band, apply the observable to
+each primary before computing its variance. Summing bin variances discards
+the correlations from the shared draw.
 
 ## Measured reflection selection (experimental)
 
-Fixed-count scoring applies line roulette after analog reflection selection.
-One screen covers the selected set, and the roulette pilot must fit inside the
-selection prefix. Checkpoint reline refuses this combination. A full case
-rerun rebuilds the selected set, production spectrum, and continuum share.
+Fixed-count scoring applies one screen after analog reflection selection.
+The roulette pilot must fit inside the prefix that survives the row budget.
+Completed cases retain the selection and roulette records through checkpoint
+resume and cache reuse. Full artifact replay and whole-electron streamed
+replay support automatic selection. Block restart and shard-summed scoring
+refuse roulette. Checkpoint reline refuses the combination because the
+selected set and continuum share must be rebuilt together. Rerun the full
+case to change it. Adaptive stopping remains unavailable for this combination.
 
 ## Combined detector-cone splitting (experimental)
 
@@ -201,7 +218,31 @@ The pooled best-arm gains (1.96× and 4.8×) apply only to N = 4096. The 128-his
 
 On the 1 MeV case the analog production pass was timed after #1390 and #1392 made the per-flush reduction cheaper. It took 180 s at N = 16 (285k rows) and 6413 s at N = 256 (5.2M rows), so the time grows faster than the row count: 0.63 ms per row against 1.24 ms. The arm above scored 67.8% of rows in 36% of the analog time, for a measured figure-of-merit gain of 2.3–2.5×. Its kept rows ran at the N = 16 rate of 0.65 ms per row. Part of that gain therefore comes from per-row cost falling with fewer rows scored, not from the variance trade alone; a linear cost model predicts 1.2×. Because per-row cost depends on N, a gain measured at one N does not transfer to another without a timed run.
 
-`reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
+The earlier scaling and mass studies are recorded under
+`thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov`
+in `checks/line_roulette_selection_1295_results.json`.
+
+### Paired production timings at fixed count
+
+The subsequent [paired benchmark](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1534)
+on an RTX 5080 used `checks/line_roulette_selection_1295.py production`
+at `b5f570c80`, profile `thick_hiE_1295_45deg`, MoS₂ at 1 MeV,
+1 mm thickness, 15° tilt and 256 primaries. Both arms were warmed.
+The keep fraction was 0.25, floor 0.1 and pilot 128. Selection, prefix,
+grid and continuum share agreed within each pair.
+
+| Seed offset | Analog wall (s) | Roulette wall (s) | Production FOM gain including screen | Whole-case FOM gain | Peak-scaled absolute bin error q50 / q95 |
+|---|---:|---:|---:|---:|---:|
+| 0 | 2942 | 2009 | 1.07× | 1.07× | 7.22e-6 / 0.01495 |
+| 1 | 3131 | 2188 | 1.19× | 1.19× | 8.29e-5 / 0.02646 |
+
+Both whole-profile gains fell below 1.5×. Both arms failed the variance
+of variance guard on both seeds. The bin errors compare paired spectra
+relative to the analog peak. They cannot establish precision in weak bins.
+The 5 MeV measured-grid warm-up failed truncation, leaving that comparison
+open. In a separate uniform original-history thinning experiment, peak
+heights fluctuated by 17–59% despite small integrated-yield differences.
+Neither result supports default thinning.
 
 ## Independent verification
 

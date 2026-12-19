@@ -22,11 +22,13 @@ PARTS = tuple({**CASE, "test_part": part} for part in range(2))
 
 
 @pytest.fixture
-def batch(monkeypatch):
+def batch(monkeypatch, request):
+    contributions = getattr(request, "param", MASSES)
+
     def score(segments, grid, case, *_args, Ne, truncation_audit=None, **_kwargs):
         part = case["test_part"]
         ids = segments["electron_id"]
-        masses = np.bincount(ids, weights=MASSES[part, ids], minlength=Ne)
+        masses = np.bincount(ids, weights=contributions[part, ids], minlength=Ne)
         total = float(masses.sum())
         values = np.zeros(grid.shape)
         if truncation_audit is not None:
@@ -71,6 +73,9 @@ def test_parts_share_one_selection_and_analog_audit(batch):
     added = (1 / screen.probability - 1) @ mass**2
     analog = N * np.var(mass, ddof=1)
     assert record["added_mass_variance"] == pytest.approx(added)
+    assert record["analog_mass_variance"] == pytest.approx(analog)
+    assert record["mass_units"] == "photons/sr"
+    assert record["mass_normalization"] == "whole-profile sum over incident primaries"
     assert record["mass_rse_analog"] == pytest.approx(np.sqrt(analog) / mass.sum())
     assert record["mass_rse_roulette"] == pytest.approx(np.sqrt(added) / mass.sum())
     assert record["mass_rse_combined"] == pytest.approx(np.sqrt(analog + added) / mass.sum())
@@ -111,11 +116,36 @@ def test_failed_part_does_not_commit_the_audit(batch, monkeypatch):
 def test_undefined_mass_rse_is_not_zero():
     screen = LineScreen(CASE, 1)
     record = screen.record()
+    assert record["analog_mass_variance"] is None
     assert record["mass_rse_analog"] is None
     assert record["mass_rse_roulette"] is None
     assert record["mass_rse_combined"] is None
     screen.mass[0] = 1.0
     record = screen.record()
+    assert record["analog_mass_variance"] is None
     assert record["mass_rse_analog"] is None
     assert record["mass_rse_roulette"] == 0.0
     assert record["mass_rse_combined"] is None
+
+
+WEAK = np.array([[4.0, 4.0, 8.0, 8.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0, 0.0, 1e-7]])
+
+
+@pytest.mark.parametrize("batch", [WEAK], indirect=True)
+def test_weak_feature_replicates_share_the_whole_primary_draw(batch):
+    # The only low-stratum primary carries a bright line and a weak satellite.
+    # With p=1/2 the satellite toggles between zero and twice its mean.
+    repeats = 1024
+    samples = np.empty((repeats, 2))
+    for seed in range(repeats):
+        screen = LineScreen({**CASE, "seed": seed}, N)
+        samples[seed] = screen.score_parts(replace(batch, truncation_audit=None), PARTS)
+    mean = WEAK.sum(axis=1) / N
+    satellite = WEAK[:, -1] / N
+    # Both bins must contain exactly the same signed fluctuation.
+    signs = np.where(samples[:, 1] > 0, 1, -1)
+    np.testing.assert_allclose(samples, mean + signs[:, None] * satellite, rtol=1e-14, atol=0)
+    # Five standard errors for a fair draw. The variance deficit for this
+    # two-point population is exactly the squared sample-mean error.
+    assert np.all(np.abs(samples.mean(axis=0) - mean) < 5 * satellite / np.sqrt(repeats))
+    np.testing.assert_allclose(samples.var(axis=0), satellite**2, rtol=25 / repeats, atol=0)

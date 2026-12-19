@@ -314,6 +314,7 @@ class LineScreen:
         masses = self.mass if masses is None else masses
         analog = float(self.n * np.var(masses, ddof=1)) if self.n > 1 else None
         return {
+            "analog_mass_variance": analog,
             "mass_rse_analog": None if total <= 0 or analog is None else sqrt(analog) / total,
             "mass_rse_roulette": None if total <= 0 else sqrt(added) / total,
             "mass_rse_combined": (
@@ -347,10 +348,9 @@ class LineScreen:
     def record(self) -> dict[str, Any]:
         """Provenance and the conditional variance of the summed line mass.
 
-        Masses are unnormalized whole-profile sums over the population, so
-        ``added_mass_variance`` carries no ``1/N**2``. ``line_mass_analog`` has
-        no roulette noise; it counts the full profile of each kept line, also
-        beyond the grid ends.
+        Whole-profile masses sum photons/sr over incident primaries, including
+        profile tails beyond the axis. Both analog and added variances are
+        in (photons/sr)^2. Divide by N^2 for the variance of a per-primary mean.
         """
         culled = self.probability < 1.0
         estimate = float(self.mass[self.kept] @ (1.0 / self.probability[self.kept]))
@@ -367,6 +367,8 @@ class LineScreen:
             "rows": int(self.rows.sum()),
             "rows_scored": int(self.rows[self.kept].sum()),
             "line_mass_analog": total,
+            "mass_units": "photons/sr",
+            "mass_normalization": "whole-profile sum over incident primaries",
             "line_mass_estimate": estimate,
             "added_mass_variance": added,
             **self._mass_uncertainty(total, added),

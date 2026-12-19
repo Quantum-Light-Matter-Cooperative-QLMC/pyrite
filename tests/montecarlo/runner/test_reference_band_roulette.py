@@ -134,6 +134,7 @@ def test_extension_keeps_reference_draws_and_production_audit(monkeypatch, floor
     added = float((1.0 / short.probability - 1.0) @ SHORT_MASS**2)
     assert record["screen_band_eV"] == list(REFERENCE)
     assert record["scoring_band_eV"] == [500.0, 2000.0]
+    assert record["production_analog_mass_variance"] == pytest.approx(6 * SHORT_MASS.var(ddof=1))
     assert record["production_added_mass_variance"] == pytest.approx(added)
     assert record["production_line_mass_estimate"] == pytest.approx(expected)
     assert record["production_mass_rse_combined"] == pytest.approx(

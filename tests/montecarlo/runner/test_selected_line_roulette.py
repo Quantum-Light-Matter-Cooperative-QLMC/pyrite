@@ -116,3 +116,69 @@ def test_selected_roulette_requires_fixed_counts():
             {"line_roulette": policy, "reflection_selection": SELECTION, "adaptive_precision": {}},
             8,
         )
+
+
+@pytest.mark.slow
+def test_selected_roulette_replay(tmp_path, monkeypatch):
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.montecarlo.trajectories import TrajectoryCapture, read_trajectory_artifact
+    from pyrite.runs.run import run_sweep
+    from tests.montecarlo.spectrum.test_line_roulette import _assert_same_selection
+
+    monkeypatch.setattr(rc, "SELECTION_HISTORIES", 2)
+    case, _ = _transported()
+    case = {
+        **case,
+        "reflection_selection": {**SELECTION, "automatic": True},
+        "line_roulette": LineRoulette(floor=0.25, pilot_histories=2).to_dict(),
+    }
+    capture = TrajectoryCapture(root=str(tmp_path / "traj"))
+
+    def sweep(stem, **kwargs):
+        results = {}
+        run_sweep(
+            [case],
+            results,
+            checkpoint_path=str(tmp_path / stem),
+            progress=False,
+            max_workers=0,
+            content_key_fn=case_content_key,
+            **kwargs,
+        )
+        return results[case["name"]][case["E0_keV"]]
+
+    live = sweep("selected", trajectory_capture=capture)
+    path = capture.path_for(case)
+    assert live["line_roulette"]["primaries_at_floor"] > 0
+    assert case_content_key(case) != case_content_key(
+        {k: v for k, v in case.items() if k != "line_roulette"}
+    )
+    monkeypatch.setattr(runner, "_transport_case", lambda *a, **kw: pytest.fail("retransported"))
+    for replay in (
+        sweep("selected", cache_read=False),
+        sweep("other"),
+        runner.spectrum_from_artifact(read_trajectory_artifact(path)),
+        runner.stream_spectrum_from_artifact(path, max_segments=1),
+    ):
+        assert_same_selection(replay["reflection_selection"], live["reflection_selection"])
+        _assert_same_selection(replay["line_roulette"], live["line_roulette"])
+        assert replay.get("brem_lattice_share") == live.get("brem_lattice_share")
+        for key in ("spec", "spec_characteristic", "brem_wide", "brem"):
+            np.testing.assert_allclose(replay[key], live[key], rtol=SELECTED_RTOL, atol=0)
+
+
+def test_selected_roulette_refuses_partial_population_routes(tmp_path):
+    from pyrite.montecarlo.runner.shard_scoring import refuse_shard_scoring
+    from pyrite.montecarlo.runner.stream_checkpoint import checkpoint_run
+
+    case = {
+        "reflection_selection": {**SELECTION, "automatic": True},
+        "line_roulette": LineRoulette(floor=0.25).to_dict(),
+    }
+    with pytest.raises(ValueError, match="line roulette keeps"):
+        refuse_shard_scoring(case)
+    with (
+        pytest.raises(ValueError, match="block restart requires"),
+        checkpoint_run(case, 1, "per-electron", tmp_path),
+    ):
+        pytest.fail("restart admitted a partial roulette population")
