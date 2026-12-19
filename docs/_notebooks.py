@@ -892,6 +892,23 @@ def restore_session_notebook(source, descriptor, snapshot, *, exact=False):
         convert_from_ir_to_ipynb(app, sort_mode="top-down", session_view=session_view),
         as_version=4,
     )
+    # Standalone mo.ui.matplotlib embeds its rendered PNG inside the selection
+    # overlay. MyST-NB cannot hydrate that widget. Keep the native session intact.
+    for cell in notebook.cells:
+        for output in cell.get("outputs", []):
+            data = output.get("data", {})
+            markup = data.get("text/html", "")
+            if not markup.startswith("<marimo-ui-element") or "<marimo-matplotlib " not in markup:
+                continue
+            chart = re.fullmatch(
+                r"<marimo-ui-element[^>]*><marimo-matplotlib [^>]*"
+                r"data-chart-base64='&quot;data:image/png;base64,([A-Za-z0-9+/=]+)&quot;'"
+                r"[^>]*></marimo-matplotlib></marimo-ui-element>",
+                markup,
+            )
+            if not chart or len(data) != 1:
+                raise ValueError(f"{source.name}: unsupported Matplotlib selection output")
+            output.data = nbformat.from_dict({"image/png": chart[1]})
     notebook = captured_notebook(source, notebook, descriptor["footer"])
     # captured_notebook adds presentation metadata; don't claim that rendering
     # a prose edit or a new release actually executed that source/version.

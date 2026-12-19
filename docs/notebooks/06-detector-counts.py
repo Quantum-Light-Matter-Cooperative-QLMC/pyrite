@@ -159,7 +159,7 @@ def _(panel, result):
 
 
 @app.cell
-def _(count_image, expected_image, plt):
+def _(count_image, expected_image, mo, plt):
     fig_counts, _axes = plt.subplots(1, 2, figsize=(9, 4.2), layout="constrained")
     _maximum = max(float(expected_image.max()), float(count_image.max()))
     for _ax, _image, _title in zip(
@@ -173,7 +173,32 @@ def _(count_image, expected_image, plt):
         _ax.set_xticks((0, 5, 10, 15))
         _ax.set_yticks((0, 5, 10, 15))
     fig_counts.colorbar(_artist, ax=_axes, label="Counts / pixel in 1 s ([0.5, 4) keV)")
-    fig_counts  # noqa: B018 - marimo captures the final expression
+    pixel_plot = mo.ui.matplotlib(_axes[0], debounce=True)
+    pixel_plot  # noqa: B018
+    return (pixel_plot,)
+
+
+@app.cell(hide_code=True)
+def _(count_image, expected_image, mo, pixel_plot):
+    import numpy as np
+
+    _selection = pixel_plot.value
+    _message = (
+        "In a live notebook, drag over the **left image** to compare counts for "
+        "the same pixels in both panels. Shift-drag for a freehand region. "
+        "Moving the selection keeps the same Poisson draw."
+    )
+    if _selection:
+        _rows, _cols = np.indices(expected_image.shape)
+        _mask = _selection.get_mask(_cols.ravel(), _rows.ravel()).reshape(expected_image.shape)
+        _message = "No pixel centers selected. Try a larger region on the left."
+        if _mask.any():
+            _message = (
+                f"**{_mask.sum()} pixels** in 1 s · "
+                f"**{expected_image[_mask].sum():,.2f}** expected counts · "
+                f"**{count_image[_mask].sum():,}** simulated counts"
+            )
+    mo.md(_message)
     return
 
 

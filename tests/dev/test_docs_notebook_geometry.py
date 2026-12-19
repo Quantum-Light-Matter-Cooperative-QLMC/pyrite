@@ -31,7 +31,6 @@ def test_all_notebooks_bootstrap_tables_before_simulation():
     names = (
         "01-first-spectrum",
         "02-understanding-results",
-        "03-pxr-line-energies",
         NAME,
         "05-angular-radiation-distributions",
         "06-detector-counts",

@@ -75,7 +75,7 @@ def _(pyrite):
 
 
 @app.cell
-def _(fields, np, plt):
+def _(fields, mo, np, plt):
     from scipy.constants import physical_constants
 
     electron_rest_keV = physical_constants["electron mass energy equivalent in MeV"][0] * 1_000
@@ -84,9 +84,11 @@ def _(fields, np, plt):
     mean_energy_keV = float(np.sum(record_weight * record_energy_keV))
 
     fig_phase, _ax = plt.subplots(figsize=(7, 4), layout="constrained")
+    x_um = fields["x"] * 1e6
+    slope_mrad = fields["Bx"] / fields["Bz"] * 1e3
     _points = _ax.scatter(
-        fields["x"] * 1e6,
-        fields["Bx"] / fields["Bz"] * 1e3,
+        x_um,
+        slope_mrad,
         c=record_energy_keV,
         s=2_000 * record_weight,
         cmap="viridis",
@@ -95,8 +97,31 @@ def _(fields, np, plt):
         xlabel="Snapshot x (µm)", ylabel="x′ = Bx / Bz (mrad)", title="Imported x–x′ phase space"
     )
     fig_phase.colorbar(_points, ax=_ax, label="Electron kinetic energy (keV)")
-    fig_phase  # noqa: B018
-    return mean_energy_keV, record_energy_keV, record_weight
+    phase_plot = mo.ui.matplotlib(_ax, debounce=True)
+    phase_plot  # noqa: B018
+    return mean_energy_keV, phase_plot, record_energy_keV, record_weight, slope_mrad, x_um
+
+
+@app.cell(hide_code=True)
+def _(mo, phase_plot, record_energy_keV, record_weight, slope_mrad, x_um):
+    _selection = phase_plot.value
+    _message = (
+        "In a live notebook, drag a box or Shift-drag a lasso around a cluster. "
+        "Compare its share of the beam weight with its share of the records. "
+        "Both simulations below still use their original beams."
+    )
+    if _selection:
+        _mask = _selection.get_mask(x_um, slope_mrad)
+        _weight = record_weight[_mask].sum()
+        _message = "No record centers selected. Include a marker center."
+        if _weight > 0:
+            _mean = (record_energy_keV[_mask] * record_weight[_mask]).sum() / _weight
+            _message = (
+                f"**{_mask.sum()} of {len(x_um)} records** carry **{_weight:.1%}** "
+                f"of the beam weight. Their weighted mean energy is **{_mean:.2f} keV**."
+            )
+    mo.md(_message)
+    return
 
 
 @app.cell

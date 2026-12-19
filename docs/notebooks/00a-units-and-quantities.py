@@ -361,7 +361,7 @@ def _(np, ureg):
 
 
 @app.cell
-def _(in_keV, integral_per_eV, integral_per_keV, plt, source):
+def _(in_keV, integral_per_eV, integral_per_keV, mo, plt, source):
     fig_density, ax_density = plt.subplots(figsize=(7, 3.8), layout="constrained")
     energy_keV = in_keV.photon_energy.magnitude
     ax_density.plot(
@@ -384,7 +384,31 @@ def _(in_keV, integral_per_eV, integral_per_keV, plt, source):
     ax_density.legend(fontsize=8)
     ax_density.grid(alpha=0.25)
     assert abs(integral_per_eV - integral_per_keV) < 1e-12
-    fig_density  # noqa: B018 - display the conversion comparison
+    density_plot = mo.ui.matplotlib(ax_density, debounce=True)
+    density_plot  # noqa: B018
+    return density_plot, energy_keV
+
+
+@app.cell(hide_code=True)
+def _(density_plot, energy_keV, in_keV, mo, source):
+    _selection = density_plot.value
+    _message = (
+        "In a live notebook, drag a box around part of the solid curve. "
+        "Compare the highest selected sample in both unit systems."
+    )
+    if _selection:
+        _density = in_keV.density.magnitude
+        _mask = _selection.get_mask(energy_keV, _density)
+        _message = "No samples on the solid curve. Try a wider box."
+        if _mask.any():
+            _peak = _density[_mask].argmax()
+            _message = (
+                f"At **{energy_keV[_mask][_peak]:.3f} keV**, the same density is "
+                f"**{_density[_mask][_peak]:.3g} per keV** or "
+                f"**{source.density[_mask][_peak]:.3g} per eV** "
+                "(photons per incident electron per steradian)."
+            )
+    mo.md(_message)
     return
 
 

@@ -182,10 +182,13 @@ def test_line_energy_notebook_cpu_smoke(monkeypatch):
     spec = importlib.util.spec_from_file_location("line_energy_notebook", path)
     notebook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(notebook)
-    # Notebook startup fetches data for users, but unit tests must stay offline.
+    # The analytic line calculation only needs the packaged catalog.
     import pyrite
 
-    monkeypatch.setattr(pyrite, "fetch_tables", lambda: [])
+    monkeypatch.setattr(pyrite, "fetch_tables", lambda: pytest.fail("unexpected table download"))
+    monkeypatch.setattr(
+        pyrite.execution, "warm_cache", lambda: pytest.fail("unexpected JIT warmup")
+    )
     _, definitions = notebook.app.run()
     # Five reference beam energies plus the slider-selected one.
     energies = definitions["lines_eV"]
