@@ -61,6 +61,26 @@ must keep an exact implementation, put
 Use the rule name from the diagnostic and identify the execution or evidence
 constraint. Scripts with no PyRITE import are outside the rule.
 
+## Faddegon Pb air-removal diagnostic
+
+Replay the exploratory pair, or collect the independent repeat after checking
+the transferred shard hashes against the remote files. Keep the two samples
+separate. The repeat uses batches 40000–48191 and reads only
+`{baseline,vacuum}/cylinder-0.npz` through `cylinder-127.npz` under the supplied
+directory. Smoke files contribute no counts.
+
+```bash
+pixi run --locked python checks/faddegon_pb/paired.py checks/faddegon_pb/layers-24586-24588-24590.npz
+pixi run --locked python checks/faddegon_pb/paired.py scratch/repeat.npz --collect scratch/independent
+```
+
+Counts and means list air first, vacuum second. Changes are vacuum minus air.
+The primary comparison uses 0.760–1.780 MeV in the 1 m, 3.5°–4.5° ring.
+Yield changes and their paired MC standard errors are in photons per steradian
+per incident electron. Pb births in that band, total yield above 145 keV and
+mean forward entry angle in degrees are secondary diagnostics. See the
+[analysis and limits](../docs/validation/radiation-physics/faddegon-lead-bremsstrahlung.md#photon-origins-in-the-complete-apparatus).
+
 ## Free-threaded scoring lanes
 
 The #2013 experiment reruns the four #2009 arms through the production
@@ -275,6 +295,7 @@ the same catalog, precision and GPU.
 | `flight_coherence.py` in `mev_full_track/` | Compares independent-flight and per-electron coherent CXR on identical 1 GeV Si paths at three photon grid spacings. |
 | `model_audit.py` in `mev_full_track/` | Measures the 100 MeV handoff, matched stopping and SLAC E146 gold spectral ratios before and after response folding (#440, #2065). |
 | `patch_brem_model.py` in `mev_full_track/` | Switches the primary electron to a native Geant4 bulk bremsstrahlung model above 100 MeV for the #440 controls. |
+| `paired.py` (under `faddegon_pb/`) | Compare tagged Pb cylinder runs with and without upstream air (#1042). Diagnostic only. |
 | `pilot.py` (under `faddegon_pb/`) | Coupled PyRITE electron and photon pilot for a measured 15.18 MeV Pb spectrum at 4° (#1042). |
 | `production.py` (under `faddegon_pb/`) | Batch spectra at 3.5°, 4°, and 4.5° from the production BremsLib estimator for the Faddegon Pb geometry approximation (#1042). |
 | `photon_full_track/` | Thick stopping W/Si targets at 0.3–10 MeV: Geant4 photon-only transport against weighted PyRITE aperture spectra. Compact independent-history blocks pin the historical 98/100 Auger-off result and the complete-cascade 100/100 corrected matrix that anchors the claim. `alloy_fluorescence.py` anchors GaAs secondary fluorescence against Geant4 Livermore; `annihilation_escape.py` covers 511 keV escape (#341). |
@@ -618,6 +639,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `geant4_performance/absorbing_accuracy.py` | Local CPU/I/O only; no transport | Held-out #1601 sample records and the absorbing plan | Accuracy reference per scene; never a timing ratio or physics verdict |
 | `geant4_performance/spectral_tally.py` | Imported by `geant4_spectral.py`; local CPU/I/O | g4bench tally files; NumPy | Tally parsing, merge refusal and raw-row oracle; no verdict |
 | `geant4_performance/geant4_spectral.py` | `--raw-audit` and smoke: local or remote CPU, small N; reference/timing shards: remote CPU (qlmc-queen `cpu-dedicated`) | Release+MT g4bench with Geant4 11.4.2 data, #1660 forward manifest | Tally integrity, effective-physics audit and timing intervals; never a cross-engine verdict |
+| `faddegon_pb/paired.py` | Local CPU, seconds | Tagged pair archive or two complete arrays of 128 shards | JSON counts, paired yield and angle changes with MC errors, optional NPZ archive |
 | `faddegon_pb/pilot.py` | Remote CPU or CUDA pilot | SBETHE, ELSEPA, BremsLib and photon interaction tables | Per-primary photon counts and run inputs in NPZ |
 | `faddegon_pb/production.py` | Remote CPU batch spectra | SBETHE, ELSEPA and BremsLib tables | Per-batch spectral densities, integrated yields and seeds in NPZ |
 | `geant4_performance/compare_forward_spectra.py` | Bounded CPU capture and replay, or plot from saved records | Installed PyRITE tables and Geant4 11.4.2 Release+MT g4bench with the 2BS generator, or matching archived Geant4 shards | PNG and CSV of absolute pilot spectra with primary-level standard errors; no verdict |

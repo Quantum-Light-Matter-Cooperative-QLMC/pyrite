@@ -33,8 +33,9 @@ def test_reference_spheres():
 def test_cylinder_charged_streams():
     # Arrays 22031 and 23449 reused charged keys despite different beam seeds.
     launch = runpy.run_path(str(BENCH / "pilot.py"))["launch_batch"]
-    keys = [launch(8, 104200 + 2 * batch)["key"] for batch in range(128, 9344)]
-    assert np.unique(np.concatenate(keys)).size == 73728
+    schedules = (range(128, 9344), range(40000, 48192))
+    keys = [launch(8, 104200 + 2 * batch)["key"] for batches in schedules for batch in batches]
+    assert np.unique(np.concatenate(keys)).size == 139264
 
 
 @pytest.mark.parametrize(
@@ -278,3 +279,30 @@ def test_paired_lead_entries():
         tolerance = 0.05 if column == 2 else 0.0005
         assert means[1] - means[0] == pytest.approx(shift, abs=tolerance)
         assert delta.std() * math.sqrt(delta.size - 1) == pytest.approx(error, abs=tolerance)
+
+
+def test_paired_air_removal_summary():
+    summarize = runpy.run_path(str(BENCH / "paired.py"))["summarize"]
+    with np.load(TAGGED) as data:
+        result = summarize(data)
+    for name, counts, change, se in [
+        ("band", [330, 271], -0.118, 0.047),
+        ("band_Pb", [282, 235], -0.094, 0.045),
+        ("integrated", [994, 974], -0.040, 0.085),
+    ]:
+        assert result[name]["counts"] == counts
+        assert result[name]["change"] == pytest.approx(change, abs=0.0005)
+        assert result[name]["se"] == pytest.approx(se, abs=0.0005)
+    assert result["entry_angle_deg"]["change"] == pytest.approx(-0.050, abs=0.0005)
+    assert result["entry_angle_deg"]["se"] == pytest.approx(0.020, abs=0.0005)
+
+
+def test_paired_collection_rejects_reused_schedule(tmp_path):
+    collect = runpy.run_path(str(BENCH / "paired.py"))["collect"]
+    baseline = tmp_path / "baseline"
+    baseline.mkdir()
+    with np.load(BENCH / "cylinder-24113.npz") as original:
+        settings = json.loads(original["settings"][0]) | {"tag_layers": True}
+    np.savez(baseline / "cylinder-0.npz", settings=json.dumps(settings))
+    with pytest.raises(ValueError, match="settings"):
+        collect(tmp_path, 40000)
