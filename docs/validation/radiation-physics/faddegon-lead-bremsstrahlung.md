@@ -600,6 +600,94 @@ experimental uncertainty to a spectral band.
 | 8.540–12.580 | 0.124 ± 0.016 | +0.016 ± 0.017 |
 | 12.580–15.630 | 0.018 ± 0.006 | −0.003 ± 0.006 |
 
+### Cylinder sensitivities
+
+PyRITE replayed 24113 with one change at a time. Array **24250** lowered
+the hard separator from 100 to 50 keV (`--radiative-cutoff-keV 50`).
+Array **24252** removed both air slabs (`--vacuum-air`), leaving all
+solid positions fixed. Both used the 24113 deployment and batch schedule.
+For each incident electron subtract its baseline count from the variant
+count before computing the standard error. Matching launches preserves
+the pairing even when subsequent interactions diverge.
+
+Geant4 job **24265** used the same deployment and the verified executable,
+libraries and data of 23631. Each of three cases used 16 shards of 32,768
+electrons. The seeds were `1042000 + 1009 * i` with indices 16–31 at
+15.1041 MeV, 32–47 at 15.2559 MeV and 48–63 at 15.18 MeV without air.
+Use independent MC errors for differences from the 23631 baseline.
+
+| Change | Yield ± MC error | Change from engine baseline ± MC error |
+|---|---:|---:|
+| PyRITE, 50 keV separator | 1.933 ± 0.062 | −0.050 ± 0.051 |
+| PyRITE, remove air | 1.943 ± 0.062 | −0.040 ± 0.085 |
+| Geant4, −0.5% beam energy | 1.876 ± 0.022 | +0.039 ± 0.030 |
+| Geant4, +0.5% beam energy | 1.903 ± 0.022 | +0.067 ± 0.031 |
+| Geant4, remove air | 1.868 ± 0.022 | +0.031 ± 0.030 |
+
+All yields are photons per steradian per incident electron above 145 keV
+in the 1 m, 3.5°–4.5° ring. Both PyRITE changes fall within one paired
+standard error. The separator change remains too uncertain to exclude a
+5% effect. The two Geant4 energy variations share a baseline. Their
+direct high-minus-low difference is +0.028 ± 0.031. Removing the air
+tests the contribution of those slabs, including scattering of charged
+particles. It does not estimate the uncertainty in air composition.
+
+### Photon origins in the complete apparatus
+
+The tagged replays used revision
+`bd2bdef3f35194784d9de3f910bc9329e803690b`, deployment manifest SHA-256
+`e99102ab9c9037cd7a36e134ad569542bdd402d73c4980230b3dace4495a8b7a`,
+and the [production tags](#radiation-processes-and-production-tags).
+Arrays **24588** and **24590** reproduced every per-primary count in
+24113 and 24252 across all three rings and 54 energy bins. Smoke jobs
+24587 and 24589 are excluded. Job **24586** reproduced all 29,940
+Geant4 crossing records from 23631 and the no-air case of 24265,
+including primary indices, ring indices and photon energies.
+
+The table counts photons in the **0.760–1.780 MeV** band in the 1 m
+ring at 3.5°–4.5°. Compare counts within each engine. PyRITE used 65,536
+electrons per configuration and Geant4 used 524,288.
+
+| Birth material | PyRITE with air | PyRITE without air | Geant4 with air | Geant4 without air |
+|---|---:|---:|---:|---:|
+| Ti | 20 | 20 | 141 | 138 |
+| Air | 0 | 0 | 3 | 0 |
+| Si | 10 | 4 | 37 | 48 |
+| Steel | 18 | 12 | 108 | 114 |
+| Pb | 282 | 235 | 1,900 | 1,914 |
+| Total | 330 | 271 | 2,189 | 2,214 |
+
+Removing air gave 59 fewer PyRITE hits in this band. **47 of the 59**
+came from the change in Pb-born counts. The total and Pb-only changes
+were −0.118 ± 0.047 and −0.094 ± 0.045 photons per steradian per incident
+electron. The band was selected after inspecting the full spectrum.
+Above 145 keV over the full energy range, zero of 994 PyRITE hits and
+7 of 7,367 Geant4 hits originated in air. All seven were bremsstrahlung.
+Zero observed hits at the smaller exposure allow a nonzero air yield.
+
+PyRITE recorded 65,960 forward electron entries at the Pb front with
+air and 65,954 without air before photon feedback. Mean polar angle
+fell from 5.041° to 4.990° (change −0.050° ± 0.020°), and mean kinetic
+energy rose from 14.766 to 14.775 MeV (change +8.3 ± 8.0 keV). These
+means weight each entry equally, including secondary and repeat entries.
+Compute polar angle from the inverse cosine of the forward direction
+cosine. Estimate the error on each difference by deleting the same
+eight-electron batch from both samples in turn and applying the
+jackknife over all 8,192 batches. The data localize the count change
+to photons born mainly in Pb. They cannot establish how much arose
+from the shift in entry angles, later transport or sampling fluctuations.
+
+The archives in `checks/faddegon_pb/` retain the per-primary data and
+shard hashes. The tagged archive prefixes the two configurations with
+`baseline_` and `vacuum_` and offsets primary indices into shard order.
+
+| Archive | SHA-256 |
+|---|---|
+| `cylinder-24250.npz` | `57462afc37a014ead68b1b9ca273e0a7ff3ee281520800d5d380d546bcc9b976` |
+| `cylinder-24252.npz` | `8312030d8b9d28906c1c517ef3089aa204183637590e81793c7fc4847bc6a295` |
+| `geant4-24265.npz` | `00e1c7d5b34293a18f45cc0c929257935a45329d3922821d0b13cc0dd3836573` |
+| `layers-24586-24588-24590.npz` | `09fdc9de2b64140c30626dda7181979b50b7ac0f3b6f2b735dea7c1896380a5e` |
+
 ### Air slabs in vacuum
 
 To isolate photons produced in air, remove every solid from the cylinder

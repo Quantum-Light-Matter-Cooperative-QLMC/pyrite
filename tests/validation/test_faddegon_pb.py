@@ -200,3 +200,81 @@ def test_birth_layer_follows_scatter_and_resets_on_feedback():
     assert trace.birth[daughter(feedback, 0)] == 5
     with pytest.raises(ValueError, match="ambiguous emission"):
         trace.record([np.uint64(13)], np.array([[0, 0, -1e8]]))
+
+
+TAGGED = BENCH / "layers-24586-24588-24590.npz"
+
+
+def test_cylinder_sensitivity_archives():
+    for name, digest in {
+        "cylinder-24250.npz": "57462afc37a014ead68b1b9ca273e0a7ff3ee281520800d5d380d546bcc9b976",
+        "cylinder-24252.npz": "8312030d8b9d28906c1c517ef3089aa204183637590e81793c7fc4847bc6a295",
+        "geant4-24265.npz": "00e1c7d5b34293a18f45cc0c929257935a45329d3922821d0b13cc0dd3836573",
+        TAGGED.name: "09fdc9de2b64140c30626dda7181979b50b7ac0f3b6f2b735dea7c1896380a5e",
+    }.items():
+        assert hashlib.sha256((BENCH / name).read_bytes()).hexdigest() == digest
+
+    with np.load(BENCH / "cylinder-24113.npz") as base:
+        counts = base["counts"][0].sum(axis=1, dtype=np.int64)
+    omega = 4 * math.pi * math.sin(math.radians(4)) * math.sin(math.radians(0.5))
+    for job, shift, error in [(24250, -0.050, 0.051), (24252, -0.040, 0.085)]:
+        with np.load(BENCH / f"cylinder-{job}.npz") as data:
+            # Cast before subtracting the unsigned archive counts.
+            change = (data["counts"][0].sum(axis=1, dtype=np.int64) - counts) / omega
+            assert change.mean() == pytest.approx(shift, abs=0.0005)
+            assert change.std(ddof=1) / math.sqrt(change.size) == pytest.approx(error, abs=0.0005)
+    with np.load(BENCH / "geant4-24265.npz") as data:
+        assert [np.count_nonzero(data[k]["ring"] == 0) for k in ("low", "high", "vacuum")] == [
+            7523,
+            7634,
+            7493,
+        ]
+
+
+@pytest.mark.parametrize(
+    ("arm", "job", "g4_file", "field", "births", "g4_lead", "g4_air"),
+    [
+        ("baseline", 24113, "geant4-23631.npz", "hits", [20, 0, 10, 0, 18, 282], 1900, 3),
+        ("vacuum", 24252, "geant4-24265.npz", "vacuum", [20, 0, 4, 0, 12, 235], 1914, 0),
+    ],
+)
+def test_tagged_replay(arm, job, g4_file, field, births, g4_lead, g4_air):
+    with np.load(TAGGED) as tagged, np.load(BENCH / f"cylinder-{job}.npz") as data:
+        primary, ring, energy, layer, _, _ = tagged[arm + "_crossings"].T
+        bins = np.searchsorted(data["edges_MeV"], energy * 1e-6, side="right") - 1
+        original = data["counts"]
+        replay = np.zeros_like(original)
+        np.add.at(replay, (ring.astype(int), primary.astype(int), bins), 1)
+        np.testing.assert_array_equal(replay, original)
+        band = (ring == 0) & (energy >= 760000) & (energy < 1780000)
+        np.testing.assert_array_equal(np.bincount(layer[band].astype(int)), births)
+        hits = tagged[arm + "_g4_hits"]
+
+    with np.load(BENCH / g4_file) as ref:
+        for key in ("event", "ring", "energy_eV"):
+            np.testing.assert_array_equal(hits[key], ref[field][key])
+    band = (hits["ring"] == 0) & (hits["energy_eV"] >= 760000) & (hits["energy_eV"] < 1780000)
+    assert np.count_nonzero(np.char.startswith(hits["layer"][band], "lead")) == g4_lead
+    assert np.count_nonzero(np.char.startswith(hits["layer"][band], "air")) == g4_air
+
+
+def test_paired_lead_entries():
+    # Pair whole launch batches, since secondary entries are correlated.
+    with np.load(TAGGED) as data:
+        air, vacuum = (data[k + "_entries"] for k in ("baseline", "vacuum"))
+    assert (len(air), len(vacuum)) == (65960, 65954)
+    for column, shift, error in [(2, 8.3, 8.0), (3, -0.050, 0.020)]:
+        means, replicates = [], []
+        for rows in (air, vacuum):
+            batch = rows[:, 0].astype(int) - 1152
+            values = (
+                rows[:, column] / 1000 if column == 2 else np.degrees(np.arccos(rows[:, column]))
+            )
+            means.append(values.mean())
+            sums = np.bincount(batch, weights=values, minlength=8192)
+            sizes = np.bincount(batch, minlength=8192)
+            replicates.append((values.sum() - sums) / (values.size - sizes))
+        delta = replicates[1] - replicates[0]
+        tolerance = 0.05 if column == 2 else 0.0005
+        assert means[1] - means[0] == pytest.approx(shift, abs=tolerance)
+        assert delta.std() * math.sqrt(delta.size - 1) == pytest.approx(error, abs=tolerance)
