@@ -36,7 +36,9 @@ def angle_features(segments, n_hat, n):
     if np.any((ids < 0) | (ids >= n)):
         raise ValueError("primary IDs outside original incident population")
     direction = np.asarray(segments["v_hat"], dtype=float)
-    energy = np.asarray(segments.get("E_repr_keV", segments["E_keV"]), dtype=float)
+    energy = np.asarray(
+        segments["E_repr_keV"] if "E_repr_keV" in segments else segments["E_keV"], dtype=float
+    )
     length = np.asarray(segments["L_ang"], dtype=float)
     theta = np.arccos(np.clip(direction @ np.asarray(n_hat), -1, 1))
     local = theta * (1 + energy / 510.99895)
@@ -101,6 +103,29 @@ def spectral_importance(contributions, widths, chunk=2048):
     return np.sqrt(score)
 
 
+def spectral_masks(reference):
+    """Use the analog spectrum alone to define support and its weak subset."""
+    peak = reference.max()
+    supported = (reference > 0) & (reference >= peak * 1e-6)
+    return supported, supported & (reference < peak * 1e-2)
+
+
+def _weak_summary(weak, variance, reference, worst):
+    indices = np.flatnonzero(weak)
+    rse = np.sqrt(variance[weak]) / reference[weak]
+    return {
+        "peak_fraction_interval_closed_open": [1e-6, 1e-2],
+        "bins": int(indices.size),
+        "worst_rse_bin": int(indices[rse.argmax()]) if indices.size else None,
+        "conditional_rse_q50_q95_max": (
+            np.quantile(rse, [0.5, 0.95, 1]).tolist() if indices.size else None
+        ),
+        "resampled_max_abs_relative_error_q50_q95": (
+            np.quantile(worst, [0.5, 0.95]).tolist() if indices.size else None
+        ),
+    }
+
+
 def conditional_errors(contributions, probabilities, widths, bands, *, repeats=256, seed=879):
     """Exact per-bin variance plus repeated conditional spectral errors.
 
@@ -124,13 +149,24 @@ def conditional_errors(contributions, probabilities, widths, bands, *, repeats=2
     variance = np.zeros(reference.size)
     l1 = np.zeros(repeats)
     worst = np.zeros(repeats)
+    support, weak = spectral_masks(reference)
+    weak_worst = np.zeros(repeats)
+    sampled_peak = np.zeros(repeats)
     for first in range(0, reference.size, 2048):
         stop = first + 2048
         block = f[:, first:stop]
         variance[first:stop] = (1 / p - 1) @ (block**2)
-        error = np.abs(delta @ block)
+        difference = delta @ block
+        sampled_peak = np.maximum(sampled_peak, (reference[first:stop] + difference).max(axis=1))
+        error = np.abs(difference)
         l1 += error @ widths[first:stop]
         worst = np.maximum(worst, error.max(axis=1))
+        # Use the same primary draws across every block. Normalize by each
+        # weak bin's own signal before taking the maximum within a replicate.
+        mask = weak[first:stop]
+        if mask.any():
+            relative = error[:, mask] / reference[first:stop][mask]
+            weak_worst = np.maximum(weak_worst, relative.max(axis=1))
     mass = np.asarray(f @ widths)
     sampled_mass = coefficients * mass
     sample_total = sampled_mass.sum(axis=1)
@@ -139,7 +175,6 @@ def conditional_errors(contributions, probabilities, widths, bands, *, repeats=2
     )
     squared = (sampled_mass**2).sum(axis=1)
     ess = np.divide(sample_total**2, squared, out=np.zeros(repeats), where=squared > 0)
-    support = reference >= peak * 1e-6
     rse = np.sqrt(variance[support]) / reference[support]
     band_values = np.asarray(f @ bands.T)
     band_reference = band_values.sum(axis=0)
@@ -169,10 +204,14 @@ def conditional_errors(contributions, probabilities, widths, bands, *, repeats=2
         "bands": summaries,
         "bin_support_peak_fraction": 1e-6,
         "supported_bins": int(support.sum()),
+        "weak_bins": _weak_summary(weak, variance, reference, weak_worst),
         "conditional_bin_rse_max": float(rse.max(initial=0)),
         "conditional_bin_rse_q95": float(np.quantile(rse, 0.95)),
         "conditional_bin_sd_peak_normalized_max": float(np.sqrt(variance).max() / peak),
         "resampled_l1_relative_q50_q95_max": np.quantile(l1 / total, [0.5, 0.95, 1]).tolist(),
+        "resampled_peak_height_relative_error_q50_q95": np.quantile(
+            np.abs(sampled_peak - peak) / peak, [0.5, 0.95]
+        ).tolist(),
         "resampled_bin_error_peak_normalized_q95": float(np.quantile(worst / peak, 0.95)),
         "resampled_max_share_q50_q95": np.quantile(max_share, [0.5, 0.95]).tolist(),
         "resampled_ess_min_q50": np.quantile(ess, [0, 0.5]).tolist(),
@@ -269,3 +308,49 @@ def bin_rse_summary(batches, reference, wall_s, reference_wall_s, *, support=1e-
         "equal_wall_rse_q95": float(np.quantile(scaled, 0.95)),
         "wall_s": float(wall_s),
     }, scaled
+
+
+def pilot_feature_shares(spectra, widths, bands, families):
+    """Each pilot primary's largest share of yield, a family, a band or a supported bin.
+
+    Only the pilot enters the regression targets. Exact zero bands provide
+    no information. The support cut matches conditional_errors and affects
+    training only, never the probability floor or which rows get scored.
+    """
+    reference = spectra.sum(axis=0)
+    peak = reference.max()
+    if peak <= 0:
+        raise ValueError("pilot has no spectral signal")
+    totals = np.column_stack((spectra @ widths, spectra @ bands.T, families))
+    denom = totals.sum(axis=0)
+    shares = (totals[:, denom > 0] / denom[denom > 0]).max(axis=1)
+    for first in range(0, reference.size, 2048):
+        block = slice(first, first + 2048)
+        supported = reference[block] >= peak * 1e-6
+        if supported.any():
+            fractions = spectra[:, block][:, supported] / reference[block][supported]
+            shares = np.maximum(shares, fractions.max(axis=1))
+    return shares
+
+
+def spectrum_fom(spectra, probabilities, time_ratio):
+    """Plug-in FOM at fixed N using analog / candidate whole-request time.
+
+    The input rows already include 1/N. Use the full analog pilot in both
+    arms. This is a projection conditional on the observed population.
+    """
+    p = np.asarray(probabilities, dtype=float)
+    n, bins = spectra.shape
+    if n < 2 or p.shape != (n,) or not np.all((p > 0) & (p <= 1)):
+        raise ValueError("need multiple primaries with positive probabilities")
+    analog = np.empty(bins)
+    added = np.empty(bins)
+    for first in range(0, bins, 2048):
+        block = slice(first, first + 2048)
+        values = spectra[:, block]
+        analog[block] = n * values.var(axis=0, ddof=1)
+        added[block] = (1 / p - 1) @ (values**2)
+    total = analog + added
+    gain = np.full(bins, np.nan)
+    np.divide(time_ratio * analog, total, out=gain, where=total > 0)
+    return analog, added, gain
