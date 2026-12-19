@@ -894,11 +894,18 @@ def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
 
 
 @host_backend_only("bitwise retry comparison uses deterministic host reductions")
-def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
+@pytest.mark.parametrize("roulette", [False, True])
+def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch, roulette):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.transport import TransportStepLimitError
 
     case = _sampled_mosaic_split(24)
+    if roulette:
+        from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+        case["line_roulette"] = LineRoulette(
+            floor=0.5, pilot_histories=2, model=SPLIT_ROULETTE_MODEL
+        ).to_dict()
     simulate = runner.case_driver.simulate_trajectories
     attempts = []
 
@@ -918,6 +925,9 @@ def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
 
     assert attempts == [(0, 1000), (8, 1000), (8, 2000), (16, 1000)]
     _assert_same_streamed_split(retried, reference)
+    if roulette:
+        assert reference["line_roulette"]["primaries_at_floor"] > 0
+        assert retried["line_roulette"] == reference["line_roulette"]
 
 
 @host_backend_only("shared Fourier queues require the NumPy backend")

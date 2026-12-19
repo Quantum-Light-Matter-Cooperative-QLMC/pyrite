@@ -14,6 +14,7 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.line_roulette import LineScreen
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+from tests.helpers import host_backend_only
 from tests.montecarlo.runner.test_cone_split_option import _sampled_mosaic_split
 from tests.montecarlo.runner.test_split_line_roulette import _policy
 from tests.montecarlo.runner.test_split_line_roulette_streamed import _assert_parity
@@ -85,6 +86,7 @@ def _direct_primary(case, transport, parent, tilts):
 
 @pytest.mark.parametrize("sampled", [False, True])
 @pytest.mark.parametrize("hkl", [(0, 0, 2), (1, 0, 0)])
+@host_backend_only("explicit miscuts use host fp64 reductions")
 def test_frozen_primary_reconstruction(sampled, hkl):
     from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts
     from tests.montecarlo.spectrum.test_line_roulette import _score
@@ -148,3 +150,33 @@ def test_mosaic_refuses_unqualified_combinations(sampled):
         adaptive_roulette_policy(case, _settings())
     with pytest.raises(ValueError, match="analytic"):
         LineScreen({**case, "mosaic_fwhm_rad": 0.01}, 24)
+
+
+@host_backend_only("copy renumbering exercises retained NumPy segments")
+def test_history_roulette_survives_copy_renumbering():
+    from tests.montecarlo.spectrum.test_line_roulette import _score
+
+    case = _case(True)
+    with pytest.warns(ConeSplitLowGainWarning):
+        transport = runner._transport_case(case, transport_core="per-electron")
+    segments = transport["segs"]
+    record = segments["cone_split"]
+    count = len(record["parent"])
+    assert len(np.unique(record["parent"])) > 1
+    # Reverse copy addresses without changing row order, physical parents or weights.
+    copies = dict(record["copies"])
+    for key in ("elec_id", "electron_id"):
+        copies[key] = count - 1 - copies[key]
+    remapped = {
+        **record,
+        "copies": copies,
+        "parent": record["parent"][::-1],
+        "weight": record["weight"][::-1],
+    }
+    before, after = (LineScreen(case, case["Ne"]) for _ in range(2))
+    with bin_reduction_override("pairs"):
+        reference = _score(case, transport, before)
+        actual = _score(case, transport, after, {**segments, "cone_split": remapped})
+    np.testing.assert_array_equal(actual, reference)
+    np.testing.assert_array_equal(after.kept, before.kept)
+    np.testing.assert_allclose(after.mass, before.mass, rtol=1e-14, atol=0)

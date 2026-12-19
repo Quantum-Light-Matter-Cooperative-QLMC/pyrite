@@ -17,6 +17,7 @@ from pyrite.montecarlo.case import Case
 from pyrite.montecarlo.runner.fiber_emission import fiber_domain
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+from tests.helpers import host_backend_only
 from tests.montecarlo.runner.test_cone_split_option import POLICY
 from tests.montecarlo.runner.test_fiber_streamed_1490 import GRID, _assert_parity, _case
 from tests.montecarlo.runner.test_split_line_roulette import _policy
@@ -103,6 +104,7 @@ def _direct_roll_masses(case, transport):
 
 
 @pytest.mark.parametrize("split", [False, True])
+@host_backend_only("direct sector reconstruction uses host fp64 reductions")
 def test_screen_fold_matches_direct_rolls(split):
     from pyrite.montecarlo.runner.line_roulette import LineScreen
     from tests.montecarlo.runner.test_split_mosaic_roulette import _check_conditional_moments
