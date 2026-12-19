@@ -1,12 +1,12 @@
 {
   "schema": "pyrite.marimo-tutorial.v1",
   "source": "04a-aligning-3d-apertures.py",
-  "footer": "Explore the [3D viewer and export options](../../reference/python-api/geometry.md#inspect-assemblies-in-3d),\nreview the [CSG navigation checks](../../validation/ledger-transport-background.md#general-csg-navigation)\nor continue to [angular radiation distributions](05-angular-radiation-distributions.ipynb).",
+  "footer": "Explore the [3D viewer and export options](../../reference/python-api/geometry.md#inspect-assemblies-in-3d),\nreview the [CSG navigation checks](../../validation/ledger-transport-background.md#general-csg-navigation)\nor continue to [STL and STEP photon transport](04b-cad-photon-transport.marimo).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "1fc87ac9ff16f61d1e94b481fb6b384931627c539b8c690dad0fccc2265882e6",
-  "computation_sha256": "dc9f6a38f1511993d647889e869b0c50bd7e88506ba8d35927aba7ae4bb97d9d",
-  "session_sha256": "d064bf2762da909971809a2b103791c2747991807fada7202fbff15dd2b5313a",
-  "pyrite_version": "0.40.1",
+  "source_sha256": "c6113f5d1b41175a98966c8b017ba45d95658c251db69075cba72c6bb2d8f51f",
+  "computation_sha256": "877c9dbb77d02df7ca5f5846b636743623362fbdf2f95f8fc11c88ac81249c1c",
+  "session_sha256": "a868be2e7e94d49e635c86afd7609bcbdba99e73ea72db966a999eaa4bdd9efc",
+  "pyrite_version": "0.41.0",
   "backend": "cpu",
   "marimo_version": "0.26.1"
 }

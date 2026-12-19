@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "04b-cad-photon-transport.py",
+  "footer": "See the [STEP converter build instructions](../../reference/python-api/geometry.md#review-step-occurrences-and-freeze-an-inspection) and [photon flight validation](../../validation/beam-transport/assembly-photon-flights.md), or continue to [angular radiation distributions](05-angular-radiation-distributions.ipynb).",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "e48930db80b8b9e1241ebf0a8f43c6ca6c14a5b3807aa83c6093800c4d2dc43e",
+  "computation_sha256": "0cbd5fdd066477fd79d0e0e3a52ceb6ed02d5e8ddd07113e0a58ee9d912d9f13",
+  "session_sha256": "03ef77e46aa0a90888b4b0001d24038e894a9839f3976074d797e7883e985c68",
+  "pyrite_version": "0.41.0",
+  "backend": "cpu",
+  "marimo_version": "0.26.1"
+}

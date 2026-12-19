@@ -422,6 +422,15 @@ capture_secondary_energy_balance = { target = "pyrite.montecarlo.trajectory_bala
 
 [package_exports."pyrite.campaign.cad"]
 inspect_step = { target = "pyrite.campaign.cad:inspect_step", status = "experimental" }
+inspect_stl_part = { target = "pyrite.campaign.cad:inspect_stl_part", status = "experimental" }
+inspection_report = { target = "pyrite.campaign.cad:inspection_report", status = "experimental" }
+binding_template = { target = "pyrite.campaign.cad:binding_template", status = "experimental" }
+freeze_inspection = { target = "pyrite.campaign.cad:freeze_inspection", status = "experimental" }
+trace_inspection = { target = "pyrite.campaign.cad:trace_inspection", status = "experimental" }
+step_filter_assembly = { target = "pyrite.campaign.cad:step_filter_assembly", status = "experimental" }
+
+[package_exports."pyrite.montecarlo.transport.photon_histories"]
+track_photon_histories = { target = "pyrite.montecarlo.transport.photon_histories:track_photon_histories", status = "experimental" }
 
 [package_exports."pyrite.campaign.beam_metrics"]
 capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_metrics", status = "advanced-stable" }

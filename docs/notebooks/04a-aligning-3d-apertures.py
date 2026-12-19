@@ -110,46 +110,54 @@ def _(Assembly, Placement, PlanarPose, aluminum, offset, plate):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Stack sections into a 3D view
+    ## Draw the drilled surfaces
 
-    Sample horizontal slices every 0.25 mm. Each section has rows along y
-    and columns along x, so transpose it before stacking along z. Labels
-    0 and 1 identify the front and rear plates in occurrence order.
-    Vacuum is −1 and overlapping material is −2. Leave vacuum empty.
+    The ray calculation uses a circular cylinder. A plot made by stacking
+    sampled sections into cubes would give it a staircase rim. Instead,
+    connect points on the circle to the rectangular perimeter with triangles.
+    Include all four corners so the plate keeps its full footprint.
 
-    Look down on the **blue front plate** and **orange rear plate**.
-    The dashed line marks the probe, drawn over the surfaces so you can
-    follow it through the stack. The stepped rims come from sampling.
+    The **blue front plate** and **orange rear plate** share this display
+    mesh. The dashed probe is drawn over both so you can follow it.
+    Change the number of rim points and check which ray crossings move.
     """)
     return
 
 
 @app.cell
-def _(PlanarPose, fixture, np):
-    pitch = 0.25
-    edges = [np.arange(lo, hi + pitch, pitch) for lo, hi in [(-4, 7), (-3, 3), (-0.5, 4.5)]]
-    xs, ys, zs = [(e[1:] + e[:-1]) / 2 for e in edges]
-    volume = np.stack(
-        [fixture.section(PlanarPose((0, 0, z)), x_mm=xs, y_mm=ys).T for z in zs],
-        axis=2,
-    )
-    assert not np.any(volume == -2), "Check the plate spacing for overlaps"
-    return edges, volume
+def _(np, radius_mm):
+    # Follow the perimeter counterclockwise, starting at the lower right.
+    _corners = np.array([[4, -3], [4, 3], [-4, 3], [-4, -3]])
+    _outer = np.linspace(_corners, np.roll(_corners, -1, axis=0), 32, endpoint=False)
+    _outer = _outer.transpose(1, 0, 2).reshape(-1, 2)
+    _inner = radius_mm * _outer / np.linalg.norm(_outer, axis=1, keepdims=True)
+    # Walk around a radial cross-section: floor, outside, roof, bore.
+    _rings = [(_inner, -0.5), (_outer, -0.5), (_outer, 0.5), (_inner, 0.5)]
+    vertices = np.vstack([np.column_stack((xy, np.full(len(xy), z))) for xy, z in _rings])
+    _a = np.arange(len(vertices)).reshape(4, -1)
+    _b = np.roll(_a, -1, axis=1)
+    _c, _d = np.roll(_b, -1, axis=0), np.roll(_a, -1, axis=0)
+    triangles = np.stack([_a, _c, _b, _a, _d, _c], axis=-1).reshape(-1, 3)
+    return triangles, vertices
 
 
 @app.cell
-def _(aim, edges, np, plt, volume):
+def _(aim, offset, plt, triangles, vertices):
     colors = ["#2679ab", "#ed9039"]
     _fig = plt.figure(figsize=(8, 6), layout="constrained")
     _ax = _fig.add_subplot(projection="3d")
-    _ax.voxels(
-        *np.meshgrid(*edges, indexing="ij"),
-        volume >= 0,
-        facecolors=np.asarray(colors)[volume],
-        linewidth=0,
+    for _center, _color in zip([(0, 0, 0), (offset.value, 0, 4)], colors, strict=True):
+        _ax.plot_trisurf(
+            *(vertices + _center).T,
+            triangles=triangles,
+            color=_color,
+            linewidth=0,
+            antialiased=False,
+        )
+    _ax.plot([aim.value] * 2, [0, 0], [-1, 5], "k--", zorder=10)
+    _ax.set(
+        xlabel="x (mm)", ylabel="y (mm)", zlabel="z (mm)", xlim=(-4, 7), ylim=(-3, 3), zlim=(-1, 5)
     )
-    _ax.plot([aim.value] * 2, [0, 0], [-1, 5], "k--", zorder=volume.size)
-    _ax.set(xlabel="x (mm)", ylabel="y (mm)", zlabel="z (mm)", zlim=(-1, 5))
     _ax.set_box_aspect((11, 6, 6))
     _ax.view_init(elev=32, azim=-65)
     _fig  # noqa: B018
@@ -227,6 +235,7 @@ def _(mo):
     mo.md(r"""
     ## Find a clear path
 
+    Changing the mesh resolution leaves the crossings unchanged.
     At the defaults the ray clears the front hole and crosses the rear
     plate from z = 3.5 to 4.5 mm. **Move the ray to x = 0.75 mm**.
     It now sits 0.75 mm from each hole center, inside both 1.2 mm radii.
