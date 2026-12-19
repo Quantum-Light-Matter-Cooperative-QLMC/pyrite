@@ -4,6 +4,7 @@ Use --band on a remote CPU for the four-history paired reference study.
 Use --faces remotely for propagating energy on the same histories.
 Use --guided remotely for the lossless guided-mode comparison.
 Use --disk remotely for the separate centered finite-cylinder comparison.
+Use --disk-band remotely for the same physical geometry over 1.5–2.5 eV.
 Validation: cherenkov-finite-disk
 Validation: cherenkov-guided-spectrum
 Validation: cherenkov-joint-face-energy
@@ -229,6 +230,62 @@ def _disk():
             )
 
 
+def _disk_band():
+    """Compare signed photon yields on nested energy grids at fixed dimensions."""
+    from pyrite.materials.crystal import HC_EV_ANG
+    from tests.montecarlo.spectrum.test_cherenkov_disk import _propagating_reference, _study_flux
+
+    # Every half reference wavelength spans an integer number of cells
+    # at every energy on both meshes. Only the vacuum buffers scale with lambda.
+    energies = np.linspace(1.5, 2.5, 17)
+    unit_mm = HC_EV_ANG * 1e-7 / 2
+    print(
+        json.dumps(
+            dict(
+                energy_eV=energies.tolist(),
+                beta=0.8,
+                index=1.46,
+                depth_mm=unit_mm,
+                annulus_mm=[unit_mm / 2, 2 * unit_mm],
+                distances_mm=[unit_mm, 2 * unit_mm],
+            )
+        ),
+        flush=True,
+    )
+
+    def report(spectrum, **settings):
+        print(
+            json.dumps(
+                dict(
+                    **settings,
+                    photons_per_eV=spectrum.tolist(),
+                    integrated_photons={
+                        str(len(energies[::stride])): np.trapezoid(
+                            spectrum[::stride], energies[::stride], axis=0
+                        ).tolist()
+                        for stride in (4, 2, 1)
+                    },
+                ),
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+
+    for nodes in (1024, 2048):
+        report(
+            np.array([_propagating_reference(nodes, energy_eV=e) for e in energies]),
+            propagating_nodes=nodes,
+        )
+    for resolution, padding in ((64, 1), (64, 2), (128, 1)):
+        for radius in (None, 1, 2, 4):
+            report(
+                np.array([_study_flux(radius, resolution, padding, energy_eV=e) for e in energies]),
+                cells_per_wavelength=resolution,
+                padding_wavelengths=padding,
+                radius_mm=None if radius is None else radius * unit_mm,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
@@ -236,7 +293,11 @@ def main():
     study.add_argument("--faces", action="store_true")
     study.add_argument("--guided", action="store_true")
     study.add_argument("--disk", action="store_true")
+    study.add_argument("--disk-band", action="store_true")
     args = parser.parse_args()
+    if args.disk_band:
+        _disk_band()
+        return
     if args.disk:
         _disk()
         return

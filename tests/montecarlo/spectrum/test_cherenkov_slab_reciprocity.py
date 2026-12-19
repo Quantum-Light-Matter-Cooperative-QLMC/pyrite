@@ -526,7 +526,9 @@ def test_local_cones_against_piecewise_velocity_field(thickness_mm, record_prope
         assert abs(excess) < 0.02
 
 
-def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm, nodes):
+def _normal_plane_annulus(
+    inner_mm, outer_mm, distance_mm, *, beta, thickness_mm, nodes, energy_eV=2.0
+):
     """Propagate both normal-crossing p fields and integrate their normal flux.
 
     Use outgoing propagating vacuum modes only. With p=sin(theta), the
@@ -534,7 +536,6 @@ def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm
     density |A|^2 per sr. The radial E and azimuthal H azimuth integrals
     both give J1; E's radial projection supplies one factor cos(theta).
     """
-    energy_eV = 2.0
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
     theta = np.linspace(0.0, np.pi / 2, nodes, endpoint=False) + np.pi / (4 * nodes)
     p, q = np.sin(theta), np.cos(theta)

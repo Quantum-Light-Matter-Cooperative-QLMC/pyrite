@@ -156,21 +156,24 @@ def _disk_flux(*, index, beta, energy_eV, radius, depth, distances, annulus, res
     return 2 * ALPHA_FS / (np.pi * energy_eV) * h * ((electric * magnetic.conj()).real @ radii)
 
 
-def _study_flux(radius, resolution, padding=1, index=1.46):
+def _study_flux(radius, resolution, padding=1, index=1.46, *, energy_eV=2):
+    # Physical dimensions are multiples of the 2 eV wavelength. The solver
+    # takes lengths in wavelengths at the current energy, including for the rim.
+    scale = energy_eV / 2
     return _disk_flux(
         index=index,
         beta=0.8,
-        energy_eV=2,
-        radius=radius,
-        depth=1,
-        distances=(1, 2),
-        annulus=(0.5, 2),
+        energy_eV=energy_eV,
+        radius=None if radius is None else scale * radius,
+        depth=scale,
+        distances=(scale, 2 * scale),
+        annulus=(0.5 * scale, 2 * scale),
         resolution=resolution,
         padding=padding,
     )
 
 
-def _propagating_reference(nodes):
+def _propagating_reference(nodes, *, energy_eV=2):
     wavelength = HC_EV_ANG * 1e-7 / 2
     return np.array(
         [
@@ -181,13 +184,15 @@ def _propagating_reference(nodes):
                 beta=0.8,
                 thickness_mm=wavelength,
                 nodes=nodes,
+                energy_eV=energy_eV,
             )[1]
             for distance in (1, 2)
         ]
     )
 
 
-def test_propagating_reference_matches_joint():
+@pytest.mark.parametrize("energy_eV", [1.5, 2, 2.5])
+def test_propagating_reference_matches_joint(energy_eV):
     # Match the complex p wave on every node of the annulus propagation.
     beta = 0.8
     depth = HC_EV_ANG * 1e-7 / 2
@@ -206,7 +211,7 @@ def test_propagating_reference_matches_joint():
         p,
         np.zeros_like(p),
         index=1.46,
-        energy_eV=2,
+        energy_eV=energy_eV,
         thickness=depth,
         legs=[(direction, depth * direction, ct, depth, ct)],
         vacuum_betas=(beta, beta),
@@ -216,11 +221,37 @@ def test_propagating_reference_matches_joint():
         _medium(1.46),
         p,
         np.zeros_like(p),
-        energy_eV=2,
+        energy_eV=energy_eV,
         thickness_mm=depth,
         subdivisions=1,
     )
     np.testing.assert_allclose(joint, reference, rtol=1e-9, atol=1e-12)
+
+
+def test_fixed_disk_band_geometry():
+    # At 1.5 eV the 2 eV reference length occupies 12 cells at resolution 16.
+    expected = _disk_flux(
+        index=1.46,
+        beta=0.8,
+        energy_eV=1.5,
+        radius=1.5,
+        depth=0.75,
+        distances=(0.75, 1.5),
+        annulus=(0.375, 1.5),
+        resolution=16,
+    )
+    np.testing.assert_allclose(_study_flux(2, 16, energy_eV=1.5), expected)
+    # The same dimensionless geometry at 2 eV gives the same E dN/dE.
+    w = HC_EV_ANG * 1e-7 / 2
+    scaled = np.array(
+        [
+            _normal_plane_annulus(
+                0.375 * w, 1.5 * w, d * w, beta=0.8, thickness_mm=0.75 * w, nodes=256
+            )[1]
+            for d in (0.75, 1.5)
+        ]
+    )
+    np.testing.assert_allclose(1.5 * _propagating_reference(256, energy_eV=1.5), 2 * scaled)
 
 
 def test_vacuum_charge_profile():
