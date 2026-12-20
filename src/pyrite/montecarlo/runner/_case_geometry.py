@@ -1,5 +1,7 @@
 """Case-only geometry, independent of spectrum replay and streamed scoring."""
 
+import math
+
 import numpy as np
 
 from ..._energy_grid_encoding import decode_energy_grid
@@ -27,6 +29,12 @@ def _case_geometry(case):
     ):
         n_hat = np.array([0.0, 0.0, 1.0])
     return E_grid, E_brem, beam, n_hat, slab.groove
+
+
+def detector_angle_rad(case) -> float:
+    """Angle between the beam and the case's single detector direction."""
+    beam, n_hat = _case_geometry(case)[2:4]
+    return math.atan2(float(np.linalg.norm(np.cross(beam, n_hat))), float(np.dot(beam, n_hat)))
 
 
 def _case_slab(case):

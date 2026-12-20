@@ -1205,8 +1205,10 @@ Usage: pyrite profile numerics cone-split [OPTIONS] COMMAND [ARGS]...
 
   Splits elastic events toward the cone of half-angle cone-factor / gamma0 about the
   detector direction and roulettes low-weight copies, so rare detector-cone histories
-  are sampled often at reduced weight. Off by default (analog transport). #203 measured
-  a large figure-of-merit gain at 5 MeV and near-unit gain below 3 MeV.
+  are sampled often at reduced weight. Off by default (analog transport). Unless set,
+  cone-factor and target-weight follow gamma0 x theta, the detector angle off the beam
+  in units of the 1/gamma radiation lobe. Gains need a detector well outside that lobe:
+  runs warn below gamma0 x theta = 5 (5 MeV at 15 degrees is 2.8) and below 3 MeV.
 
   Splitting needs a scalar detector and exact ELSEPA transport on the per-electron CPU
   core or the FP64 CUDA/ROCm core. It refuses lockstep, coherent emission, temporal
@@ -1229,8 +1231,8 @@ Options:
 
 Commands:
   disable  Turn splitting off for PROFILE (analog transport); removes the stored...
-  enable   Turn splitting on for PROFILE, with any supplied fields over the...
-  reset    Return selected FIELDS, or every field, to the measured defaults;...
+  enable   Turn splitting on for PROFILE, with any supplied fields over the defaults.
+  reset    Return selected FIELDS, or every field, to the defaults; splitting stays...
   set      Set fields on a PROFILE that already splits; unspecified fields are kept.
   show     Show whether PROFILE splits, and each field's effective value and source.
 ```
@@ -1253,19 +1255,22 @@ Options:
 ```text
 Usage: pyrite profile numerics cone-split enable [OPTIONS] PROFILE
 
-  Turn splitting on for PROFILE, with any supplied fields over the measured defaults.
+  Turn splitting on for PROFILE, with any supplied fields over the defaults.
 
   On a profile that already splits, supplied fields are merged as by set.
 
 Options:
   --cone-factor FACTOR            Cone half-angle FACTOR / gamma0 about the detector
                                   direction; the half-angle must stay below pi/2 at
-                                  every beam energy. Default 8.  [x>0.0]
+                                  every beam energy. auto sets it from beam energy and
+                                  detector angle. Default auto.  [x>0.0]
   --min-energy-fraction FRACTION  Elastic events below FRACTION x E0 stay analog.
                                   Default 0.4.  [0.0<=x<1.0]
   --angle-scale none|U_REF        Angle-scaled roulette scale u_ref; none turns that
                                   roulette off. Default 1.
-  --target-weight WEIGHT          Roulette target copy weight. Default 0.001.  [x>0.0]
+  --target-weight WEIGHT          Roulette target copy weight. auto scales it with the
+                                  beam's own emission toward the detector. Default auto.
+                                  [x>0.0]
   --max-copies-per-electron N     Copy buffer per primary electron; a run that fills it
                                   fails. Default 1024.  [x>=1]
   -y, --yes                       Skip the standard-profile confirmation.
@@ -1278,7 +1283,7 @@ Options:
 ```text
 Usage: pyrite profile numerics cone-split reset [OPTIONS] PROFILE [FIELDS]...
 
-  Return selected FIELDS, or every field, to the measured defaults; splitting stays on.
+  Return selected FIELDS, or every field, to the defaults; splitting stays on.
 
 Options:
   -y, --yes   Skip the standard-profile confirmation.
@@ -1296,12 +1301,15 @@ Usage: pyrite profile numerics cone-split set [OPTIONS] PROFILE
 Options:
   --cone-factor FACTOR            Cone half-angle FACTOR / gamma0 about the detector
                                   direction; the half-angle must stay below pi/2 at
-                                  every beam energy. Default 8.  [x>0.0]
+                                  every beam energy. auto sets it from beam energy and
+                                  detector angle. Default auto.  [x>0.0]
   --min-energy-fraction FRACTION  Elastic events below FRACTION x E0 stay analog.
                                   Default 0.4.  [0.0<=x<1.0]
   --angle-scale none|U_REF        Angle-scaled roulette scale u_ref; none turns that
                                   roulette off. Default 1.
-  --target-weight WEIGHT          Roulette target copy weight. Default 0.001.  [x>0.0]
+  --target-weight WEIGHT          Roulette target copy weight. auto scales it with the
+                                  beam's own emission toward the detector. Default auto.
+                                  [x>0.0]
   --max-copies-per-electron N     Copy buffer per primary electron; a run that fills it
                                   fails. Default 1024.  [x>=1]
   -y, --yes                       Skip the standard-profile confirmation.

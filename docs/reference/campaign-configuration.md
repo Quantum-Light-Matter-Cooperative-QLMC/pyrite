@@ -73,8 +73,11 @@ Catalog validation refuses these profiles and writes nothing: coherent or
 `both` emission, temporal profiles, channeling, secondary/pair/positron
 cascades, transition radiation, mixed transport, the Mott elastic model, a
 physical pixel detector, and a beam energy where `cone_factor / γ0` reaches
-π/2. GDF beams and grooved faces are refused when cases are built. Below
-3 MeV the commands warn that #203 measured near-unit gain. For the
+π/2. GDF beams and grooved faces are refused when cases are built. An
+automatic cone needs the detector angle, so a detector inside the beam's own
+emission lobe is refused at run time instead. Below 3 MeV the commands warn
+that #203 measured near-unit gain. Runs also warn when the detector is fewer
+than 5 lobe widths (`1/γ0`) off the beam. For the
 estimator and its evidence, see [detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#detector-cone-splitting).
 

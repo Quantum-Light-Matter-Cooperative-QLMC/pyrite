@@ -1,7 +1,7 @@
 """The catalog profile ``cone_split`` key (#1384) for detector-cone splitting (#379).
 
 ``cone_split = true`` opts a profile into :class:`~pyrite._cone_splitting.ConeSplitting`
-with the measured defaults; a ``[profiles.NAME.cone_split]`` table overrides
+with automatic tuning; a ``[profiles.NAME.cone_split]`` table overrides
 individual fields. TOML has no null, so ``angle_scale = "none"`` disables the
 angle-scaled roulette. The estimator ``model`` is versioned by PyRITE and is not
 a profile field. Absent, transport stays analog and nothing joins case or
@@ -22,6 +22,8 @@ FIELDS = {
     "max_copies_per_electron": "max-copies-per-electron",
 }
 NONE = "none"
+#: Display spelling of a field left to the energy and detector-angle rule.
+AUTO = "auto"
 
 
 def cone_split_from_profile(value: object) -> ConeSplitting:
@@ -33,7 +35,7 @@ def cone_split_from_profile(value: object) -> ConeSplitting:
         return ConeSplitting()
     if not isinstance(value, Mapping):
         raise ValueError(
-            "must be true (the measured defaults) or a table of cone split fields; "
+            "must be true (automatic tuning) or a table of cone split fields; "
             "remove the key to turn splitting off"
         )
     payload = dict(value)
@@ -49,11 +51,12 @@ def cone_split_from_profile(value: object) -> ConeSplitting:
 
 
 def stored_fields(policy: ConeSplitting) -> dict[str, Any]:
-    """Profile spellings of ``policy``'s fields (``angle_scale`` ``None`` -> ``"none"``)."""
+    """Display spellings of ``policy``'s fields (``None`` -> ``"none"`` or ``"auto"``)."""
     values = {key: getattr(policy, key) for key in FIELDS}
-    if values["angle_scale"] is None:
-        values["angle_scale"] = NONE
-    return values
+    return {
+        key: (NONE if key == "angle_scale" else AUTO) if value is None else value
+        for key, value in values.items()
+    }
 
 
 def _on(value: object) -> bool:
@@ -92,7 +95,12 @@ def profile_refusals(row: Mapping[str, object]) -> list[str]:
 
 
 def energy_refusal(policy: ConeSplitting, energies_keV: Iterable[float]) -> str | None:
-    """The cone half-angle refusal for the first beam energy that has one, else ``None``."""
+    """The cone half-angle refusal for the first beam energy that has one, else ``None``.
+
+    An automatic cone needs the detector angle too, so its case refuses at run time.
+    """
+    if policy.cone_factor is None:
+        return None
     for energy in energies_keV:
         try:
             policy.half_angle_rad(float(energy))
@@ -139,6 +147,7 @@ def profile_cone_splits(profiles: Mapping[str, Mapping[str, object]]) -> dict[st
 
 
 __all__ = [
+    "AUTO",
     "FIELDS",
     "check_profile",
     "cone_split_from_profile",

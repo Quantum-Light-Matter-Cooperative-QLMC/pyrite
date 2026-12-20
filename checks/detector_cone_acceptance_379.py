@@ -75,6 +75,7 @@ def build(args, ne, seed, split, precision=None):
         energy_keV=float(args.energy_keV),
         tilt_deg=float(args.tilt),
         tilt_azim_deg=float(args.azimuth),
+        theta_obs_deg=float(args.detector_deg),
     )
     if args.line_resolution is not None:
         # As Numerics(line_resolution=...) lowers it: the bandwidth stays defaulted.
@@ -374,6 +375,9 @@ def parse_args():
     parser.add_argument("--thickness-ang", type=float, default=1e7)
     parser.add_argument("--tilt", type=float, default=10.0)
     parser.add_argument("--azimuth", type=float, default=100.0)
+    parser.add_argument(
+        "--detector-deg", type=float, default=90.0, help="detector angle off the beam"
+    )
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--warmup", type=int, default=4)
     parser.add_argument("--ne", type=int, default=256, help="fixed mode: primaries per arm")

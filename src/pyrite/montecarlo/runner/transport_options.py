@@ -260,11 +260,13 @@ def split_transport_kwargs(case) -> dict[str, Any]:
     if record is None:
         return entry
     from ..transport.cone_split import ConeSplit
+    from ._case_geometry import detector_angle_rad
     from .artifacts import _case_geometry
 
-    warn_low_gain(case)
     nx, ny, nz = (float(v) for v in _case_geometry(case)[3])
-    policy = ConeSplitting.from_dict(record)
+    angle = detector_angle_rad(case)
+    warn_low_gain(case, angle)
+    policy = ConeSplitting.from_dict(record).resolved(case["E0_keV"], angle)
     return {"_cone_split": ConeSplit((nx, ny, nz), **policy.transport_parameters(case["E0_keV"]))}
 
 
