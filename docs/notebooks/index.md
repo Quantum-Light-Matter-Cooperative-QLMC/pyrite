@@ -6,7 +6,12 @@ units, simulate a spectrum, interpret its results and predict line energies
 using the public Python API.
 
 To change parameters and rerun a tutorial, use **Open in Molab** or open its
-downloadable Marimo source locally.
+downloadable Marimo source locally. The pages here show saved figures.
+In a live notebook, drag a box or Shift-drag a lasso on the solid density
+curve in 00a, the black line in 03, the left detector image in 06 or the
+phase-space scatter plot in 09.
+The readout below the plot uses the selected samples without rerunning a
+simulation.
 
 ```{toctree}
 :maxdepth: 2

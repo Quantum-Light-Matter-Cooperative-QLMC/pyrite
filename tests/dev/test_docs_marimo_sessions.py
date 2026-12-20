@@ -176,11 +176,11 @@ def _(mo):
 
 
 @app.cell(hide_code=False)
-def _():
+def _(mo):
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots()
     ax.plot([1, 2])
-    fig
+    mo.ui.matplotlib(ax)
     return
 
 
@@ -277,6 +277,9 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     module.check_notebooks()
     notebook = module.read_published_page(legacy)
     assert module.output_contains_figure(notebook)
+    assert b"<marimo-matplotlib " in original_capture
+    assert "<marimo-matplotlib " not in str(notebook.cells)
+    assert "image/png" in str(notebook.cells)
     assert "Original prose" in str(notebook.cells)
     assert module.MOLAB + source.name in str(notebook.cells)
     assert "Next." in str(notebook.cells)

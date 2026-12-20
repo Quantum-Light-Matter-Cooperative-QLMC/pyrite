@@ -577,6 +577,22 @@ read pint quantities or the unit registry (the cache strips units from its key
 or cannot hash them) and must return picklable values; build unit-bearing
 objects inside the cached function, or leave the call uncached.
 
+For live plot selections, display a standalone `mo.ui.matplotlib(ax, debounce=True)`
+and read its selection in a separate downstream cell. Use the same coordinates
+and units as the plotted samples. Keep simulation inputs independent of the
+selection. The static reader extracts the widget's embedded PNG for MyST-NB.
+Check both the live readout and the saved figure when changing a plot.
+
+Keep the native tutorial pages as the default. A Marimo island can let readers
+explore a small set of precomputed curves without installing PyRITE, but its
+browser Python runtime takes time to start even with cached data. The
+[results demo](#browser-results-demo) already offers a separate browser view.
+For an island, make loading opt-in, retain a readable static result and use
+compact data with units and provenance. Generate it during explicit capture,
+outside Sphinx. A session image alone cannot supply numerical samples for a
+new selection. Keep transport, GPU runs and changes to simulation inputs in
+the canonical notebook.
+
 For migrated tutorials, a standalone literal `mo.md` prose edit, formatting, or
 an existing `hide_code` option change can render without a recapture. Changes to
 executable cells, cell order, dynamic Markdown, or dependencies invalidate the

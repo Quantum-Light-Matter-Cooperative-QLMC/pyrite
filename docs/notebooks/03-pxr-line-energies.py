@@ -25,11 +25,6 @@ def _():
     import matplotlib.pyplot as plt
     import numpy as np
 
-    import pyrite
-
-    with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
-        _ = pyrite.fetch_tables()  # Fetch data tables
-        _ = pyrite.execution.warm_cache()
     return mo, np, plt
 
 
@@ -115,6 +110,7 @@ def _(
     angles_deg,
     energy_keV,
     lines_eV,
+    mo,
     observation_deg,
     plt,
     reference_keV,
@@ -144,7 +140,30 @@ def _(
     )
     axis.grid(alpha=0.25)
     axis.legend(title="Electron energy", fontsize=8)
-    figure  # noqa: B018 - marimo renders the final expression
+    line_plot = mo.ui.matplotlib(axis, debounce=True)
+    line_plot  # noqa: B018
+    return (line_plot,)
+
+
+@app.cell(hide_code=True)
+def _(angles_deg, line_plot, lines_eV, mo):
+    _selection = line_plot.value
+    _message = (
+        "In a live notebook, drag across the black curve to inspect the line energy "
+        "over a range of angles. The curve is sampled every degree."
+    )
+    if _selection:
+        _line = lines_eV[-1] / 1_000
+        _mask = _selection.get_mask(angles_deg, _line)
+        _message = "No samples on the black curve. Try a wider selection."
+        if _mask.any():
+            _angles = angles_deg[_mask]
+            _energies = _line[_mask]
+            _message = (
+                f"**{len(_angles)} samples** from {_angles.min():g}° to {_angles.max():g}°. "
+                f"Line energies span **{_energies.min():.4g} to {_energies.max():.4g} keV**."
+            )
+    mo.md(_message)
     return
 
 

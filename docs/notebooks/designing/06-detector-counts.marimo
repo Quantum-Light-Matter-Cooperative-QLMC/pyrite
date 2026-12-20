@@ -3,10 +3,10 @@
   "source": "06-detector-counts.py",
   "footer": "Next: [Sampling, convergence and performance](07-sampling-convergence-performance.ipynb).\nUse the [detector-observation how-to](../../guides/detector-observations.md)\nfor an acquisition recipe and the [observations API](../../reference/python-api/observations.md)\nfor interfaces. [Detector response](../../physics/detectors/detector-response.md)\nexplains the physical model; [pixel angular interpolation evidence](../../validation/detectors/pixel-angular-interpolation.md)\nrecords checks on pixel reconstruction from angular tiles.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "60a8e87fcb531ddf1fe18face10b3203fd5fffe768a2dbd952521448d974597a",
-  "computation_sha256": "df8d6508303e95bca3918189ec007c887d0b1e1b782c1514b6397ceae3aba012",
-  "session_sha256": "7a66af0e8be92d20c77cc600f3a58259a14e81a8673c7a07489e3447152e2a60",
-  "pyrite_version": "0.40.1",
+  "source_sha256": "694fc48dc573b369bf6cee008b7cddbe632ccf98598c28b9087c4cf7463d2ce1",
+  "computation_sha256": "4bfe372060a0bbf6e100aa2eb7542599645274c538dedb6335afb679ecd9d8dd",
+  "session_sha256": "5150e2d1568ddc9ceda539a4445861f3f53385178edd351ca51f84d1930b7bc1",
+  "pyrite_version": "0.41.0",
   "backend": "cpu",
   "marimo_version": "0.26.1"
 }
