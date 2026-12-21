@@ -12,6 +12,7 @@ No production verdict or adaptive coverage claim.
 import argparse
 import json
 import resource
+from itertools import chain
 from pathlib import Path
 from time import perf_counter
 
@@ -162,14 +163,20 @@ def main():
     )
     parser.add_argument("--histories", type=int, default=128)
     parser.add_argument("--seeds", type=int, default=16)
+    parser.add_argument(
+        "--first-seed", type=int, default=1, help="First measured seed (0 warms up)"
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     args = parser.parse_args()
+    if args.first_seed < 1:
+        parser.error("first measured seed must be positive")
     if args.seeds < 2 or args.histories < 4:
         parser.error("need at least two seeds and four histories")
     base = scene(args.energy_keV, args.route, args.histories)
     rows = []
-    for seed in range(args.seeds + 1):
+    measured = range(args.first_seed, args.first_seed + args.seeds)
+    for seed in chain((0,), measured):
         for arm in np.roll(ARMS, seed % len(ARMS)).tolist():
             row = measure(base, arm, seed)
             if seed:
