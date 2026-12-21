@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -20,9 +21,22 @@ class _CrystalsAtomLike(Protocol):
 
 class _CrystalsCrystalLike(Protocol):
     lattice_parameters: tuple[float, float, float, float, float, float]
-    volume: float
 
     def __iter__(self) -> Iterator[_CrystalsAtomLike]: ...
+
+
+def _cell_volume(parameters: tuple[float, float, float, float, float, float]) -> float:
+    """Return the lattice volume in Å³ from lengths in Å and angles in degrees.
+
+    Use Gemmi 0.7.5 UnitCell::calculate_properties' Gram determinant for a
+    valid cell (orthogonal limit: a*b*c). Separate Python float operations
+    preserve the released table keys even where Gemmi fuses multiply-adds.
+
+    Validation: crystals-cif-adapter
+    """
+    a, b, c, alpha, beta, gamma = map(float, parameters)
+    ca, cb, cg = (0.0 if x == 90.0 else math.cos(math.radians(x)) for x in (alpha, beta, gamma))
+    return a * b * c * math.sqrt(1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg)
 
 
 def crystals_crystal_to_crystal_info(
@@ -32,7 +46,7 @@ def crystals_crystal_to_crystal_info(
 
     Compatibility adapter for callers supplying an already expanded structure;
     it neither imports nor requires the former ``crystals`` dependency.
-    Source: lattice parameters, fractional coordinates, and cell volume.
+    Source: lattice parameters and fractional coordinates.
     The adapter is structural only; PyRITE owns X-ray scattering physics. It assumes each
     expanded site is fully occupied and rejects partial occupancy instead of
     silently treating it as a whole atom. In the P1 limiting case, sites are
@@ -64,7 +78,7 @@ def crystals_crystal_to_crystal_info(
     return {
         "lattice": lattice,
         "basis": basis,
-        "V_cell": float(crystal.volume),
+        "V_cell": _cell_volume((a, b, c, alpha, beta, gamma)),
         "mosaic_fwhm_deg": mosaic_fwhm_deg,
     }
 
@@ -78,8 +92,8 @@ def load_crystal_from_cif(
     Gemmi's affine symmetry operations expand fractional sites modulo integers.
     Assumes fully occupied sites; partial occupancy is rejected. P1 copies
     sites one-for-one; special positions occur once per unit cell. The canonical
-    adapter then retains the expanded fractional basis, cell parameters, and
-    volume while PyRITE retains ownership of X-ray scattering physics.
+    adapter retains the expanded fractional basis and computes the volume
+    from the cell parameters.
 
     Validation: crystals-cif-adapter
     """
@@ -94,7 +108,7 @@ def gemmi_structure_to_crystal_info(
 ) -> dict[str, object]:
     """Convert Gemmi's small structure to the internal crystal mapping.
 
-    Source: Gemmi small-structure API, ``cell.parameters``, ``cell.volume``,
+    Source: Gemmi small-structure API, ``cell.parameters``,
     ``Site.fract``, ``Site.occ``, and ``Op.apply_to_xyz``. Lengths are
     angstroms, angles degrees, volume cubic angstroms, coordinates fractional.
     Assumes fully occupied sites. P1 preserves the input basis modulo lattice
@@ -146,7 +160,7 @@ def gemmi_structure_to_crystal_info(
             ),
         },
         "basis": basis,
-        "V_cell": crystal.cell.volume,
+        "V_cell": _cell_volume(crystal.cell.parameters),
         "mosaic_fwhm_deg": mosaic_fwhm_deg,
     }
 

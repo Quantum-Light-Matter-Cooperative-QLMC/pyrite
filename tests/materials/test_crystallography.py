@@ -753,6 +753,18 @@ C1 C 0.0 0.0 0.0 0.5
         load_crystal_from_cif(cif)
 
 
+def test_hopg_volume_ignores_fused_gemmi_rounding(monkeypatch):
+    import gemmi
+
+    from pyrite.materials import CATALOG
+    from pyrite.materials.crystal import load_crystal_from_cif
+
+    path = CATALOG.crystal("hopg").cif
+    # Gemmi on macOS arm64 reports one ulp below the released ELSEPA input (#1502).
+    monkeypatch.setattr(gemmi.UnitCell, "volume", property(lambda self: 35.199873110001434))
+    assert load_crystal_from_cif(path)["V_cell"] == 35.19987311000144
+
+
 def test_packaged_p1_cifs_match_catalog_crystal_info():
     from pyrite.materials import CATALOG
     from pyrite.materials.crystal import load_crystal_from_cif
