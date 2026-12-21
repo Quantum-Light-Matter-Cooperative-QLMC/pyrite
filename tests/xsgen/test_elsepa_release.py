@@ -200,6 +200,7 @@ def test_the_shipped_index_pins_every_production_table(projectile):
         assert entry.key == element_request(z, PRODUCTION_ENERGIES_EV, projectile=projectile)[0].key
     for entry in index.tables[len(expected) :]:
         solid = elemental_solid(entry.label)
+        assert solid is not None, entry.label
         request, _ = muffin_tin_request(
             entry.label,
             solid.z,
