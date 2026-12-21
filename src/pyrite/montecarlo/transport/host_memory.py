@@ -69,7 +69,8 @@ def _forget_descriptors() -> None:
     _FDS_LOCK = Lock()
 
 
-os.register_at_fork(after_in_child=_forget_descriptors)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_descriptors)
 
 
 def _read_bytes(path: str) -> bytes:
@@ -78,6 +79,8 @@ def _read_bytes(path: str) -> bytes:
     procfs and kernfs regenerate a file at offset 0, so ``pread`` sees current
     values. Raise ``OSError`` like ``open`` when the file cannot be read.
     """
+    if not hasattr(os, "pread"):
+        raise OSError(f"procfs descriptor reads are unavailable: {path}")
     fd = _FDS.get(path)
     if fd is None:
         opened = os.open(path, os.O_RDONLY | os.O_CLOEXEC)

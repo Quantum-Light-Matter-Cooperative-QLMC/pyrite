@@ -144,6 +144,7 @@ def smoke(directory):
             PYTHONNOUSERSITE="1",
             PIP_ONLY_BINARY=":all:",
             PYRITE_MC_BACKEND="cpu",
+            PYRITE_DATA_DIR=str(work / "data"),
             PYRITE_TEST_FERRITE_BIN_MEAN="1",
             PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
             PYTHONUTF8="1",
@@ -183,6 +184,10 @@ def smoke(directory):
         assert "CXR near/far bin means: available" in report
         disabled = run(cli, "doctor", env=work_env | {"PYRITE_FERRITE_RNG": "0"})
         assert "Philox (PYRITE_FERRITE_RNG='0'): disabled" in disabled
+
+        # The replay exercises real photon collision and relaxation tables.
+        for dataset in ("epdl", "epdl-differential", "eadl"):
+            print(run(cli, "tables", "fetch", dataset))
 
         # Reuse the kernel qualification tests in the installed environment without
         # loading the checkout's pytest configuration or importing its package.

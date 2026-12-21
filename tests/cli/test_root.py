@@ -93,4 +93,5 @@ def test_root_help_prefers_grouped_checkpoint_commands(capsys):
         "trajectories",
         # Added by #910: compiled-kernel (JIT) caches.
         "cache",
+        "doctor",
     }
