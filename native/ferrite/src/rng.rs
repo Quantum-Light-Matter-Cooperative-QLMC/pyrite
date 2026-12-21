@@ -107,12 +107,20 @@ pub(crate) fn counter_normals<'py>(
     }
     let mut values = reserved_vec(n_electrons * n_draws)?;
     py.detach(|| {
-        for offset in 0..n_electrons as u64 {
-            let key = counter::stream_key(root, start.wrapping_add(offset));
-            values.extend(
-                (0..n_draws as u64).map(|draw| cephes::ndtri(counter::open_uniform(key, draw))),
-            );
+        // Expose fixed loop bounds for energy and bunch draws (1) and spots (2).
+        let fill = |values: &mut Vec<f64>, width: usize| {
+            for offset in 0..n_electrons as u64 {
+                let key = counter::stream_key(root, start.wrapping_add(offset));
+                values.extend((0..width as u64).map(|draw| counter::open_uniform(key, draw)));
+            }
+        };
+        match n_draws {
+            0 => return,
+            1 => fill(&mut values, 1),
+            2 => fill(&mut values, 2),
+            width => fill(&mut values, width),
         }
+        cephes::ndtri_open_batch(&mut values);
     });
     let array = Array2::from_shape_vec((n_electrons, n_draws), values)
         .map_err(|err| PyValueError::new_err(err.to_string()))?;

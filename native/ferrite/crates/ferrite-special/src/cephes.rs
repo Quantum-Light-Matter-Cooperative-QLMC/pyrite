@@ -251,14 +251,49 @@ pub fn ndtri(y0: f64) -> f64 {
     if !(0.0..=1.0).contains(&y0) {
         return f64::NAN;
     }
-    let upper_tail = y0 > 1.0 - EXP_NEG_TWO;
-    let y = if upper_tail { 1.0 - y0 } else { y0 };
-    if y > EXP_NEG_TWO {
-        let y = y - 0.5;
-        let y2 = y * y;
-        let x = y * (y2 * polevl(y2, &NDTRI_P0) / p1evl(y2, &NDTRI_Q0)) + y;
-        return x * SQRT2PI;
+    if y0 > EXP_NEG_TWO && y0 <= 1.0 - EXP_NEG_TWO {
+        ndtri_center(y0)
+    } else {
+        ndtri_tail(y0)
     }
+}
+
+#[inline]
+fn ndtri_center(y0: f64) -> f64 {
+    let y = y0 - 0.5;
+    let y2 = y * y;
+    let x = y * (y2 * polevl(y2, &NDTRI_P0) / p1evl(y2, &NDTRI_Q0)) + y;
+    x * SQRT2PI
+}
+
+/// Evaluate a batch of open-interval uniforms in place.
+pub fn ndtri_open_batch(values: &mut [f64]) {
+    // Keep the central polynomial loop branch-free for vectorization. Only
+    // tail lanes need logarithms. Bound the scratch to one 512-byte block.
+    let (chunks, remainder) = values.as_chunks_mut::<64>();
+    for chunk in chunks {
+        let inputs = *chunk;
+        for (out, &p) in chunk.iter_mut().zip(inputs.iter()) {
+            *out = ndtri_center(p);
+        }
+        // One bit per lane avoids an unpredictable branch for each input.
+        let mut tails = 0u64;
+        for (i, &p) in inputs.iter().enumerate() {
+            tails |= u64::from((p <= EXP_NEG_TWO) | (p > 1.0 - EXP_NEG_TWO)) << i;
+        }
+        while tails != 0 {
+            let i = tails.trailing_zeros() as usize;
+            chunk[i] = ndtri_tail(inputs[i]);
+            tails &= tails - 1;
+        }
+    }
+    for value in remainder {
+        *value = ndtri(*value);
+    }
+}
+
+fn ndtri_tail(y0: f64) -> f64 {
+    let y = y0.min(1.0 - y0);
     let x = (-2.0 * y.ln()).sqrt();
     let x0 = x - x.ln() / x;
     let z = 1.0 / x;
@@ -268,12 +303,35 @@ pub fn ndtri(y0: f64) -> f64 {
         z * polevl(z, &NDTRI_P2) / p1evl(z, &NDTRI_Q2)
     };
     let x = x0 - x1;
-    if upper_tail { x } else { -x }
+    x.copysign(y0 - 0.5)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{erf, erfc, ndtr, ndtri};
+    use super::{EXP_NEG_TWO, erf, erfc, ndtr, ndtri, ndtri_open_batch};
+
+    #[test]
+    fn batch_matches_scalar_at_tail_and_chunk_boundaries() {
+        let upper = 1.0 - EXP_NEG_TWO;
+        let edge = f64::EPSILON / 2.0; // Smallest open counter uniform.
+        let probes = [
+            edge,
+            EXP_NEG_TWO.next_down(),
+            EXP_NEG_TWO,
+            EXP_NEG_TWO.next_up(),
+            0.5,
+            upper.next_down(),
+            upper,
+            upper.next_up(),
+            1.0 - edge,
+        ];
+        for len in [0, 1, 63, 64, 65, 137] {
+            let mut values: Vec<_> = probes.into_iter().cycle().take(len).collect();
+            let expected: Vec<_> = values.iter().copied().map(ndtri).collect();
+            ndtri_open_batch(&mut values);
+            assert_eq!(values, expected);
+        }
+    }
 
     type Case = (fn(f64) -> f64, f64, f64);
 

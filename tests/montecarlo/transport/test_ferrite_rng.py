@@ -157,6 +157,10 @@ def test_counter_normals_stay_within_the_scipy_budget(native_rng, root, start):
     # A block addresses the same draws as the matching slice of a larger run.
     block = native_rng.counter_normals(root, 17, 4, start + 1000)
     np.testing.assert_array_equal(block, normals[1000:1017])
+    # Narrow beam draws must preserve the same stream across full and partial batches.
+    for width in (1, 2):
+        narrow = native_rng.counter_normals(root, 67, width, start + 1000)
+        np.testing.assert_array_equal(narrow, normals[1000:1067, :width])
     assert native_rng.counter_normals(root, 0, 4, start).shape == (0, 4)
     assert native_rng.counter_normals(root, 3, 0, start).shape == (3, 0)
     with pytest.raises(ValueError, match="too large"):
