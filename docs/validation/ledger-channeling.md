@@ -305,6 +305,56 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-local-kick`
+
+- **Claim:** First variation of matched film power for a hypothetical local scattering rate proportional to thermally smeared nuclear density. Use the principal square root of the projected relative density in both sectors before translating the carrier. Apply the corresponding no-event loss coherently.
+- **Code:** `checks/channeling_submev_scattering.py::{density_jump,local_response}`
+- **Source:** Lindblad (1976) GKSL dissipator, [matched single kick](channeling/cr-submev-single-kick.md) and [angular measure](channeling/cr-submev-weighted-kick.md). The local rate is a sensitivity assumption.
+- **Status:** rederived
+- **Checks:** Uniform density, vacuum free wave, complex harmonic convention and gain/loss cancellation.
+- **Anchor:** `tests/check/test_channeling_submev_tail.py` checks internal limits.
+- **Notes:** #585. [Derivation](channeling/cr-submev-local-kick.md). No microscopic scattering or physical yield claim.
+
+## `cr-submev-weighted-kick`
+
+- **Claim:** Integrate the first-order relative p-power change from one uniform-depth elastic kick outside the retained rectangle, restricted to propagating forward orders in both sectors. Count excluded forward depth separately.
+- **Code:** `checks/channeling_submev_tail.py::{weighted_kick,power_record}`
+- **Source:** [ELSEPA diffuse depth](channeling/cr-submev-transfer-tail.md), [conditional powers](channeling/cr-submev-single-kick.md) (Schulz et al. Eq. 14), [forward roots](channeling/cr-submev-forward-recoil.md) and first-order Poisson probabilities.
+- **Status:** rederived
+- **Checks:** Constant power, reflection, signed aperture, zero displacement and full forward depth.
+- **Anchor:** `tests/check/test_channeling_submev_tail.py` checks internal limits.
+- **Notes:** #585. [Derivation](channeling/cr-submev-weighted-kick.md). Normal-incidence rates applied to a tilted wave. No backward power or physical yield bound.
+
+## `cr-submev-single-kick`
+
+- **Claim:** Compute dimensionless matched p-mode power conditional on one common instantaneous transverse momentum shift at a specified depth, including both exterior electron paths.
+- **Code:** `checks/channeling_submev_scattering.py::single_kick`
+- **Source:** [Reciprocal projection](channeling/cr-submev-transition-current.md) (Schulz et al. Eq. 14), [positive longitudinal roots](channeling/cr-submev-forward-recoil.md) and [common phase](channeling/cr-submev-scattering-overlap.md).
+- **Status:** rederived
+- **Checks:** Zero kick, vacuum endpoints, positive roots and a five-order absorbing film.
+- **Anchor:** `tests/check/test_channeling_submev_scattering.py` checks internal limits and independent quadrature.
+- **Notes:** #585. [Derivation](channeling/cr-submev-single-kick.md) and [conditional powers](../research/physics/channeling-submev-envelope.md#one-large-forward-kick). No angular weights, backward paths or absolute yield.
+
+## `cr-submev-transfer-tail`
+
+- **Claim:** Partition the single-scattering optical depth and first angular transport moment of a uniform diamond column into retained forward, missed forward and backward contributions using the transverse projection of the elastic sphere. Compare with the projected scalar depth.
+- **Code:** `checks/channeling_submev_tail.py::{aperture,integrate,record}`
+- **Source:** [Zero harmonic](channeling/cr-lindblad-jump-operators.md), [ELSEPA 2020 native DCS](ledger-transport-background.md#elsepa-vendor-reference), free Dirac projector trace and elastic solid angle in the [derivation](channeling/cr-submev-transfer-tail.md).
+- **Status:** rederived
+- **Checks:** Units, horizontal reflection, zero variance, full-sphere isotropic moments and Cartesian projected depth.
+- **Anchor:** `tests/check/test_channeling_submev_tail.py` checks analytic and numerical limits only.
+- **Notes:** #585. [Diamond comparison](../research/physics/channeling-submev-envelope.md#large-transfer-budget). Uniform independent sites at normal incidence. No photon yield bound.
+
+## `cr-submev-joint-transfer`
+
+- **Claim:** In a planar Markov film, propagate the joint second moment by signed in-plane momentum bin. For even thermal transfer, each bin of the x covariance contributes a cosine-weighted gain and an unweighted loss on every history block. Use the instantaneous common y momentum for forward propagation and the exit current of an xz photon.
+- **Code:** `checks/channeling_submev_joint.py::{transfer_bins,joint_generator,joint_power}`; `checks/channeling_submev_scattering.py::_screen`
+- **Source:** [Planar thermal covariance](channeling/cr-lindblad-jump-operators.md), [cosine transform](channeling/cr-planar-exit-out-of-plane.md), [matched screens](channeling/cr-submev-scattering-overlap.md) and [forward mass shell](channeling/cr-submev-forward-recoil.md). Finite transfer windows are diagnostic choices.
+- **Status:** rederived
+- **Checks:** Correlated kick parity, signed Poisson walk and projection, cosine transform of the full gain matrix, zero y kicks and quadratic marginal.
+- **Anchor:** `tests/check/test_channeling_submev_joint.py` checks limiting cases only.
+- **Notes:** #585. [Model and numerical evidence](../research/physics/channeling-submev-envelope.md#joint-thermal-transfers). [Independent derivation](channeling/cr-submev-joint-transfer.md). No transfer-tail or yield bound.
+
 ## `cr-submev-forward-recoil`
 
 - **Claim:** In a spinless forward diagnostic, use the free positive longitudinal mass shell in each sector with a common additive generator correction −U/β at incident speed. A symmetric divided difference of the mass shell gives a conserved transition vertex with unit normal weight for a photon in xz. Use the same dispersion and vertex for free legs and the film. Hold electron y momentum fixed.
@@ -318,7 +368,7 @@ change the eigenproblem or introduce a new physical selection rule.
 ## `cr-submev-scattering-overlap`
 
 - **Claim:** For a p mode in the plane of electron deflection, common Gaussian thermal phase increments act on every block of the joint second moment of the incoming electron and accumulated emission. The matched exterior paths recover the coherent result at zero scattering.
-- **Code:** `checks/channeling_submev_scattering.py::{scattering_step,_segments,propagate}`
+- **Code:** `checks/channeling_submev_scattering.py::{scattering_step,_screen,_segments,_evolve,propagate}`
 - **Source:** [Matched transition current](channeling/cr-submev-transition-current.md) from Schulz et al. Eq. (14) and Wistisen and Di Piazza Eq. (18), with [planar phase covariance](channeling/cr-lindblad-jump-operators.md).
 - **Status:** rederived
 - **Checks:** Common-phase cancellation, positive second moment, trace, zero-scattering beam and sensitivity to depth, supercell and momentum cutoffs. The optional `--boundary` diagnostic compares projected and periodic screens and evaluates the free mass shell of `cr-recoil-line-energy` in `checks/channeling_submev_scattering.py::phase_errors`. These numerical probes do not extend the validated claim.
@@ -408,7 +458,7 @@ change the eigenproblem or introduce a new physical selection rule.
 ## `cr-lindblad-jump-operators`
 
 - **Claim:** incoherent scattering enters the transverse density matrix as the dissipator `dρ/dz ⊃ [C(x,x′) − ½C(x,x) − ½C(x′,x′)] ρ(x,x′)`, with the kernel `C = Σ_k L_k L_k†` per unit depth and absorptive potential `W(x) = (ħv/2) C(x,x)`. **TDS** (Einstein model) is the per-atom phase covariance `C(x,x′) = (ħv)⁻² Σ_G n_G e^{iGx} ∫dp dq_y/(2π)² v(p+G,q_y) v(p,q_y) e^{ip(x−x′)} [e^{−a²G²/2} − e^{−a²((p+G)²+p²+2q_y²)/2}]`, with `v(q) = −4πe²(Z − f0(q))/q²`, static site densities `n_G` and `a² = B/8π²`. **Anisotropic sites** (#535) replace `a²` by the transverse block `S` of the Cartesian covariance `U` in the frame `x` = plane normal, `y = x × b̂_∥` (beam projected into the plane; beam-axis displacement leaves the projected potential unchanged): bracket `e^{−S_xx G²/2} − e^{−(q·S·q + q′·S·q′)/2}`, `q = (p+G, q_y)`, `q′ = (p, q_y)`; the `S_xy` term is odd in `q_y`, so the half-line `q_y` quadrature averages both signs. The full-loss diagonal uses `e^{−2S_xx(G/2)²} − e^{−k·S·k − S_xx(G/2)²}`. `Γ_TDS` replaces `e^{−a²q²}J0(qΔ)` by its angular average `Σ_{n≥0} ε_n e^{−s̄q²} I_n(ρq²) cos(nφ) J_{2n}(qΔ)` (Jacobi–Anger; `ε_0 = 1`, else 2), with `s̄ = (S_xx + S_yy)/2`, `S_xx − S_yy = 2ρ cos φ`, `S_xy = ρ sin φ`. `beam_uvw` is required unless `x` is an eigenvector of every `U` with an isotropic in-plane block (basal planes of a uniaxial crystal). **Electronic** (local-density approximation, localization length `1/|q⊥|`): `C_el(x,x′) = ∫d²q⊥ w(q) √(ρ_q(x)ρ_q(x′)) e^{iq_x(x−x′)}`, where `ρ_q` is `ρ_e` Gaussian-smoothed with `σ = 1/|q⊥|` and `w` is the per-electron PENELOPE-2024 shell GOS resolved in `q⊥` (distant longitudinal `(pref f_k/W)/(π q²(1+Q/mc²))`; close Møller mapped by `(ħc q⊥)² = 2mc²W(1−W/E)`). The decoherence diagnostic is the cell average `Γ(Δ) = ⟨½C(x,x) + ½C(x+Δ,x+Δ) − Re C(x,x+Δ)⟩_x`.
-- **Code:** `montecarlo/channeling/operators.py::{tds_kernel,electronic_kernel,electronic_channels,ElectronicChannels.distant,ElectronicChannels.close_loss,ElectronicChannels.close,ScatteringKernel.diagonal,ScatteringKernel.absorptive_potential_eV,ScatteringKernel.cell_kernel,decoherence_rate,_transverse_covariances,_tds_strength,_tds_diagonal}`
+- **Code:** `montecarlo/channeling/operators.py::{tds_kernel,_tds_momentum,electronic_kernel,electronic_channels,ElectronicChannels.distant,ElectronicChannels.close_loss,ElectronicChannels.close,ScatteringKernel.diagonal,ScatteringKernel.absorptive_potential_eV,ScatteringKernel.cell_kernel,decoherence_rate,_transverse_covariances,_tds_strength,_tds_diagonal}`
 - **Source:** open-system (phase-covariance) form of the Yoshioka optical potential, Yoshioka, J. Phys. Soc. Jpn. 12, 618 (1957); Hall & Hirsch, Proc. R. Soc. A 286, 158 (1965); Bird & King, Acta Cryst. A46, 202 (1990); TDS cross section `|f^e|²(1 − e^{−2Bs²})`, Pennycook & Jesson, Ultramicroscopy 37, 14 (1991), as used by Mendis, Acta Cryst. A80, 178 (2024), Eqs. 8–9 ([doi:10.1107/S2053273323010690](https://doi.org/10.1107/S2053273323010690)); PENELOPE-2024 §3.2 (NEA/MBDAV/R(2024)1), Eqs. 3.76–3.88, 3.104; electronic LDA kernel by maintainer decision on #504 (2026-10-14)
 - **Status:** anchored
 - **Checks:** Units: `C` in 1/Å from `(eV Å³)²/(eV Å)² · Å⁻³ · Å⁻²`; `W = ħvC/2` in eV; Hermitian and positive semidefinite per Bloch residue (TDS is a covariance; electronic is a positive sum of rank-one terms; the kept band is a projection `PCP`); `C ∝ 1/v²`, so `W/U ∝ 1/v` with no `γ` (exact ratio at 2 and 50 MeV); TDS absorption peaks on the planes (`W(0)/W(d/2) > 100` for Si(110)); uniform `ρ_e` gives a momentum-diagonal electronic kernel (pure momentum diffusion, no position localization); `Γ(0) = 0`; `Γ ∝ Δ² ln(1/Δ)` at small `Δ` (Coulomb log from the `1/q⁴` tails); `Γ(Δ → ∞)` equals the mean TDS and electronic loss rates to 1e-4, two independent quadratures; `Γ_TDS` at Δ = 1.92–5 Å equals the verifier's converged reference to 2e-5 and the position-space cell kernel at Δ = d, 2d to 1e-3; the kept band's mean loss rises toward the full diagonal (0.992 at `max_order = 24`); the `q⊥` integrals of the electronic channels equal the PENELOPE zeroth moments per electron (distant 1e-6, close on `W ≤ E/4` 1e-6). Anisotropic TDS (#535): isotropic Si output is unchanged to 2e-16; `S` matches the closed-form uniaxial block and the profile's plane-normal `B` for MoS₂ `(101)`, beam `[010]` (non-zero `S_xy`); momentum blocks stay Hermitian PSD; the Bessel-series `Γ` equals the position-space cell kernel (with the `±q_y` average) at Δ = d, 2d to 1e-3 and a direct 2D polar quadrature at Δ = 0.3–20 Å to 3e-6; the mean loss depends only on the eigenvalues of `S`; a vanishing tilted anisotropy `ε` recovers the isotropic Si kernel, diagonal and `Γ` within `2ε`.
@@ -461,7 +511,7 @@ change the eigenproblem or introduce a new physical selection rule.
 ## `cr-planar-exit-out-of-plane`
 
 - **Claim:** the out-of-plane momentum `κ_y` of a planar beam is a non-interfering label: `H_⊥` does not depend on it and each TDS/electronic jump adds its `q_y`. The `κ_y`-resolved density matrix therefore obeys `dρ_κ/dz = L₀ρ_κ + ∫dq_y J_{q_y}(ρ_{κ−q_y})`, and its Fourier transform `κ_y → η` obeys the planar master equation of `cr-density-matrix-split-operator` with every jump weight multiplied by `cos(q_y η)` (the kernels are even in `q_y`) and the loss `C(x,x)` unchanged. With a Gaussian out-of-plane divergence `σ_y`, `dP/dθ_y(θ_x, θ_y) = (p/π)∫₀^∞dη cos(pθ_yη) e^{−(pσ_yη)²/2} P̃(θ_x, η)`, where `P̃(·, 0)` is the `θ_y`-integrated distribution of `cr-planar-exit-angular`. Spot visibility on a film is a property of this 2D density; the local contrast of a spot is the cut at order `m` over its mean on `0.15 < |θ_x/s − m| < 0.35`.
-- **Code:** `montecarlo/channeling/exit_out_of_plane.py::{eta_nodes,out_of_plane_kernel,propagate_batch,exit_cut,out_of_plane_exit_cut,local_contrast,ExitAngularCut}`; `montecarlo/channeling/operators.py::{tds_kernel,electronic_kernel}` (`out_of_plane_ang`)
+- **Code:** `montecarlo/channeling/exit_out_of_plane.py::{eta_nodes,out_of_plane_kernel,propagate_batch,exit_cut,out_of_plane_exit_cut,local_contrast,ExitAngularCut}`; `montecarlo/channeling/operators.py::{tds_kernel,_tds_momentum,electronic_kernel}` (`out_of_plane_ang`)
 - **Source:** `cr-planar-fiber-unraveling` (the `κ_y` label of the fibred planar model; Castin, Dalibard & Mølmer, arXiv:0805.4002); `cr-lindblad-jump-operators` for the kernels; Gridnev, Khlabutin, Rozum & Vorobiev, phys. stat. sol. (b) 140, K13 (1987) (Zotero `JH2VIWAJ`) for the measured 2D spot patterns.
 - **Assumptions:** the `cr-lindblad-jump-operators` kernels (first Born, local-density electronic, no energy-loss feedback); `κ_y` never folds (`g_y/2` above every transfer, as in `cr-planar-fiber-unraveling`); a Gaussian out-of-plane divergence independent of the in-plane one; a `q_y`-even kernel (thermal `S_xy = 0`); the `η` integral truncated at `5/(pσ_y)`. Nonzero thermal cross covariance is refused for `η ≠ 0`, since it also requires an odd sine term.
 - **Limiting cases:** `η = 0` is the default kernel and the marginal; zero kernel gives `P̃` independent of `η` and the cut `marginal × e^{−θ_y²/2σ_y²}/(√(2π)σ_y)`; `|cos| ≤ 1` lowers the in-band gain at every `η`.

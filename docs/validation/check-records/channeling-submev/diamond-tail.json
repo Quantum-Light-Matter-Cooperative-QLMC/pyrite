@@ -1,0 +1,393 @@
+{
+  "elsepa_digest": "daf35c10075a85f724e04bfde064d7eb854d436abebce7c2e0c1e33520623f8b",
+  "deck": "IZ     6\nMNUCL  3\nNELEC  6\nMELEC  4\nMUFFIN 0\nIELEC  -1\nMEXCH  1\nMCPOL  0\nMABS   0\nIHEF   2\nEV     4.99930E+05\nEV     5.00000E+05\n",
+  "column_inv_ang2": 176.30056864288377,
+  "variance_ang2": 0.0018218263141282591,
+  "projected_cutoff_inv_ang": 10000.0,
+  "rows": [
+    {
+      "kinetic_eV": 499930.0,
+      "k_inv_ang": 442.0436625418487,
+      "x_order": 5,
+      "x_minus_inv_ang": 15.764208896282591,
+      "x_plus_inv_ang": 17.79830036677067,
+      "y_max_inv_ang": 32,
+      "elastic_total_cm2": 3.24436e-19,
+      "panel_total_cm2": 3.2545761633194895e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.02328940677295975,
+          "missed": 0.008219727639709845
+        },
+        "spin_born": {
+          "retained": 0.023290031413974455,
+          "missed": 0.008167530873149635,
+          "backward": 3.5322448462415205e-06,
+          "transport_total": 9.874207422084689e-05,
+          "transport_retained": 9.548525026361463e-06
+        },
+        "elsepa": {
+          "retained": 0.023378923645996492,
+          "missed": 0.008220658494012816,
+          "backward": 3.664004450640577e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 9.597864002586544e-06
+        },
+        "elsepa_log": {
+          "retained": 0.023269454283486833,
+          "missed": 0.008211519793134597,
+          "backward": 3.6638589639526415e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 9.562375781053541e-06
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.023289413876439315,
+          "missed": 0.008219723804171769
+        },
+        "spin_born": {
+          "retained": 0.0232900453719205,
+          "missed": 0.008167520181886965,
+          "backward": 3.5322448395841537e-06,
+          "transport_total": 9.87420752594824e-05,
+          "transport_retained": 9.548538226947166e-06
+        },
+        "elsepa": {
+          "retained": 0.023378935265020696,
+          "missed": 0.008220646874988611,
+          "backward": 3.6640044506405774e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 9.597875430576924e-06
+        },
+        "elsepa_log": {
+          "retained": 0.02326946587246363,
+          "missed": 0.008211508204157794,
+          "backward": 3.663858963952641e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 9.562387184101836e-06
+        }
+      }
+    },
+    {
+      "kinetic_eV": 499930.0,
+      "k_inv_ang": 442.0436625418487,
+      "x_order": 5,
+      "x_minus_inv_ang": 15.764208896282591,
+      "x_plus_inv_ang": 17.79830036677067,
+      "y_max_inv_ang": 64,
+      "elastic_total_cm2": 3.24436e-19,
+      "panel_total_cm2": 3.2545761633194895e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.024173673884866947,
+          "missed": 0.0073354604332054145
+        },
+        "spin_born": {
+          "retained": 0.02417304938296335,
+          "missed": 0.007284512809706206,
+          "backward": 3.5322448462415205e-06,
+          "transport_total": 9.874207383815353e-05,
+          "transport_retained": 1.3861422002877231e-05
+        },
+        "elsepa": {
+          "retained": 0.024266949754521754,
+          "missed": 0.007332632385487554,
+          "backward": 3.664004450640577e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 1.393713417222863e-05
+        },
+        "elsepa_log": {
+          "retained": 0.024156885553307184,
+          "missed": 0.007324088523314244,
+          "backward": 3.6638589639526415e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 1.3899068978562325e-05
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.024173681156160427,
+          "missed": 0.007335456549635696
+        },
+        "spin_born": {
+          "retained": 0.02417306233756647,
+          "missed": 0.0072845032413906725,
+          "backward": 3.5322448395841537e-06,
+          "transport_total": 9.87420753542891e-05,
+          "transport_retained": 1.3861435110883562e-05
+        },
+        "elsepa": {
+          "retained": 0.02426696021614426,
+          "missed": 0.007332621923865046,
+          "backward": 3.6640044506405774e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 1.3937145022541002e-05
+        },
+        "elsepa_log": {
+          "retained": 0.024156895987139687,
+          "missed": 0.007324078089481735,
+          "backward": 3.663858963952641e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 1.3899079809105805e-05
+        }
+      }
+    },
+    {
+      "kinetic_eV": 499930.0,
+      "k_inv_ang": 442.0436625418487,
+      "x_order": 9,
+      "x_minus_inv_ang": 27.96875771921105,
+      "x_plus_inv_ang": 30.00284918969913,
+      "y_max_inv_ang": 64,
+      "elastic_total_cm2": 3.24436e-19,
+      "panel_total_cm2": 3.2545761633194895e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.02807480717952412,
+          "missed": 0.0034343279810612774
+        },
+        "spin_born": {
+          "retained": 0.02807285163382719,
+          "missed": 0.003384711400972567,
+          "backward": 3.5322448462415205e-06,
+          "transport_total": 9.874207486652929e-05,
+          "transport_retained": 2.263222923415844e-05
+        },
+        "elsepa": {
+          "retained": 0.02818407671956358,
+          "missed": 0.003415505420445733,
+          "backward": 3.664004450640577e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 2.275266139654484e-05
+        },
+        "elsepa_log": {
+          "retained": 0.028067584075976197,
+          "missed": 0.003413390000645232,
+          "backward": 3.6638589639526415e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 2.270400180610033e-05
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.028074809724172915,
+          "missed": 0.0034343278224640704
+        },
+        "spin_born": {
+          "retained": 0.028072856212159155,
+          "missed": 0.0033847092079573506,
+          "backward": 3.5322448395841537e-06,
+          "transport_total": 9.874207449951891e-05,
+          "transport_retained": 2.263223858739917e-05
+        },
+        "elsepa": {
+          "retained": 0.02818407895808005,
+          "missed": 0.0034155031819292575,
+          "backward": 3.6640044506405774e-06,
+          "transport_total": 0.00010054538847787477,
+          "transport_retained": 2.2752668550024038e-05
+        },
+        "elsepa_log": {
+          "retained": 0.028067586311459107,
+          "missed": 0.003413387765162315,
+          "backward": 3.663858963952641e-06,
+          "transport_total": 0.0001004646793670267,
+          "transport_retained": 2.2704008952689194e-05
+        }
+      }
+    },
+    {
+      "kinetic_eV": 500000.0,
+      "k_inv_ang": 442.0847751855989,
+      "x_order": 5,
+      "x_minus_inv_ang": 15.764208896282591,
+      "x_plus_inv_ang": 17.79830036677067,
+      "y_max_inv_ang": 32,
+      "elastic_total_cm2": 3.24421e-19,
+      "panel_total_cm2": 3.2544232095185277e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.023288299735423106,
+          "missed": 0.008219337159324389
+        },
+        "spin_born": {
+          "retained": 0.023288924020915213,
+          "missed": 0.00816715003034189,
+          "backward": 3.5312411656010252e-06,
+          "transport_total": 9.872121620719117e-05,
+          "transport_retained": 9.546294263568409e-06
+        },
+        "elsepa": {
+          "retained": 0.023377812499037396,
+          "missed": 0.008220272041925124,
+          "backward": 3.6629712198220605e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 9.595622824328043e-06
+        },
+        "elsepa_log": {
+          "retained": 0.02326834464361751,
+          "missed": 0.008211132197854803,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760917,
+          "transport_retained": 9.560138890629715e-06
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.023288307208410235,
+          "missed": 0.00821933313272685
+        },
+        "spin_born": {
+          "retained": 0.02328893837851793,
+          "missed": 0.008167139118547917,
+          "backward": 3.5312410988065113e-06,
+          "transport_total": 9.872121579662253e-05,
+          "transport_retained": 9.546307486995299e-06
+        },
+        "elsepa": {
+          "retained": 0.023377824177696432,
+          "missed": 0.008220260363266086,
+          "backward": 3.6629712198220597e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 9.595634327166035e-06
+        },
+        "elsepa_log": {
+          "retained": 0.023268356292311772,
+          "missed": 0.008211120549160537,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760917,
+          "transport_retained": 9.560150368560392e-06
+        }
+      }
+    },
+    {
+      "kinetic_eV": 500000.0,
+      "k_inv_ang": 442.0847751855989,
+      "x_order": 5,
+      "x_minus_inv_ang": 15.764208896282591,
+      "x_plus_inv_ang": 17.79830036677067,
+      "y_max_inv_ang": 64,
+      "elastic_total_cm2": 3.24421e-19,
+      "panel_total_cm2": 3.2544232095185277e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.024172524819257187,
+          "missed": 0.007335111897526696
+        },
+        "spin_born": {
+          "retained": 0.02417190019123485,
+          "missed": 0.007284173682237262,
+          "backward": 3.5312411656010252e-06,
+          "transport_total": 9.872121572747881e-05,
+          "transport_retained": 1.3858182903648914e-05
+        },
+        "elsepa": {
+          "retained": 0.02426579597393705,
+          "missed": 0.007332288567025473,
+          "backward": 3.6629712198220605e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 1.3933876640915823e-05
+        },
+        "elsepa_log": {
+          "retained": 0.024155733183703284,
+          "missed": 0.0073237436577690326,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760918,
+          "transport_retained": 1.3895815833669489e-05
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.024172532479369353,
+          "missed": 0.007335107918660402
+        },
+        "spin_born": {
+          "retained": 0.02417191355268583,
+          "missed": 0.007284164001221715,
+          "backward": 3.5312410988065113e-06,
+          "transport_total": 9.87212159335138e-05,
+          "transport_retained": 1.3858196066435977e-05
+        },
+        "elsepa": {
+          "retained": 0.02426580648238555,
+          "missed": 0.007332278058576962,
+          "backward": 3.6629712198220597e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 1.3933887571077053e-05
+        },
+        "elsepa_log": {
+          "retained": 0.024155743664473265,
+          "missed": 0.007323733176999048,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760917,
+          "transport_retained": 1.3895826744177138e-05
+        }
+      }
+    },
+    {
+      "kinetic_eV": 500000.0,
+      "k_inv_ang": 442.0847751855989,
+      "x_order": 9,
+      "x_minus_inv_ang": 27.96875771921105,
+      "x_plus_inv_ang": 30.00284918969913,
+      "y_max_inv_ang": 64,
+      "elastic_total_cm2": 3.24421e-19,
+      "panel_total_cm2": 3.2544232095185277e-19,
+      "order_8": {
+        "projected": {
+          "retained": 0.028073472551766968,
+          "missed": 0.003434164783699245
+        },
+        "spin_born": {
+          "retained": 0.02807151703738111,
+          "missed": 0.0033845574545702316,
+          "backward": 3.5312411656010252e-06,
+          "transport_total": 9.872121627400879e-05,
+          "transport_retained": 2.2626939897170303e-05
+        },
+        "elsepa": {
+          "retained": 0.028182736190422063,
+          "missed": 0.0034153483505404546,
+          "backward": 3.6629712198220605e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 2.2747341099935753e-05
+        },
+        "elsepa_log": {
+          "retained": 0.02806624400351996,
+          "missed": 0.0034132328379523564,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760918,
+          "transport_retained": 2.269868635425342e-05
+        }
+      },
+      "order_16": {
+        "projected": {
+          "retained": 0.0280734757068379,
+          "missed": 0.0034341646410180966
+        },
+        "spin_born": {
+          "retained": 0.028071522245495764,
+          "missed": 0.003384555258477755,
+          "backward": 3.5312410988065113e-06,
+          "transport_total": 9.872121529014313e-05,
+          "transport_retained": 2.2626949650717204e-05
+        },
+        "elsepa": {
+          "retained": 0.028182738450110666,
+          "missed": 0.0034153460908518535,
+          "backward": 3.6629712198220597e-06,
+          "transport_total": 0.00010052416524713385,
+          "transport_retained": 2.274734833690097e-05
+        },
+        "elsepa_log": {
+          "retained": 0.02806624626017548,
+          "missed": 0.00341323058129683,
+          "backward": 3.662825765843024e-06,
+          "transport_total": 0.00010044346654760917,
+          "transport_retained": 2.269869358433559e-05
+        }
+      }
+    }
+  ]
+}

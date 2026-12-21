@@ -41,12 +41,24 @@ def scattering_step(kernel, cutoff, step_ang, *, padding=0):
         raise ValueError("require nonnegative padding")
     # Use only the retained columns of the wider unitary transform.
     # Its adjoint projects both sectors back without renormalization.
-    size = 2 * cutoff + 1
-    grid = size + 2 * padding
-    cells = kernel.n_cells
-    covariance = kernel.cell_kernel(grid).real
+    covariance = kernel.cell_kernel(2 * (cutoff + padding) + 1).real
     diagonal = np.diag(covariance[0])
     factor = np.exp(step_ang * (covariance - (diagonal[:, None] + diagonal) / 2))
+    return _screen(cutoff, factor)
+
+
+def _screen(cutoff, factor):
+    """Apply a common spatial multiplier, optionally Fourier transforming y too.
+
+    The first axis of a 4D factor is conjugate to the signed y bin.
+    Append zeros before the transform and project after inversion.
+    A unit multiplier leaves every retained block unchanged.
+
+    Validation: cr-submev-scattering-overlap, cr-submev-joint-transfer
+    """
+    size = 2 * cutoff + 1
+    cells, grid, _ = factor.shape[-3:]
+    multiplier = factor.reshape(-1, cells, 1, 1, grid, grid)
     # Order residues in FFT order, with negative frequencies above N/2.
     residues = np.fft.fftfreq(cells)
     wave = residues[:, None] + np.arange(-cutoff, cutoff + 1)
@@ -54,12 +66,17 @@ def scattering_step(kernel, cutoff, step_ang, *, padding=0):
 
     def apply(rho):
         # Common carrier and photon shift are external to these periodic grids.
-        blocks = rho.reshape(cells, 2, size, 2, size).transpose(0, 1, 3, 2, 4)
+        blocks = rho.reshape(-1, cells, 2, size, 2, size).transpose(0, 1, 2, 4, 3, 5)
         u = basis[:, None, None]
-        spatial = np.fft.fft(u @ blocks @ _adjoint(u), axis=0)
-        mixed = np.fft.ifft(spatial * factor[:, None, None], axis=0)
+        spatial = np.fft.fft(u @ blocks @ _adjoint(u), axis=1)
+        if factor.ndim == 4:
+            spatial = np.fft.fft(spatial, n=len(factor), axis=0)
+            spatial = np.fft.ifft(spatial * multiplier, axis=0)[: len(blocks)]
+        else:
+            spatial *= multiplier
+        mixed = np.fft.ifft(spatial, axis=1)
         result = _adjoint(u) @ mixed @ u
-        return result.transpose(0, 1, 3, 2, 4).reshape(rho.shape)
+        return result.transpose(0, 1, 2, 4, 3, 5).reshape(rho.shape)
 
     return apply
 
@@ -96,7 +113,19 @@ def forward_orders(px, py, energy, qx):
 
 
 def _segments(
-    profile, residues, k, cutoff, energy, eps, theta, length, steps, *, recoil_py_eV=None
+    profile,
+    residues,
+    k,
+    cutoff,
+    energy,
+    eps,
+    theta,
+    length,
+    steps,
+    *,
+    recoil_py_eV=None,
+    incident=0,
+    matrices=False,
 ):
     """Exact coherent p-mode transfer per cell and exterior leg coefficients.
 
@@ -136,7 +165,7 @@ def _segments(
         raise ValueError("free leg outside subluminal forward regime")
     forward = (vx - sine / mu) / (1j * (free - vacuum))
     backward = (vx + sine / mu) / (1j * (free + vacuum))
-    left = transmission * forward[0, cutoff]
+    left = transmission * forward[incident, cutoff]
     right = -mu * forward - reflection * backward
 
     def quadratic(shift, carrier):
@@ -179,12 +208,19 @@ def _segments(
     transfer[:, :size, :size] = ui
     transfer[:, size:, size:] = uf
 
-    def advance(rho, index):
+    def matrix(index):
         transfer[:, size:, :size] = (
             np.exp(1j * optical * (1 - (index + 1) / steps)) * down
             + np.exp(1j * optical * (1 + index / steps)) * up
         )
-        return transfer @ rho @ _adjoint(transfer)
+        return transfer
+
+    if matrices:
+        return left, matrix, right
+
+    def advance(rho, index):
+        step = matrix(index)
+        return step @ rho @ _adjoint(step)
 
     return left, advance, right
 
@@ -241,13 +277,22 @@ def propagate(
         steps,
         recoil_py_eV=recoil_py_eV,
     )
+    half = scattering_step(kernel, cutoff, depth / (2 * steps), padding=padding)
+    full = scattering_step(kernel, cutoff, depth / steps, padding=padding)
+    return _evolve(cutoff, steps, left, advance, right, half, full, resolved)
+
+
+def _evolve(cutoff, steps, left, advance, right, half, full, resolved, *, incident=0):
+    """Strang split the common screens and matched current as in propagate.
+
+    Validation: cr-submev-scattering-overlap
+    """
+    cells = len(right)
     size = 2 * cutoff + 1
     initial = np.zeros(2 * size, complex)
     initial[cutoff], initial[size + cutoff] = 1, left
     rho = np.zeros((cells, 2 * size, 2 * size), complex)
-    rho[0] = np.outer(initial, initial.conj())
-    half = scattering_step(kernel, cutoff, depth / (2 * steps), padding=padding)
-    full = scattering_step(kernel, cutoff, depth / steps, padding=padding)
+    rho[incident] = np.outer(initial, initial.conj())
     rho = half(rho)
     for j in range(steps):
         rho = advance(rho, j)
@@ -405,16 +450,162 @@ def recoil_rows(profile, eps):
                 }
 
 
+def single_kick(profile, k_inv_ang, cutoff, eps, theta, dx, dy, steps):
+    """Dimensionless p power for a single kick at each depth j/steps.
+
+    Schulz et al. Eq. (14) with cr-submev-forward-recoil, 500 keV,
+    100 nm and 70 eV. Apply the same phase ramp (dx, dy in inverse Å)
+    to both sectors by translating their basis centres. Positive z
+    roots only. Zero shift recovers the unbroken film at every depth.
+
+    Validation: cr-submev-single-kick
+    """
+    prefix, path = _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps)
+    amplitudes = _exit_amplitudes(prefix, path, k_inv_ang + dx, dy)
+    return np.array([np.sum(abs(row) ** 2) for row in amplitudes])
+
+
+def _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps):
+    """Unbroken incident histories and matched path constructor.
+
+    Validation: cr-submev-single-kick
+    """
+    if steps < 1 or not 0 <= theta < np.pi / 2 or eps.imag < 0:
+        raise ValueError("require positive steps, forward photon and passive film")
+
+    def path(x, y):
+        return _segments(
+            profile,
+            np.zeros(1),
+            x,
+            cutoff,
+            70,
+            eps,
+            theta,
+            1000 / HBARC_EV_ANG,
+            steps,
+            recoil_py_eV=y * HBARC_EV_ANG,
+            matrices=True,
+        )
+
+    left, before, _ = path(k_inv_ang, 0)
+    size = 2 * cutoff + 1
+    prefix = np.zeros((steps + 1, 2 * size), complex)
+    prefix[0, cutoff], prefix[0, size + cutoff] = 1, left
+    for j in range(steps):
+        prefix[j + 1] = before(j)[0] @ prefix[j]
+
+    return prefix, path
+
+
+def _exit_amplitudes(prefix, path, dx, dy):
+    """Matched projection for cr-submev-single-kick at each depth.
+
+    Validation: cr-submev-single-kick
+    """
+    steps = len(prefix) - 1
+    size = prefix.shape[1] // 2
+    _, after, right = path(dx, dy)
+    # Propagate the exit projection back to each kick plane. This is
+    # composition of linear maps, with no complex conjugation.
+    suffix = np.hstack((np.diag(right[0]), np.eye(size)))
+    amplitudes = np.empty((steps + 1, size), complex)
+    for j in range(steps, -1, -1):
+        amplitudes[j] = suffix @ prefix[j]
+        if j:
+            suffix = suffix @ after(j - 1)[0]
+    return amplitudes
+
+
+def density_jump(density, cutoff):
+    """Principal root of projected nuclear density divided by its mean.
+
+    Nonnegative-index Fourier coefficients (including zero) in inverse cubic Å.
+    GKSL local-rate ansatz, uniform density gives identity.
+
+    Validation: cr-submev-local-kick
+    """
+    from scipy.linalg import toeplitz
+
+    size = 2 * cutoff + 1
+    if len(density) < size or density[0].real <= 0:
+        raise ValueError("require positive mean and all density harmonics")
+    values, vectors = np.linalg.eigh(toeplitz(density[:size] / density[0]))
+    if values.min() < -1e-12:
+        raise ValueError("negative projected density")
+    return (vectors * np.sqrt(np.maximum(values, 0))) @ vectors.conj().T
+
+
+def local_response(profile, k_inv_ang, cutoff, eps, theta, steps):
+    """Return fractional power variation callback(dx, dy) and mean rate ratio.
+
+    Lindblad dissipator on both matched amplitudes (Schulz et al. Eq. 14),
+    with a shared density_jump and carrier shifts in inverse Å. Same film
+    as single_kick. Average uniformly in depth per unit uniform optical
+    depth. Uniform density recovers the single-kick ratio minus one.
+
+    Validation: cr-submev-local-kick
+    """
+    prefix, path = _kick_paths(profile, k_inv_ang, cutoff, eps, theta, steps)
+    if eps == 1 and not np.any(profile.potential_eV):
+        raise ValueError("require nonzero baseline power")
+    jump = density_jump(profile.nuclear_density, cutoff)
+
+    def apply(states):
+        blocks = states.reshape(steps + 1, 2, -1)
+        return (blocks @ jump.T).reshape(states.shape)
+
+    kicked = apply(prefix)
+    rates = np.sum(abs(kicked[:, : 2 * cutoff + 1]) ** 2, axis=1)
+    base = _exit_amplitudes(prefix, path, k_inv_ang, 0)
+    loss = _exit_amplitudes(apply(kicked), path, k_inv_ang, 0)
+    interference = np.sum((base.conj() * loss).real, axis=1)
+    norm = np.trapezoid(np.sum(abs(base) ** 2, axis=1))
+    if norm == 0:
+        raise ValueError("require nonzero baseline power")
+
+    def variation(dx, dy):
+        gain = _exit_amplitudes(kicked, path, k_inv_ang + dx, dy)
+        return np.trapezoid(np.sum(abs(gain) ** 2, axis=1) - interference) / norm
+
+    return variation, np.trapezoid(rates) / steps
+
+
+def kick_rows(profile, eps):
+    """Sample both x signs and an out-of-plane shift beyond the joint window."""
+    for cutoff, steps in ((12, 128), (12, 256), (24, 256), (24, 512)):
+        for theta in (0.05, 0.25):
+            for dx, dy in ((0, 0), (-40, 0), (40, 0), (0, 80), (40, 80), (-40, 80)):
+                power = single_kick(
+                    profile, 0.35 * profile.g_inv_ang, cutoff, eps, theta, dx, dy, steps
+                )
+                yield dict(
+                    electron_cutoff=cutoff,
+                    steps=steps,
+                    theta_rad=theta,
+                    dx_inv_ang=dx,
+                    dy_inv_ang=dy,
+                    entrance=power[0],
+                    centre=power[steps // 2],
+                    exit=power[-1],
+                    uniform_depth_mean=np.trapezoid(power) / steps,
+                )
+
+
 def main():
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     eps = optics.epsilon(70)
-    if sys.argv[1:] not in ([], ["--boundary"], ["--recoil"]):
+    if sys.argv[1:] not in ([], ["--boundary"], ["--recoil"], ["--kick"]):
         raise SystemExit(
-            "usage: python -m checks.channeling_submev_scattering [--boundary | --recoil]"
+            "usage: python -m checks.channeling_submev_scattering [--boundary | --recoil | --kick]"
         )
     if sys.argv[1:]:
-        recoil = sys.argv[1] == "--recoil"
+        rows, settings = {
+            "--kick": (kick_rows, {}),
+            "--recoil": (recoil_rows, {"cells": 7, "padding": 18}),
+            "--boundary": (boundary_rows, {"cells": 7, "steps": 128}),
+        }[sys.argv[1]]
         json.dump(
             {
                 "medium": "diamond(111)",
@@ -427,9 +618,8 @@ def main():
                 "polarization": "p",
                 "optical_sha256": optics.source_sha256,
                 "incident_k_over_g": 0.35,
-                "cells": 7,
-                **({"padding": 18} if recoil else {"steps": 128}),
-                "rows": list(recoil_rows(profile, eps) if recoil else boundary_rows(profile, eps)),
+                **settings,
+                "rows": list(rows(profile, eps)),
             },
             sys.stdout,
             allow_nan=False,

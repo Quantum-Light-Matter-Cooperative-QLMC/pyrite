@@ -293,6 +293,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/channeling_submev_current.py": (),
     "checks/channeling_submev_zone.py": (),
     "checks/channeling_submev_match.py": (),
+    "checks/channeling_submev_joint.py": (),
+    "checks/channeling_submev_tail.py": (),
     "checks/channeling_submev_scattering.py": (),
     "checks/srd164_inner_shell_comparison.py": (),
     "checks/channeling_modulated_emission.py": ("channeling-modulated-incoherent-emission",),

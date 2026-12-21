@@ -805,6 +805,254 @@ A physical comparison needs the joint momentum history, including
 $y$ diffusion. The common potential approximation, large-transfer
 tail and backward electron waves also remain uncontrolled.
 
+### Joint thermal transfers
+
+Run the following command to reproduce
+`docs/validation/check-records/channeling-submev/diamond-joint.json`.
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_joint
+```
+
+For the same 500 keV incident wave, start at $p_y=0$. The 70 eV
+p-polarized photon lies in the $xz$ plane. Translation symmetry along
+$y$ keeps both histories in the same $p_y$ bin. A thermal kick moves
+them together. Each segment and the exit leg use the
+[forward vertex](../../validation/channeling/cr-submev-forward-recoil.md)
+at the momentum reached so far. This retains the correlation between
+the two transverse components of each kick.
+
+Let $C_j(x,x')$ be the real, reversal-symmetrized
+[thermal gain](../../validation/channeling/cr-lindblad-jump-operators.md)
+in inverse Å integrated over both signs of the $y$ transfer wave
+number nearest to $j\Delta$, for $j=0,\ldots,J$. Clip the last bin
+at $J\Delta$. With zero thermal cross covariance the two signs have
+equal weight. A shift by $\pm j$ bins multiplies the Fourier transform
+of the joint second moment by $\exp(\pm i j\Delta\eta)$, where $\eta$
+is conjugate distance in Å. Averaging the signs gives the
+[cosine transform](../../validation/channeling/cr-planar-exit-out-of-plane.md).
+For a screen of thickness $s$ in Å each block therefore acquires
+
+$$
+\exp\left[s\sum_{j=0}^J\left(
+C_j(x,x')\cos(j\Delta\eta)
+-\frac{C_j(x,x)+C_j(x',x')}{2}\right)\right].
+$$
+
+At $\eta=0$ the screen recovers the retained marginal. In quadratic
+propagation the common $y$ phase cancels, so summing the bins recovers
+the marginal calculation in the absence of boundary losses. With
+forward dispersion this cancellation fails. To isolate the difference,
+compare each joint power with a fixed $p_y=0$ calculation using exactly
+the same integrated gain and loss. Pad both momentum grids and discard
+outgoing weight after each screen without renormalizing.
+
+The table gives $100(P_{\rm joint}/P_{\rm fixed}-1)$ for diamond(111)
+at 100 nm, three residue cells, 64 steps, electron order 12, ten
+padding orders per side, $\Delta=4$ Å⁻¹, $J\Delta=64$ Å⁻¹ and
+$|p_y|/\hbar\le96$ Å⁻¹. The last column is the missing electron
+probability in the joint calculation.
+
+| Transfer order across planes | 50 mrad (%) | 250 mrad (%) | Trace loss |
+| ---: | ---: | ---: | ---: |
+| 5 | −0.02814 | −0.04025 | 4.9e−8 |
+| 9 | −0.04859 | −0.05512 | 8.5e−6 |
+
+At transfer order 5, electron order 8 and 32 steps, raising the
+in-plane transfer limit from 32 to 64 Å⁻¹ changes the 50 mrad shift
+from −0.01719% to −0.02799%. At the lower limit halving the bin
+spacing from 8 to 4 Å⁻¹ changes either shift by less than 0.001
+percentage points. With spacing 8 Å⁻¹, doubling the propagation
+window from 48 to 96 Å⁻¹ changes either shift by less than 0.00006
+points. At the higher transfer limit, doubling either padding separately
+changes the shifts by less than 0.00001 points.
+
+These finite-grid differences do not bound the omitted transfers.
+The rates still assume incident speed, first Born scattering and
+independent thermal displacements. The calculation includes interface
+radiation and omits electronic loss and backward electrons.
+See the [independent derivation](../../validation/channeling/cr-submev-joint-transfer.md) for the signed transfer and loss checks.
+
+## Large-transfer budget
+
+At 500 keV the widest joint window omits **10.8% of the diffuse
+optical depth and 77.4% of its first transport moment** in a uniform
+100 nm diamond column. Rare large deflections carry much more weight
+in the moment. The small electron trace loss after propagation only
+tests the retained generator.
+
+Use the same 293.15 K diamond(111) profile and three residues as the
+joint calculation. For this check take a normally incident plane wave
+and average over sites. The signed transfer bins at order 9 extend
+from −27.97 to +30.00 Å⁻¹ including their outer half widths.
+Compare the projected scalar kernel with two full-angle elastic laws,
+a screened spin Born calculation and neutral free-carbon ELSEPA
+{cite:p}`salvat2005`. Both use the same independent isotropic thermal
+displacements. The [derivation](../../validation/channeling/cr-submev-transfer-tail.md)
+separates the backward hemisphere before applying the rectangle.
+
+The middle columns give dimensionless **missed forward** depths. The
+last column includes backward events in the omitted share of the
+ELSEPA moment weighted by $1-\cos\theta$.
+
+| x order | y limit (Å⁻¹) | Projected | Spin Born | ELSEPA | Moment omitted |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 32 | 0.008219 | 0.008167 | 0.008220 | 90.5% |
+| 5 | 64 | 0.007335 | 0.007284 | 0.007332 | 86.1% |
+| 9 | 64 | 0.003434 | 0.003385 | 0.003415 | 77.4% |
+
+At order 9 the ELSEPA retained depth is 0.02818. The backward depth
+is $3.66\times10^{-6}$ across all windows. Reducing the kinetic energy
+by the 70 eV photon energy changes the widest window's missed forward
+depth by 0.0046% in ELSEPA. This tests the rate at two speeds only.
+It excludes energy straggling and electronic stopping.
+
+The linear angular panels integrate to a raw elastic cross section
+about 0.315% above the vendor total. Switching to log-log interpolation
+between positive nodes changes the missed forward depths by less than
+0.12%. Raising the quadrature order from 8 to 16 changes the recorded
+depths and moments by less than $1.5\times10^{-8}$ absolute. The
+order-9 projected retained depth agrees with the Cartesian gain trace
+within $6\times10^{-10}$. These checks leave the crystalline scattering
+law, repeated kicks, return paths and interference unresolved. Neither
+the event fraction nor the moment bounds the change in photon power.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-tail.json`
+with a Fortran compiler and the vendored ELSEPA sources.
+
+```bash
+pixi run --locked python -m checks.channeling_submev_tail
+```
+
+## One large forward kick
+
+How much does a missed event matter for a photon? Keep the same
+500 keV diamond(111) incident wave ($k/g=0.35$), 100 nm film and
+70 eV p mode in the $xz$ plane. Apply [one prescribed shift](../../validation/channeling/cr-submev-single-kick.md)
+outside the order 9, 64 Å⁻¹ window. Average power uniformly over kick
+depth, including the interference with both exterior legs. The table
+divides each mean by the no-kick power at the same observation angle
+($1.8574\times10^{-5}$ and $1.3884\times10^{-4}$ respectively).
+
+| Shift $(d_x,d_y)$ in Å⁻¹ | 50 mrad | 250 mrad |
+| --- | ---: | ---: |
+| (−40, 0) | 7.062 | 1.035 |
+| (+40, 0) | 3.145 | 0.726 |
+| (0, 80) | 0.730 | 0.614 |
+| (+40, 80) | 2.866 | 0.602 |
+| (−40, 80) | 5.103 | 0.592 |
+
+For the negative x kick alone at 50 mrad the entrance and exit powers
+differ by a factor of 21. Uniform depth is a diagnostic choice. The
+actual collision rate can depend on the electron distribution. Raising
+the electron cutoff from 12 to 24 at 256 depth intervals changes the
+means by less than $6\times10^{-8}$ relative. Doubling the interval
+count at cutoff 24 changes them by less than $8\times10^{-6}$ relative.
+
+The direction and depth dependence prevent using the missed optical
+depth alone as a photon correction. These samples carry no angular
+weights. Backward events remain in the separate optical-depth budget
+above. The forward roots cannot describe their return to the entrance.
+The powers include interface radiation and do not isolate a line.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering --kick
+```
+
+## Angular average of large forward kicks
+
+For the same diamond wave and film, the missed forward events change
+the total 70 eV p-mode power much more at 50 mrad than at 250 mrad.
+The [first-order calculation](../../validation/channeling/cr-submev-weighted-kick.md)
+weights the uniform-depth mean power **minus the no-kick power** by
+the diffuse carbon cross section outside the order 9, 64 Å⁻¹ window.
+Each entry is a percentage of no-kick power. The signs refer to
+horizontal momentum transfer.
+
+| Photon angle | Negative x | Positive x | Sum |
+| --- | ---: | ---: | ---: |
+| 50 mrad | +1.29853% | +0.91355% | +2.21207% |
+| 250 mrad | −0.01953% | +0.01478% | −0.00475% |
+
+At electron cutoff 12 and 128 depth intervals, raising the Gauss
+order from 16 to 24 in azimuth and log scattering variable changes
+the sums by less than 0.00018 percentage points. At order 16 and
+cutoff 6, doubling the depth intervals from 64 to 128 changes them
+by less than 0.00008 points. Increasing the cutoff from 6 to 12 at
+128 intervals changes the 250 mrad sum from −0.00391% to −0.00470%.
+The cancellation makes its relative precision poor.
+The change comes almost entirely from excluding more grazing angles.
+With the angular domain fixed at cutoff 12 (`domain_cutoff` in the
+record), the same basis refinement changes the sums by only 0.0000223
+percentage points or less at 50 mrad and less than 0.0000004 points
+at 250 mrad.
+
+Requiring every order to propagate before and after photon emission
+also shrinks the admitted angular range as the cutoff increases.
+At cutoff 12 the admitted optical depth is 0.00340814. The excluded
+forward depth is 0.00000509. Their sum agrees within 5 × 10⁻⁹ with
+the [log-interpolated ELSEPA budget](#large-transfer-budget).
+Neither grazing orders outside this domain nor backward events have
+a calculated photon power here.
+
+The estimate applies normal-incidence rates to a slightly tilted wave
+and includes interface radiation. Uniform independent sites omit the
+variation of scattering probability across a channel. The calculation
+does not combine a large kick with the retained small kicks. Adding
+this percentage to the joint calculation would require that coupling
+and a consistent angular law. No line yield or uncertainty bound follows.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-weighted-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --power
+```
+
+## Sensitivity to scattering near the planes
+
+The uniform column can underestimate the effect of a large kick if
+the wave concentrates near nuclei. In the same 100 nm diamond(111)
+film the 500 keV incident wave samples **1.5103 times** the mean
+nuclear density, averaged over depth. To test sensitivity, assume the
+local kick rate follows that thermally smeared density. Keep the
+uniform calculation's angular law and cutoff 12 acceptance fixed.
+
+The [local-rate calculation](../../validation/channeling/cr-submev-local-kick.md)
+uses the square root of the projected relative density to mix orders
+at a kick. Both electron histories experience the same event. The
+corresponding loss interferes with the unperturbed amplitude. Simply
+multiplying the uniform result by 1.5103 misses both effects.
+
+| 70 eV p mode | Uniform rate | Local rate | Local negative x | Local positive x |
+| --- | ---: | ---: | ---: | ---: |
+| 50 mrad | +2.21207% | +3.39412% | +1.97274% | +1.42138% |
+| 250 mrad | −0.00475% | −0.00626% | −0.03451% | +0.02825% |
+
+Entries are first-order changes relative to total no-kick power.
+At 128 depth intervals and angular order 16, increasing the electron
+cutoff from 6 through 9 to 12 gives +3.35179%, +3.38551% and +3.39420%
+at 50 mrad. At 250 mrad the corresponding sums are −0.00811%, −0.00665%
+and −0.00624%. At cutoff 12, doubling the depth intervals from 64 to
+128 changes either sum by less than 0.00070 percentage points.
+Increasing angular order from 16 to 24 changes either by less than
+0.00009 points. Basis sensitivity remains larger, especially relative
+to the small residual at 250 mrad.
+
+This is a sensitivity test. The prescribed local rate lacks the
+transfer-dependent correlations of the thermal scattering kernel.
+Mixing orders also shifts actual transfers relative to the nominal
+rectangle used to select events. Combining this estimate with the
+small kicks would risk double counting. Neither estimate bounds the
+line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-local-kick.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --local
+```
+
 ## Axial screen
 
 `checks/channeling_submev_axial_screen.py` prints the axial JSON record. It
