@@ -101,6 +101,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/detector_cone_unbiasedness.py": (),
     "checks/detector_cone_acceptance_379.py": (),
     "checks/detector_cone_fom_379.py": (),
+    "checks/detector_cone_grid_1851.py": (),
+    "checks/detector_cone_pilot_1851.py": (),
     "checks/detector_cone_stage3_1533.py": (),
     "checks/detector_cone_conditional_1533.py": (),
     "checks/weighted_descendant_cost_1571.py": (),
