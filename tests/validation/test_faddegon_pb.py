@@ -204,6 +204,7 @@ def test_birth_layer_follows_scatter_and_resets_on_feedback():
 
 
 TAGGED = BENCH / "layers-24586-24588-24590.npz"
+REPEAT = BENCH / "repeat-24852-24854.npz"
 
 
 def test_cylinder_sensitivity_archives():
@@ -212,6 +213,7 @@ def test_cylinder_sensitivity_archives():
         "cylinder-24252.npz": "8312030d8b9d28906c1c517ef3089aa204183637590e81793c7fc4847bc6a295",
         "geant4-24265.npz": "00e1c7d5b34293a18f45cc0c929257935a45329d3922821d0b13cc0dd3836573",
         TAGGED.name: "09fdc9de2b64140c30626dda7181979b50b7ac0f3b6f2b735dea7c1896380a5e",
+        REPEAT.name: "4cfd45806cf2aa1ff0b48a532e76ac706e0542f9e09ca415d7f1af8cef446459",
     }.items():
         assert hashlib.sha256((BENCH / name).read_bytes()).hexdigest() == digest
 
@@ -281,19 +283,43 @@ def test_paired_lead_entries():
         assert delta.std() * math.sqrt(delta.size - 1) == pytest.approx(error, abs=tolerance)
 
 
-def test_paired_air_removal_summary():
+@pytest.mark.parametrize(
+    ("archive", "first_batch", "expected", "angle_change"),
+    [
+        (
+            TAGGED,
+            1152,
+            [
+                ("band", [330, 271], -0.118, 0.047),
+                ("band_Pb", [282, 235], -0.094, 0.045),
+                ("integrated", [994, 974], -0.040, 0.085),
+            ],
+            -0.050,
+        ),
+        (
+            REPEAT,
+            40000,
+            [
+                ("band", [300, 333], 0.066, 0.048),
+                ("band_Pb", [247, 279], 0.064, 0.046),
+                ("integrated", [982, 990], 0.016, 0.085),
+            ],
+            0.008,
+        ),
+    ],
+    ids=["exploratory", "independent"],
+)
+def test_paired_air_removal_summary(archive, first_batch, expected, angle_change):
     summarize = runpy.run_path(str(BENCH / "paired.py"))["summarize"]
-    with np.load(TAGGED) as data:
+    with np.load(archive) as data:
+        assert int(data.get("first_batch", 1152)) == first_batch
         result = summarize(data)
-    for name, counts, change, se in [
-        ("band", [330, 271], -0.118, 0.047),
-        ("band_Pb", [282, 235], -0.094, 0.045),
-        ("integrated", [994, 974], -0.040, 0.085),
-    ]:
+    # Half a unit in the last reported decimal place.
+    for name, counts, change, se in expected:
         assert result[name]["counts"] == counts
         assert result[name]["change"] == pytest.approx(change, abs=0.0005)
         assert result[name]["se"] == pytest.approx(se, abs=0.0005)
-    assert result["entry_angle_deg"]["change"] == pytest.approx(-0.050, abs=0.0005)
+    assert result["entry_angle_deg"]["change"] == pytest.approx(angle_change, abs=0.0005)
     assert result["entry_angle_deg"]["se"] == pytest.approx(0.020, abs=0.0005)
 
 

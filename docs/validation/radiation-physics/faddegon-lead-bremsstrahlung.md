@@ -687,6 +687,38 @@ shard hashes. The tagged archive prefixes the two configurations with
 | `cylinder-24252.npz` | `8312030d8b9d28906c1c517ef3089aa204183637590e81793c7fc4847bc6a295` |
 | `geant4-24265.npz` | `00e1c7d5b34293a18f45cc0c929257935a45329d3922821d0b13cc0dd3836573` |
 | `layers-24586-24588-24590.npz` | `09fdc9de2b64140c30626dda7181979b50b7ac0f3b6f2b735dea7c1896380a5e` |
+| `repeat-24852-24854.npz` | `4cfd45806cf2aa1ff0b48a532e76ac706e0542f9e09ca415d7f1af8cef446459` |
+
+### Independent repeat of air removal
+
+**The earlier decrease did not repeat.** Before running the new sample,
+we selected the vacuum-minus-air yield in the 0.760–1.780 MeV band at
+1 m and 3.5°–4.5° as the primary comparison. The change was positive,
+1.37 paired Monte Carlo standard errors above zero. This is consistent
+with zero and leaves the size and direction of any effect unresolved.
+We keep the earlier, exploratory sample separate.
+
+Arrays **24852** (air) and **24854** (vacuum) used the tagged deployment
+above with batches 40,000–48,191, eight primaries each. Each arm had
+128 shards of 64 batches, giving 65,536 matched launches. We excluded
+smokes 24851 and 24853 and verified all 256 production hashes.
+
+| Observable | With air | Without air | Change ± paired MC standard error (photons/sr/electron) |
+|---|---:|---:|---:|
+| Selected band, all births | 300 | 333 | +0.066 ± 0.048 |
+| Selected band, Pb births | 247 | 279 | +0.064 ± 0.046 |
+| Above 145 keV, all births | 982 | 990 | +0.016 ± 0.085 |
+
+The two middle columns count photons. The last column uses signed
+per-primary differences including zero counts. Before photon feedback,
+the mean polar angle of forward entries into Pb changed from 5.001°
+to 5.009° (+0.008° ± 0.020° by the paired batch jackknife).
+
+Recompute the repeat from the archived crossings and entries with
+
+```bash
+pixi run --locked python checks/faddegon_pb/paired.py checks/faddegon_pb/repeat-24852-24854.npz
+```
 
 ### Air slabs in vacuum
 
