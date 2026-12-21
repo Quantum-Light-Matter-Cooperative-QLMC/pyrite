@@ -13,6 +13,9 @@ SCHEMA_REVISION = 1
 Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
+    "checks/faddegon_pb/paired.py": (),  # #1042 air-removal diagnostic
+    "checks/faddegon_pb/pilot.py": ("faddegon-lead-bremsstrahlung",),
+    "checks/faddegon_pb/production.py": (),  # #1042 production-spectrum comparison
     "checks/mev_full_track/finite_foil.py": ("finite-foil-soft-radiation",),
     "checks/mev_full_track/flight_coherence.py": (),  # #440 fixed-energy pilot, no validation gate
     "checks/mev_full_track/model_audit.py": (
