@@ -117,6 +117,56 @@ It includes capacity-one replay and requires both hinge and delta rows.
 The transport LUT is still excluded: the LUT runs only without coupled
 radiative transport, and the native core requires it.
 
+### Whole-case CPU comparison
+
+[The whole-case probe](ferrite_electron_copy.py) times `run_case` through
+spectrum scoring and reduction. It excludes scene construction and JIT
+warm-up. The mixed fixture uses 64 primaries at 300 keV in 200 µm of Si,
+seed 1469, C1 = C2 = 0.05, straggling, prepared BremsLib moments and a
+fixed 24-point bremsstrahlung grid. CXR is off. Each arm starts with 512
+rows per history. The warm-up checks that only the Ferrite arms dispatch
+native batches and that those batches receive the mixed tables.
+
+The baseline and updated release extensions ran in separate processes
+on Linux x86-64 (i7-13620H, Python 3.13.18, rustc 1.93.1). Both used the
+same Python checkout and the probe below. With each extension installed,
+run from the checkout root with the CPU backend selected.
+
+```bash
+export PYRITE_MATH=reproducible PYRITE_FP64=1
+export NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+taskset -c 2 pixi run --locked python .github/qualification/ferrite_electron_copy.py \
+  mixed scratch/mixed.json --mode accounted --tuning small --tuning large --repeats 9
+```
+
+Times are whole-case median [min, max] in ms for nine shuffled warm
+rounds per batch width. Copied Ferrite scatters rows into driver scratch.
+Accounted Ferrite fills NumPy-owned columns directly.
+
+| Native build | Batch cap | Numba | Copied Ferrite | Accounted Ferrite |
+| --- | ---: | ---: | ---: | ---: |
+| c1838362d | 4 | 259.05 [254.46, 311.80] | 242.46 [237.35, 277.34] | 228.95 [224.65, 267.98] |
+| Updated | 4 | 251.16 [242.83, 418.11] | 227.87 [215.65, 322.50] | 217.04 [215.28, 364.42] |
+| c1838362d | 64 | 299.39 [293.89, 308.16] | 272.20 [266.60, 296.13] | 263.00 [258.37, 278.18] |
+| Updated | 64 | 288.73 [286.80, 293.86] | 254.12 [252.50, 264.96] | 244.49 [242.53, 248.74] |
+
+All arms scored 93,619 rows and returned identical array fingerprints
+across builds and batch widths. Process peak RSS was 529,988 KiB before
+and 529,936 KiB after, shared across arms. Both updated Ferrite arms beat
+Numba in every round. Accounted transport medians fell from 121.29 ms
+(Numba) to 87.27 ms at width 4 and from 161.73 to 118.54 ms at width 64.
+Scoring still took 124–132 ms. Numba also sped up between processes, so
+compare within each run. The accounted whole-case speedup went from
+1.13× to 1.16× at width 4 and from 1.14× to 1.18× at width 64.
+
+The CPU reference and Ferrite already share prepared two-moment lookup,
+guided ELSEPA inversion, SBETHE search hints and lazy cutoff checks.
+The update also uses the Python device kernel's hard-fraction test,
+guarded ELSEPA panel reuse and shared log energy for prepared moments.
+It reuses both bound endpoints and skips row-start elastic rates when
+the step already uses bounds. A compound C1 = 0 replay test covers
+the fallback to detailed scattering.
+
 ## Open qualification
 
 The copied arm is ready for local correctness comparisons at the host-pass
@@ -126,8 +176,7 @@ only if matched runs show history imbalance. The joined CUDA tests still need
 to verify retirement through upload and scoring, cancellation and scorer
 failure, queue pressure, and OOM retry. Remote runs must establish warm
 time-to-precision, core-seconds, memory and device timeline attribution
-against the existing feeder and resident CUDA controls. The CPU fixtures
-provide no timing or production go/no-go result.
+against the existing feeder and resident CUDA controls. The CPU timings do not establish production readiness on CUDA.
 
 ## HOPG CPU worker admission
 

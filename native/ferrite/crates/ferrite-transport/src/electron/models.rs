@@ -41,7 +41,9 @@ impl Layer<'_> {
         hint: &mut usize,
         rates: &mut [f64],
     ) -> Result<f64, Error> {
-        let (soft, _) = self.radiative.moments(energy * 1e3, rates)?;
+        let (soft, _) = self
+            .radiative
+            .moments(energy * 1e3, rates, || (energy * 1e3).ln())?;
         Ok(self.stopping(energy, hint) - soft * 1e-3)
     }
 }
@@ -55,13 +57,20 @@ impl<'a> Layer<'a> {
         }
     }
 
-    /// Elastic rate [cm⁻¹] of element `index`: its hard part under mixed transport.
-    pub(super) fn elastic_rate(&self, index: usize, energy_kev: f64) -> Result<f64, Error> {
-        if self.mixed.is_none() {
-            return Ok(self.elastic[index].rate(energy_kev));
+    /// Match _mixed_has_soft_part without evaluating either moment cubic.
+    pub(super) fn has_soft_part(
+        &self,
+        energy_kev: f64,
+        cursor: &mut elsepa::Cursor,
+    ) -> Result<bool, Error> {
+        for index in 0..self.elastic.len() {
+            let (element, split) = self.split(index)?;
+            let (row, _) = cursor.locate(element.log_energy, energy_kev);
+            if split.has_soft_part(row) {
+                return Ok(true);
+            }
         }
-        let (element, split) = self.split(index)?;
-        Ok(split.hard_rate(element.log_energy, element.log_rate, energy_kev))
+        Ok(false)
     }
 
     /// Upper bound [cm⁻¹] of the layer's hard elastic rate on `[low, high]` keV.
@@ -110,16 +119,23 @@ impl<'a> Layer<'a> {
         &self,
         index: usize,
         energy_kev: f64,
-        mut uniform: f64,
+        uniform: f64,
+        cursor: &mut elsepa::Cursor,
     ) -> Result<f64, Error> {
-        if self.mixed.is_some() {
-            let (element, split) = self.split(index)?;
-            uniform = split.hard_quantile(element.log_energy, uniform, energy_kev);
+        match self.elastic.get(index).ok_or(Error::ElasticTable)? {
+            Elastic::Elsepa(element) => {
+                let panel = cursor.locate(element.log_energy, energy_kev);
+                let xi = if self.mixed.is_some() {
+                    self.split(index)?.1.quantile_at(panel.0, uniform)
+                } else {
+                    uniform
+                };
+                element.angles.cosine_at(panel, xi)
+            }
+            Elastic::ScreenedRutherford(element) => Some(element.cosine(energy_kev, uniform)),
+            Elastic::Mott(element) => element.cosine(energy_kev, uniform),
         }
-        self.elastic
-            .get(index)
-            .and_then(|element| element.cosine(energy_kev, uniform))
-            .ok_or(Error::ElasticTable)
+        .ok_or(Error::ElasticTable)
     }
 }
 
@@ -139,20 +155,14 @@ pub enum Elastic<'a> {
 
 impl Elastic<'_> {
     /// Elastic rate [cm⁻¹] at the step's starting energy [keV].
-    pub(super) fn rate(&self, energy_kev: f64) -> f64 {
+    pub(super) fn rate(&self, energy_kev: f64, cursor: &mut elsepa::Cursor) -> f64 {
         match self {
-            Self::Elsepa(element) => elsepa::rate(element.log_energy, element.log_rate, energy_kev),
+            Self::Elsepa(element) => {
+                let panel = cursor.locate(element.log_energy, energy_kev);
+                elsepa::rate_at(element.log_rate, panel)
+            }
             Self::ScreenedRutherford(element) => element.rate(energy_kev),
             Self::Mott(element) => element.rate(energy_kev),
-        }
-    }
-
-    /// Polar cosine at the event energy [keV].
-    pub(super) fn cosine(&self, energy_kev: f64, uniform: f64) -> Option<f64> {
-        match self {
-            Self::Elsepa(element) => element.angles.cosine(energy_kev, uniform),
-            Self::ScreenedRutherford(element) => Some(element.cosine(energy_kev, uniform)),
-            Self::Mott(element) => element.cosine(energy_kev, uniform),
         }
     }
 }
@@ -277,9 +287,16 @@ pub struct BremsElement<'a> {
 }
 
 impl Radiative<'_> {
-    pub(super) fn moments(&self, energy_ev: f64, rates: &mut [f64]) -> Result<(f64, f64), Error> {
+    pub(super) fn moments(
+        &self,
+        energy_ev: f64,
+        rates: &mut [f64],
+        log_ev: impl FnOnce() -> f64,
+    ) -> Result<(f64, f64), Error> {
         if let Some(table) = self.prepared_moments {
-            let [soft, hard] = table.lookup(energy_ev).map_err(Error::RadiativeMoments)?;
+            let [soft, hard] = table
+                .lookup_log(energy_ev, log_ev)
+                .map_err(Error::RadiativeMoments)?;
             return Ok((soft, hard));
         }
         Ok(self.exact_moments(energy_ev, rates))

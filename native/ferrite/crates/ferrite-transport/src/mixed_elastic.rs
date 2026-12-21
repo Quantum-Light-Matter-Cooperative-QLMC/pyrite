@@ -183,14 +183,21 @@ impl<'a> Split<'a> {
             })
     }
 
+    /// A panel is entirely hard iff its soft moments vanish.
+    pub(crate) fn has_soft_part(&self, row: usize) -> bool {
+        self.hard_fraction[row] < 1.0
+    }
+
     /// Hard elastic rate [cm⁻¹] (`mixed_elastic._mixed_hard_rate_scalar`).
     ///
     /// Validation: mixed-elastic-split
     #[must_use]
     pub fn hard_rate(&self, nodes: &[f64], log_rates: &[f64], e_kev: f64) -> f64 {
-        let (row, frac) = bracket_log(nodes, (e_kev * 1e3).ln());
-        let rate = (log_rates[row] + frac * (log_rates[row + 1] - log_rates[row])).exp();
-        rate * self.hard_fraction[row]
+        self.hard_rate_at(log_rates, bracket_log(nodes, (e_kev * 1e3).ln()))
+    }
+
+    fn hard_rate_at(&self, log_rates: &[f64], panel: (usize, f64)) -> f64 {
+        crate::elsepa::rate_at(log_rates, panel) * self.hard_fraction[panel.0]
     }
 
     /// Upper bound [cm⁻¹] of the hard rate on `[low, high]` keV
@@ -199,12 +206,12 @@ impl<'a> Split<'a> {
     /// Validation: mixed-elastic-split
     #[must_use]
     pub fn hard_rate_bound(&self, nodes: &[f64], log_rates: &[f64], low: f64, high: f64) -> f64 {
+        let [left, right] = [low, high].map(|e| bracket_log(nodes, (e * 1e3).ln()));
         let mut bound = py_max(
-            self.hard_rate(nodes, log_rates, low),
-            self.hard_rate(nodes, log_rates, high),
+            self.hard_rate_at(log_rates, left),
+            self.hard_rate_at(log_rates, right),
         );
-        let (row_low, _) = bracket_log(nodes, (low * 1e3).ln());
-        let (row_high, _) = bracket_log(nodes, (high * 1e3).ln());
+        let (row_low, row_high) = (left.0, right.0);
         let hf = self.hard_fraction;
         for node in (row_low + 1)..=row_high {
             let rate = log_rates[node].exp() * py_max(hf[node - 1], hf[node]);
@@ -222,6 +229,10 @@ impl<'a> Split<'a> {
     #[must_use]
     pub fn hard_quantile(&self, nodes: &[f64], uniform: f64, e_kev: f64) -> f64 {
         let (row, _) = bracket_log(nodes, (e_kev * 1e3).ln());
+        self.quantile_at(row, uniform)
+    }
+
+    pub(crate) fn quantile_at(&self, row: usize, uniform: f64) -> f64 {
         1.0 - self.hard_fraction[row] * (1.0 - uniform)
     }
 
@@ -413,6 +424,8 @@ mod tests {
         let none = [f64::NEG_INFINITY, 0.0, 0.0, 0.0].repeat(3);
         let split = Split::new(3, &hard, &none, &none).unwrap();
         assert!(Split::new(3, &hard[..2], &none, &none).is_none());
+        assert!(!split.has_soft_part(0));
+        assert!(split.has_soft_part(1));
         assert_eq!(split.hard_rate(&nodes, &rates, 2.0), 2.0);
         assert_eq!(split.hard_rate_bound(&nodes, &rates, 1.0, 4.0), 4.0);
         assert_eq!(split.hard_quantile(&nodes, 0.0, 3.0), 0.5);

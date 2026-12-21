@@ -21,6 +21,7 @@ use ferrite_rng::counter::stream_uniform;
 
 use crate::{
     cutoff_bound::cutoff_solve_idle,
+    elsepa::Cursor,
     geometry::{Z_MAX, Z_MIN, prism_exit, rotate},
     hard_inelastic::soft_loss_sample_kev,
     mixed_elastic::{self, StepEnd},
@@ -243,6 +244,7 @@ struct History {
     straggling_loss: f64,
     flight: u64,
     substep: u64,
+    elastic_cursor: Cursor,
     shell_hint: usize,
     stopping_hint: usize,
 }
@@ -434,6 +436,7 @@ fn elastic_direction(
     layer: &Layer<'_>,
     (rates, total): (&[f64], f64),
     chosen: Option<usize>,
+    cursor: &mut Cursor,
     stream: &mut Stream,
 ) -> Result<[f64; 3], Error> {
     let count = layer.elastic.len();
@@ -457,7 +460,7 @@ fn elastic_direction(
     };
     let uniform = stream.uniform();
     let azimuth = std::f64::consts::TAU * stream.uniform();
-    let cosine = layer.elastic_cosine(index, end_energy, uniform)?;
+    let cosine = layer.elastic_cosine(index, end_energy, uniform, cursor)?;
     Ok(rotate(state.direction, cosine, azimuth))
 }
 
@@ -476,7 +479,9 @@ fn plan_mixed(
     let low = mixed_elastic::window_low(energy, mixed.c2, cutoff);
     let elastic = layer.hard_bound(low, energy)?;
     let inelastic = models::shell_bound(&layer.shell, low.ln(), energy.ln())?;
-    let (_, radiative_low) = layer.radiative.moments(low * 1e3, rad_scratch)?;
+    let (_, radiative_low) = layer
+        .radiative
+        .moments(low * 1e3, rad_scratch, || (low * 1e3).ln())?;
     let radiative = if radiative_low > hard_radiative {
         radiative_low
     } else {
@@ -523,58 +528,63 @@ fn material_row(
         .partition_point(|&z| z <= state.position[2]);
     let layer = stack.layers.get(layer_id).ok_or(Error::Layer)?;
     let shell = layer.shell.rates(state.energy, &mut h.shell_hint)?;
-    let (soft_radiative, hard_radiative) = layer
-        .radiative
-        .moments(state.energy * 1e3, &mut scratch.radiative)?;
-    let mut total = 0.0;
-    for (index, slot) in scratch.elastic[..layer.elastic.len()]
-        .iter_mut()
-        .enumerate()
-    {
-        *slot = layer.elastic_rate(index, state.energy)?;
-        total += *slot;
-    }
-    let mut mean_free_path = 1e8 / total;
-    let mut step = Step {
-        length: h.streams[0].depth() * mean_free_path,
-        event: Event::Elastic,
-    };
+    // Prepared soft and hard moments share the row's ELSEPA log and search.
+    let (soft_radiative, hard_radiative) =
+        layer
+            .radiative
+            .moments(state.energy * 1e3, &mut scratch.radiative, || {
+                h.elastic_cursor.log_ev(state.energy)
+            })?;
+    // Draw all three clocks before the hinge, including on a resumed step.
+    let elastic_depth = h.streams[0].depth();
     let hard_depth = h.streams[1].depth();
-    if shell.hazard > 0.0 {
-        step.compete(hard_depth / shell.hazard, Event::Shell);
-    }
     let photon_depth = h.streams[2].depth();
-    if hard_radiative > 0.0 {
-        step.compete(photon_depth / hard_radiative, Event::Photon);
+    if let Some(mixed) = &layer.mixed
+        && h.mixed.left < 0.0
+        && layer.has_soft_part(state.energy, &mut h.elastic_cursor)?
+    {
+        plan_mixed(
+            h,
+            layer,
+            mixed,
+            cutoff,
+            (hard_radiative, soft_radiative),
+            &mut scratch.radiative,
+        )?;
     }
-    let (mut hard_hazard, mut photon_hazard) = (shell.hazard, hard_radiative);
-    let mut thinned = false;
-    if let Some(mixed) = &layer.mixed {
-        if h.mixed.left < 0.0 && layer.soft_rates(state.energy)?.0 > 0.0 {
-            plan_mixed(
-                h,
-                layer,
-                mixed,
-                cutoff,
-                (hard_radiative, soft_radiative),
-                &mut scratch.radiative,
-            )?;
+    let thinned = layer.mixed.is_some() && h.mixed.left >= 0.0;
+    let mut total = 0.0;
+    let (mut step, mean_free_path, hard_hazard, photon_hazard) = if thinned {
+        // Only the bounds enter a mixed row. Element selection uses end energy.
+        let [elastic, hard, photon] = h.mixed.bounds;
+        let step = Step {
+            length: if h.mixed.hinge >= 0.0 {
+                h.mixed.hinge
+            } else {
+                h.mixed.left
+            },
+            event: h.mixed.event(),
+        };
+        (step, 1e8 / elastic, hard, photon)
+    } else {
+        // Single scattering, including mixed panels with unit hard fraction.
+        for (element, slot) in layer.elastic.iter().zip(&mut scratch.elastic) {
+            *slot = element.rate(state.energy, &mut h.elastic_cursor);
+            total += *slot;
         }
-        if h.mixed.left >= 0.0 {
-            // The row consumes optical depth at the step's bounds.
-            thinned = true;
-            mean_free_path = 1e8 / h.mixed.bounds[0];
-            [hard_hazard, photon_hazard] = [h.mixed.bounds[1], h.mixed.bounds[2]];
-            step = Step {
-                length: if h.mixed.hinge >= 0.0 {
-                    h.mixed.hinge
-                } else {
-                    h.mixed.left
-                },
-                event: h.mixed.event(),
-            };
+        let path = 1e8 / total;
+        let mut step = Step {
+            length: elastic_depth * path,
+            event: Event::Elastic,
+        };
+        if shell.hazard > 0.0 {
+            step.compete(hard_depth / shell.hazard, Event::Shell);
         }
-    }
+        if hard_radiative > 0.0 {
+            step.compete(photon_depth / hard_radiative, Event::Photon);
+        }
+        (step, path, shell.hazard, hard_radiative)
+    };
     let (distance, boundary) = stack.boundary(layer, state);
     step.compete(distance, boundary);
     let end = end_energy(
@@ -668,6 +678,7 @@ fn material_row(
                 layer,
                 (&scratch.elastic, total),
                 chosen,
+                &mut h.elastic_cursor,
                 &mut h.streams[0],
             )?;
         }
@@ -710,6 +721,7 @@ pub fn run(
         straggling_loss: 0.0,
         flight: 0,
         substep: 0,
+        elastic_cursor: Cursor::default(),
         shell_hint: usize::MAX,
         stopping_hint: usize::MAX,
     };

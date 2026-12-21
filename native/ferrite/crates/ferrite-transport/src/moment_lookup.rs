@@ -23,6 +23,14 @@ fn header_index(value: f64) -> Result<usize, &'static str> {
 
 impl<'a> MomentTable<'a> {
     pub fn lookup(&self, energy_ev: f64) -> Result<[f64; 2], &'static str> {
+        self.lookup_log(energy_ev, || energy_ev.ln())
+    }
+
+    pub(crate) fn lookup_log(
+        &self,
+        energy_ev: f64,
+        log_ev: impl FnOnce() -> f64,
+    ) -> Result<[f64; 2], &'static str> {
         let last = self.energy.len() - 1;
         if !(energy_ev.is_finite() && self.energy[0] <= energy_ev && energy_ev <= self.energy[last])
         {
@@ -36,7 +44,7 @@ impl<'a> MomentTable<'a> {
             return Ok(at_node(last));
         }
 
-        let x = energy_ev.ln();
+        let x = log_ev();
         let (mut lo, mut hi) = (0, last);
         while hi - lo > 1 {
             let mid = lo + (hi - lo) / 2;

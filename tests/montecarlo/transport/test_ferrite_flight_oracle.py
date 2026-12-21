@@ -677,19 +677,20 @@ def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, stra
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("elastic_model", "compound", "mixed"),
+    ("elastic_model", "compound", "mixed_c1"),
     [
-        ("elsepa", False, False),
-        ("sr", False, False),
-        ("mott", False, False),
-        ("sr", True, False),
-        ("mott", True, False),
-        ("elsepa", False, True),
-        ("elsepa", True, True),
+        ("elsepa", False, None),
+        ("sr", False, None),
+        ("mott", False, None),
+        ("sr", True, None),
+        ("mott", True, None),
+        ("elsepa", False, 0.05),
+        ("elsepa", True, 0.05),
+        ("elsepa", True, 0.0),
     ],
 )
 def test_native_copy_producer_preserves_cascade_lineage(
-    native_flight, monkeypatch, elastic_model, compound, mixed
+    native_flight, monkeypatch, elastic_model, compound, mixed_c1
 ):
     from dataclasses import replace
 
@@ -710,6 +711,7 @@ def test_native_copy_producer_preserves_cascade_lineage(
         pytest.skip("pinned SBETHE reference data have not been fetched")
 
     native = load_native_cpu(force=True)
+    mixed = mixed_c1 is not None
     run_batch = native.transport_electron_batch
     assert isbuiltin(run_batch) and run_batch.__module__ == native_flight.__module__
     ranges = []
@@ -764,9 +766,8 @@ def test_native_copy_producer_preserves_cascade_lineage(
             "Si": table,
         }
     if mixed:
-        # The catalog ELSEPA laws have a soft part at C1 = 0.05, so steps
-        # hinge and thinned proposals are rejected.
-        kwargs["mixed_elastic"] = MixedElasticParameters(c1=0.05, c2=0.05)
+        # C1 = 0 leaves every panel entirely hard, including compound layers.
+        kwargs["mixed_elastic"] = MixedElasticParameters(c1=mixed_c1, c2=0.05)
     elif elastic_model == "elsepa":
         kwargs["elastic_tables"] = [[_elsepa_table(20.0, np.linspace(0.0, 1.0, 17))]]
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "per-electron")
@@ -818,7 +819,9 @@ def test_native_copy_producer_preserves_cascade_lineage(
             expected["secondary_tracks"][field],
             err_msg=field,
         )
-    if mixed:
+    if mixed_c1 == 0.0:
+        assert not {EVENT_SOFT_HINGE, EVENT_DELTA}.intersection(actual["event_kind"])
+    elif mixed:
         assert {EVENT_SOFT_HINGE, EVENT_DELTA} <= set(np.unique(actual["event_kind"]))
     check_segment_event_contract(dict(actual, electron_id=actual["track_id"]))
     energy = secondary_energy_balance(actual)
