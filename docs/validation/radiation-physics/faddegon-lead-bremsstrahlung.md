@@ -600,6 +600,45 @@ experimental uncertainty to a spectral band.
 | 8.540–12.580 | 0.124 ± 0.016 | +0.016 ± 0.017 |
 | 12.580–15.630 | 0.018 ± 0.006 | −0.003 ± 0.006 |
 
+### Nominal cylinder cross-check from array 24852
+
+The with-air arm of the [air-removal repeat](#independent-repeat-of-air-removal)
+provides another 65,536 incident electrons at the nominal settings. This
+secondary analysis uses that arm alone. Above 145 keV in the 1 m, 3.5°–4.5°
+ring, 64,562 primaries contributed no hits, 966 contributed one and eight
+contributed two. The resulting **1.959 ± 0.063** photons per steradian per
+incident electron agrees with **1.99 ± 0.10** measured. The residual is
+−0.031 ± 0.118, or −0.27 combined standard uncertainties, using the same
+5% experimental uncertainty as for 24113. Both comparisons share the same
+experimental reference. [LA-13440, Table I and Appendix B]
+
+Narrowing the ring to 3.75°–4.25° gave 485 hits and changed the yield by
+−0.024 ± 0.062. Moving that narrow ring to 3.4 m gave 498 hits and a
+further change of +0.052 ± 0.046. Both differences use paired MC errors.
+
+Against the same Geant4 sample (23631), the integrated difference was
++0.122 ± 0.066. The 0.760–1.780 MeV difference remained positive but
+fell from +0.112 ± 0.038 in 24113 to +0.053 ± 0.037 in 24852. These
+comparisons share Geant4 sampling error. Only the PyRITE launches changed.
+
+| Photon energy (MeV) | PyRITE 24852 ± MC error | PyRITE minus Geant4 ± MC error | Provisional CERN integral | Shift from ordinate errors |
+|---|---:|---:|---:|---:|
+| 0.145–0.760 | 0.315 ± 0.025 | −0.010 ± 0.027 | 0.3458 | 0.0123 |
+| 0.760–1.780 | 0.598 ± 0.035 | +0.053 ± 0.037 | 0.5898 | 0.0139 |
+| 1.780–4.200 | 0.567 ± 0.034 | +0.030 ± 0.035 | 0.5733 | 0.0154 |
+| 4.200–8.540 | 0.355 ± 0.027 | +0.053 ± 0.028 | 0.3465 | 0.0115 |
+| 8.540–12.580 | 0.112 ± 0.015 | +0.004 ± 0.016 | 0.1188 | 0.0044 |
+| 12.580–15.630 | 0.012 ± 0.005 | −0.009 ± 0.005 | — | — |
+
+All four numerical columns use photons per steradian per incident electron.
+For each simulation, group crossings by primary before computing errors.
+For CERN, multiply each ordinate by its candidate bin width and sum.
+The last column gives the change if every ordinate moves up by its
+tabulated error. This sensitivity has no assigned probability and cannot
+supply a band uncertainty. We omit the experimental endpoint band and
+reserve the agreement statement for the published integrated yield.
+[CERN numerical record] · [LA-13440, Table I and Appendix B]
+
 ### Cylinder sensitivities
 
 PyRITE replayed 24113 with one change at a time. Array **24250** lowered

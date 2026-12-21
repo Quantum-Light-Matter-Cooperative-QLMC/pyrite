@@ -93,6 +93,12 @@ def test_cylinder_integrated_yield(job, digest, multiplicity, mean, se, pull):
             [0.028, 0.038, 0.033, 0.028, 0.017, 0.006],
             0.146,
         ),
+        (
+            24852,
+            [-0.010, 0.053, 0.030, 0.053, 0.004, -0.009],
+            [0.027, 0.037, 0.035, 0.028, 0.016, 0.005],
+            0.122,
+        ),
     ],
 )
 def test_matched_cylinder_bands(job, expected_differences, expected_errors, total):
@@ -100,17 +106,43 @@ def test_matched_cylinder_bands(job, expected_differences, expected_errors, tota
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
         "f90542de071be1579242e3c61d43ca7f182f2157335821c155ffe610d42312fe"
     )
-    with np.load(archive) as geant, np.load(BENCH / f"cylinder-{job}.npz") as pilot:
-        np.testing.assert_array_equal(geant["rings"], pilot["rings"])
-        edges = pilot["edges_MeV"]
-        counts = pilot["counts"][0]
+    with np.load(archive) as geant:
+        rings = geant["rings"]
         hits = geant["hits"]
         hits = hits[hits["ring"] == 0]
         n = int(geant["shard_histories"]) * len(geant["shard_seeds"])
 
+    if job == 24852:
+        with np.load(REPEAT) as data:
+            primary, ring, energy = data["baseline_crossings"][:, :3].T
+        edges = BANDS_MEV
+        counts = np.histogram2d(
+            primary[ring == 0], energy[ring == 0], bins=(np.arange(65537), edges * 1e6)
+        )[0]
+    else:
+        with np.load(BENCH / f"cylinder-{job}.npz") as pilot:
+            np.testing.assert_array_equal(rings, pilot["rings"])
+            edges = pilot["edges_MeV"]
+            counts = pilot["counts"][0]
+
     indices = np.searchsorted(edges, BANDS_MEV)
     np.testing.assert_array_equal(edges[indices], BANDS_MEV)
     omega = 4 * math.pi * math.sin(math.radians(4)) * math.sin(math.radians(0.5))
+    if job == 24852:
+        total_geant = np.bincount(hits["event"], minlength=n) / omega
+        bands = counts / omega
+        np.testing.assert_allclose(
+            bands.mean(axis=0), [0.315, 0.598, 0.567, 0.355, 0.112, 0.012], atol=0.0005
+        )
+        np.testing.assert_allclose(
+            bands.std(axis=0, ddof=1) / math.sqrt(len(bands)),
+            [0.025, 0.035, 0.034, 0.027, 0.015, 0.005],
+            atol=0.0005,
+        )
+        total_pilot = bands.sum(axis=1)
+        se = math.sqrt(total_geant.var(ddof=1) / n + total_pilot.var(ddof=1) / len(total_pilot))
+        assert se == pytest.approx(0.066, abs=0.0005)
+
     differences = []
     errors = []
     for left, right in zip(indices[:-1], indices[1:], strict=True):
@@ -130,6 +162,33 @@ def test_matched_cylinder_bands(job, expected_differences, expected_errors, tota
     assert sum(differences) == pytest.approx(total, abs=0.0005)
 
 
+def test_nominal_repeat_yield_and_acceptance():
+    with np.load(REPEAT) as data:
+        primary, ring, energy = data["baseline_crossings"][:, :3].T
+    assert np.all(energy >= 145000)
+    yields = []
+    for index, half_width in enumerate([0.5, 0.25, 0.25]):
+        counts = np.bincount(primary[ring == index].astype(int), minlength=65536)
+        assert counts.sum() == [982, 485, 498][index]
+        if index == 0:
+            np.testing.assert_array_equal(np.bincount(counts), [64562, 966, 8])
+        omega = 4 * math.pi * math.sin(math.radians(4)) * math.sin(math.radians(half_width))
+        yields.append(counts / omega)
+
+    nominal, narrow, distant = yields
+    # Half the last decimal place in the validation report.
+    for samples, mean, error in [
+        (nominal, 1.959, 0.063),
+        (narrow - nominal, -0.024, 0.062),
+        (distant - narrow, 0.052, 0.046),
+    ]:
+        assert samples.mean() == pytest.approx(mean, abs=0.0005)
+        assert samples.std(ddof=1) / math.sqrt(samples.size) == pytest.approx(error, abs=0.0005)
+    combined = math.hypot(nominal.std(ddof=1) / math.sqrt(nominal.size), 0.05 * 1.99)
+    assert combined == pytest.approx(0.118, abs=0.0005)
+    assert (nominal.mean() - 1.99) / combined == pytest.approx(-0.27, abs=0.005)
+
+
 def test_provisional_reference_reconstructions():
     record = BENCH / "geant-val-348438.json"
     assert hashlib.sha256(record.read_bytes()).hexdigest() == (
@@ -145,11 +204,18 @@ def test_provisional_reference_reconstructions():
     # source for the original edges or an experimental uncertainty estimate.
     linear = []
     candidate = []
+    shifts = []
+    ordinate_errors = np.array(chart["ySysErrorsPlus"])
+    np.testing.assert_array_equal(ordinate_errors, chart["ySysErrorsMinus"])
     for lo, hi in zip(BANDS_MEV[:-2], BANDS_MEV[1:-1], strict=True):
         grid = np.r_[lo, centers[(centers > lo) & (centers < hi)], hi]
         linear.append(np.trapezoid(np.interp(grid, centers, density), grid))
         i, j = np.searchsorted(edges, [lo, hi])
-        candidate.append(np.diff(edges[i : j + 1]) @ density[i:j])
+        widths = np.diff(edges[i : j + 1])
+        candidate.append(widths @ density[i:j])
+        shifts.append(widths @ ordinate_errors[i:j])
+    np.testing.assert_allclose(candidate, [0.3458, 0.5898, 0.5733, 0.3465, 0.1188], atol=0.00005)
+    np.testing.assert_allclose(shifts, [0.0123, 0.0139, 0.0154, 0.0115, 0.0044], atol=0.00005)
     np.testing.assert_allclose(linear, [0.3452, 0.5903, 0.5734, 0.3463, 0.1184], atol=0.00005)
     np.testing.assert_allclose(linear, candidate, atol=0.0007)
 
