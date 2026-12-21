@@ -331,7 +331,7 @@ def _(forward, geometry, np, origins_mm, track_photon_histories):
 
 
 @app.cell
-def _(chords_mm, clear, np, plt, samples, y_mm):
+def _(chords_mm, clear, mo, np, plt, samples, y_mm):
     _fig, _axes = plt.subplots(1, 2, figsize=(9, 3.6), layout="constrained", sharey=True)
     _rows = np.arange(len(y_mm))
     for _ax, _values, _label, _color in zip(
@@ -348,7 +348,29 @@ def _(chords_mm, clear, np, plt, samples, y_mm):
         yticks=_rows, yticklabels=y_mm, ylabel="Beam y (mm)", xlim=(0, max(chords_mm) * 1.25)
     )
     _axes[1].set(xlim=(0, 1.18), xticks=np.linspace(0, 1, 6))
-    _fig  # noqa: B018
+    beam_rows = _rows
+    passage_view = mo.ui.matplotlib(_axes[1])
+    passage_view  # noqa: B018
+    return beam_rows, passage_view
+
+
+@app.cell
+def _(beam_rows, clear, mo, np, passage_view, samples, y_mm):
+    _fraction = clear / samples
+    _picked = passage_view.value.get_mask(_fraction, beam_rows)
+    if _picked.any():
+        # Binomial standard error of an uncollided fraction from `samples` histories.
+        _error = np.sqrt(_fraction * (1 - _fraction) / samples)
+        _rows = [
+            f"| {y_mm[_i]:g} | {clear[_i]} / {samples} | {_fraction[_i]:.3f} ± {_error[_i]:.3f} |"
+            for _i in np.flatnonzero(_picked)
+        ]
+        _summary = mo.md(
+            "\n".join(["| Beam y (mm) | Untouched | Fraction ± 1σ |", "|---:|---:|---:|", *_rows])
+        )
+    else:
+        _summary = mo.md("*Drag a box over the right-hand bars to compare their sampling error.*")
+    _summary  # noqa: B018
     return
 
 
@@ -364,8 +386,10 @@ def _(mo):
     This fraction measures uncollided passage. A detector might also
     accept scattered photons, and its counts depend on exposure and
     efficiency. Try doubling the photon energy while keeping the same
-    origins. Which bars change? Increase the sample count to see how
-    much of the difference persists.
+    origins. Which bars change? Select bars in the right panel to read
+    each fraction's binomial standard error, then increase the sample
+    count to see how much of the difference persists. A fraction of
+    exactly 0 or 1 has zero binomial error but is still a finite sample.
     """)
     return
 

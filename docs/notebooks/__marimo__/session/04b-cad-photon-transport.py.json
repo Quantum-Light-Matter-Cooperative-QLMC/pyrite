@@ -8,7 +8,14 @@
     {
       "id": "Hbol",
       "code_hash": "f0ada0423c70972497ce35c692cadbe7",
-      "outputs": [],
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
       "console": []
     },
     {

@@ -173,15 +173,21 @@ def _(mo):
     vertical axis is lab z. The plane normal points along −y because
     local y equals the normal crossed with local x. Center the view at
     z = 2 and subtract that offset when supplying local coordinates.
-    Compare the dashed line with the two white openings.
+    Compare the dashed line with the two white openings. Drag a box over
+    the section, or hold Shift and drag a lasso, to measure the area of
+    each region inside the selection.
     """)
     return
 
 
 @app.cell
-def _(ListedColormap, PlanarPose, aim, colors, fixture, np, plt):
+def _(ListedColormap, PlanarPose, aim, colors, fixture, mo, np, plt):
     plane = PlanarPose((0, 0, 2), normal=(0, -1, 0), x_axis=(1, 0, 0))
-    labels = fixture.section(plane, x_mm=np.arange(-3.99, 7, 0.02), y_mm=np.arange(-2.99, 3, 0.02))
+    section_x_mm = np.arange(-3.99, 7, 0.02)
+    _local_y_mm = np.arange(-2.99, 3, 0.02)
+    labels = fixture.section(plane, x_mm=section_x_mm, y_mm=_local_y_mm)
+    # Local y points along lab +z; the plane center sits at z = 2 mm.
+    section_z_mm = _local_y_mm + 2
     _fig, _ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
     _ax.imshow(
         labels,
@@ -194,7 +200,25 @@ def _(ListedColormap, PlanarPose, aim, colors, fixture, np, plt):
     )
     _ax.axvline(aim.value, ls="--", color="black")
     _ax.set(xlabel="Lab x (mm)", ylabel="Lab z (mm)", title="Along the probe at y = 0 mm")
-    _fig  # noqa: B018
+    section_view = mo.ui.matplotlib(_ax)
+    section_view  # noqa: B018
+    return labels, section_view, section_x_mm, section_z_mm
+
+
+@app.cell
+def _(labels, mo, np, section_view, section_x_mm, section_z_mm):
+    _inside = section_view.value.get_mask(*np.meshgrid(section_x_mm, section_z_mm))
+    if _inside.any():
+        _names = {0: "Front plate", 1: "Rear plate", -1: "Vacuum", -2: "Overlap"}
+        _pixel_mm2 = 0.02**2
+        _rows = [
+            f"| {_name} | {np.count_nonzero(labels[_inside] == _key) * _pixel_mm2:.2f} |"
+            for _key, _name in _names.items()
+        ]
+        _summary = mo.md("\n".join(["| Region | Area (mm²) |", "|---|---:|", *_rows]))
+    else:
+        _summary = mo.md("*Select part of the section to measure its regions.*")
+    _summary  # noqa: B018
     return
 
 
