@@ -7,7 +7,8 @@ Usage:
 Use --transport-core highenergy for the separate #440 CPU reference at
 300 or 1000 MeV. It has no atomic-electron deflection.
 Use highenergy-flight for the ordinary FP64 electron core with the candidate
-banks and Kawrakow deflection on those same four cases.
+banks and Kawrakow deflection. The separate highenergy-refined control
+doubles upper radiative incident intervals per decade with identical seeds.
 
 Runs the production transport stack on one case of ``make_macros.CASES``:
 ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib
@@ -63,6 +64,9 @@ TARGETS = {"w": ("W", 19.3, 183.84, 1.0e6), "si": ("silicon", 2.329, 28.085, 1.0
 ENERGIES_MEV = (3, 10, 30, 50, 100)
 CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in ENERGIES_MEV}
 HIGH_CASES = {f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in (300, 1000)}
+FLIGHT_CASES = HIGH_CASES | {
+    f"{t}_{e}mev": (t, float(e)) for t in TARGETS for e in (99, 100, 101, 3000, 10000)
+}
 TRACK_BINS = 1000
 
 
@@ -142,7 +146,8 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
                 "highenergy requires a positive count, nonnegative first batch and native elastic panels"
             )
         return _high_energy_case(case, ne, first_batch)
-    candidate = transport_core == "highenergy-flight"
+    candidate = transport_core in ("highenergy-flight", "highenergy-refined")
+    intervals = 80 if transport_core == "highenergy-refined" else 40
     if candidate and (elastic_npz is not None or ne <= 0 or first_batch < 0):
         raise ValueError(
             "highenergy-flight requires a positive count, nonnegative first batch and native elastic panels"
@@ -151,7 +156,7 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
     resolved = resolve_transport_core(core, BATCH)
     if resolved != core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
         raise RuntimeError(f"requested core {core!r} resolves to {resolved!r}")
-    target, E0_MeV = (HIGH_CASES if candidate else CASES)[case]
+    target, E0_MeV = (FLIGHT_CASES if candidate else CASES)[case]
     key, element, density = _composition(target)
     thickness = TARGETS[target][3]
     composition = [(element, density)]
@@ -160,7 +165,9 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         from pyrite.validation.high_energy_radiative import prepare_electron_layer
         from pyrite.validation.high_energy_slab import benchmark_slab
 
-        slab = benchmark_slab(element, E0_MeV * 1e6)
+        # Keep the upper bank identical for the three switch diagnostics.
+        maximum = max(101.0, E0_MeV)
+        slab = benchmark_slab(element, maximum * 1e6)
         assert slab.joined_elastic is not None
         composition = [(element, slab.density_ang3)]
         density = slab.density_ang3
@@ -171,7 +178,9 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         )
         brem = {element: slab.brem}
         sbethe_id, elsepa_id = "extended-electron-10GeV", "joined-HEBORN-10-per-decade"
-        nodes = np.geomspace(1e8, E0_MeV * 1e6, 1 + int(np.ceil(40 * np.log10(E0_MeV / 100))))
+        nodes = np.geomspace(
+            1e8, maximum * 1e6, 1 + int(np.ceil(intervals * np.log10(maximum / 100)))
+        )
         layer = prepare_electron_layer(
             composition, brem, slab.sb, 1e4, nodes, slab.radiation_length_ang
         )

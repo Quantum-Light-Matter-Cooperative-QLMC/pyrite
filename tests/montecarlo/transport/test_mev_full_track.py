@@ -393,6 +393,16 @@ def test_geant4_bulk_model_readback(tmp_path):
             "             PenBrem : Emin=    0 eV  Emax=  100 MeV\n"
             "            eBremLPM : Emin=  100 MeV Emax=  100 TeV  ModifiedTsai\n\n"
         )
+    # The positron keeps the native switch even when the electron does not.
+    with gzip.open(log, "at") as stream:
+        stream.write(
+            "eBrem:  for e+  XStype:4  SubType=3\n"
+            "      LPM flag: 1 for E > 1 GeV\n"
+            "             PenBrem : Emin=    0 eV  Emax=    1 GeV\n"
+            "            eBremLPM : Emin=    1 GeV Emax=  100 TeV  ModifiedTsai\n\n"
+        )
+    with pytest.raises(ValueError, match="native electron"):
+        readback(log, "native", True)
     readback(log, "rel", False)
     with pytest.raises(ValueError, match="LPM flag"):
         readback(log, "rel", True)
@@ -548,3 +558,197 @@ def test_switch_report_preserves_a_constant_spectral_step():
         assert ratios[field] == pytest.approx(2.0)
     assert ratios["tip_change_over_low_total"] == pytest.approx(0.05)
     np.testing.assert_allclose(ratios["scaled_sdcs_ratios"], 2.0)
+
+
+@pytest.mark.parametrize("symbol", ["W", "Si"])
+def test_handoff_scan(symbol):
+    """Pin both adjacent eV inputs, first moments and conditional polar medians."""
+    from checks.mev_full_track.model_audit import handoff, overlap
+    from pyrite.validation.brem_sources import SeltzerBergerUnavailableError, load_seltzer_berger
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    expected = json.loads((BENCH / "reference" / "handoff.json").read_text())[symbol]
+    try:
+        sb = load_seltzer_berger()
+        table = load_bremsstrahlung_tables([symbol])[symbol]
+    except (TableNotFoundError, SeltzerBergerUnavailableError) as exc:
+        pytest.skip(str(exc))
+    rho, mass, length = {"W": (19.3, 183.84, 3.504e7), "Si": (2.329, 28.085, 9.37e8)}[symbol]
+    actual = handoff(table, sb, 28.816 * np.sqrt(rho * table.atomic_number / mass), length)
+    assert [r["energy_eV"] for r in actual] == [
+        np.nextafter(1e8, 0),
+        1e8,
+        np.nextafter(1e8, np.inf),
+        1.01e8,
+    ]
+    # Allow floating point accumulation and arccos amplification at small angles.
+    for row, ref in zip(actual, expected["handoff"], strict=True):
+        assert row["energy_eV"] == ref["energy_eV"]
+        np.testing.assert_allclose(row["moments"], ref["moments"], rtol=1e-9, atol=0)
+        np.testing.assert_allclose(row["median_rad"], ref["median_rad"], atol=1e-11, rtol=0)
+    np.testing.assert_allclose(actual[0]["median_rad"], actual[2]["median_rad"], atol=1e-11, rtol=0)
+    for energy, values in overlap(table, sb).items():
+        for key, row in values.items():
+            np.testing.assert_allclose(
+                row, expected["overlap"][str(energy)][key], rtol=1e-9, atol=0
+            )
+
+
+def test_matched_stopping_terms():
+    """Independent BETHE log contributions (keV), using raw eshcor and printed delta."""
+    scan = json.loads((BENCH / "reference" / "handoff.json").read_text())
+    matched = json.loads((BENCH / "reference" / "matched.json").read_text())
+    for symbol, energy, shell, delta in (
+        ("W", 300, 2.360323, -0.503835),
+        ("W", 1000, 2.843294, -0.111645),
+        ("Si", 300, 0.508940, 0.012478),
+        ("Si", 1000, 0.587652, 0.083065),
+    ):
+        row = scan[symbol]["stopping_keV"][str(energy)]
+        # Rounded native losses and log columns contribute <0.00068 keV.
+        assert row["remove_shell_shift"] == pytest.approx(shell, abs=0.00068)
+        assert row["estar_delta_shift"] == pytest.approx(delta, abs=0.00068)
+        ref = matched[f"{symbol.lower()}_{energy}mev"]
+        assert ref["discrete_off_median_keV"] > ref["penioni_keV"]
+        assert ref["egs_10keV"]["median_keV"] > ref["egs_1keV"]["median_keV"]
+        assert row["joint_subcut"][1] < row["vacuum_subcut"][1] < shell
+
+
+def test_e146_energy_sum():
+    from checks.mev_full_track.model_audit import _response, summed_energy
+
+    mono = np.zeros(32)
+    np.testing.assert_allclose(summed_energy(mono), np.eye(1, 32)[0], atol=1e-15)
+    mono[3] = 0.2
+    p = summed_energy(mono)
+    np.testing.assert_allclose(p[[0, 3, 6]], np.exp(-0.2) * np.array([1, 0.2, 0.02]), rtol=1e-13)
+    assert abs(p[4]) < 1e-15
+    # Gaussian interval probabilities from erf, including the two edge migrations.
+    assert _response(np.array([250.0]))[0, 0] == pytest.approx(0.4986187844617432, abs=1e-14)
+    # Vanishing light variance puts each line inside its intended window.
+    lines = np.array([270.0, 1600.0, 630.0, 3200.0, 16000.0])
+    np.testing.assert_allclose(_response(lines, light_keV=1e-10), np.eye(5)[[0, 1, 2, 1, 3, 4]])
+    with pytest.raises(ValueError, match="nonnegative"):
+        summed_energy(-mono)
+
+
+def test_qualification_rejects_energy_creation():
+    from checks.mev_full_track.compare import _summary
+
+    arrays = (np.array([0]), np.array([999.0]), np.ones(1), np.array([0]), np.array([2.0]))
+    with pytest.raises(ValueError, match="outgoing energy"):
+        _summary(1000.0, arrays)
+
+
+def test_e146_paired_jackknife():
+    """A fixed denominator gives the ordinary SE of the numerator mean."""
+    from checks.mev_full_track.model_audit import _ratio_se
+
+    counts = np.ones((4, 9, 3, 2))
+    counts[:, 4, :, 0] = np.array([1, 2, 3, 4])[:, None]
+    # The 200 µm and 23 µm spectra share the same fluctuating signal.
+    counts[:, 7] = counts[:, 4] + 1
+    se = _ratio_se(counts)
+    np.testing.assert_allclose(se[4], np.sqrt(5 / 12), rtol=1e-14)
+    np.testing.assert_allclose(se[-1], 0, atol=1e-14)
+
+
+def test_e146_response_record():
+    from checks.mev_full_track.model_audit import _ratios
+
+    data = json.loads((BENCH / "reference" / "e146_response.json").read_text())
+    blank = np.array([2516, 773, 1486, 773, 1031, 936]) * 0.3 * np.log(10) / (885 * 25 * 1000)
+    np.testing.assert_allclose(np.ravel(data["blank"]), blank, rtol=1e-13)
+    for aperture in ("22", "3.13", "80"):
+        row = data[aperture]
+        counts = np.asarray(row["counts"])
+        np.testing.assert_allclose(_ratios(counts), row["ratios"], rtol=1e-13)
+        np.testing.assert_allclose(_ratios(counts - data["blank"])[-1], row["ratios"][-1])
+        assert np.all(np.array(row["se"]) > 0)
+        assert row["ratios"][1][0] > 1
+    central = data["22"]
+    np.testing.assert_allclose(
+        np.array(central["ratios"])[[1, 4, 7, 9], 0], [1.613, 1.895, 0.320, -0.233], atol=0.0005
+    )
+    # Low-window jackknife errors at the precision of the validation report.
+    np.testing.assert_allclose(
+        np.array(central["se"])[[1, 4, 7, 9], 0], [0.034, 0.057, 0.002, 0.006], atol=0.0005
+    )
+    controls = central["controls"]
+    assert controls["scattering"][0][0] < 0.615 < controls["no_blank"][0][0]
+    assert controls["entry"][2][0] < central["ratios"][7][0] < controls["exit"][2][0]
+    assert controls["single"][3][0] > 0 > controls["no_veto"][3][0]
+
+
+def test_held_out_qualification():
+    """All gate decisions, with control arms kept separate from native TestEm5."""
+    data = json.loads((BENCH / "results" / "qualification.json").read_text())
+    assert set(data) == {f"{t}_{e}mev" for t in ("w", "si") for e in (99, 100, 101, 3000, 10000)}
+    for target, counts in (("w", [6323, 6323, 6194]), ("si", [2771, 2771, 2674])):
+        for mev, count in zip((99, 100, 101), counts, strict=True):
+            result = data[f"{target}_{mev}mev"]["flight"]
+            assert result["photon_count_ge_1keV"][0] == count / 20000
+    for case, count in (
+        ("w_3000mev", 30326),
+        ("w_10000mev", 28462),
+        ("si_3000mev", 12795),
+        ("si_10000mev", 12942),
+    ):
+        assert data[case]["flight"]["photon_count_ge_100keV"][0] == count / 100000
+    for case, row in data.items():
+        beam = row["beam_eV"]
+        holdout = beam > 1e9
+        flight = row["flight"]
+        for arm in (
+            ("flight", "refined", "testem5", "no_pairs", "early_switch") if holdout else ("flight",)
+        ):
+            sample = row[arm]
+            assert sample["primaries"] == (100000 if holdout else 20000)
+            assert sample["min_residual_eV"] >= 0
+            total = sum(sample[key][0] for key in ("exit_eV", "photons_eV", "deposit_eV"))
+            assert total == pytest.approx(beam, rel=1e-13)
+        if not holdout:
+            continue
+        common = {"photon_count_ge_100keV"}
+        if case != "si_10000mev":
+            common.update(
+                ("transmitted_loss_eV", "photon_energy_ge_10keV_eV", "photon_energy_ge_100keV_eV")
+            )
+        native = common if case == "si_3000mev" else common | {"deposit_eV"}
+        for arm, expected in (("testem5", native), ("no_pairs", common), ("early_switch", set())):
+            failed = {k for k in GATED if not _gate(flight[k], row[arm][k])}
+            assert failed == set(row[f"{arm}_failures"]) == expected
+        flags = [
+            k
+            for k in GATED
+            if abs(row["refined"][k][0] - flight[k][0])
+            > max(0.01 * abs(flight[k][0]), 3 * row["paired_se"][k])
+        ]
+        assert flags == row["refinement_flags"] == []
+
+
+def test_flight_mean_exit_angles():
+    """Pin the native means in mrad separately from the unresolved aggregate.
+
+    Validation: high-energy-full-track-mean-angle
+    """
+    data = json.loads((BENCH / "results" / "qualification.json").read_text())
+    for case, flight_mrad, reference_mrad in (
+        ("w_300mev", 9.944567, 10.203546),
+        ("w_1000mev", 3.035722, 3.109295),
+        ("w_3000mev", 1.037693, 1.115524),
+        ("w_10000mev", 0.316831, 0.328497),
+        ("si_300mev", 5.380132, 5.516616),
+        ("si_1000mev", 1.623605, 1.672181),
+        ("si_3000mev", 0.543664, 0.564121),
+        ("si_10000mev", 0.163793, 0.168026),
+    ):
+        if case in data:
+            ref, flight = data[case]["testem5"], data[case]["flight"]
+        else:
+            ref, flight = _load(case, "_highenergy-flight")
+        ours, native = flight["theta_mean_rad"], ref["theta_mean_rad"]
+        assert 1000 * ours[0] == pytest.approx(flight_mrad, abs=5e-7)
+        assert 1000 * native[0] == pytest.approx(reference_mrad, abs=5e-7)
+        assert _gate(ours, native)

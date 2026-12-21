@@ -2,25 +2,45 @@
 
 Part of the [physics validation ledger](physics-validation-ledger.md). See the [validation methodology](methodology.md) for the status lifecycle and the [domain inventories](domain-inventories.md) for a claim-by-claim index.
 
+## `e146-response`
+
+- **Claim:** In a fixed-cone, independent-emission sensitivity study, photons surviving narrow-beam removal sum in energy before Gaussian photoelectron smearing and E146 log-bin smoothing.
+- **Code:** `checks/mev_full_track/model_audit.py::{summed_energy,_response,_foil_counts,blank_windows}`
+- **Source:** [Anthony et al.](https://arxiv.org/pdf/hep-ex/9703016), Secs. III–VI, compound Poisson probability generating function and Gaussian photoelectron limit.
+- **Status:** rederived
+- **Checks:** Zero yield, monochromatic pileup, log-bin migration, angular aperture and attenuation sensitivity.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::{test_e146_energy_sum,test_e146_response_record}`
+- **Notes:** [Response sensitivity](beam-transport/high-energy-full-track.md#response-sensitivity). Diagnostic only. The full BGO response and bin covariance are unavailable in the source figures.
+
 ## `finite-foil-soft-radiation`
 
 - **Claim:** In the lossless, soft forward limit, coherent jumps of the scattering and interface currents give a finite-foil radiation spectrum on prescribed elastic paths.
 - **Code:** `checks/mev_full_track/finite_foil.py::_score_ray`
 - **Source:** [Feal and Vázquez, Phys. Rev. D 99, 016002 (2019)](https://arxiv.org/abs/1810.02645), Eqs. 5, 7, 14 and 33–34.
-- **Status:** filtered
+- **Status:** rederived
 - **Checks:** Straight slab gives the two-interface phase factor, vacuum gives no interface field, and an unresolved elastic deflection recovers its net vacuum current.
-- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_finite_foil_current_limits`
-- **Notes:** [Foil comparison and limits](beam-transport/high-energy-full-track.md#phase-resolved-foil-pilot). Validation-only diagnostic, pending independent verification.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::{test_finite_foil_current_limits,test_finite_foil_current_matches_piecewise_velocity_integral}`
+- **Notes:** [Foil comparison and limits](beam-transport/high-energy-full-track.md#phase-resolved-foil-pilot). Independent verification covers the forward lossless current. The thin Au spectral trend remains discrepant.
 
 ## `high-energy-full-track`
 
-- **Claim:** The experimental slab meets the eight fixed TestEm5 gates per target at 300 MeV and 1 GeV.
+- **Claim:** The experimental slab meets the eight fixed TestEm5 gates per target at 300 MeV and 1 GeV. The FP64 flight candidate extends the same comparison to 3 and 10 GeV.
 - **Code:** `validation/high_energy_slab.py::track`, `checks/mev_full_track/{pyrite_bench.py,compare.py}`
-- **Source:** Geant4 11.4.2 TestEm5, jobs 22931 and 22938. [Estimator definitions](#mev-full-track-transport).
+- **Source:** Geant4 11.4.2 TestEm5, jobs 22931, 22938, 23105, 25064 and 25066. [Estimator definitions](#mev-full-track-transport).
 - **Status:** discrepancy
-- **Checks:** 28 of 32 gates pass. Mean transmitted angle fails for Si at both energies. Residual energy and photon count above 100 keV fail for W at 1 GeV.
-- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_high_energy_comparison_record`
-- **Notes:** [Independent reduction and controls](beam-transport/high-energy-full-track.md). The FP64 flight-loop candidate passes 30 of 32. EGSnrc NIST agrees with Geant4 on the 1 GeV tungsten photon count and with the direct-pair-disabled control on residual energy. The fixed-track suppression calculation accounts for the modeled photon deficit. Finite-foil interference remains open.
+- **Checks:** 28 of 32 gates pass. Mean transmitted angle fails for Si at both energies. Residual energy and photon count above 100 keV fail for W at 1 GeV. The FP64 candidate passes 30 of 32 there and 16 of 32 on the held-out targets. All four held-out counts fail.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::{test_high_energy_comparison_record,test_held_out_qualification}`
+- **Notes:** [Independent reduction and controls](beam-transport/high-energy-full-track.md). [Held-out controls](beam-transport/high-energy-full-track.md#held-out-primary-tracks) do not replace native gates. EGSnrc NIST agrees with Geant4 on the 1 GeV tungsten photon count and with the direct-pair-disabled control on residual energy. The fixed-track suppression calculation accounts for the modeled photon deficit. Finite-foil interference remains open.
+
+## `high-energy-full-track-mean-angle`
+
+- **Claim:** The FP64 flight candidate passes the fixed TestEm5 mean transmitted polar angle gate at 0.3, 1, 3 and 10 GeV in 100 µm W and 1 mm Si.
+- **Code:** `checks/mev_full_track/compare.py::observables`
+- **Source:** [Estimator and gates](#mev-full-track-transport), Geant4 11.4.2 TestEm5 jobs 22938 and 25066, flight jobs 23105 and 25064.
+- **Status:** anchored
+- **Checks:** Independent reductions and eight pinned native comparisons at 100,000 primaries per arm. Only transmitted electrons enter the mean of the polar angle relative to the beam.
+- **Anchor:** `tests/montecarlo/transport/test_mev_full_track.py::test_flight_mean_exit_angles`
+- **Notes:** [Held-out primary tracks](beam-transport/high-energy-full-track.md#held-out-primary-tracks). W at 3 GeV requires the statistical allowance. No angular-tail or interpolation claim. The [aggregate comparison](#high-energy-full-track) remains discrepant.
 
 ## `high-energy-slab`
 
@@ -227,7 +247,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** [Koch–Motz Table I, 2BS](#bremslib-angular-schiff), longitudinal photon boost, [855 MeV Si comparison, Fig. 11](https://arxiv.org/pdf/1307.6771#page=36).
 - **Status:** anchored
 - **Checks:** Isotropic quantiles, polar Jacobian, 2BS ratio, normalization through 10 GeV, momentum balance, held-out Si/W rows and soft Si cones.
-- **Anchor:** `tests/montecarlo/cascades/test_high_energy_angles.py`
+- **Anchor:** `tests/montecarlo/cascades/test_high_energy_angles.py` and `tests/montecarlo/transport/test_mev_full_track.py::test_handoff_scan`
 - **Notes:** [Independent derivation and limits](radiation-physics/high-energy-brem-angular.md). No measured GeV accuracy or suppression-dependent angular redistribution claim.
 
 ## `seltzer-berger-partition`
@@ -237,7 +257,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** Seltzer and Berger (1986), [scaled spectrum and data provenance](#brem-source-comparison), [dielectric cell integrals](#dielectric-suppression).
 - **Status:** anchored
 - **Checks:** For constant scaled spectrum, analytic vacuum and dielectric moments and inverse CDF, log-log interpolation at a geometric midpoint, the all-soft limit, coverage refusals, exact 100 MeV source choice and rejection of implicit angular sampling. Si/W vacuum first moments agree with ESTAR within 1% for three cutoffs at 300 MeV and 1, 3 and 10 GeV. The 100 MeV switch uses the 6% first-moment comparison budget from #439.
-- **Anchor:** `tests/montecarlo/cascades/test_seltzer_berger_partition.py`
+- **Anchor:** `tests/montecarlo/cascades/test_seltzer_berger_partition.py` and `tests/montecarlo/transport/test_mev_full_track.py::test_handoff_scan`
 - **Notes:** [Energy partition](../physics/radiation-physics/hard-bremsstrahlung-events.md#experimental-high-energy-partition). [Independent derivation](radiation-physics/seltzer-berger-partition.md). No extra electron–electron factor, angular distribution or production transport claim. The optional LPM correction has its own row.
 
 ## `lpm-suppression`
@@ -247,7 +267,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** [Klein (1999)](https://arxiv.org/pdf/hep-ph/9802442), Eqs. 31, 72–76, 80, 82, 84, with the [Geant4 overlap prescription](https://geant4.web.cern.ch/documentation/pipelines/master/prm_html/PhysicsReferenceManual/electromagnetic/electron_incident/bremsstrahlung/ebrem.html).
 - **Status:** anchored
 - **Checks:** 7.7 TeV/cm scale, direct Migdal integrals, weak and square-root limits, finite-plasma infrared limit, implicit scattering parameter and overlap quadrature. Hard rate and loss agree with independent grid integration within 0.01% in the overlap test. Quantiles recover the remaining hard rate.
-- **Anchor:** `tests/montecarlo/cascades/test_lpm.py`, `tests/montecarlo/cascades/test_seltzer_berger_partition.py`
+- **Anchor:** `tests/montecarlo/cascades/test_lpm.py`, `tests/montecarlo/cascades/test_seltzer_berger_partition.py` and `tests/montecarlo/transport/test_mev_full_track.py::test_handoff_scan`
 - **Notes:** [Independent derivation](radiation-physics/lpm-suppression.md). Complete screening, homogeneous amorphous bulk only. The cap and extension to the entire tabulated spectrum are approximations. No angular, finite-target, GPU or full-track claim.
 
 ## `bremslib-radiative-partition`
@@ -326,7 +346,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** Salvat, SBETHE (April 2024), vendored `vendor/xsgen/sbethe/sbethe.f`: program header, `BETHE`, `DENSIT`, and `stp.dat`; Mendeley Data deposit `10.17632/7zw25f428t.2`, version 2, with one PyRITE modification: the compound shell correction `CSHC` weights each element's per-electron DHFS correction by its electron fraction $n_jZ_j/Z_T$ rather than by $n_j$, so that $S = 2\,\mathrm{CONS}\,Z_T N_{\mathrm{mol}}[\ldots - \sum_j (n_jZ_j/Z_T)(C_j/Z_j)]$ reduces to the additive $\sum_j N_j C_j$ and is invariant under rescaling the stoichiometric indices
 - **Status:** rederived
 - **Checks:** units eV/Å to keV/Å; negative transport sign and positive finite magnitudes; exact native-node recovery; power-law midpoint; rejection outside the table domain; 1 keV and 1 GeV packaged endpoints for every runtime catalog target; shell-corrected and no-shell columns differ; scalar, packed, LUT, lockstep, per-electron, midpoint-cutoff, multilayer, and scaled-Urban paths; exact-CUDA source parity plus hardware-gated SBETHE/Urban first-row agreement; model marker and table-manifest digests participate in checkpoint, content-cache, and public-result identity; real-program compound invariance under index rescaling (ZrTe5 at 1:5, 1/6:5/6 and 100:500 agree to `1e-4`), pure elements unchanged by the modification (Te corrected/uncorrected at 10 keV), and the no-shell column reproducing NIST ESTAR water at 1, 2, 5 and 10 keV to 0.15%
-- **Anchor:** `tests/montecarlo/collisions/test_stopping_berger_seltzer.py`; `tests/montecarlo/transport/test_transport_lut.py`; `tests/montecarlo/transport/test_transport_cutoff.py`; `tests/montecarlo/collisions/test_sbethe_cuda.py`; `tests/montecarlo/collisions/test_energy_loss_straggling.py`; `tests/montecarlo/collisions/test_straggling_cuda.py`; `tests/xsgen/test_sbethe.py`; `tests/xsgen/test_extern_codes.py::test_the_compound_shell_correction_does_not_depend_on_index_normalization`; `tests/xsgen/test_extern_codes.py::test_the_real_collision_stopping_power_of_water_reproduces_estar`; `tests/xsgen/test_run_identity.py`; `tests/scan/test_public_api.py`
+- **Anchor:** `tests/montecarlo/collisions/test_stopping_berger_seltzer.py`; `tests/montecarlo/transport/test_transport_lut.py`; `tests/montecarlo/transport/test_transport_cutoff.py`; `tests/montecarlo/collisions/test_sbethe_cuda.py`; `tests/montecarlo/collisions/test_energy_loss_straggling.py`; `tests/montecarlo/collisions/test_straggling_cuda.py`; `tests/xsgen/test_sbethe.py`; `tests/xsgen/test_extern_codes.py::test_the_compound_shell_correction_does_not_depend_on_index_normalization`; `tests/xsgen/test_extern_codes.py::test_the_real_collision_stopping_power_of_water_reproduces_estar`; `tests/xsgen/test_run_identity.py`; `tests/scan/test_public_api.py` and `tests/montecarlo/transport/test_mev_full_track.py::test_matched_stopping_terms`
 - **Notes:** The separate validation build raises only the electron grid endpoint to 10 GeV. `tests/xsgen/test_extern_codes.py::test_extended_sbethe_electron_stopping` recovers every original Si and W mass stopping value and agrees with [NIST ESTAR](https://physics.nist.gov/PhysRefData/Star/Text/ESTAR-t.html) collision stopping within 2% at 1, 3, 5 and 10 GeV. This does not extend the production transport claim. The host rejects extrapolation; production cutoffs therefore cannot fall below 1 keV. SBETHE itself uses an empirical extrapolation below its material-dependent `ECUT` (about 1 keV for electrons), so the lowest table nodes are not guaranteed to come from the corrected Bethe formula. Log-log interpolation is continuous and positivity-preserving but does not claim derivative continuity at native nodes. Urban fluctuations retain their existing elemental allocation and are scaled uniformly so their compound mean equals the SBETHE table rate. The CUDA LUT consumes the same precomputed SBETHE values; exact CUDA interpolates the same nodes. Every packaged table carries the SBETHE source digest, compiler, deck, material identity, output hash, attribution, and manifest digest. Fresh-context source-to-code verification found no divergent term; [validation write-up](beam-transport/sbethe-corrected-stopping.md). Hardware execution on NVIDIA GeForce RTX 5080 (driver 610.47) passed the SBETHE/Urban first-row CPU comparison and both exact and LUT CUDA cutoff anchors at 50 Å. **Compound shell-correction fix (`sbethe-corrected-v2`).** Upstream weighted element shell corrections by stoichiometric index alone, so the correction scaled with the index normalization; PyRITE passed indices scaled to the smallest element, which at 10 keV put pinned ZrTe5 11% and MoS2 3.7% below their normalization-invariant values and zeroed the corrected column for trace-bearing mixtures (air, steels). A fresh-context check rederived the modified `CSHC` from Bragg additivity. The `eshcor` tables and the relativistic term are per electron ($C_j/Z_j$), `ZT` is $\sum_j n_jZ_j$ on every input path, and the weights are $w_j=n_jZ_j/Z_T$. An independent reconstruction from the raw tables matched SBETHE's printed `CSHC` for water, ZrTe5 and Te to $\lesssim5\times10^{-5}$ relative, invariant under index rescaling and bit-identical to upstream for Te. The ESTAR water values were recomputed from the Berger–Seltzer formula. See the [validation write-up](beam-transport/sbethe-corrected-stopping.md), section "Compound shell correction". Only a human may mark this row `signed-off`.
 
 ## `eedl-material-shell-rates`

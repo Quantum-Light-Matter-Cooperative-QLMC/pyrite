@@ -51,7 +51,9 @@ def egs_inputs(histories, shard=0, *, brems="BH"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--high-energy", action="store_true")
+    cohort = parser.add_mutually_exclusive_group()
+    cohort.add_argument("--high-energy", action="store_true")
+    cohort.add_argument("--held-out", action="store_true", help="3 and 10 GeV TestEm5 only")
     parser.add_argument("--egsnrc", type=int, metavar="HISTORIES")
     parser.add_argument("--shard", type=int, choices=range(10))
     parser.add_argument("--egs-brems", choices=("BH", "NIST"), default="BH")
@@ -70,17 +72,17 @@ if __name__ == "__main__":
             Path(name + ".egsinp").write_text(deck)
         raise SystemExit(0)
     cases = CASES
-    if high:
+    if high or args.held_out:
         cases = {
             f"{el}_{e}mev": (mat, thick, float(e))
             for el, mat, thick in (("w", "Tungsten", "100 um"), ("si", "Silicon", "1 mm"))
-            for e in (300, 1000)
+            for e in ((3000, 10000) if args.held_out else (300, 1000))
         }
     for i, (name, (material, thickness, energy)) in enumerate(
-        cases.items(), start=len(CASES) if high else 0
+        cases.items(), start=14 if args.held_out else len(CASES) if high else 0
     ):
         with open(f"{name}.mac", "w") as f:
-            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #{440 if high else 439} MeV full-track reference.
+            f.write(f"""# Geant4 TestEm5 v11.4.2 (8cc04f65), issue #{2065 if args.held_out else 440 if high else 439} MeV full-track reference.
 # {energy:g} MeV e- pencil beam on {thickness} {material}; primary only.
 /control/verbose 0
 /run/verbose 0
