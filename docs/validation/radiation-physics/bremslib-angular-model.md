@@ -128,3 +128,86 @@ The focused CPU/table anchors cover node and off-grid normalization, angular ave
 - **Re-derivation:** matches.
 - **Verdict:** `rederived`.
 - **Human sign-off:** pending.
+
+## Silicon forward cone (#2098)
+
+Starting from the BremsLib scaling in the ledger, let $T$ be kinetic energy
+in eV and $x=k/T$. For Si at 250, 300, 850 and 1000 keV the lower limits
+for a 10 keV photon floor are respectively $1/25$, $1/30$, $1/85$ and
+$1/100$. With scaled SDCS $\chi$ in mb and scaled DDCS $D$ in mb/sr,
+define at each node
+
+$$
+I[D]=2\pi\int_0^\pi D(\theta)\sin\theta\,d\theta,\qquad
+S=D/I[D],\qquad B=\chi S .
+$$
+
+For an affine angular panel $D=a+b\theta$ the primitive before the
+azimuthal factor is $b\sin\theta-D\cos\theta$. Geometric refinement of
+the shape requires a fresh normalization. After that, any common linear
+blend of $B$ and $\chi$ in $x$ and $\ln T$ preserves $I[B]=\chi$ by
+linearity. The interpolated conditional density is therefore the ratio
+of the blended quantities. Holding the final scaled values through
+$x=1$ still leaves a factor $1/k$ in the cross section.
+
+Let $\alpha$ be the tilt of the local electron relative to the incident
+axis. In a cone of half-angle $\delta=30^\circ$ about that axis, a ray at
+polar angle $\psi$ and azimuth $\phi$ has electron-relative angle
+
+$$
+\cos\theta=\cos\alpha\cos\psi+\sin\alpha\sin\psi\cos\phi .
+$$
+
+For unpolarized electrons and an unoriented target the accepted fraction
+$P$ and source cross section per atom in $\mathrm{cm}^2$ follow directly,
+
+$$
+P(T,x,\alpha)=
+\int_{\cos\delta}^{1}d(\cos\psi)\int_0^{2\pi}d\phi\,
+\frac{B(T,x,\theta)}{\chi(T,x)},\qquad
+\sigma_C=10^{-27}\,14^2\int_{10^4/T}^{1}\chi P\,d\ln x .
+$$
+
+Here $dk/k=d\ln x$ absorbs the energy scale. The directional density
+before integration is in $\mathrm{cm}^2/(\mathrm{eV}\,\mathrm{sr})$.
+Alignment gives $\theta=\psi$, a full sphere gives $P=1$, and an
+isotropic shape gives $(1-\cos\delta)/2=0.0669873$ at every tilt. The
+floor leaves zero measure at $T=10$ keV. A single forward ray cannot
+supply the cone integral.
+
+### Cone comparison and verdict
+
+The table preparation normalizes the angular panels in radians, then
+applies the same electron-electron multiplier to both scaled arrays.
+The evaluator interpolates each incident bracket with its own top knot
+and converts kinetic keV to eV. The dot product in the directional
+scorer gives the angle above. Its internal $4\pi$ cancels the common
+isotropic divisor. The benchmark in `perf/_source_cone.py` instead
+integrates in electron coordinates. Its accepted azimuth length is
+$2\arccos[(\cos\delta-\cos\alpha\cos\theta)/(\sin\alpha\sin\theta)]$
+with saturation to full or empty rings and separate axial limits.
+Multiplication by $\sin\theta\,d\theta$ gives the same measure.
+
+For the released Si table (digest prefix `07e5423a92f371ab`), six-point
+Gauss–Legendre integration of the FP64 directional evaluator on each
+angular panel gave these aligned fractions. Across the same twelve
+points the full-sphere integral differed from the SDCS by at most
+$3.2\times10^{-15}$ relative.
+
+| Kinetic energy (keV) | 10 keV | Half kinetic energy | Endpoint |
+| ---: | ---: | ---: | ---: |
+| 250 | 0.314705 | 0.317120 | 0.257341 |
+| 300 | 0.345534 | 0.364591 | 0.308968 |
+| 850 | 0.570831 | 0.690317 | 0.665897 |
+| 1000 | 0.611996 | 0.736275 | 0.710971 |
+
+At $20^\circ$ tilt, independent lab quadrature of the same angular
+interpolant used Gauss–Legendre nodes in $\cos\psi$ and uniform azimuth.
+Doubling the grid from $128\times512$ to $256\times1024$ reduced the
+largest relative difference from order-12 ring integration from
+$2.1\times10^{-7}$ to $2.9\times10^{-8}$ (rounded up). These are
+numerical comparisons within one model. They leave the absolute
+accuracy of the screened Si angular law open.
+
+**Verdict for #2098** — `rederived`. Units, limits, signs and angular
+normalization agree.

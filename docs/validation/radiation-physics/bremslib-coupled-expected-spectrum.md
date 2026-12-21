@@ -192,8 +192,8 @@ so the scaled $1/k$ term cancels. Each bin is clipped at the electron's
 kinematic endpoint and split at every nominal knot, both incident-bracket
 tip knots and the hard cutoff if interior. Positive Gauss weights integrate
 both $d\sigma/dk$ and $k\,d\sigma/dk$ with the actual nodes, not bin centers.
-The number-density/path-length conversion is $10^{16}n[\mathrm{Å}^{-3}]
-L[\mathrm{Å}]$ atoms/cm². The score uses explicit positive lower edges to
+The number-density/path-length conversion is $10^{16}n[\mathrm{\mathring{A}}^{-3}]
+L[\mathrm{\mathring{A}}]$ atoms/cm². The score uses explicit positive lower edges to
 avoid the vacuum infrared divergence. A separate refinement at higher order,
 adaptive FP64 quadrature, DDCS angular normalization, native hard moments
 and sampled-mark tests ran and passed on 2026-12-04 (`0bd6b8a8d`); see the
@@ -582,3 +582,68 @@ allow either entry point to refuse them.
 - **Not covered:** CUDA-captured tracks, timing claims, an external benchmark of
   the suppressed spectrum, and the step-quadrature bias of the compensator mean
   below the percent level. Human sign-off remains pending.
+
+## Silicon forward cone (#2098)
+
+Use the [cone probability](bremslib-angular-model.md#silicon-forward-cone-2098)
+$P$ at the local pre-event tilt and kinetic energy. For Si, write
+$h=n_{\rm Si}F\,d\sigma/dk$ for the photon rate per cm per eV, with
+number density in $\mathrm{cm}^{-3}$ and dimensionless suppression $F$
+shared by sampling and scoring. In the #2053 setup the 10 keV floor
+exceeds the 1 keV hard separator. Thus every accepted photon is hard,
+including for the 250, 300, 850 and 1000 keV fixed-state comparisons.
+
+Given the past, the probability of an emission in $ds\,dk$ is
+$h\,ds\,dk$ to first order. Averaging its cone indicator over the
+conditional angular law gives $P$. For a primary with path length $L$,
+the compensator identity gives the following source count relation,
+
+$$
+\mathbb E\!\left[\sum_i
+  \mathbf 1_{\{k_i\ge10^4\,\mathrm{eV}\}}
+  \mathbf 1_{\{\psi_i\le30^\circ\}}\right]
+=\mathbb E\!\left[\int_0^L ds\int_{10^4\,\mathrm{eV}}^{T(s^-)}
+ h(s,k)P(s,k)\,dk\right].
+$$
+
+Empty energy intervals contribute zero. The equality assumes exact
+sampling of that same intensity and angular law. The analog sum counts
+each accepted sampled direction once. The continuous estimate sums
+row lengths times the energy integral and includes no event count.
+Averaging either over all incident primaries retains zero histories.
+For a spectral density divide the bin integral by its width.
+For escape, place ray-dependent transmission inside the angular integral.
+For the full source sphere set $P=1$. At fixed path weights the cone
+yield ratio factors into the full-source ratio and the ratio of
+rate-weighted cone fractions, since each fraction is the ratio of
+summed yields. An arithmetic mean of row fractions generally differs.
+
+### Cone comparison and verdict
+
+The BremsLib hard-event completion samples polar angle from the DDCS
+panel masses and uniform azimuth around the electron. The coupled
+runner delegates to `mc_coupled_brem_spectrum`, which checks the
+partition and uses the directional track-length score across the cutoff.
+The source-cone benchmark contracts the angular table before energy
+integration. Both it and `score_source_4pi` convert density in
+$\mathrm{atoms}/\mathrm{\mathring{A}}^3$ times length in Å to column density in
+$\mathrm{atoms}/\mathrm{cm}^2$ with $10^{16}$. The latter omits the
+angular factor. Row-start hazard versus representative-energy scoring
+retains the step error described above.
+
+As an independent energy integration check, take $F=1$ and write the
+prepared Si SDCS on each reduced-energy panel as $\chi=a+bx$. Its
+integral against $d\ln x$ between $u$ and $v$ is
+$a\ln(v/u)+b(v-u)$. Integrate each incident bracket through its constant
+tip, then blend in $\ln T$. For the same Si table as the angular check,
+the full-sphere cross sections in units of $10^{-24}\,\mathrm{cm}^2$
+are 8.566968, 8.445894, 9.272646 and 9.639310 in ascending energy order.
+The 850 keV point lies between refined nodes. Dividing the order-eight
+FP64 source count for a single 7 Å row at 0.05 atoms/Å³ by its column
+density reproduced the unrounded results within $5\times10^{-16}$
+relative. This checks quadrature and units using shared prepared data.
+
+**Verdict for #2098** — `rederived`. Units, limits, signs and
+normalization agree. This verifies the weighting under the stated
+intensity assumption. The continuous calculation supplies no independent
+statistical check of the sampled hard events or external Si qualification.
