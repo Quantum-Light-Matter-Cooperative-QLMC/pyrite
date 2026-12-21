@@ -204,6 +204,15 @@ that do not change the final box. See the
 
 ### Track photons through an assembly
 
+<!-- Autosummary generates the tracker reference from its signature and docstring. -->
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.montecarlo.transport.photon_histories.track_photon_histories
+```
+
 Use `pyrite.geometry.prepare_photon_geometry` for experimental
 photon histories. The assembly axes define the tracking frame. For the
 drilled plate above, launch a photon at the left edge along positive x.
@@ -810,6 +819,26 @@ A comparison does not establish that the capture belongs to the displayed
 assembly. Incompatible recorded units, frames or assembly digests raise an
 error. Very small offsets can disappear at overview scale. For a separate
 lab Å view, use the [trajectory scene export](../trajectory-workflows.md).
+
+### Experimental CAD functions
+
+Use `pyrite.campaign.cad` to inspect STEP or STL geometry, review material
+assignments and prepare supported STEP boxes for filter transport.
+
+<!-- Autosummary generates a reference page for each governed CAD function. -->
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.campaign.cad.inspect_step
+   pyrite.campaign.cad.inspect_stl_part
+   pyrite.campaign.cad.inspection_report
+   pyrite.campaign.cad.binding_template
+   pyrite.campaign.cad.freeze_inspection
+   pyrite.campaign.cad.trace_inspection
+   pyrite.campaign.cad.step_filter_assembly
+```
 
 ### Review STEP occurrences and freeze an inspection
 
