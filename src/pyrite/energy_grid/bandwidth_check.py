@@ -81,6 +81,7 @@ def build_case(
         energy_keV=energy_keV,
         tilt_deg=config["tilt_deg"],
         tilt_azim_deg=config["tilt_azim_deg"],
+        theta_obs_deg=config.get("theta_obs_deg"),
     )
     policy = {"bandwidth": RESONANCE_BANDWIDTH_POLICY}
     if resolution == "local":

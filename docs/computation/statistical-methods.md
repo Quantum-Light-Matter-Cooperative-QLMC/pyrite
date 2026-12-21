@@ -373,10 +373,33 @@ The `line_roulette` case record (`LineRoulette(floor, keep_fraction, pilot_histo
 
 The `cone_split` case record (`ConeSplitting(cone_factor, min_energy_fraction, angle_scale, target_weight, max_copies_per_electron)` from `pyrite.config`) splits primaries at ELSEPA elastic events toward the single detector direction. A copy is launched into the cone of half-angle `cone_factor / γ0` above `min_energy_fraction · E0`, the analog primary is killed if it scattered into that cone itself, and copy weights are bounded by angle-scaled Russian roulette toward `target_weight`. A final roulette snaps every copy weight to a power of two, so each spectrum tally scores each weight stratum with the unchanged scorers. It is off by default, enters case identity when on, and runs on the per-electron CPU core or the exact FP64 CUDA/ROCm core. The result's `provenance.cone_split` records the policy, the cone and the realized copies per weight. Catalog profiles opt in with `pyrite profile numerics cone-split enable PROFILE` ([campaign configuration](../reference/campaign-configuration.md#detector-cone-splitting)).
 
+**Use analog transport for 5 MeV through 1 mm of h-BN at 15°** with sample
+tilt/azimuth 10°/100°. In the [#1533 monitor screen](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1533)
+(job 25282, ROCm FP64, 16 paired seeds of 256 primaries per arm), the ratio of
+split to analog figure of merit was 0.19–0.38 for CXR and 0.29–0.56 for
+bremsstrahlung. Analog passed all CXR guards. **No cell is qualified for full
+scoring.** Monitor timings omit the cost of resolving and scoring the spectra.
+
+| Beam energy | 0.1 mm at 15° | 1 mm at 15° |
+|---|---|---|
+| 5 MeV | Failed the screen | Prefer analog |
+| 10 MeV | Passed the screen, but one family supplied 96% of analog variance | Failed the screen |
+| 30 and 100 MeV | Unresolved in the screen | Unresolved in the screen |
+
+The screen required a gain of at least 1.5 with the bootstrap 10th percentile
+above 1. At 30 and 100 MeV the original target weights yielded too few copies.
+With the angle rule, fresh seeds (25284) suggest a large gain when analog
+variance is estimated from split copies. Short analog runs missed rare entries,
+so these estimates cannot establish a production gain. The [historical 90°
+measurements](../research/beam-transport/detector-cone-line-variance.md) used
+the same sample tilt and azimuth. Both #379 drivers default to 90°, cone factor
+8 and target weight 0.001. Pass `--detector-deg 15` and the desired settings
+to compare arms at 15°.
+
+* **Automatic tuning.** After opt-in, each omitted field follows $u = \gamma_0\theta$, with $\theta$ the angle in radians between beam and detector. The nominal-energy envelope $B(x)=(1+x^2)^{-2}$ gives a cone factor $k=\min(8,\sqrt{(1+u^2)/\sqrt{10}-1})$ and a target weight $\min(0.5,8B(u))$. This places the edge at least tenfold above the beam in the envelope. Automatic radius selection requires $u>\sqrt{\sqrt{10}-1}\approx1.47$. The run records the applied half-angle and target weight in `provenance.cone_split`. Runs warn below 3 MeV or $u<5$. The latter cutoff lies between monitor points at 2.8 and 5.4 and does not predict a gain.
 * **GPU transport.** Set `PYRITE_MC_TRANSPORT_CORE=cuda` to select the CuPy core on CUDA or ROCm, including for runs below the automatic GPU history threshold. Auto uses the analog GPU threshold and otherwise selects per-electron CPU transport. The GPU path evaluates the proposal and ladder in FP64 and stores up to `max_copies_per_electron` queue slots per primary in each transport block. Overflow raises before the weight-ladder rejection can hide it. Retained copies run once on the same device. GPU and CPU use the same event keys, with possible decision differences at floating-point boundaries. The ledger records the qualification status.
 * **What a sample is.** Each primary plus its weighted copies is one history, `X_i = x_i + Σ w_c x_c`. The adaptive monitor, its ESS and max-share guards, the #1339 tail slope, SHIFT and FOM, and the post-scoring line-yield statistics all read these per-history sums. Copies never count toward `N`.
-* **When it helps.** Rare detector-bound elastic scatters dominating a tally: the brem toward a 10° detector from 5 MeV h-BN 1 mm reached a figure-of-merit gain of about 100 against the brute-force analog variance ([measurements](../research/beam-transport/detector-cone-line-variance.md)). Below 3 MeV the cone is wide and gains are expected to be small, so a warning is issued.
-* **Judging it.** In this regime a small analog run under-samples the rare class: its RSE, and so its FOM, is too optimistic, and the comparison needs a long analog reference. The `statistics_limited` warning names this option when a few histories dominate.
+* **Judging it.** Compare complete primary families at matched settings and precision. Where a few histories dominate, the `statistics_limited` warning suggests splitting only outside the low-gain region.
 * **What is refused.** Lockstep and LUT transport, explicit mixed-precision GPU transport, coherent emission, temporal profiles, channeling, GDF beams, grooves, cascades (secondary electrons, pairs, positrons, photon transport), transition radiation, line roulette, mixed transport, non-ELSEPA elastic models, observation directions beyond the detector's, planar detectors and trajectory capture.
 * **Validation.** See the [derivation and fresh-context checks](../validation/beam-transport/detector-cone-variance-reduction.md).
 

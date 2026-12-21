@@ -1,5 +1,9 @@
 """Detector-cone splitting through the public option: monitor FOM campaign (#379).
 
+Historical defaults are a 90 degree detector, cone factor 8 and target weight
+0.001. Use --detector-deg 15 for #1533 and supply the intended split settings.
+Use analog references measured at the same detector angle.
+
 Remote only. For each scene, analog and split arms run the production adaptive
 monitor measure-only (``transport_case_adaptive`` with a discarding block
 consumer) at a fixed count ``N`` (``min = max = N``), on identical seeds, with
@@ -57,6 +61,7 @@ def build(args, ne, seed, split):
         "thickness_ang": float(args.thickness_ang),
         "tilt_deg": float(args.tilt),
         "tilt_azim_deg": float(args.azimuth),
+        "theta_obs_deg": float(args.detector_deg),
         "n_electrons": int(ne),
     }
     case = build_case(args.material, float(args.energy_keV), config, seed=int(seed))
@@ -231,6 +236,12 @@ def parse_args():
     parser.add_argument("--thickness-ang", type=float, default=1e7)
     parser.add_argument("--tilt", type=float, default=10.0)
     parser.add_argument("--azimuth", type=float, default=100.0)
+    parser.add_argument(
+        "--detector-deg",
+        type=float,
+        default=90.0,
+        help="angle off the beam in degrees (default 90)",
+    )
     parser.add_argument("--observables", nargs="+", default=["brem"], choices=["cxr", "brem"])
     parser.add_argument("--ne", type=int, default=2000)
     parser.add_argument("--chunk", type=int, default=1000)

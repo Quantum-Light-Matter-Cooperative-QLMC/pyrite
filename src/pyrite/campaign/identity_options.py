@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from .._cascade_rng_policy import CASCADE_RNG_MODEL
+from .._cone_splitting import ConeSplitting
 from .._elsepa_sampling_policy import elsepa_sampling_markers
 from .._hard_loss_policy import hard_loss_markers
 from .._math_mode import resolve_math_mode
@@ -220,7 +221,8 @@ def transport_numerics_payload(
     # Opt-in detector-cone splitting (#379, #1384): divergence-only; the record
     # carries its estimator model, so a new ladder version re-keys the run.
     if options.cone_split is not None:
-        numerics["cone_split"] = dict(options.cone_split)
+        # The policy's own record: it names the tuning rule when a field is automatic.
+        numerics["cone_split"] = ConeSplitting.from_dict(options.cone_split).to_dict()
     return numerics
 
 

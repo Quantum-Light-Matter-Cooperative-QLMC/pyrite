@@ -4,8 +4,12 @@ import click
 import tomlkit
 from tomlkit.exceptions import ParseError
 
-from pyrite._cone_split_profile import FIELDS, cone_split_from_profile, low_gain_energies
-from pyrite._cone_split_profile import NONE as _NONE
+from pyrite._cone_split_profile import (
+    FIELDS,
+    cone_split_from_profile,
+    low_gain_energies,
+    stored_fields,
+)
 from pyrite._cone_splitting import LOW_GAIN_ENERGY_KEV, ConeSplitting
 from pyrite.campaign._profile_document import existing_profile, range_values
 from pyrite.cli import _catalog_io
@@ -28,9 +32,8 @@ _ENABLE = "pyrite profile numerics cone-split enable {name}"
 
 
 def _default(key):
-    """``key``'s measured default in its stored spelling."""
-    value = getattr(_DEFAULTS, key)
-    return _NONE if value is None else value
+    """``key``'s default in its display spelling."""
+    return stored_fields(_DEFAULTS)[key]
 
 
 def _field_options(function):
@@ -41,7 +44,8 @@ def _field_options(function):
             click.FloatRange(min=0.0, min_open=True),
             "FACTOR",
             "Cone half-angle FACTOR / gamma0 about the detector direction; the half-angle "
-            "must stay below pi/2 at every beam energy.",
+            "must stay below pi/2 at every beam energy. auto sets it from beam energy and "
+            "detector angle.",
         ),
         (
             "--min-energy-fraction",
@@ -59,7 +63,8 @@ def _field_options(function):
             "--target-weight",
             click.FloatRange(min=0.0, min_open=True),
             "WEIGHT",
-            "Roulette target copy weight.",
+            "Roulette target copy weight. auto scales it with the beam's own emission toward "
+            "the detector.",
         ),
         (
             "--max-copies-per-electron",
@@ -70,7 +75,7 @@ def _field_options(function):
     )
     for flag, kind, metavar, text in reversed(options):
         default = _default(flag.removeprefix("--").replace("-", "_"))
-        shown = default if default == _NONE else f"{default:g}"
+        shown = default if isinstance(default, str) else f"{default:g}"
         function = click.option(flag, type=kind, metavar=metavar, help=f"{text} Default {shown}.")(
             function
         )
@@ -163,8 +168,11 @@ def command():
     Splits elastic events toward the cone of half-angle cone-factor / gamma0
     about the detector direction and roulettes low-weight copies, so rare
     detector-cone histories are sampled often at reduced weight. Off by default
-    (analog transport). #203 measured a large figure-of-merit gain at 5 MeV and
-    near-unit gain below 3 MeV.
+    (analog transport). Unless set, cone-factor and target-weight follow
+    gamma0 x theta, the detector angle off the beam in units of the 1/gamma
+    radiation lobe. Runs warn below gamma0 x theta = 5 and below 3 MeV.
+    Prefer analog for 5 MeV through 1 mm of h-BN at 15 degrees. No 15 degree
+    case in the #1533 monitor study is qualified for full scoring.
 
     Splitting needs a scalar detector and exact ELSEPA transport on the
     per-electron CPU core or the FP64 CUDA/ROCm core. It refuses lockstep,
@@ -234,7 +242,7 @@ def _common(function):
 @_field_options
 @_common
 def enable_command(name, yes, dry_run, **values):
-    """Turn splitting on for PROFILE, with any supplied fields over the measured defaults.
+    """Turn splitting on for PROFILE, with any supplied fields over the defaults.
 
     On a profile that already splits, supplied fields are merged as by set.
     """
@@ -283,7 +291,7 @@ def set_command(name, yes, dry_run, **values):
 )
 @_common
 def reset_command(name, fields, yes, dry_run):
-    """Return selected FIELDS, or every field, to the measured defaults; splitting stays on."""
+    """Return selected FIELDS, or every field, to the defaults; splitting stays on."""
     keys = {key for key, flag in FIELDS.items() if flag in fields} if fields else set(FIELDS)
 
     def change(target):

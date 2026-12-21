@@ -217,7 +217,7 @@ class SplitTally:
     def record(self) -> dict[str, Any]:
         return {
             **self.policy,
-            **(self.cone or {}),
+            **(self.cone or {}),  # resolved values replace automatic (None) fields
             "primaries": self.primaries,
             "primaries_killed": self.killed,
             "copies": sum(self.strata.values()),

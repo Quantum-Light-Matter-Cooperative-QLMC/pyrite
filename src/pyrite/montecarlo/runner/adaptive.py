@@ -1065,11 +1065,14 @@ def _split_hint(case, statistics: Mapping[str, Any]) -> str:
     )
     if not rare:
         return ""
-    from ..._cone_splitting import ConeSplitting
+    from ..._cone_splitting import ConeSplitting, low_gain
+    from ._case_geometry import cone_geometry
 
     try:  # never point at an option the case would refuse
         ConeSplitting().validate_case(case)
     except ValueError:
+        return ""
+    if low_gain(case["E0_keV"], cone_geometry(case)[1]):
         return ""
     return (
         " A few histories dominate the sample; if they are detector-cone electrons, "

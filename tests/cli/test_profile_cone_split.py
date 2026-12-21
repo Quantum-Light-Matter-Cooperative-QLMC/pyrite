@@ -16,7 +16,7 @@ from pyrite.materials.catalog import load_material_catalog
 from tests.helpers.cli import assert_clean_result, invoke
 from tests.helpers.user_catalog import copy_full_catalog
 
-# 5 MeV h-BN: the #203 regime where splitting pays.
+# 5 MeV h-BN at the default detector angle.
 _SPLIT_PROFILE = """materials = ["hbn"]
 thickness_ang = {values = [10000.0]}
 energy_keV = {values = [5000.0]}
@@ -60,19 +60,21 @@ def _show(name="split"):
     return envelope["payload"]
 
 
-def test_help_lists_every_field_with_its_measured_default():
+def test_help_lists_every_field_with_its_default_and_the_monitor_limit():
+    help_text = " ".join(_cone("--help").stdout.split())
+    assert "Prefer analog for 5 MeV through 1 mm of h-BN at 15 degrees" in help_text
+    assert "No 15 degree case in the #1533 monitor study is qualified" in help_text
     result = _cone("set", "--help")
     assert_clean_result(result)
     flat = " ".join(result.stdout.split())
     for text in (
         "--cone-factor FACTOR",
-        "Default 8.",
+        "Default auto.",
         "--min-energy-fraction FRACTION",
         "Default 0.4.",
         "--angle-scale none|U_REF",
         "Default 1.",
         "--target-weight WEIGHT",
-        "Default 0.001.",
         "--max-copies-per-electron N",
         "Default 1024.",
     ):
@@ -101,6 +103,7 @@ def test_enable_set_show_reset_disable_round_trip(catalog):
         "source": "profile",
     }
     assert shown["angle_scale"]["effective"] == "none"
+    assert shown["target_weight"]["effective"] == "auto"
     assert shown["target_weight"]["source"] == "built-in default"
 
     assert_clean_result(_cone("reset", "split", "cone-factor"))
@@ -155,7 +158,7 @@ def test_invalid_field_values_are_usage_errors(catalog, argv, command):
     ("profile", "argv", "message"),
     [
         ("coherent_demo", (), "does not support emission 'both'"),
-        ("high_energy_demo", (), "lower cone_factor"),
+        ("high_energy_demo", ("--cone-factor", "8"), "lower cone_factor"),
     ],
 )
 def test_refused_profiles_exit_nonzero_without_writing(catalog, profile, argv, message):
@@ -180,7 +183,7 @@ def test_hand_written_key_is_validated_at_catalog_load(catalog):
     for value, message in (
         ("{ cone_factor = 6.0, factor = 2 }", "unknown field(s) ['factor']"),
         ('{ model = "other" }', "unknown field(s) ['model']"),
-        ("false", "must be true (the measured defaults) or a table"),
+        ("false", "must be true (automatic tuning) or a table"),
         ("{ target_weight = 0.0 }", "target_weight must be positive"),
     ):
         profile.write_text(f"{_SPLIT_PROFILE}cone_split = {value}\n")

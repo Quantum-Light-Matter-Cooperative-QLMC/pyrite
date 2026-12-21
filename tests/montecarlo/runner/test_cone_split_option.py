@@ -6,18 +6,24 @@ Validation: detector-cone-variance-reduction
 import math
 import os
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from pyrite._cone_splitting import (
     CONE_SPLIT_MODEL,
+    CONE_SPLIT_TUNING_MODEL,
     ConeSplitLowGainWarning,
     ConeSplitting,
+    automatic_cone_factor,
+    automatic_target_weight,
+    warn_low_gain,
 )
 from pyrite._precision import Precision
 from pyrite.config import VarianceReduction
 from pyrite.montecarlo import runner
+from pyrite.montecarlo.runner._case_geometry import _case_geometry
 from pyrite.montecarlo.runner.adaptive import (
     case_measure,
     case_transport_core,
@@ -93,21 +99,29 @@ def _monitor(case, n, chunk):
 def test_policy_defaults_round_trip_and_build():
     policy = ConeSplitting()
     assert policy.to_dict() == {
-        "cone_factor": 8.0,
+        "cone_factor": None,
         "min_energy_fraction": 0.4,
         "angle_scale": 1.0,
-        "target_weight": 1e-3,
+        "target_weight": None,
         "max_copies_per_electron": 1024,
         "model": CONE_SPLIT_MODEL,
+        "tuning_model": CONE_SPLIT_TUNING_MODEL,
     }
     assert ConeSplitting.from_dict(policy.to_dict()) == policy
+    with pytest.raises(ValueError, match="tuning_model"):
+        ConeSplitting.from_dict({**policy.to_dict(), "tuning_model": "other"})
+    with pytest.raises(ValueError, match="resolved"):
+        policy.transport_parameters(5000.0)
+    policy = ConeSplitting(cone_factor=8.0, target_weight=1e-3)
+    assert "tuning_model" not in policy.to_dict()  # explicit records keep their identity
+    assert policy.resolved(5000.0, 0.1) is policy
     cone = ConeSplit((0.0, 0.0, 2.0), **policy.transport_parameters(5000.0))
     gamma = 1.0 + 5000.0 / 510.99895
     assert cone.n_hat == (0.0, 0.0, 1.0)
     assert cone.half_angle_rad == pytest.approx(8.0 / gamma)
     assert cone.min_energy_keV == pytest.approx(2000.0)
     assert cone.angle_scale == 1.0 and cone.target_weight == 1e-3
-    disabled = ConeSplitting(angle_scale=None).transport_parameters(5000.0)
+    disabled = replace(policy, angle_scale=None).transport_parameters(5000.0)
     assert math.isinf(disabled["angle_scale"])
 
 
@@ -132,7 +146,7 @@ def test_policy_rejects_unknown_fields_and_wide_cones():
     with pytest.raises(ValueError, match="unknown cone split"):
         ConeSplitting.from_dict({"cone": 1.0})
     with pytest.raises(ValueError, match="pi/2"):
-        ConeSplitting().half_angle_rad(30.0)
+        ConeSplitting(cone_factor=8.0).half_angle_rad(30.0)
 
 
 @pytest.mark.parametrize(
@@ -188,6 +202,66 @@ def test_option_off_adds_no_transport_keyword_and_low_energy_warns():
     with pytest.warns(ConeSplitLowGainWarning, match="near-unit gain"):
         kwargs = split_transport_kwargs(_split())
     assert kwargs["_cone_split"].half_angle_rad == pytest.approx(1.0 / (1.0 + 30.0 / 510.99895))
+
+
+@pytest.mark.parametrize(
+    "energy_keV, degrees, factor, weight",
+    [  # the settings of #1533 jobs 25283 and 25284
+        (5000.0, 15.0, 1.355, 9.94e-2),
+        (10000.0, 15.0, 2.914, 8.89e-3),
+        (5000.0, 60.0, 6.30, 4.84e-4),
+        (100000.0, 15.0, 8.0, 1.14e-6),
+    ],
+)
+def test_automatic_tuning_follows_the_lobe_angle(energy_keV, degrees, factor, weight):
+    angle = math.radians(degrees)
+    policy = ConeSplitting().resolved(energy_keV, angle)
+    assert policy.cone_factor == pytest.approx(factor, rel=5e-3)
+    assert policy.target_weight == pytest.approx(weight, rel=5e-3)
+    assert policy.half_angle_rad(energy_keV) < angle  # the beam starts outside the cone
+    kept = ConeSplitting(cone_factor=1.0).resolved(energy_keV, angle)
+    assert (kept.cone_factor, kept.target_weight) == (1.0, policy.target_weight)
+
+
+def test_automatic_tuning_refuses_a_detector_inside_the_beam_lobe():
+    boundary = math.sqrt(math.sqrt(10) - 1)
+    for u in (0.0, 1.4, boundary):
+        with pytest.raises(ValueError, match=r"tenfold.*analog transport or set cone_factor"):
+            automatic_cone_factor(u)
+    assert automatic_cone_factor(boundary + 1e-8) > 0.0
+    assert automatic_target_weight(1.6) == 0.5
+
+
+def test_automatic_cone_edge_enhancement_at_nominal_energy():
+    for u in (1.6, 2.8, 5.4, 14.0, 51.0):
+        k = automatic_cone_factor(u)
+        enhancement = ((1 + u**2) / (1 + k**2)) ** 2
+        if u == 51.0:
+            assert k == 8.0 and enhancement > 10
+        else:
+            assert enhancement == pytest.approx(10, rel=1e-14)
+        assert 0 < k < u
+
+
+def test_low_gain_warning_follows_angle_as_well_as_energy():
+    case = {"E0_keV": 5000.0}
+    with pytest.warns(
+        ConeSplitLowGainWarning, match=r"15 deg off the beam.*analog.*monitor.*unqualified"
+    ):
+        warn_low_gain(case, math.radians(15.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_low_gain(case, math.radians(90.0))
+
+
+def test_transport_keywords_resolve_the_rule_from_the_case_geometry():
+    case = {**_base(), "cone_split": ConeSplitting().to_dict()}
+    beam, n_hat = _case_geometry(case)[2:4]
+    expected = ConeSplitting().resolved(case["E0_keV"], math.acos(float(np.dot(beam, n_hat))))
+    with pytest.warns(ConeSplitLowGainWarning):
+        cone = split_transport_kwargs(case)["_cone_split"]
+    assert cone.half_angle_rad == pytest.approx(expected.half_angle_rad(case["E0_keV"]))
+    assert cone.target_weight == pytest.approx(expected.target_weight)
 
 
 def test_capture_refuses_split_cases():
@@ -293,7 +367,7 @@ def test_policy_accepts_numpy_scalars_as_python_numbers():
         max_copies_per_electron=np.int64(8),
     )
     assert type(policy.cone_factor) is float and type(policy.max_copies_per_electron) is int
-    assert policy == ConeSplitting(cone_factor=4.0, max_copies_per_electron=8)
+    assert policy == ConeSplitting(cone_factor=4.0, target_weight=1e-3, max_copies_per_electron=8)
 
 
 def test_split_spectrum_adds_weighted_copies():
@@ -435,12 +509,14 @@ def test_statistics_limited_names_split_when_few_histories_dominate(guard, hinte
 
     passes = {"max_electron_share": True, "effective_sample_size": True, "stability": True}
     statistics = {"statistics": {"cxr": {"passes": {**passes, guard: False}}}}
-    admissible = {**_base(), "E0_keV": 5000.0}  # the default 8/gamma0 cone fits
+    admissible = {**_base(), "E0_keV": 5000.0}
     assert bool(_split_hint(admissible, statistics)) is hinted
     assert _split_hint(_split(), statistics) == ""
     # Never named where the default option would refuse the case.
     assert _split_hint({**admissible, "elastic_model": "mott"}, statistics) == ""
-    assert _split_hint(_base(), statistics) == ""  # 30 keV: half-angle past pi/2
+    assert _split_hint(_base(), statistics) == ""  # 30 keV: no expected gain
+    shallow = {**admissible, "theta_obs_rad": math.radians(15.0)}
+    assert _split_hint(shallow, statistics) == ""  # gamma0*theta = 2.8
 
 
 def test_weight_ladder_is_unbiased_and_lands_on_powers_of_two():

@@ -49,8 +49,14 @@ to obtain frozen configurations. See [named presets ADR](../adr/0021-named-physi
 ### Detector-cone splitting
 
 Detector-cone splitting is an experimental, opt-in transport estimator that
-targets rare elastic scatters into the detector direction. It is a
-profile key, not a preset field:
+targets rare elastic scatters into the detector direction. Prefer analog
+transport at 5 MeV through 1 mm of h-BN with a 15° detector and 10°/100°
+sample tilt/azimuth. The #1533 monitor study qualifies none of the 5, 10,
+30 or 100 MeV cases at either 0.1 or 1 mm for full scoring.
+
+Enable splitting on the profile. Omitted cone factors and target weights
+use the beam energy and detector angle. To reproduce the previous fixed
+defaults, set both `--cone-factor 8` and `--target-weight 0.001`.
 
 ```bash
 pyrite profile numerics cone-split enable lab-5mev
@@ -73,8 +79,11 @@ Catalog validation refuses these profiles and writes nothing: coherent or
 `both` emission, temporal profiles, channeling, secondary/pair/positron
 cascades, transition radiation, mixed transport, the Mott elastic model, a
 physical pixel detector, and a beam energy where `cone_factor / γ0` reaches
-π/2. GDF beams and grooved faces are refused when cases are built. Below
-3 MeV the commands warn that #203 measured near-unit gain. For the
+π/2. GDF beams and grooved faces are refused when cases are built. An
+automatic cone needs the detector angle. At run time it requires a positive
+radius satisfying the tenfold enhancement criterion and a half-angle below π/2. Below 3 MeV the commands warn
+that #203 measured near-unit gain. Runs also warn when the detector is fewer
+than 5 lobe widths (`1/γ0`) off the beam. For the
 estimator and its evidence, see [detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#detector-cone-splitting).
 
