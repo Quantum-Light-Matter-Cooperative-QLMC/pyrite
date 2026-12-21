@@ -1,0 +1,171 @@
+name: Qualify and publish Ferrite wheels
+
+on:
+  pull_request:
+    paths:
+      - native/ferrite/**
+      - .github/workflows/ferrite-release.yml
+      - .github/qualification/ferrite_release.py
+      - src/pyrite/_native_cpu.py
+      - src/pyrite/cli/commands/doctor.py
+      - tests/helpers/backend.py
+      - tests/montecarlo/transport/test_ferrite_numpy_rng.py
+      - tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
+      - pyproject.toml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish qualified wheels from main to PyPI
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ferrite-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wheel:
+    name: Build Ferrite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: manylinux_2_28_x86_64
+            interpreter: /opt/python/cp313-cp313/bin/python
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macosx_11_0_arm64
+            interpreter: python
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win_amd64
+            interpreter: python
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+
+      - name: Collect locked Rust dependency notices
+        run: python .github/qualification/ferrite_release.py notices
+
+      - uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        with:
+          working-directory: native/ferrite
+          maturin-version: v1.16.0
+          rust-toolchain: "1.93.1"
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          args: --release --locked --strip --auditwheel check --interpreter ${{ matrix.interpreter }} --out ../../ferrite-dist
+
+      - name: Check wheel metadata and platform tag
+        env:
+          PLAT: ${{ matrix.platform }}
+        run: |
+          python -m pip install twine
+          python -m twine check --strict ferrite-dist/*.whl
+          python .github/qualification/ferrite_release.py wheel ferrite-dist "$PLAT"
+        shell: bash
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ferrite-wheel-${{ matrix.os }}
+          path: ferrite-dist/*.whl
+          if-no-files-found: error
+
+  pyrite-wheel:
+    name: Build staged PyRITE wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pyrite
+        with:
+          environment: default
+
+      - run: pixi run --locked python -m build --wheel --outdir pyrite-dist .
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ferrite-smoke-pyrite
+          path: pyrite-dist/*.whl
+          if-no-files-found: error
+
+  smoke:
+    name: Clean install (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: [wheel, pyrite-wheel]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+        python: ["3.13", "3.14"]
+    env:
+      PYRITE_MC_BACKEND: cpu
+      NUMBA_NUM_THREADS: "2"
+      PIP_ONLY_BINARY: ":all:"
+      PYTHONNOUSERSITE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ferrite-wheel-${{ matrix.os }}
+          path: smoke-dist
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ferrite-smoke-pyrite
+          path: smoke-dist
+
+      - name: Resolve plain, extra and isolated CLI installs
+        run: python .github/qualification/ferrite_release.py smoke smoke-dist
+
+  publish:
+    name: Publish Ferrite wheels to PyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: smoke
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-ferrite
+      url: https://pypi.org/p/pyrite-ferrite
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: ferrite-wheel-*
+          merge-multiple: true
+          path: dist/
+
+      - name: Select missing release artifacts
+        id: upload
+        run: python3 .github/qualification/ferrite_release.py prepare-upload dist >> "$GITHUB_OUTPUT"
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1 snapshot
+        if: steps.upload.outputs.upload == 'true'

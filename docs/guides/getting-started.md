@@ -46,6 +46,35 @@ python -m pip install "pyrite-mc[apps]"
 These activation commands are for bash/zsh on Linux or macOS. In Windows
 PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
 
+## Add Ferrite CPU acceleration
+
+The `ferrite` extra installs a prebuilt native CPU extension for supported
+workloads. The wheel targets are standard CPython 3.13 and 3.14 on glibc
+Linux x86-64 (glibc 2.28+), macOS arm64 (macOS 11+), and Windows x86-64.
+
+In a Python environment, install or upgrade with:
+
+<!-- verify: skip (external installer; optional native CPU wheel) -->
+```bash
+python -m pip install --upgrade --only-binary=pyrite-ferrite "pyrite-mc[ferrite]"
+pyrite doctor
+```
+
+For an isolated CLI, run `uv tool install --upgrade --no-build-package pyrite-ferrite "pyrite-mc[ferrite]"`.
+Use `pyrite-mc[apps,ferrite]` to keep the analysis app. Run `pyrite doctor` from
+the environment or isolated CLI you plan to use. It shows the installed
+versions, ABI, selected backend, CPU kernel overrides, and fallback reasons.
+An eligible kernel runs only when the workload meets its dispatch conditions.
+
+If the installer reports that a matching Ferrite wheel is unavailable, install
+`pyrite-mc` (or `pyrite-mc[apps]`) in that environment. PyRITE can use NumPy and
+Numba without Ferrite. If a wheel is present but cannot load, upgrade via the
+extra to align versions. To opt out of native Philox for a run, set
+`PYRITE_FERRITE_RNG=0`. Leave experimental `PYRITE_FERRITE_*` overrides unset
+to use their defaults. To remove Ferrite from a regular Python environment,
+run `python -m pip uninstall pyrite-ferrite`. For an isolated CLI, reinstall
+using the same command and extras with `ferrite` omitted and `--force` added.
+
 ## Add GPU support or other extras
 
 For an NVIDIA GPU with a compatible driver, install the `nvidia` extra into

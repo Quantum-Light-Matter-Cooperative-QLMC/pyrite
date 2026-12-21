@@ -84,7 +84,8 @@ built distributions before publishing the GitHub Release and then PyPI:
 2. It builds the tagged commit's wheel and source distribution, checks them
    with Twine, audits the sdist, and installs each artifact in a separate
    clean virtual environment for a version/import/CLI smoke and `pip check`.
-   Only then does it upload the distributions as a workflow artifact.
+   It also checks that the pinned Ferrite wheel set is available on PyPI before
+   uploading the distributions as a workflow artifact.
 3. It renders notes with `python -m pyrite.devtools.release vX.Y.Z` (also
    `pyrite-dev release-notes vX.Y.Z`): the same grouping as above, from the
    previous `v*` tag to the new one.
@@ -104,6 +105,47 @@ the separate publish workflow, replace the `publish-pypi.yml` publisher with
 `release.yml` before pushing the next release tag. Any required reviewers on
 the GitHub `pypi` environment still gate publication; omit that requirement
 if publication should proceed without manual approval.
+
+### Ferrite wheel releases
+
+`pyrite-mc[ferrite]` pins a separately versioned Ferrite release. The initial
+pin is `pyrite-ferrite==0.1.0`, with private module `_pyrite_ferrite` and native
+ABI 1. A version pin controls installation. The runtime still checks the ABI
+and the capabilities of each route so manually installed or packed wheels
+receive the same compatibility checks.
+
+1. In **Qualify and publish Ferrite wheels** (`ferrite-release.yml`), dispatch
+   a dry run from the intended revision with `publish` cleared. It builds
+   `cp313-abi3` wheels for `manylinux_2_28_x86_64`, `macosx_11_0_arm64`, and
+   `win_amd64` and checks them with Twine. Linux builds check the manylinux
+   shared-library policy in the tagged build environment. The wheels include
+   the project license, notices for incorporated code, and the notices shipped
+   by locked Cargo dependencies. Review the notices and the six clean-install
+   jobs before publication. Each job uses prebuilt dependencies, verifies the
+   extra and isolated CLI, and checks Philox replay, the parallel CXR gather,
+   and the serial near/far CXR bin-mean qualification binding.
+2. Confirm ownership of `pyrite-ferrite` and configure its PyPI Trusted Publisher
+   for this repository, workflow `ferrite-release.yml`, and GitHub environment
+   `pypi-ferrite`. For a first release, configure a
+   [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
+3. Dispatch from `main` with `publish` selected. The publication job runs after
+   all clean-install checks succeed and uploads wheels only. Confirm all
+   expected files are visible and active on PyPI before tagging the dependent
+   PyRITE release. The tagged workflow verifies the wheel set again.
+4. If Ferrite publication is partial, compare the published filenames and SHA-256
+   digests to the qualified artifacts. Correct the failure and rerun the failed
+   publish job from the original workflow run. It checks the published digests
+   against its staged wheels and uploads the missing files. Resume the PyRITE
+   workflow once all files are visible. If a published wheel needs replacement,
+   cut a new Ferrite version and update the extra pin in the next PyRITE release.
+
+The first rollout keeps Ferrite opt-in. Platform dependency markers describe
+OS, machine, and Python version. They cannot express the Linux libc or the
+interpreter's wheel tags, so a marker-selected mandatory dependency could make
+a plain install fail before PyRITE starts. Automatic installation requires
+qualified platform-specific PyRITE wheels with platform-specific dependency
+metadata plus an installable universal fallback. Qualify their selection and
+upgrade behavior before changing the default.
 
 ### Zenodo authorship
 

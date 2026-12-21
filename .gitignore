@@ -299,3 +299,6 @@ scripts/user_scripts/set_qlmc_ace_remote.sh
 # Tutorial HTML and other generated outputs are disposable; see native sessions above.
 /docs/_static/notebooks/
 /docs/notebooks/outputs/
+
+# Generated from the locked Cargo dependencies for Ferrite release wheels.
+/native/ferrite/LICENSE-DEPENDENCIES
