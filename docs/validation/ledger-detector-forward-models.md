@@ -102,3 +102,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/detectors/test_alexs_response.py::test_monochromatic_adu_is_n_qe_e_over_w_times_gain`, `::test_full_well_clipping`, `::test_read_noise_variance`, `::test_dark_charge_is_rate_times_exposure`, `::test_photon_shot_noise_keeps_mean_charge_per_photon`, `::test_signal_electrons_unit_photon_and_zero_qe_limits`
 - **Notes:** QE is the catalog `qe_curve` (zero outside its band) or, until the user digitizes it, the `alexs-qe-absorption` Beer-Lambert fallback with the datasheet 15 µm epitaxial layer. Fano fluctuations, ADC saturation and register-well (binning) limits are not modelled; the dark rate is the −100 °C datasheet value. ADU are bias-subtracted (no offset or ADC floor; read noise may go negative). Shot noise gives each photon its pixel's mean charge: exact for one photon energy per pixel, underestimating the variance by $\bar q^2/\overline{q^2}$ when a pixel mixes energies. Datasheet constants were not re-read from the PDF during verification. Not part of any default simulation output. [Derivation](detectors/alexs-adu-conversion.md).
 
+
+## `cxr-photon-detector-estimator`
+
+- **Claim:** For a specified synthetic escaped measure and at most one carbon interaction, zero-collision quadrature plus a conditional disk score has the same expectation as stratified ordinary hits in each exit-energy bin.
+- **Code:** `checks/cxr_detector_2080.py::score`
+- **Source:** Law of total expectation by first event, Beer–Lambert free paths as in the [carbon fixture](../research/physics/cxr-carbon-first-interaction-411.md), projected solid angle of a plane area, Geant4 Physics Reference Manual 11.4 Livermore Rayleigh and Compton angular laws, EPDL2025 and EADL2025 MF=28 radiative branching.
+- **Assumptions:** Synthetic unit escaped photon per primary, unpolarized, isolated atoms, one collision with daughter removal, discrete angular density approximation, free Compton recoil. No physical CXR source.
+- **Limiting cases:** Zero removal recovers vacuum. An off-cone source has no direct hits.
+- **Status:** anchored
+- **Checks:** First-event partition, matched disk and energy bins, off-cone support.
+- **Anchor:** `tests/checks/test_cxr_detector_2080.py::{test_vacuum_and_disabled_are_exclusive,test_pure_absorber_no_second_direct_or_invented_line,test_ordinary_hits_match_conditional_by_channel,test_isotropic_line_yield_and_escape}`
+- **Notes:** Independent re-derivation matched the synthetic single-interaction estimator. Offline tests pin the analytic limits, daughter escape and paired ordinary-hit comparison. [Derivation](detectors/cxr-photon-detector-estimator.md).

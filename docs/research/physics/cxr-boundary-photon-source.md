@@ -724,12 +724,12 @@ cannot establish that a physical positive boundary radiance exists.
 | --- | --- | --- |
 | `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, coarse graining open |
 | PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | **Not implemented** |
-| Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), redistribution open |
-| `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | **Proposed, unverified** |
+| Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), physical redistribution open |
+| `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | [Anchored for one synthetic interaction](../../validation/detectors/cxr-photon-detector-estimator.md) with [cost comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080). Physical source open. |
 | `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | **Deferred** |
 | Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | **Deferred**, coordinate with #527 |
 
-No new physics validation record is added until a physical model and
+No physical boundary source can be promoted until a model and
 independent derivation exist; future claim promotion follows the
 [validation methodology](../../validation/methodology.md). Use measured
 CPU/device runtime, electron/photons seeds and populations, warmup, elapsed
