@@ -17,7 +17,7 @@ runs:
           ~/Library/Application Support/pyrite/datasets
           ~/Library/Application Support/pyrite/xsgen/tables
           ~/Library/Application Support/pyrite/xsgen/reference-data
-        key: pyrite-data-${{ hashFiles('src/pyrite/datasets.py', 'src/pyrite/xsgen/fetch.py', 'src/pyrite/data/xsgen/*-tables.json') }}
+        key: pyrite-data-${{ runner.os }}-${{ hashFiles('src/pyrite/datasets.py', 'src/pyrite/xsgen/fetch.py', 'src/pyrite/data/xsgen/*-tables.json') }}
     - name: Verify or fetch pinned data
       shell: bash
       env:
