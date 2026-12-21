@@ -1,13 +1,37 @@
 # Sub-MeV channeling radiation: static screens
 
-Investigation for [#585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585).
-This page records where the existing static planar and axial models admit a
-bound→bound line below 1 MeV. It is a screening record, not a support envelope: no regime
-here is supported, and no validation status changes. Claims stay with
-`cr-transverse-eigenproblem`, `cr-dipole-matrix-element`,
-`cr-doppler-line-energy`, `cr-initial-occupation` and
-`cr-axial-2d-eigenproblem`. The [axial screen](#axial-screen) follows the
-planar one.
+This [research record for #585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585) combines static band screens with optical and
+collisionless film diagnostics. **No sub-MeV regime in this study is
+ready for production spectra.** The checks do not establish a universal
+electron-energy threshold or change run admission.
+
+## Interim support decision
+
+Read the beam energies as sampled points only. Bulk rows have no thickness
+model. The photon ranges describe the inputs or comparisons available at
+each step. The [planar screen](#planar-results) uses independent atoms.
+The [optical diagnostics](#optical-data-and-decision) use bonding charge.
+
+| Electron case | Thickness and photon scope | Decision and limiting evidence |
+| --- | --- | --- |
+| Si and diamond (100), (110), 30–1000 keV | Bulk, vacuum | No bound-to-bound pair in the static screen. This says nothing about capture or total radiation. |
+| Si(111), 30, 50, 100 keV | Bulk, fitted 9.93–40 eV | Phase diagnostic only. Strong extinction at the matches leaves the escaping signal unresolved. |
+| Si(111), 200, 300, 500 keV | Bulk, same fit | Refuse full-band inference. Even at 200 keV four of 15 sampled pair centres lie above the fit. |
+| Diamond(111), 30, 50, 100 keV | Bulk, vacuum | One bound band in the static screen. No bound-to-bound line there. |
+| Diamond(111), 200, 300 keV | Bulk, measured 29.86–122.26 eV | No central forward phase match in band. Raising the real index to its upper errors produces two at 300 keV. Physical absence remains unresolved. |
+| Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
+| Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No scattering uncertainty bound. |
+| Diamond(111), 500 keV | 100 nm at 70 eV | [Aligned beam](#aligned-beam-at-70-ev) with 2 mrad rms divergence. Collisionless only. No absolute yield or separation of backgrounds. |
+| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. Momentum-transfer cutoff unresolved. |
+| Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
+| [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
+
+Numerical refinements below concern each individual model. The
+[remaining physical uncertainties](#not-established) and absence of a
+sub-MeV spectral anchor prevent promotion of any of these rows.
+The underlying static claims remain `cr-transverse-eigenproblem`,
+`cr-dipole-matrix-element`, `cr-doppler-line-energy`, `cr-initial-occupation`
+and `cr-axial-2d-eigenproblem`.
 
 ## Planar method
 
@@ -420,9 +444,12 @@ region and audit the absorbing boundary separately.
 
 ### Source requirements for the longitudinal current
 
+Proposed collisionless diagnostic for diamond(111) at 500 keV.
+Validation: [cr-submev-transition-current](../../validation/ledger-channeling.md#cr-submev-transition-current).
+
 Wistisen and Di Piazza's full text uses the Dirac transition current
 contracted with the photon polarization in Sec. III, Eqs. (16) and
-(19). The bulk calculation also changes the final transverse
+(19). Equation (18) changes the final transverse
 quasimomentum by the plane-normal photon momentum, modulo a reciprocal
 vector. Their wavefunctions use an ultrarelativistic approximation.
 The matrix element gives a vacuum comparison for a completed source
@@ -430,15 +457,353 @@ where that approximation is valid. It supplies no accuracy bound at
 500 keV, where $\gamma\simeq1.98$, or at either surface of a finite film.
 [Wistisen and Di Piazza, Phys. Rev. D 99, 116010 (2019)](https://arxiv.org/pdf/1904.02997#page=3).
 
-For the next film diagnostic, derive the transition charge and current
-from the same finite-$\beta$ electron states. Check charge continuity
-through the interfaces before applying the distributed-current
-reciprocity integral. Retain the transverse and longitudinal amplitudes
-through the polarization contraction so their cross term can be evaluated
-before averaging over the exit cone. Verify the coherent vacuum limit
-first, then couple the source to the depth-dependent correlation. The
-existing transverse-only ratio cannot bound the omitted component.
+Take $x$ along the channel normal and $z$ along the beam and film
+normal. Remove the common carrier from the electron states and use
+$i\hbar(\partial_t+v\partial_z)\psi=H_\perp(z)\psi$, where
+$H_\perp(z)=-\hbar^2\partial_x^2/(2\gamma m)+U(x,z)$ and $v=\beta c$.
+The real potential is common to both states and vanishes outside the
+film. This expansion keeps first-order longitudinal dispersion and
+quadratic plane-normal dispersion. It omits spin, backscatter,
+longitudinal curvature and scattering. In the planar slice with no
+$y$ dependence, subtracting the conjugate final-state equation times
+$\psi_i$ from the initial-state equation times $\psi_f^*$ gives
+
+$$
+\begin{aligned}
+\rho_{fi}&=Q\psi_f^*\psi_i,\qquad J_z=v\rho_{fi},\\
+J_x&=\frac{Q\hbar}{2i\gamma m}
+  [\psi_f^*\partial_x\psi_i-(\partial_x\psi_f^*)\psi_i],\\
+\partial_t\rho_{fi}+\partial_xJ_x+\partial_zJ_z&=0 .
+\end{aligned}
+$$
+
+Here $Q=-e$. For wavefunctions normalized per volume, $\rho_{fi}$
+has charge per volume and $\mathbf J$ has charge per area per time.
+If the model retains diffraction along $y$, its quadratic kinetic
+term contributes a corresponding $J_y$ to continuity.
+
+For a homogeneous region and photon energy $\hbar\omega$, let
+$q=k_{\mathrm{ph},x}$ be the conserved optical tangential wavevector
+along $x$, and use $\exp(-i\omega t+isz)$ for the source. The bulk
+matrix elements per unit charge in the planar slice are
+
+$$
+R=\langle f|e^{-iqx}|i\rangle,\qquad
+X=\frac{1}{2\gamma m}\langle f|\{p_x,e^{-iqx}\}|i\rangle,\qquad
+s=\frac{\omega-\Delta/\hbar}{v}.
+$$
+
+$R$ is dimensionless, $X$ is a velocity, and $\Delta$ is the difference
+of transverse energies at the initial and final Bloch momenta. Pair
+plane waves at $p_{x,f}=p_{x,i}-\hbar q$ before folding the final
+quasimomentum. The commutator of the transverse Hamiltonian with
+$e^{-iqx}$ gives $\hbar q X=\Delta R$. Each plane-wave term in $X$
+uses $(p_{x,i}-\hbar q/2)/(\gamma m)$. The existing bulk vacuum
+operator weights by the incident momentum. Its ordering differs by
+$\hbar q R/(2\gamma m)$, giving a residual in the finite-$q$ identity.
+As $q\to0$, the two orders agree and the interband elements approach
+$X=-i(\Delta/\hbar)x_{fi}$ and $R=-iqx_{fi}$ to leading order.
+[Existing vacuum rate derivation](../../validation/channeling/cr-dipole-rate.md).
+
+For the measured diamond band and a 250 mrad exit cone,
+$|q|/g\le0.005024$ at 122.2586 eV, with the photon transverse wavevector
+along $x$. A four-point bulk probe at $k/g=0,0.2,\pm0.23845$ used bonding
+charge, 293.15 K, plane-wave orders $-24$ through $24$, and the upper
+and lower bands at $k$ and $k-q$, respectively. The relative residual
+$|1-\hbar q X/(\Delta R)|$ was at most $1.5\times10^{-11}$ with
+symmetric ordering and $2.9\times10^{-5}$ with incident-momentum
+ordering. These are bulk continuity checks at selected points. The
+wavevector shift can cross a partially bound band's threshold even
+when it is a small fraction of the zone.
+
+At the two faces the first-order equation matches the same envelope
+continuously in a common plane-wave basis. With fixed $v$ this also
+matches $J_z$, so its distributional derivative has no sheet term.
+A window $W(z)$ applied to the bulk charge and both bulk current
+components instead leaves $W'(z)J_z$ in the continuity equation.
+Continuity alone cannot pick the interface radiation of a windowed
+source. The coherent diagnostic below propagates an incident vacuum
+state forward from the entrance and an outgoing vacuum state back
+from the exit to form the transition bilinear. Both states include
+the exterior free propagation.
+
+For each reciprocal vacuum mode, contract the complete source with
+$\mathbf E_{\rm rec}$ using the bilinear overlap
+$\int \mathbf E_{\rm rec}\cdot\mathbf J\,d^3r$, and retain the complex
+$J_x$ and $J_z$ contributions through the polarization sum. Within a
+homogeneous isotropic film the p mode's longitudinal field follows
+$k_z E_z=-\mathbf k_\parallel\cdot\mathbf E_\parallel$ separately for
+each propagation sense. The s mode has $E_z=0$. Sum squared amplitudes
+over a common outgoing electron basis when comparing optical environments. Any
+interference with a background requires amplitudes into the same
+final electron and photon states.
 [Schulz et al., Opt. Express 26, 19247 (2018), Eqs. (14) and (19)](https://arxiv.org/pdf/1803.01772).
+
+Compare the coherent bulk result with the vacuum dipole limit before
+adding scattering. For a resonant vacuum mode with
+$\mu=\cos\theta$ and azimuth $\phi$ measured from $x$, the s and p
+amplitudes have angular factors $-(1-\beta\mu)\sin\phi$ and
+$(\mu-\beta)\cos\phi$ after extracting the common
+$-iQ\omega x_{fi}$. The p factor contains the transverse–longitudinal
+interference and vanishes at $\mu=\beta$. At 500 keV, the azimuthal
+mean squared amplitude divided by its transverse-only value is 0.985
+at 50 mrad and 0.732 at 250 mrad in this resonant vacuum limit.
+These are fixed-angle values. For the interface check,
+turn off both the crystal potential and the optical contrast and
+require a straight free track to have zero emitted amplitude when
+the exterior legs are included. A full beam calculation must still
+check the finite aperture, the common final-state cutoff, and
+whether the projected depth-dependent source can be joined to that
+boundary solution. The transverse-only overlap supplies no
+quantitative omission bound.
+
+## Coherent all-band film diagnostic
+
+Validation: [cr-submev-transition-current](../../validation/channeling/cr-submev-transition-current.md).
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_match`.
+The record `docs/validation/check-records/channeling-submev/diamond-match.json`
+uses a single incident plane wave at $k/g=0.35$ to probe a block with a
+bound pair away from the zone edge. This choice avoids folding the final
+wavevector for all sampled directions. The 128-node beam grid below also samples folds that
+require relabeling the outgoing orders. The electron has 500 keV
+kinetic energy. The 100 nm diamond(111) film uses bonding charge at
+293.15 K and the central measured dielectric table.
+
+Propagate all retained bands coherently, including the free legs. Sum
+over outgoing plane waves and polarizations after combining the complex
+transverse and longitudinal amplitudes. Average over solid angle in each
+cone. The table reports the signed cross term
+$2\operatorname{Re}\sum A_\perp^* A_z$ divided by the full squared
+amplitude, using the ratio of cone means. The vacuum comparison retains
+the electron potential and sets the optical permittivity to one.
+
+| Photon energy (eV) | Cone half-angle (mrad) | Film cross term (%) | Vacuum cross term (%) |
+| ---: | ---: | ---: | ---: |
+| 50 | 50 | −0.065 | −0.79 |
+| 70 | 50 | −0.093 | −0.79 |
+| 110 | 50 | −0.33 | −0.78 |
+| 50 | 250 | −0.066 | −21.0 |
+| 70 | 250 | −0.10 | −20.2 |
+| 110 | 250 | −2.78 | −17.4 |
+
+At 70 eV and 250 mrad the film total is about 30 times the vacuum
+total. The longitudinal contribution includes straight-charge interface
+radiation. A small fractional cross term in the film therefore gives no
+bound on the error from omitting the longitudinal current in an isolated
+line. Subtracting a straight-track intensity would also leave interference
+with radiation into the same final states.
+
+For these cone totals, doubling the direction-cosine and azimuth orders
+from 4 × 8 to 8 × 16 changes the result by less than $2\times10^{-6}$
+relative at plane-wave cutoff 12. Increasing that cutoff to 24 changes
+the finer result by less than $3\times10^{-7}$ relative. These differences
+test discretization at three energies. They exclude uncertainty from
+the optical data, incident beam distribution, scattering and the forward
+envelope approximation. The earlier projected 1→0 source uses a different
+ensemble and omits the free legs. Joining it to this calculation requires
+a common treatment of the boundary states and scattering. No absolute
+yield, background separation or support extension follows.
+
+### Aligned beam at 70 eV
+
+The `aligned_gaussian_beam` section of the same record uses the earlier
+2 mrad rms plane-normal divergence, zero mean tilt and no initial
+momentum along $y$. Each incident wave excites a coherent superposition
+of bands. Average the resulting powers over incident waves, including
+the signed interference within each wave. The [folded-order derivation](../../validation/channeling/cr-submev-transition-current.md#folded-orders-and-beam-average)
+keeps the physical plane-wave momenta paired when photon emission
+crosses a zone boundary. The incident and outgoing bases each have
+41 rows at the finest cutoff. Their central rows can have different
+reciprocal orders.
+
+| Cone half-angle (mrad) | Film total | Vacuum total | Film / vacuum | Film cross term (%) | Vacuum cross term (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 7.0855e−6 | 2.5351e−6 | 2.795 | −0.0834 | −0.787 |
+| 250 | 9.4269e−5 | 2.0567e−6 | 45.835 | −0.0993 | −19.783 |
+
+The dimensionless totals use the same normalization as the single-wave
+calculation. At 250 mrad the film total changes by less than 0.2% from
+the single wave at $k/g=0.35$, while the vacuum total falls by about
+34%. This explains most of the increase in their ratio. The calculation
+still includes interface radiation and all retained band pairs.
+
+Integrate within six standard deviations without renormalizing. The
+omitted probability is below $2\times10^{-9}$. At 32 Gauss–Legendre
+nodes the incident mass is already accurate to $10^{-13}$, yet the
+50 mrad vacuum total is 5.3% above the 64-node value. For each refinement
+below take the largest absolute fractional change across both apertures
+and both optical environments, relative to the finer result.
+
+| Refinement | Total | Signed cross term |
+| --- | ---: | ---: |
+| 128 to 256 incident nodes | 5.3e−6 | 1.3e−5 |
+| 4 × 8 to 6 × 12 angular nodes | 3.1e−8 | 1.9e−8 |
+| Plane-wave cutoff 12 to 20 | 2.2e−7 | 4.1e−7 |
+
+These are numerical differences for a single photon energy. They do
+not bound the contribution of the incident tails or the effects of
+scattering, capture, energy loss or uncertainty in the optical constants.
+
+### Thermal scattering at fixed direction
+
+Validation: [cr-submev-scattering-overlap](../../validation/channeling/cr-submev-scattering-overlap.md).
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_scattering`.
+The record `docs/validation/check-records/channeling-submev/diamond-scattering.json`
+uses the same 500 keV electrons, 100 nm diamond(111) and central optical
+data at 70 eV. Here 50 and 250 mrad specify individual directions in
+the $xz$ plane, **not cone averages**. Only p polarization is included.
+
+The incident electron and the amplitude accumulated from earlier emission
+experience the same thermal diffuse scattering (TDS). Propagating their
+joint second moment keeps interference with both exterior paths. The
+periodic grid retains a finite range of momentum transfers and uses that
+range consistently for gain and loss. It can wrap large electron momenta
+back into the grid. Neither omitted transfers nor wrapping are physically
+controlled by conserving probability.
+
+For the single incident wave at $k/g=0.35$, compare the total power with
+TDS to the collisionless value at the same electron cutoff. The entries
+below are percentage changes at seven periods and 128 depth steps.
+The transfer cutoff limits the harmonic index of the kick kernel. The
+electron cutoff limits the relative plane-wave order of the states.
+
+| Electron cutoff | Transfer cutoff | 50 mrad (%) | 250 mrad (%) |
+| ---: | ---: | ---: | ---: |
+| 18 | 5 | −0.033 | −0.133 |
+| 18 | 9 | +0.675 | −0.159 |
+| 18 | 13 | +1.413 | −0.167 |
+| 24 | 13 | +1.411 | −0.167 |
+| 24 | 17 | +2.026 | −0.169 |
+
+At cutoffs 24 and 17, doubling to 256 steps changes the 50 mrad effect
+by only 0.0003 percentage points. Widening the transfer cutoff from 13
+to 17 changes it by 0.62 percentage points at 128 steps. The transfer
+range remains unresolved even where depth refinement looks stable.
+
+For the aligned 2 mrad rms beam at 250 mrad, the effect rises from
++0.00184% to +0.00422% when the transfer cutoff increases from 5 to 8
+at electron cutoff 10, five periods, 32 steps and 128 incident nodes.
+At transfer cutoff 8, doubling to 64 steps gives +0.00418%. These small
+numbers cannot justify omitting scattering. They include interface
+radiation, depend on the momentum window and exclude electronic losses.
+
+Across the recorded cases the electron trace differs from unity by
+less than $3\times10^{-13}$. With scattering switched off, two depth
+steps reproduce the coherent p-mode power to within $1.2\times10^{-14}$
+relative. These checks test the algorithm on its retained grid. The
+low-energy validity of the Born and Markov approximations, rare large
+kicks, capture and radiation outside this polarization and plane remain
+unresolved.
+
+### Momentum wrapping and the free longitudinal phase
+
+Append `--boundary` to the scattering command to reproduce
+`docs/validation/check-records/channeling-submev/diamond-boundary.json`.
+Keep the single incident wave, seven periods and 128 depth steps.
+Padding adds empty orders on each side **only during a scattering
+screen**. After each screen project both histories back to the electron
+window without renormalizing. This suppresses periodic returns at the
+cost of discarding paths that could later return physically. Widening
+the propagated window tests that loss separately.
+
+| Electron cutoff | Transfer cutoff | Padding | Electron trace lost | 50 mrad (%) | 250 mrad (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 24 | 13 | 0 | <1e−12 | +1.41067 | −0.16731 |
+| 24 | 13 | 18 | 1.14e−7 | +1.41025 | −0.16734 |
+| 24 | 17 | 0 | <1e−12 | +2.02629 | −0.16879 |
+| 24 | 17 | 18 | 1.20e−6 | +2.02214 | −0.16908 |
+| 36 | 13 | 18 | 2.25e−11 | +1.41041 | −0.16733 |
+| 36 | 17 | 0 | <1e−12 | +2.02408 | −0.16896 |
+| 36 | 17 | 18 | 8.76e−10 | +2.02407 | −0.16896 |
+
+At electron cutoff 24 and transfer cutoff 17, doubling padding to 36
+leaves both percentages unchanged at the precision shown. At electron
+cutoff 36 the periodic and padded calculations differ by less than
+0.00001 percentage points at 50 mrad. Increasing the transfer cutoff
+from 13 to 17 still adds 0.614 percentage points there. At 250 mrad
+the corresponding change is −0.00163 points. The retained transfer
+range drives the sensitivity. The contribution beyond 17 remains unknown.
+
+Use the [free mass shell](../../validation/channeling/cr-recoil-line-energy.md#model)
+at zero in-plane momentum. Write $P=pc$, $X=p_xc$, $w=\hbar\omega$,
+$q=w\sin\theta$, $Z(E,X)=\sqrt{E^2-m^2c^4-X^2}$ and $L=d/(\hbar c)$.
+Here $E$ includes rest energy. For each incident-sector order compare
+the electron phase lag and the free-leg phase difference with their
+quadratic, fixed-speed approximations over the full thickness.
+
+$$
+\begin{aligned}
+\delta_e &= L[P-Z(E,X)-X^2/(2P)],\\
+\delta_{if} &= L[Z(E,X)-Z(E-w,X-q)-w/\beta+q(X-q/2)/P].
+\end{aligned}
+$$
+
+To isolate transverse curvature, evaluate the second expression with
+the final energy held at $E$ and omit the carrier term $w/\beta$,
+keeping $q$ fixed. At electron cutoff 36 the largest absolute curvature
+correction is 0.0153 rad at 50 mrad and 0.0755 rad at 250 mrad (rounded
+up). Allowing energy loss to the photon gives maximum absolute phase
+differences of 1.38 and 1.41 rad. A common large electron phase can
+cancel between the two histories.
+
+With transfer cutoff 17 and padding 18, orders with $\delta_e>1$ rad
+carry 0.332% of the exiting electron probability and 1.63% of the
+50 mrad power. Orders with $|\delta_{if}|>0.1$ rad carry 1.47% of the
+50 mrad power and 0.273% at 250 mrad. These thresholds label exit
+orders only. A late kick spends little depth at large momentum, and
+a returning path can accumulate phase before reaching a small exit
+order. The free comparison omits potential mixing and transverse
+motion along the plane. It gives no uniform small-phase justification
+or error bound on the scattered yield. A test of the yield needs
+consistent longitudinal propagation, current and exterior matching.
+
+### Matched forward recoil
+
+Run the scattering command with `--recoil` to reproduce
+`docs/validation/check-records/channeling-submev/diamond-recoil.json`.
+The [forward model](../../validation/channeling/cr-submev-forward-recoil.md)
+uses the positive free longitudinal momentum at each electron energy,
+including the photon momentum subtraction. Both histories retain the
+same potential correction at incident speed. A symmetric transition
+current satisfies continuity with these generators. Use the same
+current and dispersion on both exterior paths. Keep the thermal
+rates unchanged to isolate the effect of the kinematics and current.
+
+For the same single incident wave and 18 padding orders per side,
+hold the momentum along the planes $p_y$ at zero. The first two
+percentages compare scattering with each model's own collisionless
+power. The last column compares the two powers **with scattering**,
+relative to the quadratic model. All rows use 128 steps.
+
+| Angle (mrad) | Electron cutoff | Transfer cutoff | Quadratic TDS effect (%) | Forward TDS effect (%) | Forward power shift (%) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 24 | 13 | +1.41025 | +1.32832 | −0.13267 |
+| 50 | 24 | 17 | +2.02214 | +1.88115 | −0.19006 |
+| 50 | 36 | 17 | +2.02407 | +1.88256 | −0.19056 |
+| 250 | 24 | 13 | −0.16734 | −0.21432 | −0.13571 |
+| 250 | 24 | 17 | −0.16908 | −0.22797 | −0.14763 |
+| 250 | 36 | 17 | −0.16896 | −0.22788 | −0.14766 |
+
+At cutoffs 24 and 17, doubling to 256 steps changes the forward
+TDS effect by less than 0.0003 percentage points at either angle.
+The collisionless power shifts by −0.05193% and −0.08870% at 50 and
+250 mrad. At 50 mrad increasing the transfer cutoff from 13 to 17
+still adds 0.553 percentage points to the forward TDS effect.
+The large-transfer sensitivity survives the change in dispersion.
+
+In the quadratic model the common $y$ phase cancels. In the forward
+model the longitudinal square roots depend on $p_y$ even for a photon
+with zero $y$ momentum. As a sensitivity test at cutoffs 24 and 17,
+fix $p_y c=50$ keV throughout the film. Relative to the quadratic
+calculation, scattered power shifts by −4.09% and −6.98% at the two
+angles. Much of this shift is already present without scattering
+(−3.99% and −6.92%). This deliberately tilted incident wave gives
+no estimate of how often a thermal kick produces that momentum.
+A physical comparison needs the joint momentum history, including
+$y$ diffusion. The common potential approximation, large-transfer
+tail and backward electron waves also remain uncontrolled.
 
 ## Axial screen
 
