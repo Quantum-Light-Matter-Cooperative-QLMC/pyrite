@@ -6,7 +6,12 @@ from math import factorial
 import numpy as np
 import pytest
 
-from checks.channeling_submev_joint import joint_generator, joint_power, transfer_bins
+from checks.channeling_submev_joint import (
+    joint_generator,
+    joint_power,
+    partition_bins,
+    transfer_bins,
+)
 from checks.channeling_submev_scattering import _screen, propagate
 from pyrite.materials.channeling import planar_profile
 from pyrite.montecarlo.channeling import tds_kernel
@@ -115,3 +120,38 @@ def test_each_event_changes_both_momenta(profile):
     np.testing.assert_allclose(
         probability[1::2, 1::2], 0.0025 * np.exp(-0.01), rtol=0, atol=0.01**3 / 6
     )
+
+
+def test_partition_singular_complex_orders():
+    # Two retained orders see the same source, a third sees nothing.
+    # The independent source lives entirely outside the inner window.
+    shared = np.array([1j, 1, 0, 2j, -3])
+    outside = np.array([2, 0, 0, 0, 1j])
+    a = np.outer(shared, shared.conj())[None]
+    b = np.outer(outside, outside.conj())[None]
+    predicted, residual = partition_bins([a + b, a + b], 1, 0)
+    np.testing.assert_allclose(predicted[0], a, atol=1e-14)
+    np.testing.assert_allclose(residual[0], b, atol=1e-14)
+    np.testing.assert_array_equal(predicted[1], 0)
+    np.testing.assert_array_equal(residual[1], a + b)
+
+
+def test_partition_independent_orders():
+    diagonal = np.diag([1.0, 2.0, 3.0])[None]
+    predicted, residual = partition_bins([diagonal], 0, 0)
+    np.testing.assert_allclose(predicted[0], np.diag([0, 2, 0])[None])
+    np.testing.assert_allclose(residual[0], np.diag([1, 0, 3])[None], atol=1e-15)
+
+
+def test_partition_common_screen(profile):
+    kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=4)
+    bins = transfer_bins(profile, kernel, 4, 3)
+    channels = partition_bins(bins, 2, 1)
+    generators = []
+    for channel in channels:
+        assert np.linalg.eigvalsh(channel).min() >= -1e-20
+        generator = joint_generator(kernel, channel, 13, 9)
+        np.testing.assert_allclose(generator[0, 0].diagonal(), 0, atol=1e-19)
+        generators.append(generator)
+    np.testing.assert_allclose(np.asarray(channels[1])[:2, :, 2:7], 0, atol=1e-20)
+    np.testing.assert_allclose(sum(generators), joint_generator(kernel, bins, 13, 9), atol=1e-19)

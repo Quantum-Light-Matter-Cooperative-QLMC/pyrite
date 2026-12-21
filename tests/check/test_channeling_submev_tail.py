@@ -40,10 +40,14 @@ def test_frozen_sites_and_incomplete_panel():
         integrate(*args, (np.array([0, 0.9]), UNIT[1]), 8)
 
 
-def test_projected_depth_matches_joint_zero_harmonic():
+@pytest.mark.parametrize("h, spacing, count", [(9, 4, 16), (13, 128 / 17, 13), (17, 128 / 17, 17)])
+def test_projected_depth_matches_joint_zero_harmonic(h, spacing, count):
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
-    kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=9)
-    depth = 1000 * np.trace(sum(transfer_bins(profile, kernel, 4, 16)), axis1=1, axis2=2).real.sum()
+    kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=h)
+    depth = (
+        1000
+        * np.trace(sum(transfer_bins(profile, kernel, spacing, count)), axis1=1, axis2=2).real.sum()
+    )
     gamma, beta = longitudinal_kinematics(500_000)
     step = profile.g_inv_ang / 3
     polar = integrate(
@@ -51,9 +55,9 @@ def test_projected_depth_matches_joint_zero_harmonic():
         beta,
         _transverse_covariances(profile)["C"][0],
         1000 * _site_densities(profile, 0)["C"][0].real,
-        27.5 * step,
-        29.5 * step,
-        64,
+        (3 * h + 0.5) * step,
+        (3 * h + 2.5) * step,
+        spacing * count,
         UNIT,
         16,
     )

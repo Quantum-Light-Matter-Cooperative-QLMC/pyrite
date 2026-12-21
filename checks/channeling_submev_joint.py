@@ -61,19 +61,54 @@ def transfer_bins(profile, kernel, spacing, count):
     return bins
 
 
-def joint_generator(kernel, bins, grid, width):
+def partition_bins(bins, inner_order, inner_bin):
+    """Split finite Einstein gain (inverse Å) by orthogonal prediction.
+
+    For each PSD residue block K of cr-lindblad-jump-operators, project
+    onto the span of inner rows in a Gram factor. The predicted covariance
+    K[:,I] K[I,I]^+ K[I,:] retains all cross correlations. Its Schur
+    complement vanishes on I for resolved rank. Independent orders give a hard split.
+    Use each channel's own loss as in cr-submev-joint-transfer.
+
+    Validation: cr-submev-transfer-partition
+    """
+    h = bins[0].shape[-1] // 2
+    if not 0 <= inner_order <= h or not 0 <= inner_bin < len(bins):
+        raise ValueError("inner window must lie inside the transfer grid")
+    inner = slice(h - inner_order, h + inner_order + 1)
+    predicted, residual = [], []
+    for j, block in enumerate(bins):
+        if j > inner_bin:
+            part = np.zeros_like(block)
+        else:
+            values, vectors = np.linalg.eigh(block[:, inner, inner])
+            tol = values.shape[-1] * np.finfo(float).eps * values[:, -1:]
+            scale = np.zeros_like(values)
+            np.divide(1, np.sqrt(values.clip(min=0)), out=scale, where=values > tol)
+            factor = block[:, :, inner] @ (vectors * scale[:, None, :])
+            part = factor @ factor.conj().swapaxes(-1, -2)
+        predicted.append(part)
+        residual.append(block - part)
+    return predicted, residual
+
+
+def joint_generator(kernel, bins, grid, width, *, complex_gain=False):
     """Common screen generator in inverse Å for a padded periodic y grid.
 
     Fourier transform the signed gain as in cr-planar-exit-out-of-plane.
+    Preserve complex spatial gain for angular amplitudes. The original
+    projected comparison averages with the conjugate screen.
     Loss uses the zero-frequency diagonal for every frequency. At eta=0
     this reduces to the marginal screen of cr-submev-scattering-overlap.
 
-    Validation: cr-submev-joint-transfer
+    Validation: cr-submev-joint-transfer, cr-submev-angular-amplitudes
     """
     if width < 2 * len(bins) - 1:
         raise ValueError("y grid must resolve all signed transfers")
-    gain = np.stack([replace(kernel, momentum_kernel=b).cell_kernel(grid).real for b in bins])
-    diagonal = np.diag(gain.sum(axis=0)[0])
+    gain = np.stack([replace(kernel, momentum_kernel=b).cell_kernel(grid) for b in bins])
+    if not complex_gain:
+        gain = gain.real
+    diagonal = np.diag(gain.sum(axis=0)[0]).real
     cosine = np.cos(2 * np.pi * np.outer(np.fft.fftfreq(width), np.arange(len(bins))))
     return np.tensordot(cosine, gain, axes=1) - (diagonal[:, None] + diagonal) / 2
 
@@ -92,6 +127,7 @@ def joint_power(
     *,
     forward=True,
     y_padding=None,
+    complex_gain=False,
 ):
     """Resolve power and electron trace by final y bin for a 100 nm film.
 
@@ -100,7 +136,7 @@ def joint_power(
     p mode has q_y=0, so the sectors share each y kick. Start at p_y=0.
     In the quadratic limit the common y phase drops out of each block.
 
-    Validation: cr-submev-joint-transfer
+    Validation: cr-submev-joint-transfer, cr-submev-angular-amplitudes
     """
     if y_padding is None:
         y_padding = len(bins) - 1
@@ -123,7 +159,9 @@ def joint_power(
         recoil_py_eV=py if forward else None,
         incident=incident,
     )
-    generator = joint_generator(kernel, bins, 2 * (cutoff + padding) + 1, len(y) + 2 * y_padding)
+    generator = joint_generator(
+        kernel, bins, 2 * (cutoff + padding) + 1, len(y) + 2 * y_padding, complex_gain=complex_gain
+    )
     half = np.exp(generator * (500 / steps))
     outputs = _evolve(
         cutoff,
@@ -201,7 +239,39 @@ def rows(profile, eps):
             )
 
 
+def partition_rows(profile, eps):
+    """Compare hard truncation, prediction and the full finite screen."""
+    for h, m, steps in ((11, 16, 32), (13, 16, 32), (13, 18, 64)):
+        kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=h)
+        # Place the upper edge of bin 8 exactly at 64 inverse Å.
+        spacing = 64 / 8.5
+        bins = transfer_bins(profile, kernel, spacing, 13)
+        predicted, residual = partition_bins(bins, 9, 8)
+        hard = np.zeros_like(bins)
+        inner = slice(h - 9, h + 10)
+        hard[:9, :, inner, inner] = np.asarray(bins[:9])[:, :, inner, inner]
+        for name, channel in (("hard", hard), ("predicted", predicted), ("full", bins)):
+            for theta in (0.05, 0.25):
+                power, trace = joint_power(
+                    profile, kernel, channel, spacing, 16, m, 15, steps, eps, theta
+                )
+                yield dict(
+                    x_transfer_order=h,
+                    x_electron_order=m,
+                    steps=steps,
+                    theta_rad=theta,
+                    channel=name,
+                    mean_depth=1000 * np.trace(channel, axis1=-2, axis2=-1).real.sum(),
+                    power=power.sum(),
+                    trace_loss=1 - trace.sum(),
+                    min_residual_eigenvalue_inv_ang=np.linalg.eigvalsh(residual).min(),
+                )
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--partition"]):
+        raise SystemExit("usage: python -m checks.channeling_submev_joint [--partition]")
+    produce = partition_rows if sys.argv[1:] == ["--partition"] else rows
     diamond = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     json.dump(
@@ -217,7 +287,7 @@ if __name__ == "__main__":
             optical_sha256=optics.source_sha256,
             incident_k_over_g=0.35,
             cells=3,
-            rows=list(rows(diamond, optics.epsilon(70))),
+            rows=list(produce(diamond, optics.epsilon(70))),
         ),
         sys.stdout,
         allow_nan=False,

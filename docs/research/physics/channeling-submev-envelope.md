@@ -1,7 +1,7 @@
 # Sub-MeV channeling radiation: static screens
 
 This [research record for #585](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/585) combines static band screens with optical and
-collisionless film diagnostics. **No sub-MeV regime in this study is
+film diagnostics with and without thermal scattering. **No sub-MeV regime in this study is
 ready for production spectra.** The checks do not establish a universal
 electron-energy threshold or change run admission.
 
@@ -22,7 +22,7 @@ The [optical diagnostics](#optical-data-and-decision) use bonding charge.
 | Diamond(111), 500 keV | 10, 50, 100 nm over the measured band | Prescribed transverse current only across all three thicknesses. No physical escape bound. |
 | Diamond(111), 500 keV | 100 nm at 50, 70, 110 eV | [Matched current](#coherent-all-band-film-diagnostic) for one incident wave. Interface radiation and channeling contribute together. No scattering uncertainty bound. |
 | Diamond(111), 500 keV | 100 nm at 70 eV | [Aligned beam](#aligned-beam-at-70-ev) with 2 mrad rms divergence. Collisionless only. No absolute yield or separation of backgrounds. |
-| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. Momentum-transfer cutoff unresolved. |
+| Diamond(111), 500 keV | 100 nm at 70 eV, p mode | [Thermal scattering](#thermal-scattering-at-fixed-direction) at fixed direction. [Widening the transfer window](#transfer-limits-in-both-directions) changes 50 mrad power by 0.50%. The tail remains unresolved. |
 | Si and diamond (111), 750, 1000 keV | Bulk, respective optical tables | Refuse extrapolation to the vacuum centres. In-band phase matches alone cannot establish coverage. |
 | [Axial candidates](#axial-screen), 30–1000 keV | Bulk, vacuum | Diagnostic only. Band classification, occupation and capture remain unresolved. W is a historical comparison. |
 
@@ -875,7 +875,7 @@ See the [independent derivation](../../validation/channeling/cr-submev-joint-tra
 
 ## Large-transfer budget
 
-At 500 keV the widest joint window omits **10.8% of the diffuse
+At 500 keV the order-9 window through 64 Å⁻¹ omits **10.8% of the diffuse
 optical depth and 77.4% of its first transport moment** in a uniform
 100 nm diamond column. Rare large deflections carry much more weight
 in the moment. The small electron trace loss after propagation only
@@ -903,7 +903,7 @@ ELSEPA moment weighted by $1-\cos\theta$.
 
 At order 9 the ELSEPA retained depth is 0.02818. The backward depth
 is $3.66\times10^{-6}$ across all windows. Reducing the kinetic energy
-by the 70 eV photon energy changes the widest window's missed forward
+by the 70 eV photon energy changes that window's missed forward
 depth by 0.0046% in ELSEPA. This tests the rate at two speeds only.
 It excludes energy straggling and electronic stopping.
 
@@ -1051,6 +1051,270 @@ Reproduce `docs/validation/check-records/channeling-submev/diamond-local-kick.js
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --local
+```
+
+### Partition of the finite thermal covariance
+
+Orders on opposite sides of the window can share a fluctuating atomic
+source. Dropping the cross terms changes scattering near the planes.
+Keeping them in the difference between full and hard-truncated gains
+can give a negative rate. For example, a positive matrix with a zero
+diagonal entry must have a zero row there, by the two-order principal
+minor test.
+
+The [orthogonal partition](../../validation/channeling/cr-submev-transfer-partition.md)
+instead retains every source direction visible in the inner orders.
+This **predicted** channel includes correlated exterior amplitudes.
+The residual adds independent source directions. Each has its own
+matched loss. Their generators add before propagation, so the **full**
+calculation includes repeated scattering by both. The **hard** control
+keeps only the inner principal block with its own loss.
+
+Use the same 500 keV wave and 70 eV p mode in 100 nm diamond(111).
+For each of three residues the inner orders run from −9 to 9 before
+momentum reversal averaging. The spacing along $y$ is $128/17$ in
+inverse Å, placing the upper edge of bin eight at 64 in inverse Å.
+Include transfers through bin 13 and propagate through bin 16 on
+each side with 13 bins of padding and 15 padding orders along $x$.
+The mean depth is the cell average of the integrated diagonal gain,
+equivalently the sum of momentum traces times 1000 Å.
+
+Changes in total mode power relative to the hard control are
+
+| Transfer order | Electron order | Steps | Predicted 50 mrad | Full 50 mrad | Predicted 250 mrad | Full 250 mrad |
+| --- | --- | --- | --- | --- | --- | --- |
+| 11 | 16 | 32 | +0.32879% | +0.34074% | −0.01770% | −0.02944% |
+| 13 | 16 | 32 | +0.62085% | +0.64448% | −0.03048% | −0.04380% |
+| 13 | 18 | 64 | +0.62614% | +0.64994% | −0.03067% | −0.04407% |
+
+At order 13 the hard, predicted and full mean depths are 0.0280735,
+0.0295124 and 0.0297459. Most of the extra depth belongs to sources
+already present inside the window. The residual still contributes
+about 30% of the power change at 250 mrad in the last row. On that
+grid the generators sum to the full generator within
+$1.7\times10^{-19}$ in inverse Å and the full electron trace loss
+is $3.2\times10^{-6}$. Raising the transfer order from 11 to 13
+changes both full shifts more than the joint electron and step
+refinement. The tail remains unresolved. This finite forward Born
+calculation includes interface radiation and cannot be added to the
+free-carbon angular estimate or used as a line yield bound.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-partition.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_joint --partition
+```
+
+### Transfer limits in both directions
+
+Vary the two transfer limits independently in the **full** thermal
+screen. Use the same incident wave, film and photon as in the partition
+test. Fix the electron order and the number of positive electron bins
+along $y$ at 20 each, with 19 orders and 17 bins of padding respectively.
+Use 32 steps. Each transfer grid ends at the centre of its last positive
+bin, so the two integrations stop at 97.882 and 128 Å⁻¹. Taking the
+first 14 bins of the wider grid would include an extra half bin.
+
+The power columns give changes relative to the first row at each angle.
+The depth is the dimensionless cell mean for the projected screen.
+The final columns use the [free-carbon comparison](#large-transfer-budget)
+at normal incidence with linear interpolation. The missed depth counts
+forward events only. The omitted share of the first transport moment
+also includes backward events.
+
+| x order | y bins per side | Mean depth | 50 mrad | 250 mrad | Missed depth | Moment omitted |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 13 | 13 | 0.029746 | 0 | 0 | 0.001736 | 67.16% |
+| 13 | 17 | 0.029800 | +0.00278% | −0.00479% | 0.001682 | 65.37% |
+| 17 | 13 | 0.030386 | +0.49587% | −0.01791% | 0.001093 | 61.82% |
+| 17 | 17 | 0.030452 | +0.50437% | −0.02367% | 0.001026 | 59.57% |
+
+The plane-normal transfer limit dominates the change at 50 mrad.
+At 250 mrad both directions matter. Even the widest window misses
+3.26% of the free-carbon diffuse depth and 59.57% of its transport
+moment. The electron trace loss stays below 0.000005 in all four
+runs. It measures leakage from the electron grid after applying the
+selected transfers and cannot bound the omitted power.
+
+The polar integral of the projected retained depth agrees with the
+Cartesian trace within 3.1 parts in a billion in absolute depth.
+Raising the angular budget quadrature order from 8 to 16 changes
+depths and moments by less than 5 parts in a billion absolute.
+
+**Matching decision.** For the uniform depth budget, count only the
+complement of the full rectangle in the forward angular integral.
+The three residues give unequal signed limits along $x$. Reversal
+averaging weights the rectangle and its reflection equally, which
+preserves the depth for an azimuthally uniform law. Adding the entire
+exterior of the inner rectangle to the predicted channel would count
+transfers already represented there. At order 13 the predicted channel
+already carries 0.001439 of depth beyond the hard control.
+
+The free-carbon differential cross section supplies probabilities.
+It leaves the relative phases between different transfer orders
+undetermined. A scalar replacement cannot establish their crystalline
+covariance or its effect on the matched current. Keep the angular
+budget separate from the photon power. Grazing and backward photon
+contributions remain unresolved.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-windows.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_tail --windows
+```
+
+### Angular phases at fixed differential cross section
+
+The [finite forward comparison](../../validation/channeling/cr-submev-angular-amplitudes.md)
+uses the same diamond(111) wave, 500 keV incident energy, 100 nm film
+and 70 eV p mode. Turning off high-energy factorization in ELSEPA 2020
+(`IHEF=0`) gives complex direct and spin-flip amplitudes for a free
+carbon atom. Interpolate their real and imaginary parts linearly in
+the squared half-angle sine. Compare the unpolarized spin trace with
+a positive scalar amplitude equal to the square root of the same
+differential cross section. The two calculations have equal cell-mean
+depths. Their off-diagonal gains can differ, so each calculation takes
+its own spatial loss from the same gain.
+
+Use normal incidence for the collision law on both histories. Include
+longitudinal momentum transfer in the isotropic displacement average
+at each screen. Reset spin after each event. Keep the complex spatial
+gain and remove the two unmatched positive transfer bins. For order
+$H$ the common limits are $|q_x|\le (H+1/6)g$ and
+$|q_y|\le 128H/17$ in inverse Å, where $g$ is the reciprocal period.
+The film uses 16 depth steps and the same electron grid as the
+preceding window study. The change of aperture, scattering law and
+step count precludes attributing a difference from that study to
+phases alone.
+
+The last two columns give the change in matched photon power in
+parts per million relative to the scalar control.
+
+| Transfer order | Quadrature order | Mean depth | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: | ---: |
+| 13 | 8 | 0.0297587 | +69.129 | +12.406 |
+| 13 | 16 | 0.0297603 | +69.131 | +12.406 |
+| 17 | 8 | 0.0305088 | +71.676 | +12.977 |
+
+At order 13, doubling quadrature order changes the paired differences
+by less than 0.003 parts per million. At quadrature order 8, widening
+the transfer window changes the spin-traced power by +0.519% and
+−0.0245% respectively. The window matters more than the phase and spin
+choice at both angles. Electron trace loss is below 0.0000052.
+
+The comparison replaces the entire finite thermal gain once. It adds
+no separate tail. The power includes interface radiation. Neither
+grazing nor backward paths are evaluated. A free-atom amplitude applied
+at normal incidence cannot establish the scattering phase of a tilted
+crystal wave or bound the isolated line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-amplitudes.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes
+```
+
+### Sensitivity to the assumed collision direction
+
+Keep the incident electron at $k_x/g=0.35$ throughout this comparison.
+Change only the incoming direction used to evaluate each thermal
+collision. The [frozen direction calculation](../../validation/channeling/cr-submev-angular-amplitudes.md)
+compares normal incidence with the incident carrier and its two
+adjacent diffraction orders. These are separate calculations with
+the same direction on both histories at every depth. They do not
+weight the orders by occupation or follow the direction after a kick.
+
+Use the preceding film, complex carbon amplitudes, quadrature order
+eight and the same transfer limits as functions of $H$. Increase
+the padding to 20 orders in $x$ and 19 bins in $y$ for all rows.
+Entries give the change in total photon power in parts per million
+relative to normal incidence at the same cutoff.
+
+| $H$ | Collision $a/g$ | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: |
+| 13 | 0.35 | +0.890 | +0.054 |
+| 13 | −0.65 | −1.747 | −0.143 |
+| 13 | 1.35 | +3.237 | +0.120 |
+| 17 | 0.35 | +1.324 | +0.077 |
+| 17 | −0.65 | −2.629 | −0.186 |
+| 17 | 1.35 | +4.754 | +0.211 |
+| 19 | 0.35 | +1.474 | +0.083 |
+| 19 | −0.65 | −2.943 | −0.195 |
+| 19 | 1.35 | +5.261 | +0.231 |
+
+At normal incidence the change from order 17 to 19 is +0.2081%
+at 50 mrad and −0.00786% at 250 mrad. Both exceed the spread from
+varying the collision direction. The directional differences themselves
+still vary with the window. Electron trace loss increases from about
+1.15 to 8.49 parts per million across the three cutoffs. At order 19
+the transfer limits approach the retained electron limits of 20 orders
+and 20 bins. A wider transfer study needs larger electron windows too.
+
+These differences describe one incident wave and include interface
+radiation. They give no bound on the contribution of scattered electrons
+at larger angles or on the yield of a channeling line.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-directions.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes --directions
+```
+
+### Electron windows at fixed transfer cutoff
+
+The transfer cutoff limits each kick. The electron window instead
+limits the states retained between screens and at exit. To separate
+the two, hold the complex normal-incidence collision law fixed at
+$H=19$ and enlarge the electron window along each axis. Repeat the
+joint window of 26 orders and 26 bins at $H=17$ for a direct transfer
+comparison. Use the same 500 keV diamond(111) wave, 100 nm film,
+70 eV p mode, 16 steps and quadrature order eight as above.
+
+The electron basis keeps orders $-X$ through $X$ for each of three
+Bloch residues and bins $-Y$ through $Y$ along the planes. Adjust
+padding so the [joint screen](../../validation/channeling/cr-submev-joint-transfer.md)
+always uses 99 samples per cell and 99 frequencies along the planes.
+At $X=Y=29$ the retained indices span 176 steps of $g/3$ and 58
+steps of $128/17$ inverse Å. Periodic images are therefore at least
+$297-176=121$ and $99-58=41$ steps away. One loss harmonic or two
+gain shifts span at most 114 and 38 steps respectively along the
+two axes. These terms cannot wrap into the retained window. Higher
+powers in the screen exponential can still wrap.
+
+The table gives changes in total photon power relative to
+$(H,X,Y)=(19,20,20)$ in parts per million. Trace loss is the missing
+electron probability in parts per million. No power is rescaled to
+compensate for it.
+
+| $H$ | $X$ | $Y$ | Trace loss | 50 mrad | 250 mrad |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 26 | 26 | 0.531 | −2034.621 | +81.789 |
+| 19 | 20 | 20 | 8.486 | 0 | 0 |
+| 19 | 26 | 20 | 1.298 | +68.163 | +5.184 |
+| 19 | 20 | 26 | 8.312 | +0.327 | +0.053 |
+| 19 | 26 | 26 | 1.109 | +68.552 | +5.245 |
+| 19 | 29 | 29 | 0.376 | +77.122 | +5.765 |
+
+At order 19, changing only the padding from the preceding normal
+case at $(X,Y)=(20,20)$ changes power by less than $10^{-12}$
+relative at both angles. Widening the plane-normal electron basis
+accounts for most of the change from 20 to 26. This also changes the
+basis for coherent propagation. Trace loss alone cannot measure the
+error in photon power.
+
+At $(X,Y)=(26,26)$, raising the transfer cutoff from 17 to 19 changes
+power by +2107.46 and −76.54 parts per million at 50 and 250 mrad.
+By comparison, widening both electron windows from 26 to 29 at order
+19 changes power by +8.57 and +0.52 parts per million relative to
+the 26-window result. The electron window effect still exceeds the
+preceding carrier-direction shift at both angles. The larger sensitivity
+to the transfer cutoff persists. These comparisons give no bound on
+the missing large-angle radiation or the isolated line yield.
+
+Reproduce `docs/validation/check-records/channeling-submev/diamond-electron-windows.json` with
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_amplitudes --electron-windows
 ```
 
 ## Axial screen

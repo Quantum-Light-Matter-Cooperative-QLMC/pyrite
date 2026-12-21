@@ -108,7 +108,7 @@ def integrate(k, beta, variance, column, x_minus, x_plus, y_max, dcs, order):
     )
 
 
-def record():
+def record(cases=((5, 32), (5, 64), (9, 64)), energies=(499930, 500000)):
     """Compare incident and post-photon energies at fixed column and window.
 
     Use the outer half-bin edges of cr-submev-joint-transfer. At one
@@ -122,13 +122,13 @@ def record():
         raise ValueError("require isotropic diamond")
     column = 1000 * _site_densities(profile, 0)["C"][0].real
     source = resolve_source("elsepa")
-    deck = ElsepaDeck.free_atom(6, (499930, 500000))
+    deck = ElsepaDeck.free_atom(6, energies)
     rows = []
     for panel in run_panels(build(source, "elscata"), source, deck):
         gamma, beta = longitudinal_kinematics(panel.energy_ev)
         k = gamma * beta * M_E_EV / HBARC_EV_ANG
         dcs = panel.mu, panel.dcs_cm2_sr * 1e16
-        for h, y in ((5, 32), (5, 64), (9, 64)):
+        for h, y in cases:
             bins = _transfer_bins(3, h)
             left, right = (np.array([-bins[0], bins[-1]]) + 0.5) * profile.g_inv_ang / 3
             rows.append(
@@ -324,15 +324,75 @@ def power_record(*, local=False):
     )
 
 
+def window_record():
+    """Compare finite screens with the same rectangles in the angular budget."""
+    from checks.channeling_submev_joint import joint_power, transfer_bins
+    from checks.channeling_submev_width import response
+    from pyrite.montecarlo.channeling import tds_kernel
+
+    profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
+    optics = response("diamond")
+    spacing = 128 / 17
+    cases = [(h, n * spacing) for h in (13, 17) for n in (13, 17)]
+    data = record(cases, (500000,))
+    for row in data["rows"]:
+        kernel = tds_kernel(profile, 500_000, n_cells=3, max_order=row["x_order"])
+        count = round(row["y_max_inv_ang"] / spacing)
+        # Integrate separately: the terminal bin has half width.
+        bins = transfer_bins(profile, kernel, spacing, count)
+        modes = []
+        for theta in (0.05, 0.25):
+            power, trace = joint_power(
+                profile,
+                kernel,
+                bins,
+                spacing,
+                20,
+                20,
+                19,
+                32,
+                optics.epsilon(70),
+                theta,
+                y_padding=17,
+            )
+            modes.append(dict(theta_rad=theta, power=power.sum(), trace_loss=1 - trace.sum()))
+        row.update(
+            y_bins=count,
+            joint_depth=1000 * np.trace(bins, axis1=-2, axis2=-1).real.sum(),
+            modes=modes,
+        )
+    return dict(
+        **data,
+        medium="diamond(111)",
+        temperature_K=293.15,
+        bonding_charge=True,
+        thickness_nm=100,
+        energy_eV=70,
+        phi_rad=0,
+        polarization="p",
+        optical_sha256=optics.source_sha256,
+        incident_k_over_g=0.35,
+        cells=3,
+        x_electron_order=20,
+        x_padding=19,
+        y_spacing_inv_ang=spacing,
+        y_window_bins=20,
+        y_padding_bins=17,
+        steps=32,
+    )
+
+
 if __name__ == "__main__":
     import sys
 
-    if sys.argv[1:] not in ([], ["--power"], ["--local"]):
-        raise SystemExit("usage: python -m checks.channeling_submev_tail [--power | --local]")
-    print(
-        json.dumps(
-            power_record(local=sys.argv[1] == "--local") if sys.argv[1:] else record(),
-            indent=2,
-            allow_nan=False,
+    if sys.argv[1:] == ["--windows"]:
+        data = window_record()
+    elif sys.argv[1:] in (["--power"], ["--local"]):
+        data = power_record(local=sys.argv[1] == "--local")
+    elif not sys.argv[1:]:
+        data = record()
+    else:
+        raise SystemExit(
+            "usage: python -m checks.channeling_submev_tail [--power | --local | --windows]"
         )
-    )
+    print(json.dumps(data, indent=2, allow_nan=False))
