@@ -149,7 +149,8 @@ the packaged EADL energies.
 
 Remaining limitations:
 
-- The anchor replays committed blocks; no test reruns PyRITE on GaAs.
+- The slow test reruns PyRITE for Ga Kα on R at 15 keV. The other windows
+  and energies rely on replay of committed blocks.
 - The two reports reuse the same PyRITE records.
 - The Livermore choice was made after inspection; a third engine (PenRed,
   #648) would remove that element.

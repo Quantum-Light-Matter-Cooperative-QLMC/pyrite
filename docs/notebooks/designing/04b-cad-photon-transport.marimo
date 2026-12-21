@@ -3,7 +3,7 @@
   "source": "04b-cad-photon-transport.py",
   "footer": "See the [STEP converter build instructions](../../reference/python-api/geometry.md#review-step-occurrences-and-freeze-an-inspection) and [photon flight validation](../../validation/beam-transport/assembly-photon-flights.md), or continue to [angular radiation distributions](05-angular-radiation-distributions.ipynb).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "a80bee716fafb241100b07c82ff0b7f451e16924b7b6300506bcad802e719f0e",
+  "source_sha256": "1462f752144b35456ad092a6485bca4ce438bd1a55afd5f1de5eb37ae801b044",
   "computation_sha256": "db55ee7ae9b75404db85efb4320b601ea7aff65fc39dab4dcb29eb1795b24e87",
   "session_sha256": "e59af2a2c63291792b437d914a18efeff506f87e7d88fece32b3002f6c310ca2",
   "pyrite_version": "0.41.0",

@@ -143,8 +143,8 @@ Verdict: `rederived`; recommended status `anchored`.
 - **Wording.** The claim was narrowed to band integrals: no W Kα cell reaches
   the gating threshold, and W backscatter shape differs while its band
   integral passes. The backscatter attribution was corrected as above.
-- **Anchor gap.** The escape anchors replay committed records. The live
-  narrow-beam attenuation test in `test_photon_histories.py` covers uncollided
-  transport. A slow live W test against `exp(−μd)` would close the gap
-  further.
+- **Live coverage.** A slow test reruns the external W source and checks
+  direct transmission against `exp(−μd)` using the xraylib coefficient above.
+  The redistributed bands and other configurations rely on replay of
+  committed records.
 

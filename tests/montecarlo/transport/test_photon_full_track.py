@@ -1,7 +1,7 @@
 """Pin the external photon comparison, including its unresolved W discrepancy.
 
-These tests audit stored independent-history blocks; no simulation or external
-engine is run. They do not certify photon transport as anchored.
+Most tests replay independent history blocks. Two slow tests rerun the CPU
+photon tracker against the Livermore GaAs and xraylib W references.
 """
 
 import gzip
@@ -499,6 +499,16 @@ def test_alloy_penelope_reference_keeps_ga_k_deficit_visible(alloy):
     assert report["gaas_15kev"]["R"]["As_Ka"]["pass_"]
 
 
+@pytest.mark.slow
+def test_live_gaas_reflected_ga_ka_matches_livermore(alloy):
+    """15 keV excites As K fluorescence, which can excite a second Ga K vacancy."""
+    live = alloy["run_pyrite"](15.0, events=100_000, seed=1232, first_history=0)
+    live["energy_keV"] = 15.0  # Metadata normally supplied by the benchmark CLI.
+    reference = alloy["_load"](ALLOY / "gaas_15kev_geant4_emlivermore.json.gz")
+    gate = alloy["compare"](live, reference)["R"]["Ga_Ka"]
+    assert gate["gated"] and gate["pass_"], gate
+
+
 def test_alloy_livermore_arm_passes_every_preregistered_gate(alloy):
     report = _alloy_report(alloy, "_emlivermore")
     assert [f for r in report.values() for f in alloy["failures"](r)] == []
@@ -526,6 +536,18 @@ def escape(comparison):
     reducer.__dict__.update(comparison)
     with patch.dict(sys.modules, {"cases": cases, "compare": reducer}):
         return runpy.run_path(str(BENCH / "annihilation_escape.py"))
+
+
+@pytest.mark.slow
+def test_live_w_direct_511_matches_xraylib(escape, comparison):
+    """Uncollided external photons have unit T acceptance through 4 mm of W."""
+    live = escape["run_pyrite"]("w_ext", events=20_000, seed=1232, first_history=0)
+    counts = escape["window_counts"](live, "T", "direct", 504e3, 520e3)
+    mean, se = comparison["_mean_se"](counts, live["block_sizes"])
+    # photon-annihilation-escape adjudication: xraylib 4.3.0 total (cm²/g),
+    # including Rayleigh, times TestEm5 density (g/cm³) and path (cm).
+    expected = np.exp(-0.13381 * 19.3 * 0.4)
+    assert mean == pytest.approx(expected, abs=max(0.01 * expected, 3 * se))
 
 
 def test_escape_macros_place_sources_in_testem5_frame(escape):

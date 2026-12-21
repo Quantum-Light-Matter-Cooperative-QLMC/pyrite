@@ -3,7 +3,7 @@
   "source": "04a-aligning-3d-apertures.py",
   "footer": "Explore the [3D viewer and export options](../../reference/python-api/geometry.md#inspect-assemblies-in-3d),\nreview the [CSG navigation checks](../../validation/ledger-transport-background.md#general-csg-navigation)\nor continue to [STL and STEP photon transport](04b-cad-photon-transport.marimo).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "9cea4fdf234cb13ba2f5dcb5a1cffc65c108a98837368b3c9ce1bdd4e8aef647",
+  "source_sha256": "21e69fa323eebaa6cbbc8b015b0ca89f79f7bd42159a7e7970811416b8328415",
   "computation_sha256": "94e43b44391b4e0370f824e8a7dfebb2fa262bd7c8f4d8f33cb3b68b1a00439f",
   "session_sha256": "ba9dabe0dd8123a2fb1a38b02a551c9d5d7131005a777abbcc4fe6987ffe3f40",
   "pyrite_version": "0.41.0",
