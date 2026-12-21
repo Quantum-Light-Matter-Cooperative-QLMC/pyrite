@@ -64,8 +64,8 @@ class TabulatedCurve:
     """One validated, dimensionless curve on an ascending energy grid.
 
     ``energy_eV`` is strictly increasing; ``value`` is the matching
-    dimensionless fraction in ``[0, 1]``. ``abscissa`` and ``abscissa_unit``
-    record the file's original sampling for display only.
+    dimensionless fraction in ``[0, 1]``. ``abscissa``, ``abscissa_unit``
+    and ``abscissa_range`` record the original sampling for display only.
     """
 
     name: str
@@ -75,6 +75,7 @@ class TabulatedCurve:
     value: tuple[float, ...]
     abscissa: str
     abscissa_unit: str
+    abscissa_range: tuple[float, float]
     source: str
     digitization: str
     confidential: bool
@@ -221,8 +222,7 @@ def parse_curve(name: str, path: Path) -> TabulatedCurve:
     for index in range(1, len(x)):
         if not x[index] > x[index - 1]:
             raise CurveError(
-                f"abscissa must be strictly increasing; row {index + 1} "
-                f"({x[index]:g}) does not exceed row {index} ({x[index - 1]:g})"
+                f"abscissa must be strictly increasing; row {index + 1} does not exceed row {index}"
             )
     try:
         scale = unit_conversion_factor(value_unit, "")
@@ -233,7 +233,7 @@ def parse_curve(name: str, path: Path) -> TabulatedCurve:
     values = [item * scale for item in y]
     for index, item in enumerate(values):
         if not 0.0 <= item <= 1.0:
-            raise CurveError(f"{quantity} value at row {index + 1} is {item:g}; must lie in [0, 1]")
+            raise CurveError(f"{quantity} value at row {index + 1} must lie in [0, 1]")
     energies = _to_energy_eV(str(abscissa), unit.strip(), x)
     if abscissa == "wavelength":
         values.reverse()
@@ -245,6 +245,7 @@ def parse_curve(name: str, path: Path) -> TabulatedCurve:
         value=tuple(values),
         abscissa=str(abscissa),
         abscissa_unit=unit.strip(),
+        abscissa_range=(x[0], x[-1]),
         source=str(source),
         digitization=str(digitization),
         confidential=confidential,

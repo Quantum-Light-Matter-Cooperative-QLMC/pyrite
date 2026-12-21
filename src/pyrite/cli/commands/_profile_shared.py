@@ -51,7 +51,7 @@ def coupled_error(exc, setter):
     return None
 
 
-def write(document, original, dry_run, done_message, *, setter=None):
+def write(document, original, dry_run, done_message, *, setter=None, emit=emit_result):
     """Validate, then print a diff (dry-run) or atomically write the catalog.
 
     ``setter`` names the command prefix a coupled-field refusal suggests.
@@ -62,7 +62,7 @@ def write(document, original, dry_run, done_message, *, setter=None):
     except (OSError, ValueError, ParseError) as exc:
         raise (setter and coupled_error(exc, setter)) or CLIError(str(exc)) from None
     if dry_run:
-        emit_result(
+        emit(
             "".join(
                 difflib.unified_diff(
                     original.splitlines(True),
@@ -74,7 +74,7 @@ def write(document, original, dry_run, done_message, *, setter=None):
         )
         return 0
     _catalog_io.atomic_write(_catalog_io.active_catalog_path(), proposed)
-    emit_result(done_message)
+    emit(done_message)
     return 0
 
 
