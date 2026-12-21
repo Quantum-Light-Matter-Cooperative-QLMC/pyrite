@@ -65,6 +65,31 @@ keep the remote box's access to that data in mind. A complete external catalog
 (`--catalog`) can hold the same `curves/` and `gratings/` entries instead. The
 file formats are in the [schema reference](../repo-design/materials-catalog-schema.md#instrument-curves-and-gratings).
 
+### Inspect curves and edit a grating
+
+Author curve files by hand under `curves/`. Inspect their provenance and find
+the gratings and detectors that use them before changing a record.
+
+```bash
+pyrite curve list
+pyrite curve show lab-ff-efficiency
+pyrite grating list
+pyrite grating show lab-ff
+pyrite grating create trial --from lab-ff --dry-run
+pyrite grating create trial --from lab-ff
+pyrite grating set trial --r-mm "35 cm"
+```
+
+The range uses the file's original units. Only `curve show --values` and
+`curve show -o json` include samples, in ascending energy (eV) with values
+as fractions. This applies even to confidential curves. Keep those outputs
+private. Use `-o wide` for unwrapped tables.
+
+Grating edits accept `--dry-run` to preview the TOML diff. Use
+`--efficiency-curve none` to remove a reference and keep the curve file.
+Rename or delete only unreferenced gratings. In scripts, pass `--yes` to
+confirm deletion.
+
 ## Copy a complete catalog
 
 This installed-package recipe copies the bundled definitions and CIFs into a

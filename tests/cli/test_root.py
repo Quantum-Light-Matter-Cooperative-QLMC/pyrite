@@ -83,6 +83,8 @@ def test_root_help_prefers_grouped_checkpoint_commands(capsys):
         "beam",
         "detector",
         "filter",
+        "grating",
+        "curve",
         "target",
         # Added by #161: generated cross-section tables and the external code
         # trees they come from.

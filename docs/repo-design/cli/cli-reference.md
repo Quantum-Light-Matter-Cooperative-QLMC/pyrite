@@ -73,6 +73,8 @@ Choose a family for its complete help, options, defaults, and examples.
 - [`pyrite beam`](cli-reference-beam.md) — Manage named beams (``[beams.*]``), attachable to profiles by name.
 - [`pyrite detector`](cli-reference-detector.md) — Manage named detector geometries, attachable to profiles by name.
 - [`pyrite filter`](cli-reference-filter.md) — Manage reusable downstream filter presets, separate from placements.
+- [`pyrite grating`](cli-reference-grating.md) — Inspect and edit diffraction gratings and their mounts.
+- [`pyrite curve`](cli-reference-curve.md) — Inspect instrument curves authored in curves/ as CSV or TOML.
 - [`pyrite target`](cli-reference-target.md) — Manage reusable slab and stack targets, attached per profile material.
 - [`pyrite tables`](cli-reference-tables.md) — Inspect generated cross-section tables and external code trees.
 - [`pyrite cache`](cli-reference-cache.md) — Inspect, warm, and clear compiled kernels and regenerable caches.
@@ -93,6 +95,8 @@ cli-reference-material
 cli-reference-beam
 cli-reference-detector
 cli-reference-filter
+cli-reference-grating
+cli-reference-curve
 cli-reference-target
 cli-reference-tables
 cli-reference-cache
@@ -146,6 +150,8 @@ Commands:
   beam          Manage named beams, attachable to profiles by name.
   detector      Manage named detector geometries.
   filter        Manage named reusable downstream filter plates and sequences.
+  grating       Inspect and edit named diffraction gratings and their mounts.
+  curve         Inspect tabulated instrument curves and their provenance.
   target        Manage named reusable slab and stack targets.
   tables        Inspect generated cross-section tables and external code trees.
   cache         Inspect and clear compiled CPU/GPU kernel caches.
@@ -375,6 +381,16 @@ Existing command fragments remain available below; each link opens the full fami
 - <span id="pyrite-filter-set"></span>[`pyrite filter set`](cli-reference-filter.md#pyrite-filter-set)
 - <span id="pyrite-filter-show"></span>[`pyrite filter show`](cli-reference-filter.md#pyrite-filter-show)
 - <span id="pyrite-filter-validate"></span>[`pyrite filter validate`](cli-reference-filter.md#pyrite-filter-validate)
+- <span id="pyrite-grating"></span>[`pyrite grating`](cli-reference-grating.md#pyrite-grating)
+- <span id="pyrite-grating-create"></span>[`pyrite grating create`](cli-reference-grating.md#pyrite-grating-create)
+- <span id="pyrite-grating-delete"></span>[`pyrite grating delete`](cli-reference-grating.md#pyrite-grating-delete)
+- <span id="pyrite-grating-list"></span>[`pyrite grating list`](cli-reference-grating.md#pyrite-grating-list)
+- <span id="pyrite-grating-rename"></span>[`pyrite grating rename`](cli-reference-grating.md#pyrite-grating-rename)
+- <span id="pyrite-grating-set"></span>[`pyrite grating set`](cli-reference-grating.md#pyrite-grating-set)
+- <span id="pyrite-grating-show"></span>[`pyrite grating show`](cli-reference-grating.md#pyrite-grating-show)
+- <span id="pyrite-curve"></span>[`pyrite curve`](cli-reference-curve.md#pyrite-curve)
+- <span id="pyrite-curve-list"></span>[`pyrite curve list`](cli-reference-curve.md#pyrite-curve-list)
+- <span id="pyrite-curve-show"></span>[`pyrite curve show`](cli-reference-curve.md#pyrite-curve-show)
 - <span id="pyrite-target"></span>[`pyrite target`](cli-reference-target.md#pyrite-target)
 - <span id="pyrite-target-attach"></span>[`pyrite target attach`](cli-reference-target.md#pyrite-target-attach)
 - <span id="pyrite-target-create"></span>[`pyrite target create`](cli-reference-target.md#pyrite-target-create)

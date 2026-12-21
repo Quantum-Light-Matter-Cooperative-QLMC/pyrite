@@ -163,6 +163,8 @@ def _unit_params(cmd, path=()):
 def test_every_unit_option_help_names_its_canonical_unit():
     spellings = {
         "mm": ("mm",),
+        "1/mm": ("per mm", "1/mm"),
+        "nm": ("nm",),
         "um": ("um", "micrometre"),
         "deg": ("degree",),
         "angstrom": ("angstrom",),
