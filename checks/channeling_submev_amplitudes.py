@@ -172,25 +172,40 @@ def _film_modes(profile, kernel, bins, spacing, eps, grid):
     return modes
 
 
-def record(*, directions=False, electron_windows=False):
-    """Compare phase choices, collision directions or electron windows at fixed entry."""
+def _transfer_windows():
+    # Repeat the largest rectangle with a wider electron basis. Keep
+    # 121 samples on each axis, including at the largest cutoff.
+    for x, y in ((19, 19), (23, 19), (19, 23), (23, 23)):
+        sizes = (33, 36) if x == y == 23 else (33,)
+        grids = [
+            dict(x_electron_order=m, y_window_bins=m, x_padding=60 - m, y_padding_bins=60 - m)
+            for m in sizes
+        ]
+        yield x, y, 8, grids
+
+
+def record(*, directions=False, electron_windows=False, transfer_windows=False):
+    """Compare phase, direction, electron and transfer windows at fixed entry."""
     panel, data = carbon_panel()
     profile = planar_profile("diamond", (1, 1, 1), 293.15, bonding_charge=True)
     optics = response("diamond")
     spacing = 128 / 17
     rows = []
-    if electron_windows:
-        settings = ((17, 8), (19, 8))
+    if transfer_windows:
+        settings = list(_transfer_windows())
+        collisions = [(False, 0.0)]
+    elif electron_windows:
+        settings = [(h, h, 8, list(_electron_windows(h))) for h in (17, 19)]
         collisions = [(False, 0.0)]
     elif directions:
-        settings = ((13, 8), (17, 8), (19, 8))
+        settings = [(h, h, 8, None) for h in (13, 17, 19)]
         collisions = [(False, t) for t in (0.0, 0.35, -0.65, 1.35)]
     else:
-        settings = ((13, 8), (13, 16), (17, 8))
+        settings = [(h, h, q, None) for h, q in ((13, 8), (13, 16), (17, 8))]
         collisions = [(True, 0.0), (False, 0.0)]
     common = (
         dict(y_spacing_inv_ang=spacing)
-        if electron_windows
+        if electron_windows or transfer_windows
         else dict(
             x_electron_order=20,
             x_padding=20 if directions else 19,
@@ -199,7 +214,7 @@ def record(*, directions=False, electron_windows=False):
             y_padding_bins=19 if directions else 17,
         )
     )
-    for h, order in settings:
+    for h, count, order, grids in settings:
         kernel = tds_kernel(profile, 500000, n_cells=3, max_order=h)
         for scalar, tilt in collisions:
             bins = list(
@@ -208,7 +223,7 @@ def record(*, directions=False, electron_windows=False):
                     kernel,
                     panel,
                     spacing,
-                    h,
+                    count,
                     order,
                     scalar=scalar,
                     incident_x=tilt * profile.g_inv_ang,
@@ -221,11 +236,13 @@ def record(*, directions=False, electron_windows=False):
                 mean_depth=1000 * np.trace(bins, axis1=-2, axis2=-1).real.sum(),
                 min_eigenvalue_inv_ang=np.linalg.eigvalsh(bins).min(),
             )
-            grids = _electron_windows(h) if electron_windows else [common]
-            for grid in grids:
+            for grid in grids or [common]:
                 modes = _film_modes(profile, kernel, bins, spacing, optics.epsilon(70), grid)
                 row = dict(**screen, modes=modes)
-                if electron_windows:
+                if transfer_windows:
+                    row["x_transfer_order"] = row.pop("transfer_order")
+                    row["y_transfer_bins"] = count
+                if grids:
                     row.update(grid)
                 if directions:
                     row["collision_kx_over_g"] = tilt
@@ -259,5 +276,10 @@ if __name__ == "__main__":
         "--electron-windows",
         action="store_true",
         help="vary retained electron orders at fixed transform sizes",
+    )
+    group.add_argument(
+        "--transfer-windows",
+        action="store_true",
+        help="separate x and y transfer cutoffs on a fixed padded grid",
     )
     print(json.dumps(record(**vars(parser.parse_args())), indent=2, allow_nan=False))

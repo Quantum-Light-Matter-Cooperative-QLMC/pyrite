@@ -146,3 +146,39 @@ def test_electron_window_retains_zero_y_mode():
             # Changing the number of independently propagated blocks
             # can change summation and matrix roundoff.
             np.testing.assert_allclose(narrow[field], wide[field], atol=3e-14, rtol=0)
+
+
+def test_transfer_windows_separate_axes(monkeypatch):
+    from checks import channeling_submev_amplitudes as amplitudes
+
+    monkeypatch.setattr(amplitudes, "carbon_panel", lambda: (None, {}))
+
+    def bins(profile, kernel, panel, spacing, count, order, **kwargs):
+        return [np.zeros_like(kernel.momentum_kernel)] * (count + 1)
+
+    def modes(profile, kernel, blocks, spacing, eps, grid):
+        x, y = kernel.max_order, len(blocks) - 1
+        m = grid["x_electron_order"]
+        assert m == grid["y_window_bins"]
+        assert m + grid["x_padding"] == m + grid["y_padding_bins"] == 60
+        assert 3 * (2 * m + 1) - 1 + 6 * x < 3 * 121
+        assert 2 * m + 2 * y < 121
+        return x, y, m
+
+    monkeypatch.setattr(amplitudes, "angular_bins", bins)
+    monkeypatch.setattr(amplitudes, "_film_modes", modes)
+    rows = amplitudes.record(transfer_windows=True)["rows"]
+    assert len(rows) == 5
+    assert {row["modes"] for row in rows} == {
+        (19, 19, 33),
+        (23, 19, 33),
+        (19, 23, 33),
+        (23, 23, 33),
+        (23, 23, 36),
+    }
+    for row in rows:
+        assert row["modes"] == (
+            row["x_transfer_order"],
+            row["y_transfer_bins"],
+            row["x_electron_order"],
+        )
