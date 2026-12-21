@@ -186,14 +186,27 @@ def test_building_without_every_table_names_the_generation_route(isolated_dirs, 
         release_tables()
 
 
-def test_the_shipped_index_pins_every_production_table():
+@pytest.mark.parametrize("projectile", ["electron", "positron"])
+def test_the_shipped_index_pins_every_production_table(projectile):
     from pyrite.xsgen.elsepa.release import load_release_index
 
-    index = load_release_index()
+    index = load_release_index(projectile=projectile)
 
     assert index is not None
     expected = [f"Z={z}" for z in sorted(int(r["Z"]) for r in TRANSPORT_ELEMENTS.values())]
     assert [e.label for e in index.tables] == [*expected, *elementary_crystals()]
     for entry in index.tables[: len(expected)]:
         z = int(entry.label.removeprefix("Z="))
-        assert entry.key == element_request(z, PRODUCTION_ENERGIES_EV)[0].key
+        assert entry.key == element_request(z, PRODUCTION_ENERGIES_EV, projectile=projectile)[0].key
+    for entry in index.tables[len(expected) :]:
+        solid = elemental_solid(entry.label)
+        assert solid is not None, entry.label
+        request, _ = muffin_tin_request(
+            entry.label,
+            solid.z,
+            _muffin_tin_energies(),
+            radius_cm=solid.radius_cm,
+            density_g_cm3=solid.density_g_cm3,
+            projectile=projectile,
+        )
+        assert entry.key == request.key, entry.label

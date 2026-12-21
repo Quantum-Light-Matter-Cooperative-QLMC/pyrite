@@ -155,14 +155,16 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/materials/test_ferrite_debye.py tests/materials/test_channeling_thermal.py
 
-      - name: Require installed Ferrite reflection geometry parity
+      - name: Check installed Ferrite reflection geometry and cross-platform ELSEPA keys
         env:
           PYRITE_TEST_FERRITE_REFLECTION_SITE: ${{ runner.temp }}/ferrite-site
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/materials/test_crystal_lattice.py tests/materials/test_crystallography.py \
-            tests/materials/test_ferrite_reflection_geometry.py
+            tests/materials/test_ferrite_reflection_geometry.py \
+            tests/xsgen/test_elsepa_release.py::test_the_shipped_index_pins_every_production_table \
+            tests/montecarlo/collisions/test_elsepa_positron_elastic.py::test_hopg_transport_uses_released_muffin_tin_table
 
       - name: Require the installed native extension
         run: |

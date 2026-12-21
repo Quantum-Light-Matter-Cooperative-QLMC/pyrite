@@ -14,6 +14,43 @@ from pyrite.montecarlo.transport.scattering import (
 from tests.helpers.positron_tables import require_positron_elsepa_tables
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("projectile", ["electron", "positron"])
+def test_hopg_transport_uses_released_muffin_tin_table(projectile):
+    """Exercise both sets of HOPG tables below the muffin-tin crossover (#1502)."""
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo.transport import _simulate_trajectories
+    from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
+    from pyrite.xsgen.elsepa.release import load_release_index
+    from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
+    from tests.helpers.positron_tables import require_positron_tables
+
+    if projectile == "positron":
+        require_positron_tables()
+    composition = CATALOG.crystal("hopg").composition
+    index = load_release_index(projectile=projectile)
+    assert index is not None
+    pins = {entry.label: entry.key for entry in index.tables}
+    (elastic,) = resolve_layer_tables(composition, projectile=projectile)
+    assert [table.key for table in elastic.tables] == [pins["Z=6"], pins["hopg"]]
+
+    # Primary transport resolves electron tables by default. Supply positron
+    # tables explicitly, as the secondary cascade does for charged daughters.
+    result = _simulate_trajectories(
+        30.0,
+        4,
+        1000.0,
+        seed=1502,
+        composition=composition,
+        transport_core="lockstep",
+        radiative_model="uncoupled",
+        stopping_tables=[resolve_catalog_table("hopg", projectile=projectile).arrays()],
+        elastic_tables=None if projectile == "electron" else [[elastic.arrays]],
+    )
+    assert np.unique(result["electron_id"]).size == 4
+    assert np.isfinite(result["E_end_keV"]).all()
+
+
 def _arrays(element, projectile):
     from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
 

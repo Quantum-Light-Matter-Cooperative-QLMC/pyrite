@@ -73,8 +73,15 @@ be deterministic; it does not change this orbit-set claim.
 ## Implementation comparison
 
 `gemmi_structure_to_crystal_info` copies `cell.parameters` into the six lattice
-fields and copies `cell.volume` without a unit conversion. It rejects chemical
-occupancy differing from one by more than $10^{-12}$, obtains explicit CIF
+fields. Both adapters evaluate the volume formula above with separate Python
+float operations and exact zero cosines for right angles. This preserves the
+published HOPG density and ELSEPA keys on builds where Gemmi's fused
+multiply-adds lower the volume by one unit in the last place. On Linux
+arm64 with Gemmi 0.7.5, this calculation also restores the published
+SBETHE request keys for `rese2` and `vte2` for both projectiles.
+
+The Gemmi adapter rejects chemical occupancy differing from one by more
+than $10^{-12}$, obtains explicit CIF
 operations or the complete named space-group operation set, applies
 `Op.apply_to_xyz`, reduces coordinates modulo one, and sorts by element and
 coordinate. Each site's orbit is deduplicated using periodic fractional
