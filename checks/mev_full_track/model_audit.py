@@ -487,6 +487,15 @@ def _ratios(counts):
     return spectra[:, :, 0] / spectra[:, :, 1]
 
 
+def _ratio_se(values):
+    """Delete one independent seed at a time, keeping all depths paired."""
+    n = len(values)
+    total = values.sum(axis=0)
+    jack = np.stack([_ratios((total - v) / (n - 1)) for v in values])
+    # Delete-one variance is (n - 1) times the population variance of the ratios.
+    return np.sqrt((n - 1) * jack.var(axis=0))
+
+
 def blank_windows(source):
     """Read E146 Fig. 4(b) step heights, without executing PostScript.
 
@@ -565,11 +574,9 @@ def foil_report(raw, source, step=2.0):
 
         values = fold() + blank
         mean = values.mean(axis=0)
-        # Delete one independent seed at a time, keeping all depths paired.
-        jack = np.stack([_ratios((4 * mean - v) / 3) for v in values])
         row = report[str(radius)] = dict(
             ratios=_ratios(mean).tolist(),
-            se=(1.5 * jack.std(axis=0)).tolist(),
+            se=_ratio_se(values).tolist(),
             counts=mean.tolist(),
         )
         if group == 0:

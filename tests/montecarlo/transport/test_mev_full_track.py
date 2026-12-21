@@ -641,6 +641,19 @@ def test_qualification_rejects_energy_creation():
         _summary(1000.0, arrays)
 
 
+def test_e146_paired_jackknife():
+    """A fixed denominator gives the ordinary SE of the numerator mean."""
+    from checks.mev_full_track.model_audit import _ratio_se
+
+    counts = np.ones((4, 9, 3, 2))
+    counts[:, 4, :, 0] = np.array([1, 2, 3, 4])[:, None]
+    # The 200 µm and 23 µm spectra share the same fluctuating signal.
+    counts[:, 7] = counts[:, 4] + 1
+    se = _ratio_se(counts)
+    np.testing.assert_allclose(se[4], np.sqrt(5 / 12), rtol=1e-14)
+    np.testing.assert_allclose(se[-1], 0, atol=1e-14)
+
+
 def test_e146_response_record():
     from checks.mev_full_track.model_audit import _ratios
 
@@ -657,6 +670,10 @@ def test_e146_response_record():
     central = data["22"]
     np.testing.assert_allclose(
         np.array(central["ratios"])[[1, 4, 7, 9], 0], [1.613, 1.895, 0.320, -0.233], atol=0.0005
+    )
+    # Low-window jackknife errors at the precision of the validation report.
+    np.testing.assert_allclose(
+        np.array(central["se"])[[1, 4, 7, 9], 0], [0.034, 0.057, 0.002, 0.006], atol=0.0005
     )
     controls = central["controls"]
     assert controls["scattering"][0][0] < 0.615 < controls["no_blank"][0][0]

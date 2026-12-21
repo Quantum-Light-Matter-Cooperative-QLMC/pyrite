@@ -822,14 +822,18 @@ forming ratios. Signal–blank coincidences are neglected.
 
 | Au | Low ratio | Middle ratio | Higher-energy ratio |
 |---|---:|---:|---:|
-| 3.8 µm | 1.613 ± 0.029 | 1.095 ± 0.005 | 0.977 ± 0.004 |
-| 23 µm | 1.895 ± 0.050 | 1.059 ± 0.008 | 0.704 ± 0.005 |
-| 200 µm | 0.320 ± 0.002 | 0.538 ± 0.002 | 0.603 ± 0.001 |
-| 200 minus 23 µm | −0.233 ± 0.005 | 0.355 ± 0.003 | 0.581 ± 0.002 |
+| 3.8 µm | 1.613 ± 0.034 | 1.095 ± 0.006 | 0.977 ± 0.004 |
+| 23 µm | 1.895 ± 0.057 | 1.059 ± 0.010 | 0.704 ± 0.005 |
+| 200 µm | 0.320 ± 0.002 | 0.538 ± 0.002 | 0.603 ± 0.002 |
+| 200 minus 23 µm | −0.233 ± 0.006 | 0.355 ± 0.003 | 0.581 ± 0.002 |
 
-Errors are delete-one jackknife SEs over four independent 128-history
-replicates, paired across thicknesses. Each uses 128 angular samples
-and 56 photon energies. Halving the lattice spacing changes these ratios
+Errors measure Monte Carlo variation across four independent 128-history
+replicates. Omit one seed at a time across all thicknesses and recompute
+each ratio from the remaining spectra. The [delete-one jackknife variance
+(Eq. 3)](https://www.stat.berkeley.edu/~hhuang/STAT152/Jackknife-Bootstrap.pdf)
+is $3/4$ times the sum of squared deviations of those four ratios from
+their mean. Each replicate uses 128 angular samples and 56 photon
+energies. Halving the lattice spacing changes these ratios
 by less than 0.000033. Independent Poisson convolution and Gaussian
 integration agreed with the implementation within $6\times10^{-16}$
 on test spectra. The negative difference is a signed subtraction in a
