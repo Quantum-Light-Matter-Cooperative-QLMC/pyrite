@@ -130,6 +130,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
+    // Older ABI-1 wheels have only the serial binding without a thread budget.
+    module.add(
+        "spectrum_near_far_bins_parallel",
+        module.getattr("spectrum_near_far_bins")?,
+    )?;
     module.add_function(wrap_pyfunction!(
         window_plan::spectrum_host_window_plan,
         module

@@ -418,9 +418,9 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python \
             .github/qualification/ferrite_lattice_case.py parity
 
-      - name: Test forced native CXR bin-mean parity
+      - name: Test default and forced native CXR bin-mean parity
         run: |
-          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=2 \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
 
