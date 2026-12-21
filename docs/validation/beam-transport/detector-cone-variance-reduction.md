@@ -1,12 +1,55 @@
-# Detector-cone variance reduction: pending verification
+# Detector-cone variance reduction
 
 Validation: `detector-cone-variance-reduction`
 
-**Status: unverified.** This records the intended CPU prototype estimator for
-issue #203. It is implementation-context documentation, not an independent
-derivation or a production recommendation. The [line-attribution research
-record](../../research/beam-transport/detector-cone-line-variance.md) motivates
-the study; it does not validate this estimator.
+The [ledger](../ledger-transport-background.md#detector-cone-variance-reduction)
+tracks the anchored CPU estimator and the scope of independent review.
+The [line-attribution study](../../research/beam-transport/detector-cone-line-variance.md)
+motivated the original #203 prototype. The [15° monitor results](../../computation/statistical-methods.md#detector-cone-splitting)
+leave all tested cells unqualified for full scoring.
+
+## Automatic tuning at nominal beam energy
+
+**Independent review, 2026-12-20.** The [#1533 protocol](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1533)
+uses the relative intensity envelope $B(x)=(1+x^2)^{-2}$ to choose two
+sampling parameters. This heuristic leaves the ELSEPA law and radiation
+scorers unchanged. For kinetic energy $T_0$ in keV and unit beam and detector
+directions in the same frame, define
+
+$$
+\gamma_0=1+\frac{T_0}{510.99895\,\mathrm{keV}},\qquad
+\theta=\operatorname{atan2}\!\left(\lVert\hat{\mathbf b}\times\hat{\mathbf n}\rVert,
+\hat{\mathbf b}\cdot\hat{\mathbf n}\right),\qquad u_0=\gamma_0\theta.
+$$
+
+A common sample rotation preserves the angle in radians. The dimensionless
+$u_0$ is fixed for the case, distinct from the local copy angle used for
+roulette. For half-angle $k/\gamma_0$, the requirement $B(k)\ge10B(u_0)$
+is equivalent to $1+k^2\le(1+u_0^2)/\sqrt{10}$. The largest positive
+factor subject to the cap and the empirical target weight are
+
+$$
+k=\min\!\left(8,\sqrt{\frac{1+u_0^2}{\sqrt{10}}-1}\right),\qquad
+w_t=\min\!\left(\frac12,8B(u_0)\right).
+$$
+
+Automatic radius selection requires $u_0>\sqrt{\sqrt{10}-1}\approx1.470469$.
+Then $0<k<u_0$ keeps the beam outside the cone. The cap gives strictly more
+than tenfold enhancement for $u_0>\sqrt{65\sqrt{10}-1}$. The separate
+transport limit $k/\gamma_0<\pi/2$ still applies. The weight saturates
+at one half for $u_0\le\sqrt3$ and falls as $8u_0^{-4}$ at large angles.
+Both parameters are fixed before sampling, so the conditional expectation
+argument below applies for every admitted choice.
+
+**Verdict.** The independent derivation matches `lobe_angle`,
+`automatic_cone_factor`, `automatic_target_weight` and `ConeSplitting.resolved`
+at `7373b3d70`. The runner takes the angle from the same directions as
+scoring. At 5 MeV and 15°, independent bisection gives $k\approx1.355412$
+and $w_t\approx0.0993867$. Job 25283 selected the constants. Fresh seeds
+in job 25284 used explicit settings on `15994aeafc35`. Across 544 archived
+settings including warm-ups, bisection agreed within $1.8\times10^{-15}$
+in absolute factor and $8.9\times10^{-16}$ in relative target weight.
+This verifies the tuning algebra. The measurements cover monitor cost only.
 
 ## Proposed estimator and source law
 

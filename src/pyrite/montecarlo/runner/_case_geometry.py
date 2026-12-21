@@ -15,9 +15,14 @@ def _case_geometry(case):
     case's line grid before any automatic resolution.
     Validation: line-energy-dispersion, segment-escape-average
     """
+    E_grid, E_brem, slab = _case_slab(case)
+    beam, n_hat = _case_directions(case, slab)
+    return E_grid, E_brem, beam, n_hat, slab.groove
+
+
+def _case_directions(case, slab):
     from ..transport._photon_geometry import PhotonGeometry
 
-    E_grid, E_brem, slab = _case_slab(case)
     beam, n_hat = slab.directions()
     # At zero azimuth the sample polar angle is theta_obs - polar.
     # An exact zero must take the axial assembly path even if the rotation
@@ -28,13 +33,18 @@ def _case_geometry(case):
         and slab.theta_obs_rad == slab.polar_rad
     ):
         n_hat = np.array([0.0, 0.0, 1.0])
-    return E_grid, E_brem, beam, n_hat, slab.groove
+    return beam, n_hat
 
 
-def detector_angle_rad(case) -> float:
-    """Angle between the beam and the case's single detector direction."""
-    beam, n_hat = _case_geometry(case)[2:4]
-    return math.atan2(float(np.linalg.norm(np.cross(beam, n_hat))), float(np.dot(beam, n_hat)))
+def cone_geometry(case):
+    """Detector direction and #1533 polar separation in the common slab frame.
+
+    The angle is atan2(sin, cos) for unit directions, zero for parallel rays.
+    Validation: detector-cone-variance-reduction
+    """
+    beam, n_hat = _case_directions(case, SlabGeometry.from_case(case))
+    angle = math.atan2(float(np.linalg.norm(np.cross(beam, n_hat))), float(np.dot(beam, n_hat)))
+    return n_hat, angle
 
 
 def _case_slab(case):

@@ -17,6 +17,7 @@ from pyrite._cone_splitting import (
     ConeSplitLowGainWarning,
     ConeSplitting,
     automatic_cone_factor,
+    automatic_target_weight,
     warn_low_gain,
 )
 from pyrite._precision import Precision
@@ -223,15 +224,30 @@ def test_automatic_tuning_follows_the_lobe_angle(energy_keV, degrees, factor, we
 
 
 def test_automatic_tuning_refuses_a_detector_inside_the_beam_lobe():
-    assert automatic_cone_factor(1.6) > 0.0
-    for u in (0.0, 1.4):
-        with pytest.raises(ValueError, match="analog transport or set cone_factor"):
+    boundary = math.sqrt(math.sqrt(10) - 1)
+    for u in (0.0, 1.4, boundary):
+        with pytest.raises(ValueError, match=r"tenfold.*analog transport or set cone_factor"):
             automatic_cone_factor(u)
+    assert automatic_cone_factor(boundary + 1e-8) > 0.0
+    assert automatic_target_weight(1.6) == 0.5
+
+
+def test_automatic_cone_edge_enhancement_at_nominal_energy():
+    for u in (1.6, 2.8, 5.4, 14.0, 51.0):
+        k = automatic_cone_factor(u)
+        enhancement = ((1 + u**2) / (1 + k**2)) ** 2
+        if u == 51.0:
+            assert k == 8.0 and enhancement > 10
+        else:
+            assert enhancement == pytest.approx(10, rel=1e-14)
+        assert 0 < k < u
 
 
 def test_low_gain_warning_follows_angle_as_well_as_energy():
     case = {"E0_keV": 5000.0}
-    with pytest.warns(ConeSplitLowGainWarning, match="15 deg off the beam"):
+    with pytest.warns(
+        ConeSplitLowGainWarning, match=r"15 deg off the beam.*analog.*monitor.*unqualified"
+    ):
         warn_low_gain(case, math.radians(15.0))
     with warnings.catch_warnings():
         warnings.simplefilter("error")

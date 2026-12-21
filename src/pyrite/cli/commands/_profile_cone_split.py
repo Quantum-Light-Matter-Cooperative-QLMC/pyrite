@@ -170,8 +170,9 @@ def command():
     detector-cone histories are sampled often at reduced weight. Off by default
     (analog transport). Unless set, cone-factor and target-weight follow
     gamma0 x theta, the detector angle off the beam in units of the 1/gamma
-    radiation lobe. Gains need a detector well outside that lobe: runs warn below
-    gamma0 x theta = 5 (5 MeV at 15 degrees is 2.8) and below 3 MeV.
+    radiation lobe. Runs warn below gamma0 x theta = 5 and below 3 MeV.
+    Prefer analog for 5 MeV through 1 mm of h-BN at 15 degrees. No 15 degree
+    case in the #1533 monitor study is qualified for full scoring.
 
     Splitting needs a scalar detector and exact ELSEPA transport on the
     per-electron CPU core or the FP64 CUDA/ROCm core. It refuses lockstep,

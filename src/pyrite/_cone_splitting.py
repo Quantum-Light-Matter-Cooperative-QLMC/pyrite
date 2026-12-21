@@ -47,8 +47,7 @@ def cone_split_mosaic_markers(case: Mapping[str, Any]) -> dict[str, str]:
 
 #: Below this beam energy #203 measured near-unit gain (1-2 MeV h-BN).
 LOW_GAIN_ENERGY_KEV = 3000.0
-#: Below this ``gamma0 * theta`` #1533 found splitting slower than analog (2.8) or
-#: did not test it; every tested angle from 5.4 up gained on bremsstrahlung.
+#: Advisory cutoff between #1533 monitor points at 2.8 and 5.4 lobe widths.
 LOW_GAIN_LOBE_ANGLE = 5.0
 
 # Automatic tuning constants, chosen on job 25283 and checked on fresh seeds (25284).
@@ -80,7 +79,10 @@ class ConeSplitLowGainWarning(UserWarning):
 
 
 def lobe_angle(E0_keV: float, detector_angle_rad: float) -> float:
-    """``u = gamma0 * theta``: beam-to-detector angle in units of the 1/gamma lobe."""
+    """#1533 uses ``u = gamma0 * theta`` at nominal beam energy, zero on axis.
+
+    Validation: detector-cone-variance-reduction
+    """
     return (1.0 + float(E0_keV) / _ELECTRON_REST_KEV) * float(detector_angle_rad)
 
 
@@ -95,22 +97,27 @@ def low_gain(E0_keV: float, detector_angle_rad: float) -> bool:
 def automatic_cone_factor(u: float) -> float:
     """Widest useful cone, in 1/gamma0, for a detector ``u = gamma0 * theta`` off the beam.
 
-    A track at ``psi`` from the detector emits about ``(1 + (gamma psi)^2)^-2`` of
-    its on-axis intensity, so the unscattered beam already gives ``(1 + u^2)^-2``.
-    The edge sits where a track would emit 10 times that, which keeps the beam
-    outside the cone, and is capped at 8.
+    The #1533 tuning envelope ``B(x) = (1 + x^2)^-2`` at nominal beam energy
+    requires ``B(k) >= 10 B(u)``. The cap at 8 makes this a strict inequality
+    at large u. There is no positive solution on axis.
+
+    Validation: detector-cone-variance-reduction
     """
     square = (1.0 + float(u) ** 2) / math.sqrt(_EDGE_EMISSION_RATIO) - 1.0
     if not square > 0.0:
         raise ValueError(
-            f"cone split has no automatic cone at gamma0*theta = {u:.3g}: the beam itself "
-            "points into the detector's 1/gamma lobe; use analog transport or set cone_factor"
+            f"cone split has no automatic cone at gamma0*theta = {u:.3g}. "
+            "No positive radius meets the tenfold enhancement criterion. "
+            "Please use analog transport or set cone_factor"
         )
     return min(_MAX_CONE_FACTOR, math.sqrt(square))
 
 
 def automatic_target_weight(u: float) -> float:
-    """Copy weight scaled to the unscattered beam's emission, ``8 (1 + u^2)^-2``, at most 0.5."""
+    """#1533 empirical target ``8 (1 + u^2)^-2`` at nominal energy, capped at 0.5 on axis.
+
+    Validation: detector-cone-variance-reduction
+    """
     return min(_MAX_TARGET_WEIGHT, _WEIGHT_PER_BEAM_EMISSION / (1.0 + float(u) ** 2) ** 2)
 
 
@@ -128,6 +135,12 @@ class ConeSplitting:
     A final roulette snaps each copy weight to a power of two (the weight
     ladder), so spectrum tallies can score weight strata with unchanged
     scorers. Neither choice changes expected tallies, only their variance and cost.
+
+    Splitting is experimental and off by default. Prefer analog transport at
+    5 MeV through 1 mm of h-BN with a 15 degree detector (10/100 degree sample
+    tilt/azimuth). Analog won the #1533 monitor comparison. All 5, 10, 30 and
+    100 MeV cases at 0.1 and 1 mm remain unqualified for full scoring at 15
+    degrees. The #379 drivers default to 90 degrees.
 
     Validation: detector-cone-variance-reduction
     """
@@ -185,7 +198,10 @@ class ConeSplitting:
         return self.cone_factor is None or self.target_weight is None
 
     def resolved(self, E0_keV: float, detector_angle_rad: float) -> ConeSplitting:
-        """The policy with automatic fields set for this beam energy and detector angle."""
+        """Fill only omitted fields from the #1533 rule before sampling any events.
+
+        Validation: detector-cone-variance-reduction
+        """
         if not self.automatic:
             return self
         u = lobe_angle(E0_keV, detector_angle_rad)
@@ -268,8 +284,9 @@ def warn_low_gain(case: Mapping[str, Any], detector_angle_rad: float) -> None:
         warnings.warn(
             f"detector-cone splitting at {E0:g} keV with the detector "
             f"{math.degrees(detector_angle_rad):.3g} deg off the beam (gamma0*theta = {u:.3g}, "
-            f"below {LOW_GAIN_LOBE_ANGLE:g}): the detector-cone population is not rare and "
-            "#1533 measured analog to be faster at gamma0*theta = 2.8",
+            f"below {LOW_GAIN_LOBE_ANGLE:g}). Prefer analog transport at 5 MeV, 1 mm h-BN, "
+            "15 deg based on the #1533 monitor comparison. All tested 15 deg cases "
+            "remain unqualified for full scoring.",
             ConeSplitLowGainWarning,
             stacklevel=3,
         )

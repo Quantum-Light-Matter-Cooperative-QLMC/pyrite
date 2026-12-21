@@ -16,7 +16,7 @@ from pyrite.materials.catalog import load_material_catalog
 from tests.helpers.cli import assert_clean_result, invoke
 from tests.helpers.user_catalog import copy_full_catalog
 
-# 5 MeV h-BN: the #203 regime where splitting pays.
+# 5 MeV h-BN at the default detector angle.
 _SPLIT_PROFILE = """materials = ["hbn"]
 thickness_ang = {values = [10000.0]}
 energy_keV = {values = [5000.0]}
@@ -60,7 +60,10 @@ def _show(name="split"):
     return envelope["payload"]
 
 
-def test_help_lists_every_field_with_its_measured_default():
+def test_help_lists_every_field_with_its_default_and_the_monitor_limit():
+    help_text = " ".join(_cone("--help").stdout.split())
+    assert "Prefer analog for 5 MeV through 1 mm of h-BN at 15 degrees" in help_text
+    assert "No 15 degree case in the #1533 monitor study is qualified" in help_text
     result = _cone("set", "--help")
     assert_clean_result(result)
     flat = " ".join(result.stdout.split())

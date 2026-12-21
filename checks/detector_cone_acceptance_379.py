@@ -1,5 +1,9 @@
 """Detector-cone splitting end to end through the production run path (#379).
 
+Historical defaults are a 90 degree detector, cone factor 8 and target weight
+0.001. Use --detector-deg 15 for #1533 and supply the intended split settings.
+Use analog references measured at the same detector angle.
+
 Remote only. Every arm is one production ``run_case`` of a case built by the
 default material sweep (``campaign.config.material_sweep`` + ``build_cases``: the
 same lowering a profile run uses, so a refused default line bandwidth falls back
@@ -376,7 +380,10 @@ def parse_args():
     parser.add_argument("--tilt", type=float, default=10.0)
     parser.add_argument("--azimuth", type=float, default=100.0)
     parser.add_argument(
-        "--detector-deg", type=float, default=90.0, help="detector angle off the beam"
+        "--detector-deg",
+        type=float,
+        default=90.0,
+        help="angle off the beam in degrees (default 90)",
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--warmup", type=int, default=4)
