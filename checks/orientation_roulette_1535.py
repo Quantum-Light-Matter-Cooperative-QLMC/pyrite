@@ -126,7 +126,7 @@ def _mass_check(sample):
     )
 
 
-def summary(rows):
+def summary(rows, keys=("yield_band", "centroid_eV", "rms_width_eV")):
     metrics = {}
     for arm in ARMS:
         sample = [r for r in rows if r["arm"] == arm]
@@ -134,7 +134,7 @@ def summary(rows):
         report = dict(seconds=float(np.mean(times)), sd_seconds=float(np.std(times, ddof=1)))
         if "mass_error" in sample[0]:
             report["whole_profile_roulette"] = _mass_check(sample)
-        for key in ("yield_band", "centroid_eV", "rms_width_eV"):
+        for key in keys:
             values = np.array([r[key] for r in sample])
             reference = np.array([r[key] for r in rows if r["arm"] == "analog"])
             diff = values - reference
