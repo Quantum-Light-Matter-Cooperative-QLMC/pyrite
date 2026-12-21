@@ -3,6 +3,7 @@
 Usage:
   line_roulette_selection_1295.py run MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py production MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
+  line_roulette_selection_1295.py reducers MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py predict OUT_STEM.npz [KEEP:FLOOR ...]
   line_roulette_selection_1295.py table OUT_DIR
 
@@ -37,6 +38,17 @@ the #1339 per-history moment checks (``RunningMoments``: RSE, VOV, SHIFT, tail
 slope, FOM) for the analog masses and, per arm, for the realized rouletted
 scores ``m_i I_i / p_i``: whether the analog CV is trustworthy at this N, and
 whether a rouletted run would still pass the adaptive VOV gate.
+
+For a diagnostic production pair, set PROBE_LEFTOVER_REDUCTION=pairs to
+replace automatic sparse reduction of segmented leftover bins on both
+selected scoring passes. Check leftover_overrides in each arm and compare
+against the same seed with the default auto route before interpreting times.
+This check-only override does not change the numerical model identity.
+
+``reducers`` warms pairs and auto on the same roulette case, then times auto,
+pairs, pairs, auto. Speedups are auto/pairs for each paired repeat. All
+spectra must match the auto warm-up within 5e-5 peak-scaled maximum and
+width-weighted relative L1. Repeated seeds measure timing spread only.
 
 Yield-level prediction only: per-bin variance can concentrate differently.
 Remote GPU only. Engineering evidence for ``line-scoring-roulette``; no
@@ -96,6 +108,35 @@ def _production_pair_case(material, energy, tilt, n, seed):
     return case
 
 
+def _leftover_probe(stack, active):
+    """Intercept only automatic sparse subsets, keeping the full Fourier runs."""
+    from pyrite.montecarlo.spectrum.cxr import _bin_quadrature as quad
+
+    route = os.environ.get("PROBE_LEFTOVER_REDUCTION", "auto")
+    stats = dict(leftover_reduction=route, leftover_overrides=0)
+    if route == "auto":
+        return stats
+    if route != "pairs":
+        raise ValueError("PROBE_LEFTOVER_REDUCTION must be auto or pairs")
+    original = quad.run_bin_mean_reduction_kernel
+
+    def reduce(lines, *args, **kwargs):
+        bins = kwargs.get("bins")
+        if (
+            active()
+            and bins is not None
+            and kwargs.get("method", "auto") == "auto"
+            and kwargs.get("exact_widths", quad.BIN_MEAN_EXACT_WIDTHS) is not None
+            and int(lines.size) * len(bins) >= quad.SPARSE_PAIR_THRESHOLD
+        ):
+            kwargs["method"] = "pairs"
+            stats["leftover_overrides"] += 1
+        return original(lines, *args, **kwargs)
+
+    stack.enter_context(patch.object(quad, "run_bin_mean_reduction_kernel", reduce))
+    return stats
+
+
 def _run_production_arm(case, *, profile=False, frozen=None):
     from pyrite.montecarlo.runner import cxr_grid, reflection_cutoff
     from pyrite.montecarlo.runner.scheduling import run_cases
@@ -127,6 +168,7 @@ def _run_production_arm(case, *, profile=False, frozen=None):
     }
     with ExitStack() as stack:
         finish_profile = _profile_production(stack, lambda: in_production) if profile else None
+        leftover = _leftover_probe(stack, lambda: in_production)
         for metric, name in routes.items():
             fn = getattr(reflection_cutoff, name)
             stack.enter_context(patch.object(reflection_cutoff, name, measured(metric, fn)))
@@ -139,12 +181,14 @@ def _run_production_arm(case, *, profile=False, frozen=None):
     arm = {
         "wall_s": elapsed,
         **phase,
+        **leftover,
         "runner_timing": timing,
         "process_peak_rss_KiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
     }
     if screen is not None:
         if frozen is not None:
             frozen.update(primary_mass=screen.mass.copy(), primary_rows=screen.rows.copy())
+            frozen.update(kept=screen.kept.copy(), probability=screen.probability.copy())
         arm["whole_profile_mass_diagnostics"] = {
             "analog": diagnostics(screen.mass),
             "roulette": diagnostics(
@@ -288,6 +332,18 @@ def _production_pair_summary(outputs, arms):
     )
 
 
+def _logged_arm(case, phase, arm, **kwargs):
+    """Flush progress outside the measured interval, even before the first warm-up."""
+    context = dict(phase=phase, arm=arm, histories=case["Ne"], seed=case["seed"])
+    print(json.dumps(dict(context, event="started"), default=str), flush=True)
+    output, timing = _run_production_arm(case, **kwargs)
+    print(
+        json.dumps(dict(context, event="finished", wall_s=timing["wall_s"]), default=str),
+        flush=True,
+    )
+    return output, timing
+
+
 def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     """Time the current runner's paired fixed-count production arms."""
     from pyrite._backend import _to_cpu
@@ -304,8 +360,8 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     warmup = int(os.environ.get("PROBE_WARMUP_HISTORIES", "16"))
     if warmup:
         starter = _production_pair_case(*args, warmup, offset + 1)
-        _run_production_arm(starter)
-        _run_production_arm({**starter, "line_roulette": policy})
+        _logged_arm(starter, "warmup", "analog")
+        _logged_arm({**starter, "line_roulette": policy}, "warmup", "roulette")
     cases = {"analog": case, "roulette": {**case, "line_roulette": policy}}
     order = list(cases) if offset % 2 == 0 else list(reversed(cases))
     record = dict(
@@ -330,8 +386,8 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     frozen = {}
     profile = os.environ.get("PROBE_PROFILE_PRODUCTION") == "1"
     for name in order:
-        output, timing = _run_production_arm(
-            cases[name], profile=profile, frozen=frozen if profile else None
+        output, timing = _logged_arm(
+            cases[name], "timed", name, profile=profile, frozen=frozen if profile else None
         )
         for key in ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide", "brem"):
             output[key] = np.asarray(_to_cpu(output[key]))
@@ -353,6 +409,108 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
             frozen["primary_mass"], frozen["primary_rows"], case["seed"]
         )
     stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+
+
+def _reducer_parity(reference, current):
+    from pyrite._grid_semantics import node_bin_edges_and_widths
+
+    for key, values in reference.items():
+        if key != "spec" and not np.array_equal(values, current[key]):
+            raise ValueError(f"reducer mismatch in {key}")
+    magnitude = np.abs(reference["spec"])
+    peak = magnitude.max()
+    if not peak > 0:
+        raise ValueError("empty reference spectrum")
+    _, widths = node_bin_edges_and_widths(reference["E_grid"])
+    delta = np.abs(reference["spec"] - current["spec"])
+    weak = (magnitude >= 1e-6 * peak) & (magnitude < 1e-2 * peak)
+    errors = delta[weak] / magnitude[weak]
+    metrics = dict(
+        peak_scaled_max=float(delta.max() / peak),
+        relative_l1=float((delta @ widths) / (magnitude @ widths)),
+        weak_bins=int(errors.size),
+        weak_relative_q95=float(np.quantile(errors, 0.95)) if errors.size else None,
+        weak_relative_max=float(errors.max()) if errors.size else None,
+    )
+    if not (metrics["peak_scaled_max"] <= 5e-5 and metrics["relative_l1"] <= 5e-5):
+        raise ValueError(f"reducer mismatch in spectrum: {metrics}")
+    return metrics
+
+
+def reducers(material, e0_kev, tilt_deg, histories, seed, out_stem):
+    """Compare leftover reducers on one weighted population, never estimate roulette FOM."""
+    from pyrite._backend import _to_cpu
+    from pyrite._line_roulette import LineRoulette
+
+    args = (material, float(e0_kev), float(tilt_deg), int(histories), int(seed))
+    policy = LineRoulette(
+        keep_fraction=ARM[0],
+        floor=ARM[1],
+        pilot_histories=int(os.environ.get("PROBE_PILOT_HISTORIES", str(PILOT))),
+    ).to_dict()
+    path = Path(out_stem).with_suffix(".json")
+    runs = []
+    record = dict(
+        code_sha=os.environ.get("PROBE_SHA"),
+        profile=os.environ["PROFILE"],
+        backend=os.environ.get("PYRITE_MC_BACKEND"),
+        case=args,
+        policy=policy,
+        runs=runs,
+    )
+    reference = None
+    warmup = None
+    identity = None
+    for index, route in enumerate(("pairs", "auto", "auto", "pairs", "pairs", "auto")):
+        phase = "warmup" if index < 2 else "timed"
+        case = _production_pair_case(*args)
+        case["line_roulette"] = policy
+        arrays = {}
+        with patch.dict(os.environ, PROBE_LEFTOVER_REDUCTION=route):
+            output, timing = _logged_arm(case, phase, route, frozen=arrays)
+        for key in ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide", "brem"):
+            arrays[key] = np.asarray(_to_cpu(output[key]))
+        selection = output["reflection_selection"]
+        current = dict(
+            seed=case["seed"],
+            prefix=selection.get("selection_histories"),
+            selected=[r["selected_set_sha256"] for r in selection["radiators"]],
+            continuum_share=output["brem_lattice_share"],
+        )
+        run = dict(
+            phase=phase,
+            route=route,
+            timing=timing,
+            identity=current,
+            roulette=output["line_roulette"],
+        )
+        runs.append(run)
+        np.savez(path.with_suffix(f".{index}.npz"), **arrays)
+        path.write_text(json.dumps(record, indent=2, default=str) + "\n")
+        if (timing["leftover_overrides"] > 0) != (route == "pairs"):
+            raise ValueError("unexpected leftover override count")
+        if "kept" not in arrays or not all(np.all(np.isfinite(a)) for a in arrays.values()):
+            raise ValueError("missing screen or nonfinite output")
+        floor = (arrays["probability"] == ARM[1]) & (arrays["primary_mass"] > 0)
+        if not (np.any(floor & arrays["kept"]) and np.any(floor & ~arrays["kept"])):
+            raise ValueError("need both retained and rejected positive-mass floor histories")
+        if identity is None:
+            identity = current
+        elif identity != current:
+            raise ValueError("mismatched population or selection")
+        if index == 1:
+            reference = arrays
+            runs[0]["parity"] = _reducer_parity(reference, warmup)
+        elif index == 0:
+            warmup = arrays
+        else:
+            run["parity"] = _reducer_parity(reference, arrays)
+        path.write_text(json.dumps(record, indent=2, default=str) + "\n")
+    record["speedup"] = {
+        metric: [runs[a]["timing"][metric] / runs[b]["timing"][metric] for a, b in ((2, 3), (5, 4))]
+        for metric in ("wall_s", "roulette_scoring_with_screen_s")
+    }
+    path.write_text(json.dumps(record, indent=2, default=str) + "\n")
 
 
 def _chunks(case, grid):
@@ -699,6 +857,10 @@ def table(out_dir):
 
 if __name__ == "__main__":
     command, *rest = sys.argv[1:]
-    {"run": run, "production": production, "predict": predict_cli, "table": table}.get(
-        command, lambda *_: sys.exit(__doc__)
-    )(*rest)
+    {
+        "run": run,
+        "production": production,
+        "reducers": reducers,
+        "predict": predict_cli,
+        "table": table,
+    }.get(command, lambda *_: sys.exit(__doc__))(*rest)
