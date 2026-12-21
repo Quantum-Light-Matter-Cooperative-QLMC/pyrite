@@ -77,6 +77,10 @@ def summarize(rows, seeds, k, draws):
         vov=np.sum(squares**2) / squares.sum() ** 2 - 1 / x.size if squares.sum() > 0 else None,
         rse=x.std(ddof=1) / math.sqrt(x.size) / x.mean() if x.mean() > 0 else None,
     )
+    if "resolved_policy" in records[0]:
+        diag["resolved_policy"] = records[0]["resolved_policy"]
+        if any(r["resolved_policy"] != diag["resolved_policy"] for r in records):
+            raise ValueError(f"Inconsistent policy for {k}")
     # Center first to avoid cancellation for nearly constant family scores.
     centered = x - x.mean()
     boot_mean = centered.mean(axis=1)[draws].mean(axis=1)
@@ -121,7 +125,9 @@ def compare(rows, k, reference=0):
 if __name__ == "__main__":
     for key, rows in sorted(load(map(Path, sys.argv[1:])).items()):
         revision, energy, mm, deg, obs, band, count = key
-        for width in sorted({w for _, w in rows if w}):
+        for width in sorted(
+            {w for _, w in rows if w}, key=lambda w: math.inf if w == "auto" else w
+        ):
             for ref in [0, 8] if width != 8 else [0]:
                 print(
                     json.dumps(
