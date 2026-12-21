@@ -70,7 +70,7 @@ def arm(i, obs, seed, k, n, out):
 
         def record(lo, hi, block):
             values = measure(lo, hi, block)
-            samples[lo:hi] = values[obs]
+            samples[lo:hi] = BACKEND.to_cpu(values[obs])
             return values
 
         return record
