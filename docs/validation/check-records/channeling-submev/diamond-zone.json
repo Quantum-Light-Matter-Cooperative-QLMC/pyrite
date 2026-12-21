@@ -1,0 +1,223 @@
+{
+  "medium": "diamond(111)",
+  "kinetic_keV": 500,
+  "temperature_K": 293.15,
+  "divergence_rad": 0.002,
+  "incidence_rad": 0.0,
+  "thickness_nm": 100,
+  "photon_band_eV": [
+    29.861337,
+    122.2586
+  ],
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "split_zone": [
+    {
+      "max_order": 12,
+      "brackets": 32,
+      "quadrature_order": 8,
+      "barrier_crossing_k_over_g": 0.23845809515967895,
+      "zone_fraction": 0.523083809680642,
+      "upper_entry": 0.13351092187072613,
+      "mean_squared_transverse_speed_over_c2": 1.1649797552294913e-06,
+      "current_weighted_gap_eV": 13.40266208977109,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.903344668152024e-07,
+          "vacuum_weighted": 7.159216253144226e-07,
+          "film_over_vacuum": 0.5452195505950431
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.904529819181696e-07,
+          "vacuum_weighted": 7.13366062165972e-07,
+          "film_over_vacuum": 0.4071583964006865
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "brackets": 128,
+      "quadrature_order": 8,
+      "barrier_crossing_k_over_g": 0.23845809515968786,
+      "zone_fraction": 0.5230838096806243,
+      "upper_entry": 0.13351092187072255,
+      "mean_squared_transverse_speed_over_c2": 1.1649797552294631e-06,
+      "current_weighted_gap_eV": 13.402662089770956,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.903344668151814e-07,
+          "vacuum_weighted": 7.159216253144127e-07,
+          "film_over_vacuum": 0.5452195505950215
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.9045298191815266e-07,
+          "vacuum_weighted": 7.133660621659588e-07,
+          "film_over_vacuum": 0.4071583964006703
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "brackets": 128,
+      "quadrature_order": 16,
+      "barrier_crossing_k_over_g": 0.23845809515968786,
+      "zone_fraction": 0.5230838096806243,
+      "upper_entry": 0.1335109218708057,
+      "mean_squared_transverse_speed_over_c2": 1.1649797552389148e-06,
+      "current_weighted_gap_eV": 13.402662089696511,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.9033446681549725e-07,
+          "vacuum_weighted": 7.159216253179351e-07,
+          "film_over_vacuum": 0.54521955059278
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.904529819184987e-07,
+          "vacuum_weighted": 7.133660621689249e-07,
+          "film_over_vacuum": 0.40715839639946244
+        }
+      ]
+    },
+    {
+      "max_order": 24,
+      "brackets": 128,
+      "quadrature_order": 16,
+      "barrier_crossing_k_over_g": 0.23845804886043195,
+      "zone_fraction": 0.523083902279136,
+      "upper_entry": 0.13351094278325729,
+      "mean_squared_transverse_speed_over_c2": 1.1649799860229564e-06,
+      "current_weighted_gap_eV": 13.402662698548106,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.903345888998036e-07,
+          "vacuum_weighted": 7.159217288466367e-07,
+          "film_over_vacuum": 0.5452196422765935
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.9045308242367134e-07,
+          "vacuum_weighted": 7.133661806792795e-07,
+          "film_over_vacuum": 0.4071584696475195
+        }
+      ]
+    }
+  ],
+  "uniform_zone": [
+    {
+      "max_order": 12,
+      "bloch_cells": 16,
+      "zone_fraction": 0.5625,
+      "upper_entry": 0.1409068020814532,
+      "mean_squared_transverse_speed_over_c2": 1.213348952662477e-06,
+      "current_weighted_gap_eV": 13.500097722730013,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 4.130835114730637e-07,
+          "vacuum_weighted": 7.379998405085275e-07,
+          "film_over_vacuum": 0.5597338763493819
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 3.09580808183773e-07,
+          "vacuum_weighted": 7.378830600625389e-07,
+          "film_over_vacuum": 0.4195526702531085
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "bloch_cells": 32,
+      "zone_fraction": 0.53125,
+      "upper_entry": 0.13509226029903057,
+      "mean_squared_transverse_speed_over_c2": 1.1755555484463793e-06,
+      "current_weighted_gap_eV": 13.422687755862071,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.9522346988421775e-07,
+          "vacuum_weighted": 7.209227167760457e-07,
+          "film_over_vacuum": 0.5482189154083679
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.9451541319317127e-07,
+          "vacuum_weighted": 7.188568024355378e-07,
+          "film_over_vacuum": 0.4096996956769863
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "bloch_cells": 64,
+      "zone_fraction": 0.515625,
+      "upper_entry": 0.13210858425559655,
+      "mean_squared_transverse_speed_over_c2": 1.1557732537578286e-06,
+      "current_weighted_gap_eV": 13.38347443768974,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.8602436577738637e-07,
+          "vacuum_weighted": 7.116958996640831e-07,
+          "film_over_vacuum": 0.5424007163166009
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.8683413889620777e-07,
+          "vacuum_weighted": 7.086838942423596e-07,
+          "film_over_vacuum": 0.4047420030659179
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "bloch_cells": 128,
+      "zone_fraction": 0.5234375,
+      "upper_entry": 0.13358083592277875,
+      "mean_squared_transverse_speed_over_c2": 1.1654538366191624e-06,
+      "current_weighted_gap_eV": 13.403513563512458,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.905513177166729e-07,
+          "vacuum_weighted": 7.161505323213566e-07,
+          "film_over_vacuum": 0.5453480798942165
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.9063183649287264e-07,
+          "vacuum_weighted": 7.136157345465041e-07,
+          "film_over_vacuum": 0.4072665755857616
+        }
+      ]
+    },
+    {
+      "max_order": 12,
+      "bloch_cells": 256,
+      "zone_fraction": 0.51953125,
+      "upper_entry": 0.1328398738411779,
+      "mean_squared_transverse_speed_over_c2": 1.1605595683466796e-06,
+      "current_weighted_gap_eV": 13.393612474274619,
+      "cones": [
+        {
+          "half_angle_rad": 0.05,
+          "film_weighted": 3.88270384993526e-07,
+          "vacuum_weighted": 7.138819088282238e-07,
+          "film_over_vacuum": 0.5438860127872391
+        },
+        {
+          "half_angle_rad": 0.25,
+          "film_weighted": 2.887229766884354e-07,
+          "vacuum_weighted": 7.111099166548593e-07,
+          "film_over_vacuum": 0.4060173679571516
+        }
+      ]
+    }
+  ]
+}

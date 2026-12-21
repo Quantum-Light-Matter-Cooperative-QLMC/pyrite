@@ -11,7 +11,7 @@ planar one.
 
 ## Planar method
 
-`checks/channeling_submev_screen.py` prints the full JSON record. It solves
+`checks/channeling_submev_screen.py` prints the full JSON record. It fixes `bonding_charge=False` to reproduce the original independent-atom inputs and solves
 `montecarlo.channeling.transverse_states` for Si and diamond (110), (111) and
 (100) at 293.15 K, for 30, 50, 100, 200, 300, 500, 750 and 1000 keV. By time
 reversal, $E_n(k)=E_n(-k)$. The scan therefore covers $k\in[0,g/2]$ with
@@ -101,6 +101,344 @@ have not been run.
   the walkthrough's computed count. Below 1 MeV the line energies scale with
   $2\gamma^2$ together with the dispersion of band 1. The scaling is not
   uniform.
+
+## Planar scattering widths and optical coverage
+
+The static tables above use independent atoms. The current bonding-charge
+profile changes which states are bound. At 750 keV in diamond(111), for
+example, the 1→0 pair occurs in eight of eight sampled blocks with independent
+atoms and seven of eight with bonding charge. The sampling grid matters most
+where the upper band crosses the barrier.
+
+Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run --locked python checks/channeling_submev_width.py`
+to reproduce `docs/validation/check-records/channeling-submev/planar-width.json`.
+The screen uses the [scattering width](../../validation/channeling/cr-line-shape.md)
+from the combined thermal and electronic kernels, with capture disabled and
+zero margin. No particle propagates in depth. The MeV scattering model is
+extrapolated here. No occupation, re-entry or yield follows from this test.
+
+Each row below uses 12 plane-wave orders on either side of zero, 16 Bloch
+blocks and bonding charge at 293.15 K. Width means the arithmetic mean of
+each available block's transverse FWHM divided by its gap. Photon ranges
+span forward vacuum line centres. Coverage counts centres within the
+optical table among blocks carrying the pair. The counts carry no beam
+or dipole weighting.
+
+| Plane | Electron energy (keV) | Photon range (eV) | Width / gap | Covered / available |
+| --- | ---: | ---: | ---: | ---: |
+| Si(111) | 30 | 14.6–16.8 | 0.261 | 7 / 7 |
+| Si(111) | 50 | 16.6–20.6 | 0.191 | 9 / 9 |
+| Si(111) | 100 | 21.4–25.9 | 0.149 | 9 / 9 |
+| Si(111) | 200 | 31.1–42.9 | 0.095 | 11 / 15 |
+| Si(111) | 300 | 41.4–54.3 | 0.084 | 0 / 16 |
+| Si(111) | 500 | 63.9–75.7 | 0.085 | 0 / 16 |
+| Si(111) | 750 | 94.6–104 | 0.092 | 0 / 16 |
+| Si(111) | 1000 | 126.7–133.9 | 0.101 | 0 / 16 |
+| diamond(111) | 30 | No pair | — | — |
+| diamond(111) | 50 | No pair | — | — |
+| diamond(111) | 100 | No pair | — | — |
+| diamond(111) | 200 | 41.9–43.3 | 0.133 | 3 / 3 |
+| diamond(111) | 300 | 56.8–62.4 | 0.1 | 5 / 5 |
+| diamond(111) | 500 | 91–113.3 | 0.07 | 9 / 9 |
+| diamond(111) | 750 | 141.9–189.1 | 0.055 | 0 / 13 |
+| diamond(111) | 1000 | 200.6–260.9 | 0.042 | 0 / 16 |
+
+At eight blocks, increasing the order from 8 to 12 changes the mean ratio
+by less than 0.00001. Increasing the block count from 4 to 8 at order 8
+changes it by up to 0.032, and from 8 to 16 at order 12 by up to 0.012.
+These differences measure grid sensitivity only. A missing pair excludes
+this transition on the sampled grid. Free-to-bound capture remains separate.
+
+### Optical data and decision
+
+The [Allayarov et al. diamond measurements](https://doi.org/10.25835/jwwhwqrl)
+span 29.861337–122.2586 eV. The [Franta et al. Si fit](https://doi.org/10.1016/j.apsusc.2017.02.021)
+uses a 300 K sample model. The retained segment spans about 9.93–40 eV.
+See `checks/fixtures/submev/README.md` for attribution, source hashes,
+units and transformations. The check loads both through
+[OpticalResponse](../../validation/radiation-physics/optical-material-response.md).
+The Si temperature mismatch remains unquantified.
+
+- **Diagnostic only.** Check diamond(111) at 200, 300 and 500 keV
+  for a dispersive calculation. All sampled vacuum centres have measured
+  optical inputs. Si(111) at 30, 50 and 100 keV has fitted inputs only.
+- **Partial coverage.** At 200 keV in Si the 36.3 eV mean conceals four
+  centres above the fit. Keep those blocks unresolved.
+- **Missing data.** Neither table covers its 750 keV or 1 MeV vacuum centres.
+  [Windt et al.](https://doi.org/10.1364/AO.27.000279) report thin-film
+  constants spanning the relevant wavelengths. Sample equivalence, edge
+  resolution and redistribution terms need review before use.
+
+### Forward phase matching inside the data bands
+
+At 500 keV in diamond(111), six of nine blocks carrying the 1→0 transition
+have at least one forward phase match. This is the clearest case for a
+finite-slab diagnostic on these inputs. At 200 and 300 keV all the vacuum
+centres lie in the measured band, yet the central optical values give no
+match there. Conversely, a vacuum centre outside the data can have an
+in-band solution. The search therefore uses every measured interval,
+independently of the vacuum screen.
+
+The [phase condition](../../validation/channeling/cr-submev-phase-matching.md)
+uses the real part of the passive refractive index at the candidate energy.
+The calculation interpolates complex permittivity linearly between knots.
+It includes multiple solutions in one interval and checks the original
+phase residual after eliminating the square root. Roots within a relative
+energy of 0.0000001 may merge. A root on a band boundary is flagged because
+the adjacent interval outside the table is unknown. None of the central
+roots below is on a boundary.
+
+The table gives results at 16 blocks with bonding charge. Counts include
+each block separately, even for symmetry-related gaps. Ranges give the
+extreme candidates across all blocks and branches. The extinction
+coefficient k is the imaginary part of the refractive index, dimensionless.
+
+| Plane | Beam (keV) | Blocks with a match / pair | Matches | Energy extremes (eV) | k extremes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Si(111) | 30 | 7 / 7 | 7 | 10.95–12.27 | 0.992–1.275 |
+| Si(111) | 50 | 9 / 9 | 9 | 11.15–13.36 | 0.784–1.226 |
+| Si(111) | 100 | 9 / 9 | 9 | 11.44–13.34 | 0.787–1.161 |
+| Si(111) | 200 | 15 / 15 | 23 | 11.67–33.37 | 0.019–1.113 |
+| Si(111) | 300 | 16 / 16 | 31 | 11.69–39.90 | 0.011–1.107 |
+| Si(111) | 500 | 16 / 16 | 32 | 11.52–23.96 | 0.057–1.144 |
+| Si(111) | 750 | 16 / 16 | 32 | 11.16–22.96 | 0.065–1.224 |
+| Si(111) | 1000 | 16 / 16 | 32 | 10.83–23.68 | 0.059–1.303 |
+| diamond(111) | 200 | 0 / 3 | 0 | — | — |
+| diamond(111) | 300 | 0 / 5 | 0 | — | — |
+| diamond(111) | 500 | 6 / 9 | 10 | 31.91–69.52 | 0.024–0.248 |
+| diamond(111) | 750 | 7 / 13 | 26 | 30.11–109.89 | 0.005–0.325 |
+| diamond(111) | 1000 | 7 / 16 | 30 | 32.70–51.46 | 0.068–0.235 |
+
+For diamond, `finest_phase_sensitivity_eV` lists the roots in the same
+block order as `phase_diagnostics`. Move either n or k at every knot to
+its reported upper or lower error bar, holding the other component fixed.
+These are four sensitivity tests. No joint error distribution is available.
+
+| Beam (keV) | Central count | n up | n down | k up | k down |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 | 0 | 0 | 0 | 0 | 0 |
+| 300 | 0 | 2 | 0 | 0 | 0 |
+| 500 | 10 | 9 | 6 | 10 | 10 |
+| 750 | 26 | 11 | 28 | 26 | 26 |
+| 1000 | 30 | 0 | 31 | 30 | 30 |
+
+At 300 keV the two additional matches both lie near 35.22 eV. At 1 MeV
+raising n removes every in-band match. Fine structure in the interpolated
+data can create or remove roots, so counting them cannot establish a
+number of resolvable peaks. The large k values in Si at 30–100 keV also
+make a phase-only interpretation particularly limited. No conclusion
+about out-of-band solutions, photon rates or detectability follows.
+
+
+### Diamond(111) at 500 keV through a finite film
+
+**The optical response depends on both thickness and collection angle.**
+In a 10 nm film the central response differs from vacuum by at most 2.4%
+for the two cones below. In a 100 nm film with a 250 mrad cone the response
+falls to 30–72% of vacuum, depending on the transverse gap. A single
+attenuation factor would miss this spread.
+
+Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_slab`.
+The record `docs/validation/check-records/channeling-submev/diamond-slab.json`
+takes the nine 1→0 gaps from blocks 4–12 of the 16-block bonding-charge
+calculation. Each gap drives a separate prescribed transverse current
+of constant magnitude and fixed phase evolution through the film. No
+incident population or relative weight is assigned to the blocks.
+
+The [reciprocal field calculation](../../validation/channeling/cr-submev-slab-overlap.md)
+includes both vacuum interfaces, multiple reflection, refraction and
+absorption. Integrating the complex amplitude over the path retains
+finite formation effects even when the bulk phase condition has no root.
+The electron enters normally. The slab has infinite lateral extent, with
+the (111) planes parallel to the trajectory and the current normal to those
+planes. The aperture is a circular cone in the exit vacuum.
+
+For each block, divide the mean squared mode overlap in the film by the
+same quantity in vacuum. Both means are uniform in solid angle and photon
+energy over the full 29.861337–122.2586 eV measurement band. This ratio
+compares prescribed sources. Interference and field transmission can make
+it exceed one, so it cannot serve as an escape probability. The sensitivity
+column spans all nine blocks and the four optical perturbations defined
+above. It gives no confidence level.
+
+| Film (nm) | Half-angle (mrad) | Film / vacuum | Sensitivity range | TR photons per electron |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 50 | 0.983–0.993 | 0.945–1.044 | 6.41e-9 |
+| 10 | 250 | 0.976–0.987 | 0.939–1.038 | 2.91e-6 |
+| 50 | 50 | 0.686–0.890 | 0.635–1.021 | 1.57e-8 |
+| 50 | 250 | 0.623–0.815 | 0.575–0.941 | 5.41e-6 |
+| 100 | 50 | 0.414–0.955 | 0.377–1.129 | 1.60e-8 |
+| 100 | 250 | 0.301–0.723 | 0.270–0.877 | 6.14e-6 |
+
+The last column integrates the separate [planar transition radiation
+calculation](../../validation/radiation-physics/optical-planar-tr.md)
+for one straight, constant-speed electron over the same band and cone,
+using the central permittivity. Across the central and perturbed inputs
+the largest real index at the knots is below one. Even combining the
+largest real and imaginary parts of permittivity independently gives
+a real index below 1.047, so the product with the electron speed in
+units of c (0.863) stays below one throughout the interpolated band.
+No bulk Cherenkov phase match occurs there.
+
+The central calculations use 12 Gauss–Legendre nodes in direction cosine
+and four equal trapezoids per optical interval. Doubling the angular order
+from six at two subdivisions changes both the ratios and TR by less than
+2e-13 relative. Doubling the energy subdivisions from two to four at the
+final angular order changes the ratios by less than 4e-6 and TR by less
+than 8e-6 relative. These checks concern quadrature only.
+
+**Support decision.** Keep all six configurations diagnostic. The assumed
+current remains coherent across the film. A photon prediction requires
+the depth-dependent transition current correlation, including occupation,
+scattering and the longitudinal contribution. Without its normalization
+and coherence relative to other sources, the TR column cannot determine
+signal contrast or bound interference. Radiation outside the measured
+band remains unknown. No thickness or aperture is admitted for escaped
+channeling spectra.
+
+### Occupation and coherence through the diamond film
+
+At 500 keV and 100 nm, allowing the bound population and coherence to
+evolve reduces the calculated film response by **9.6% at 50 mrad** and
+**8.0% at 250 mrad** on the finest Bloch grid tested. These percentages
+compare two models for the same transverse source. They do not measure
+the fraction of photons absorbed or the change in an absolute yield.
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_current`
+to reproduce `docs/validation/check-records/channeling-submev/diamond-current.json`.
+The incident angular distribution is Gaussian with 2 mrad rms divergence
+and zero mean tilt relative to the planes. This is a diagnostic beam
+choice. The divergence sets the entry density only. The optical calculation
+keeps the nominal trajectory normal to the film.
+
+The solver uses the 293.15 K bonding-charge profile, 12 plane-wave orders
+on each side, thermal and electronic scattering, and constant kinetic
+energy. Setting the margin to zero discards states above the barrier
+at entry and as they leave the bound space. There is no return, capture
+or rescaling of the surviving population. This isolates the bound 1→0
+contribution without applying the MeV escape calibration. It does not
+validate an absorbing boundary at the barrier.
+
+The [two-depth calculation](../../validation/channeling/cr-submev-current-correlation.md)
+starts the radiating coherence at the earlier depth with the local upper
+population in each block. It propagates that coherence to the later depth
+with the full 1→0 group generator, including transfer between blocks.
+The intensity depends on this correlation across the film. The upper
+population at the exit alone cannot determine it.
+
+Both ratios use the same energy and solid-angle averages as the finite-film
+screen. **Film / vacuum** changes only the optical environment and keeps
+the same evolving source. **Evolving / frozen** keeps the film optics and
+compares against a mixture of coherent sources at their entry populations,
+weighted by squared transverse velocity. The optical inputs use the central
+measured values. The two numbers in each cell correspond to 50 and 250 mrad,
+respectively. Upper populations are fractions of all incident electrons.
+
+| Thickness (nm) | Bloch blocks | Blocks with pair | Upper population, entry → exit | Film / vacuum | Evolving / frozen |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 16 | 9 | 0.1409 → 0.1405 | 0.9863 / 0.9799 | 0.9901 / 0.9901 |
+| 50 | 16 | 9 | 0.1409 → 0.1346 | 0.7461 / 0.6827 | 0.9482 / 0.9503 |
+| 100 | 16 | 9 | 0.1409 → 0.1300 | 0.5566 / 0.4246 | 0.9114 / 0.9273 |
+| 100 | 32 | 17 | 0.1351 → 0.1235 | 0.5449 / 0.4147 | 0.9062 / 0.9226 |
+| 100 | 64 | 33 | 0.1321 → 0.1202 | 0.5391 / 0.4098 | 0.9036 / 0.9203 |
+
+**Numerical limits.** The table uses 256 depth cells, two density steps
+per cell, six angular nodes and the original optical knots. At 16 blocks,
+doubling depth cells from 128 at fixed density step changes the two ratios
+by less than 0.04% relative. Halving the density step at 128 cells changes
+them by less than 5e-7 relative. At 100 nm and 16 blocks, doubling angular
+order and bisecting optical intervals changes them by less than 0.002%.
+All sampled correlation matrices were positive semidefinite within numerical
+tolerance. The largest absolute population balance defect was below 1.1e-6.
+
+The Bloch grid matters more. At 100 nm and 250 mrad the film / vacuum
+ratio falls by 2.3% from 16 to 32 blocks and another 1.2% from 32 to 64.
+The upper band is bound over only part of the zone. These differences
+give a sensitivity estimate, not a convergence bound. The scattering
+kernels remain extrapolations. No longitudinal transition current,
+interference with other sources or absolute photon normalization is
+included. All configurations remain diagnostic.
+
+### The partially bound band at 500 keV
+
+In the 293.15 K bonding-charge profile the diamond(111) upper band crosses
+the barrier at $|k|/g=0.2384581$ and is bound toward the zone edges. The
+bound 1→0 pair therefore occupies 52.3084% of the zone. For the same
+aligned 2 mrad rms Gaussian beam, 13.3511% of incident electrons enter
+the bound upper band. The 16-block grid overestimates that population by
+5.54% relative and overestimates the 250 mrad frozen film/vacuum ratio by
+3.04% relative.
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python -m checks.channeling_submev_zone`
+to reproduce `docs/validation/check-records/channeling-submev/diamond-zone.json`.
+Let $u=k/g$ and $s=p\sigma/(\hbar g)$. The [Bloch entry projection](../../validation/channeling/cr-initial-occupation.md)
+gives an upper-band probability density per unit $u$,
+
+$$
+P_1(u)=\sum_m \lvert c_{m1}(u)\rvert^2
+       \frac{e^{-(u+m)^2/(2s^2)}}{\sqrt{2\pi}\,s}.
+$$
+
+For the zero-mean beam, time reversal makes the population and squared
+transverse matrix element even. Bracket the barrier crossing by scanning
+the positive half-zone, then use Gauss–Legendre quadrature from the
+crossing to the zone edge with twice the measure. Integrate $P_1$ for
+population and $P_1|\Delta x_{01}/(\hbar c)|^2$ for the relative current
+weight. Weight the existing [coherent film overlaps](../../validation/channeling/cr-submev-slab-overlap.md)
+with the latter measure. Use 100 nm, the central optical data, the full
+measured band and the same angular and photon-energy quadrature as in the
+coherence calculation above. Film and vacuum are integrated separately
+before taking their ratio.
+
+| Entry quadrature | Zone with pair | Upper entry | Frozen film / vacuum at 50 / 250 mrad |
+| --- | ---: | ---: | ---: |
+| Uniform, 16 blocks | 0.562500 | 0.140907 | 0.559734 / 0.419553 |
+| Uniform, 32 blocks | 0.531250 | 0.135092 | 0.548219 / 0.409700 |
+| Uniform, 64 blocks | 0.515625 | 0.132109 | 0.542401 / 0.404742 |
+| Uniform, 128 blocks | 0.523438 | 0.133581 | 0.545348 / 0.407267 |
+| Uniform, 256 blocks | 0.519531 | 0.132840 | 0.543886 / 0.406017 |
+| Split at the barrier crossing | 0.523084 | 0.133511 | 0.545220 / 0.407158 |
+
+The crossing was bracketed on both 32 and 128 half-zone intervals and
+agreed within $10^{-13}$ in $u$. Doubling the split quadrature from 8 to
+16 nodes changed the upper population and optical ratios by less than
+$6\times10^{-12}$ relative. Doubling the plane-wave cutoff from 12 to 24
+changed both ratios and the population by less than $2\times10^{-7}$
+relative. These are numerical comparisons for this profile and scalar
+response. The split calculation reproduces the trend of the earlier
+frozen-source calculation, and the independent 16-block entry and
+optical replay agree within $10^{-8}$ and $10^{-7}$ absolute,
+respectively. Uniform refinement is nonmonotonic because the crossing
+falls at a different position relative to the sample nodes.
+
+This resolves the collisionless entry integral for the chosen beam,
+potential and strict barrier cutoff. Scattering couples different Bloch
+blocks. Substituting the split weights in the uniform-grid generator
+would not establish convergence of the evolving source. A refined
+scattering calculation must treat transfer across the partially bound
+region and audit the absorbing boundary separately.
+
+### Source requirements for the longitudinal current
+
+Wistisen and Di Piazza's full text uses the Dirac transition current
+contracted with the photon polarization in Sec. III, Eqs. (16) and
+(19). The bulk calculation also changes the final transverse
+quasimomentum by the plane-normal photon momentum, modulo a reciprocal
+vector. Their wavefunctions use an ultrarelativistic approximation.
+The matrix element gives a vacuum comparison for a completed source
+where that approximation is valid. It supplies no accuracy bound at
+500 keV, where $\gamma\simeq1.98$, or at either surface of a finite film.
+[Wistisen and Di Piazza, Phys. Rev. D 99, 116010 (2019)](https://arxiv.org/pdf/1904.02997#page=3).
+
+For the next film diagnostic, derive the transition charge and current
+from the same finite-$\beta$ electron states. Check charge continuity
+through the interfaces before applying the distributed-current
+reciprocity integral. Retain the transverse and longitudinal amplitudes
+through the polarization contraction so their cross term can be evaluated
+before averaging over the exit cone. Verify the coherent vacuum limit
+first, then couple the source to the depth-dependent correlation. The
+existing transverse-only ratio cannot bound the omitted component.
+[Schulz et al., Opt. Express 26, 19247 (2018), Eqs. (14) and (19)](https://arxiv.org/pdf/1803.01772).
 
 ## Axial screen
 
@@ -378,7 +716,7 @@ These items are open under #585 and none is settled by this screen:
 - longitudinal lattice harmonics, or full Bloch or multislice propagation, as
   against plane averaging;
 - TDS and electronic scattering validity at these energies, along with
-  occupation lengths and linewidths;
+  occupation lengths and physical linewidths;
 - dielectric modification of the emission and of escape through a finite
   slab;
 - axial occupation evolution, radiating weight and capture; the

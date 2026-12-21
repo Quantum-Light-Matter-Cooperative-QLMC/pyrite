@@ -305,6 +305,36 @@ change the eigenproblem or introduce a new physical selection rule.
 - **Anchor:** `tests/montecarlo/channeling/test_channeling_bloch.py::{test_entry_populations_unitary_and_parity_selective,test_divergence_average_is_normalized_and_mixes_parity}`
 - **Notes:** At 40 MeV Si(110), `P₀(0) = 0.24`, consistent with Azadegan 2013 Fig. 3; Surface refraction by the mean inner potential depends on the face/lattice geometry. It is deferred to the orientation coupling (#25), as is the laboratory-frame incidence angle; **2026-10-15 fresh-context verdict `rederived`** ([write-up](channeling/cr-initial-occupation.md)): independent version agrees to 1e-14 at 0 and 120 µrad tilt and with 100 µrad divergence, including the `k_x = g/2` fold edge; probabilists' Gauss–Hermite with normalized weights is equivalent. Orders beyond `M` contribute nothing (documented). Refraction and laboratory incidence are now supplied by `cr-plane-incidence`. Human sign-off pending. **Gridnev et al. (1987) Table 1** (computed W_n(0), 31 plane waves, Si at total E): (100) 5.70, (110) 1.87/4.15 and (111) 2.45 MeV agree to ±0.01 (`test_gridnev_1987_spot_counts_and_band_populations`, #1106).
 
+## `cr-submev-current-correlation`
+
+- **Claim:** A secular 1→0 two-depth transverse-current correlation, seeded by the upper populations at the earlier depth, weights reciprocal optical modes in a film. Normalize by the entrance mean squared current and squared path length. In the lossless evolution limit recover the entry-current-weighted coherent overlaps for independent blocks.
+- **Code:** `checks/channeling_submev_current.py::{correlation,weighted_overlap}`
+- **Source:** Quantum regression theorem in [cr-line-shape](channeling/cr-line-shape.md), fixed-energy rate in [cr-dipole-rate](channeling/cr-dipole-rate.md), and [cr-submev-slab-overlap](channeling/cr-submev-slab-overlap.md) from Schulz et al., Eqs. (14), (19).
+- **Status:** rederived
+- **Checks:** Coherent limit, conjugation and sign, Hermiticity, positivity, depth and aperture refinement.
+- **Anchor:** None.
+- **Notes:** #585. Projected bound 1→0 group only. Fixed-speed transverse source, no capture, longitudinal current, absolute normalization or support claim. [Derivation](channeling/cr-submev-current-correlation.md).
+
+## `cr-submev-slab-overlap`
+
+- **Claim:** For a prescribed coherent transverse line current crossing a homogeneous free-standing film at normal incidence, the squared overlap with reciprocal vacuum modes gives a dimensionless forward optical response. Sum two polarizations, average over azimuth and normalize by squared path length and unit incident electric field.
+- **Code:** `checks/channeling_submev_slab.py::overlap`
+- **Source:** [Schulz et al., arXiv:1803.01772](https://arxiv.org/pdf/1803.01772), Eqs. (14), (19), Lorentz reciprocity for a distributed source. Tangential Maxwell boundary conditions and the phase convention of `cr-submev-phase-matching`.
+- **Status:** rederived
+- **Checks:** Vacuum finite-track limit, vanishing thickness, independent boundary solve, passive absorption, aperture and energy refinement.
+- **Anchor:** None.
+- **Notes:** #585. Prescribed transverse Fourier current with constant magnitude and phase (E − Δ) z / (β ħc) over the film. No longitudinal current component, populations, decoherence, emission normalization or absolute escape claim. [Derivation](channeling/cr-submev-slab-overlap.md).
+
+## `cr-submev-phase-matching`
+
+- **Claim:** For a positive transverse gap, the forward phase matches of a moving oscillator in a passive scalar dielectric satisfy `E (1 − β Re √ε(E)) = Δ`. Search each continuous tabulated segment separately with piecewise linear complex permittivity. These are kinematic candidates only.
+- **Code:** `checks/channeling_submev_width.py::phase_matches`
+- **Source:** [Gevorgian and Vardanyan, arXiv:1102.5281](https://arxiv.org/pdf/1102.5281), Eq. (6), first harmonic in the forward direction. For absorption use the real phase of the outgoing wave as a diagnostic extension. See also `cr-doppler-line-energy` and `optical-material-response`.
+- **Status:** rederived
+- **Checks:** Vacuum and constant-index limits, two solutions and tangency within one interval, absorption, band endpoints and gaps.
+- **Anchor:** None.
+- **Notes:** #585. Fixed speed, no recoil or longitudinal correction. Relative residual at most 1e-11. Candidates within 1e-7 relative energy in one band can merge. No intensity, linewidth, escape or support claim. [Derivation](channeling/cr-submev-phase-matching.md).
+
 ## `cr-doppler-line-energy`
 
 - **Claim:** a transverse transition emits at `ħω = ΔE_⊥/(1 − β cos θ)`, evaluated as `1/(γ²(1+β)) + 2β sin²(θ/2)`, where `θ` is the photon angle to the electron velocity. Photon recoil `O(ħω/E)` is neglected.

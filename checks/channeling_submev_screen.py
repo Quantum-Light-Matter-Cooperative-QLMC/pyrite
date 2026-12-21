@@ -171,7 +171,7 @@ def _difference(coarse: dict, fine: dict) -> dict:
 
 
 def screen_case(crystal: str, hkl, kinetic_eV: float, plasma_eV: float) -> dict:
-    profile = planar_profile(crystal, hkl, TEMPERATURE_K)
+    profile = planar_profile(crystal, hkl, TEMPERATURE_K, bonding_charge=False)
     lo, hi = profile.extrema()
     depth = hi - lo
     gamma, beta = longitudinal_kinematics(kinetic_eV)
@@ -223,6 +223,7 @@ def main() -> int:
     meta = {
         "issue": 585,
         "temperature_K": TEMPERATURE_K,
+        "bonding_charge": False,
         "harmonics": HARMONICS,
         "k_nodes": K_NODES,
         "dipole_floor_ang": DIPOLE_FLOOR_ANG,
