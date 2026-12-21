@@ -79,6 +79,7 @@ def _family_replay(case, transport, full):
     from unittest.mock import patch
 
     from pyrite.montecarlo.runner import fiber_emission
+    from pyrite.montecarlo.runner.diffracted_brem import case_diffracted_brem
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
     domain = fiber_emission.fiber_domain(case)
@@ -93,8 +94,13 @@ def _family_replay(case, transport, full):
             return original(*args)
 
     grid = np.asarray(full["E_grid"])
-    total = np.zeros_like(grid)
-    metrics = {}
+    # The runner adds the same diffracted bremsstrahlung to every spec.
+    # Its catalog reflections are independent of the fiber partition.
+    dbr = case_diffracted_brem(
+        case, transport["segs"], grid, transport["n_hat"], transport["Ne_brem"]
+    )
+    total = dbr.copy()
+    metrics = {"dbr_spectrum": dbr.tolist()}
     for name, basal in (("basal", True), ("nonbasal", False)):
         subset = domain.model.domain(h for h in domain.hkls if (h[:2] == (0, 0)) == basal)
         with patch.object(fiber_emission, "fiber_lines", lines):
@@ -104,7 +110,7 @@ def _family_replay(case, transport, full):
                 raise ValueError(f"{name} replay changed {key}")
         for key in ("E_grid", "brem", "brem_wide"):
             np.testing.assert_array_equal(part[key], full[key])
-        spectrum = np.asarray(part["spec"])
+        spectrum = np.asarray(part["spec"]) - dbr
         total += spectrum
         metrics[f"{name}_yield"], metrics[f"{name}_centroid_eV"], metrics[f"{name}_rms_eV"] = (
             _moments(grid, spectrum)

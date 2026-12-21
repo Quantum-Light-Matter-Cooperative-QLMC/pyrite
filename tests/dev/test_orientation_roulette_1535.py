@@ -61,7 +61,7 @@ def test_paired_seed_window(monkeypatch, tmp_path, first):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("route", ["fiber-mc", "joint"])
+@pytest.mark.parametrize("route", ["fiber-mc", "joint", "fiber", "roll"])
 @pytest.mark.parametrize("arm", pilot.ARMS)
 def test_family_replay_keeps_full_screen(route, arm):
     from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
@@ -82,6 +82,8 @@ def test_family_replay_keeps_full_screen(route, arm):
     assert replay["family_peak_residual"] < 1e-10
     assert replay["basal_yield"] > 0
     assert replay["nonbasal_yield"] > 0
-    assert replay["basal_yield"] + replay["nonbasal_yield"] == pytest.approx(
+    dbr_yield = 10 * sum(replay["dbr_spectrum"])
+    assert (dbr_yield > 0) == (route in ("fiber", "roll"))
+    assert replay["basal_yield"] + replay["nonbasal_yield"] + dbr_yield == pytest.approx(
         full["yield_band"], rel=1e-10, abs=0
     )

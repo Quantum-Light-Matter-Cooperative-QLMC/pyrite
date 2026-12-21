@@ -246,7 +246,7 @@ On the 1 MeV case the analog production pass was timed after #1390 and #1392 mad
 ### HOPG orientation pilots on CPU
 
 Keep analog scoring for the tested 1 µm HOPG scenes. At 30 and 300 keV,
-analog had the lowest projected cost for both CXR band yield and Eagle XO
+analog had the lowest projected cost for both line-band yield and Eagle XO
 charge across all seven orientation routes. The comparison used analog,
 cone splitting, roulette (floor 0.5) and both together. Each arm ran 128
 primaries per seed, with seed 0 for warm-up and seeds 1–16 paired across
@@ -263,7 +263,10 @@ at equal precision or qualify individual line widths.
 Reproduce the four arms with `checks/orientation_roulette_1535.py` on the
 explicit 10 eV grid. Run `pixi run --locked python -m checks.orientation_observables_1535`
 on the saved JSON files for window moments and BN-coated Eagle XO charge
-from CXR alone. The charge integrates the full bin means before exposure
+from the saved line spectrum. This includes diffracted bremsstrahlung for
+the perfect-slab routes without mosaic tilt. The `--families` pilot records
+that contribution separately from basal and nonbasal CXR. The charge
+integrates the full bin means before exposure
 or acquisition noise. [Pilot settings and results](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1535)
 include the separate 5 MeV h-BN control, where rare events limit inference.
 

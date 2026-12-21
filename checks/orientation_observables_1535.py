@@ -1,10 +1,11 @@
-"""Offline CXR window and Eagle XO charge diagnostics for #1535.
+"""Offline line-spectrum window and Eagle XO charge diagnostics for #1535.
 
 Use the fixed 10 eV bin means from orientation_roulette_1535. Windows were
 chosen from the first 16 analog seeds and can include overlapping families.
 Shape metrics describe individual runs. Projected costs use recorded run
 times only and exclude this deterministic postprocessing. No acquisition
-noise, exposure, acceptance rescaling or continuum is added.
+noise, exposure, acceptance rescaling or continuum is added. The saved
+line spectrum includes diffracted bremsstrahlung where enabled.
 """
 
 import argparse
