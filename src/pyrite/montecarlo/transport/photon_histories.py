@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..._native_cpu import load_philox_cpu
 from ..._planar_geometry import PlanarPose
 from ...materials import CATALOG, MediumSpec
 from ...materials._composition import resolve_composition
@@ -246,6 +247,17 @@ class _Queue:
     def book(self, name: str, row: int, energy_eV: float) -> None:
         self.terms[name][row].append(energy_eV)
 
+    def take_generation(self, limit: int) -> list[_Photon]:
+        """Drain in lineage order and book capped photons before sampling."""
+        active = []
+        for p in self.pending:
+            if p.generation >= limit:
+                self.book("unresolved_eV", p.row, p.weight * p.energy)
+            else:
+                active.append(p)
+        self.pending = []
+        return active
+
     def photon(self, parent: _Photon, ordinal: int, position, direction, energy_eV) -> None:
         """Queue a daughter photon, or deposit it at or below the photon cutoff."""
         if energy_eV <= self.photon_cutoff_eV:
@@ -457,6 +469,8 @@ def _flight(
     rngs,
     cuda=None,
     cuda_batch_size=65536,
+    *,
+    uniforms=None,
 ):
     """Advance one generation: record hits/escapes, return collisions and points.
 
@@ -465,7 +479,8 @@ def _flight(
     origins = np.array([p.position for p in active], dtype=float).reshape(-1, 3)
     directions = np.array([p.direction for p in active], dtype=float).reshape(-1, 3)
     energies = np.array([p.energy for p in active], dtype=float)
-    uniforms = np.array([rng.random(2) for rng in rngs]).reshape(-1, 2)
+    if uniforms is None:
+        uniforms = np.array([rng.random(2) for rng in rngs]).reshape(-1, 2)
     if isinstance(layers, PhotonGeometry):
         flight = layers.first_interactions(origins, directions, energies, uniforms)
     elif cuda is None:
@@ -714,15 +729,25 @@ def track_photon_histories(
         for i in range(energy.size)
     ]  # fmt: skip
     cache: dict[str, EADLRelaxation] = {}
+    native = load_philox_cpu() if cuda is None else None
     while queue.pending:
-        active, queue.pending = queue.pending, []
-        for p in active:
-            if p.generation >= max_generations:
-                queue.book("unresolved_eV", p.row, p.weight * p.energy)
-        active = [p for p in active if p.generation < max_generations]
-        rngs = [np.random.Generator(np.random.Philox(key=int(p.key))) for p in active]
+        active = queue.take_generation(max_generations)
+        if native is None:
+            rngs = [np.random.Generator(np.random.Philox(key=int(p.key))) for p in active]
+            uniforms = None
+        else:
+            rngs, uniforms = native.philox_flight([int(p.key) for p in active])
         flight, collided, points = _flight(
-            queue, active, layers, boxes, footprint, aperture, rngs, cuda, cuda_batch_size
+            queue,
+            active,
+            layers,
+            boxes,
+            footprint,
+            aperture,
+            rngs,
+            cuda,
+            cuda_batch_size,
+            uniforms=uniforms,
         )
         _collisions(
             queue,
@@ -776,9 +801,13 @@ def _assemble(queue: _Queue, rows, incident) -> PhotonHistories:
         table["history_id"] = queue.histories[table.pop("row").astype(np.int64)]
         table["key"] = table["key"].astype(np.uint64)
     ledger = {"history_id": queue.histories}
-    ledger["incident_eV"] = np.array(
-        [fsum(incident[rows == r]) for r in range(queue.histories.size)]
-    )
+    if rows.size == queue.histories.size:
+        # One source per history makes rows a permutation of the sorted history indices.
+        totals = np.empty(rows.size)
+        totals[rows] = incident
+    else:
+        totals = np.array([fsum(incident[rows == r]) for r in range(queue.histories.size)])
+    ledger["incident_eV"] = totals
     for name in _LEDGER_TERMS:
         ledger[name] = np.array([fsum(values) for values in queue.terms[name]])
     ledger["complete"] = ledger["unresolved_eV"] == 0.0

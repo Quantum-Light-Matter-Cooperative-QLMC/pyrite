@@ -8,8 +8,8 @@ use ferrite_rng::pcg64::Pcg64;
 use ferrite_rng::philox::{Philox, PhiloxState};
 use ferrite_rng::seed_sequence::{SeedSequence, int_words};
 use numpy::{
-    Element, IntoPyArray, PyArray1, PyArrayDescrMethods, PyArrayMethods, PyUntypedArray,
-    PyUntypedArrayMethods,
+    Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyUntypedArray,
+    PyUntypedArrayMethods, ndarray::Array2,
 };
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -63,6 +63,27 @@ impl BitGenerator for NumpyBitGenerator {
             Self::Philox(rng) => rng.next_u32(),
         }
     }
+}
+
+/// Draw the two navigation uniforms per photon and retain the same stream
+/// at offset two for conditional collisions (including the buffered words).
+#[pyfunction]
+fn philox_flight(
+    py: Python<'_>,
+    keys: Vec<u64>,
+) -> PyResult<(Vec<NumpyGenerator>, Bound<'_, PyArray2<f64>>)> {
+    let mut streams = reserved_vec(keys.len())?;
+    let mut draws = reserved_vec(keys.len() * 2)?;
+    for key in keys {
+        let mut rng = Generator::new(NumpyBitGenerator::Philox(Philox::from_key(key.into())));
+        draws.extend([rng.random(), rng.random()]);
+        streams.push(NumpyGenerator {
+            generator: Mutex::new(rng),
+        });
+    }
+    let array = Array2::from_shape_vec((streams.len(), 2), draws)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok((streams, array.into_pyarray(py)))
 }
 
 /// A NumPy-compatible generator backed by PCG64 or Philox.
@@ -421,6 +442,7 @@ fn philox_state_dict(py: Python<'_>, state: PhiloxState) -> PyResult<Bound<'_, P
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(philox_flight, module)?)?;
     module.add_function(wrap_pyfunction!(seed_sequence_state, module)?)?;
     module.add_function(wrap_pyfunction!(child_stream_root, module)?)?;
     module.add_class::<NumpyGenerator>()?;

@@ -194,3 +194,120 @@ def test_philox_rejects_bad_arguments(native):
         native.NumpyGenerator.philox_from_state(np.random.PCG64(0).state)
     with pytest.raises(ValueError, match="non-negative"):
         native.NumpyGenerator(-1)
+
+
+@pytest.mark.parametrize("keys", [[], [0, 2**64 - 1, 17, 17]])
+def test_flight_draws_continue_in_collision_order(native, keys):
+    streams, draws = native.philox_flight(keys)
+    assert draws.shape == (len(keys), 2)
+    for key, stream, pair in zip(keys, streams, draws, strict=True):
+        ref = np.random.Generator(np.random.Philox(key=key))
+        np.testing.assert_array_equal(pair, ref.random(2))
+        np.testing.assert_array_equal(stream.random(11), ref.random(11))
+
+
+def test_photon_queue_philox_parity(native, monkeypatch):
+    from pyrite.montecarlo.transport.photon_histories import track_photon_histories
+
+    n = 96
+    args = (
+        np.tile([0.0, 0.0, -1.0], (n, 1)),
+        np.tile([0.0, 0.0, 1.0], (n, 1)),
+        np.full(n, 6e4),
+        np.ones(n),
+        np.arange(n)[::-1],
+        np.zeros(n, dtype=int),
+        [(0, 2e6, (("Cu", 0.0849),)), (2e6, 1e7, (("Si", 0.05),))],
+    )
+    options = dict(seed=341, photon_cutoff_eV=1e3, electron_cutoff_eV=1e3, backend="cpu")
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "0")
+    expected = track_photon_histories(*args, **options)
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    actual = track_photon_histories(*args, **options)
+    assert actual.exits["generation"].max() > 0
+    for name in ("exits", "charged", "interactions", "ledger"):
+        reference = getattr(expected, name)
+        result = getattr(actual, name)
+        assert result.keys() == reference.keys()
+        for key, array in reference.items():
+            np.testing.assert_array_equal(result[key], array, strict=True)
+            assert result[key].tobytes() == array.tobytes()
+
+
+def test_planar_streams_with_offset(native, monkeypatch):
+    from pyrite.montecarlo.channeling.mcwf import _rng, _streams
+
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    streams = _streams(7, 41, 8)
+    assert len(streams) == 8
+    for i, stream in enumerate(streams, 41):
+        assert isinstance(stream, native.NumpyGenerator)
+        np.testing.assert_array_equal(stream.random(17), _rng(7, i).random(17))
+
+
+def test_philox_default_and_overrides(native, monkeypatch):
+    from pyrite import _native_cpu
+
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    assert _native_cpu.load_philox_cpu() is native
+    assert _native_cpu.load_rng_cpu() is None
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "1")
+    assert _native_cpu.load_philox_cpu() is native
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "0")
+    assert _native_cpu.load_philox_cpu() is None
+
+
+@pytest.mark.parametrize("wheel", ["missing", "bad_abi", "stale"])
+def test_philox_fallback_unless_forced(monkeypatch, wheel):
+    from types import SimpleNamespace
+
+    from pyrite import _native_cpu
+
+    def load(name):
+        assert name == "_pyrite_ferrite"
+        if wheel == "missing":
+            raise ImportError(name)
+        return SimpleNamespace(abi_version=lambda: 0 if wheel == "bad_abi" else 1)
+
+    monkeypatch.setattr("pyrite._backend.BACKEND", SimpleNamespace(name="cpu"))
+    monkeypatch.setattr(_native_cpu, "import_module", load)
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    assert _native_cpu.load_philox_cpu() is None
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "1")
+    with pytest.raises(RuntimeError, match="pyrite-ferrite"):
+        _native_cpu.load_philox_cpu()
+
+
+def test_philox_skips_device_backend(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite import _native_cpu
+
+    monkeypatch.setattr("pyrite._backend.BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(_native_cpu, "import_module", lambda name: pytest.fail(name))
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    assert _native_cpu.load_philox_cpu() is None
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "1")
+    assert _native_cpu.load_philox_cpu() is None
+
+
+def test_planar_jump_history_parity(native, monkeypatch):
+    from dataclasses import fields
+
+    from pyrite.materials.channeling import planar_profile
+    from pyrite.montecarlo.channeling import DensityMatrixSolver, MCWFSolver, tds_kernel
+
+    profile = planar_profile("silicon", (1, 1, 0), 293.15)
+    kernel = tds_kernel(profile, 17e6, n_cells=4, max_order=8)
+    solver = MCWFSolver(DensityMatrixSolver(profile, 17e6, kernel, margin_eV=5.0))
+    options = dict(seed=7, first_electron=41, divergence_rad=1e-3, record_every=40)
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "0")
+    expected = solver.run(48, 10000.0, 50.0, **options)
+    monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
+    actual = solver.run(48, 10000.0, 50.0, **options)
+    assert actual.jumps > 0
+    for field in fields(expected):
+        reference = np.asarray(getattr(expected, field.name))
+        result = np.asarray(getattr(actual, field.name))
+        np.testing.assert_array_equal(result, reference, strict=True)
+        assert result.tobytes() == reference.tobytes()
