@@ -54,6 +54,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..._native_cpu import load_philox_cpu
 from ...materials.crystal import HBARC_EV_ANG
 from ..transport.kinematics import (
     _SM64_GOLDEN,
@@ -82,6 +83,15 @@ def mcwf_stream_key(seed, electron):
 
 def _rng(seed: int, electron: int) -> np.random.Generator:
     return np.random.Generator(np.random.Philox(key=int(mcwf_stream_key(seed, electron))))
+
+
+def _streams(seed, first, count):
+    native = load_philox_cpu()
+    ids = np.fromiter((first + i for i in range(count)), dtype=np.uint64, count=count)
+    keys = mcwf_stream_key(seed, ids)
+    if native is None:
+        return [np.random.Generator(np.random.Philox(key=int(key))) for key in keys]
+    return [native.NumpyGenerator.philox(key=int(key)) for key in keys]
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,13 @@ class MCWFSolver:
         self.n_cells = solver.n_cells
         self.max_order = solver.max_order
         self.size = solver.orders.size
+        # Residue addition has just two carries. Index size selects the zero
+        # appended to each plane for orders outside the truncated basis.
+        order = np.arange(self.size)
+        lag = order[:, None] - order[None, :] + self.max_order
+        self._lags = tuple(
+            np.where((idx >= 0) & (idx < self.size), idx, self.size) for idx in (lag, lag - 1)
+        )
         self.channels = []  # per residue: (sqrt(lambda), u) with u (N, n_channels)
         for block in solver.kernel.momentum_kernel:
             values, vectors = np.linalg.eigh(block)
@@ -154,27 +171,21 @@ class MCWFSolver:
 
     # -- single-electron operations -----------------------------------------
 
-    def _loss(self, block: int, coefficients: np.ndarray) -> float:
-        """``<psi|C(x, x)|psi>`` of a normalized eigenbasis state in ``block``."""
-        plane = self.solver.basis.vectors[block] @ coefficients
-        return float(np.real(np.vdot(plane, self.solver._loss_toeplitz @ plane)))
-
-    def _jump_candidates(self, block: int, coefficients: np.ndarray):
+    def _jump_candidates(self, block: int, plane: np.ndarray):
         """All kept jump results ``P L_rs psi`` as ``(target block, amplitudes)`` per residue."""
-        plane = self.solver.basis.vectors[block] @ coefficients
-        size, top = self.size, self.max_order
+        padded = np.append(plane, 0.0)
+        matrices = {}
         out = []
         for residue, (root, vectors) in enumerate(self.channels):
             if root.size == 0:
-                out.append((0, np.zeros((size, 0), dtype=complex)))
+                out.append((0, np.zeros((self.size, 0), dtype=complex)))
                 continue
             target = block + residue
             carry = target // self.n_cells
             # (L psi)[o] = sum_h u[h] psi[o - h - carry], orders o, h in -H..H.
-            lag = np.arange(size)[:, None] - np.arange(size)[None, :] - carry + top
-            valid = (lag >= 0) & (lag < size)
-            toeplitz = np.where(valid, plane[np.clip(lag, 0, size - 1)], 0.0)
-            out.append((target % self.n_cells, (toeplitz @ vectors) * root))
+            if carry not in matrices:
+                matrices[carry] = padded[self._lags[carry]]
+            out.append((target % self.n_cells, (matrices[carry] @ vectors) * root))
         return out
 
     def _collapse(self, block: int, plane: np.ndarray, rng: np.random.Generator):
@@ -287,7 +298,7 @@ class MCWFSolver:
             def draw_entry(rng):
                 return self._entry_from_mixture(rng, *mixture)
 
-        streams = [_rng(seed, first_electron + i) for i in range(n_electrons)]
+        streams = _streams(seed, first_electron, n_electrons)
         blocks = np.zeros(n_electrons, dtype=int)
         states = np.zeros((n_electrons, self.size), dtype=complex)
         alive = np.zeros(n_electrons, dtype=bool)
@@ -418,11 +429,13 @@ class MCWFSolver:
 
     def _jump(self, block: int, psi: np.ndarray, rng: np.random.Generator):
         """One jump from normalized ``psi``: ``(block, survivor | None, E_perp | nan)``."""
-        candidates = self._jump_candidates(block, psi)
+        plane = self.solver.basis.vectors[block] @ psi
+        candidates = self._jump_candidates(block, plane)
         probabilities = np.concatenate([np.sum(np.abs(a) ** 2, axis=0) for _, a in candidates])
-        loss = self._loss(block, psi)
-        overflow = max(loss - probabilities.sum(), 0.0)
-        pick = rng.random() * (probabilities.sum() + overflow)
+        loss = float(np.real(np.vdot(plane, self.solver._loss_toeplitz @ plane)))
+        kept = probabilities.sum()
+        overflow = max(loss - kept, 0.0)
+        pick = rng.random() * (kept + overflow)
         cumulative = np.cumsum(probabilities)
         index = int(np.searchsorted(cumulative, pick, "right"))
         if index >= probabilities.size:

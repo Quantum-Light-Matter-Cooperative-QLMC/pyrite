@@ -61,6 +61,13 @@ def select_interval(cumulative: np.ndarray, draw: float) -> int:
     return int(np.searchsorted(cumulative, threshold, side="right"))
 
 
+def _cross3(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Cross product for two validated 3-vectors, without axis dispatch."""
+    x, y, z = a
+    u, v, w = b
+    return np.array([y * w - z * v, z * u - x * w, x * v - y * u])
+
+
 def scatter_direction(
     ray: np.ndarray, delta: float, azimuth: float
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -74,9 +81,9 @@ def scatter_direction(
         photon-photoelectric-sampling
     """
     axis = np.eye(3)[np.argmin(np.abs(ray))]
-    tangent = np.cross(ray, axis)
+    tangent = _cross3(ray, axis)
     tangent /= np.linalg.norm(tangent)
-    transverse = np.cos(azimuth) * tangent + np.sin(azimuth) * np.cross(ray, tangent)
+    transverse = np.cos(azimuth) * tangent + np.sin(azimuth) * _cross3(ray, tangent)
     sine = np.sqrt(delta * (2 - delta))
     direction = ray * (1 - delta) + transverse * sine
     direction.flags.writeable = False

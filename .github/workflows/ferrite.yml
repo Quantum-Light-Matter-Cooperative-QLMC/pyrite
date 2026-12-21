@@ -339,7 +339,8 @@ jobs:
             tests/montecarlo/spectrum/test_layered_batched_route.py \
             tests/montecarlo/collisions/test_ferrite_elsepa.py \
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
-            tests/montecarlo/transport/test_ferrite_rng.py
+            tests/montecarlo/transport/test_ferrite_rng.py \
+            tests/montecarlo/transport/test_ferrite_numpy_rng.py
 
       - name: Test forced Ferrite CXR bucketed search
         env:
