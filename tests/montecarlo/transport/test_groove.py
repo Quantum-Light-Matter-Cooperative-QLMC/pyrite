@@ -23,6 +23,7 @@ from pyrite.montecarlo.transport import (
 from pyrite.montecarlo.transport import (
     _simulate_trajectories as simulate_trajectories,
 )
+from pyrite.montecarlo.transport._layer_cells import typed_layer_rows
 from pyrite.montecarlo.transport.scattering import pack_elsepa_tables
 from tests.helpers import scaled_rtol
 
@@ -623,18 +624,22 @@ def _run_grooved(
                 vac_t0,
                 vac_id,
             ),
-            (
-                L_Js,
-                L_Zs,
-                L_ks,
-                L_coeffs,
-                L_E_cross,
-                L_ncm3,
-                L_sr_rate_numer,
-                L_mott_numer,
-                L_mott_denom1,
-                L_mott_denom2,
-                L_sr_joy_numer,
+            typed_layer_rows(
+                (
+                    L_Js,
+                    L_Zs,
+                    L_ks,
+                    L_coeffs,
+                    L_E_cross,
+                    L_ncm3,
+                    L_sr_rate_numer,
+                    L_mott_numer,
+                    L_mott_denom1,
+                    L_mott_denom2,
+                    L_sr_joy_numer,
+                )
+            )
+            + (
                 False,  # This geometry-only fixture exercises reference stopping.
                 np.zeros(n_layers, dtype=np.int32),
                 np.zeros((n_layers, 1)),

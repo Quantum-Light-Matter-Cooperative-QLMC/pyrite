@@ -19,7 +19,11 @@ import pandas as pd
 
 from .._util.formatting import fmt_thickness
 from ..montecarlo import tilted_geometry
-from ..montecarlo.runner.case_tables import _case_inelastic_kwargs, _case_stopping_tables
+from ..montecarlo.runner.case_tables import (
+    _case_inelastic_kwargs,
+    _case_radiative_kwargs,
+    _case_stopping_tables,
+)
 from ..montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from ..results import records, records_for_cases, selection_score
 from ._common import (
@@ -377,6 +381,9 @@ def _trajectory_data(
             if case.get("inelastic_model") is not None
             else {}
         ),
+        # The case's radiative model and its BremsLib tables, as the runner
+        # passes them; omitting them made "auto" fall back to uncoupled.
+        **_case_radiative_kwargs(case),
     )
     return _trajectory_from_transport(case, segs, beam, n_hat, total_thickness_ang)
 
