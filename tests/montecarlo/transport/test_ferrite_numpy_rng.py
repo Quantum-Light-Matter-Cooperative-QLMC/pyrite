@@ -311,3 +311,27 @@ def test_planar_jump_history_parity(native, monkeypatch):
         result = np.asarray(getattr(actual, field.name))
         np.testing.assert_array_equal(result, reference, strict=True)
         assert result.tobytes() == reference.tobytes()
+
+
+def test_sauter_rejection_replays_draw_counts_and_next_philox_word(native):
+    from pyrite.materials.crystal import M_E_EV
+    from pyrite.montecarlo.transport.photoelectric import _sauter_delta
+    from pyrite.montecarlo.transport.photon_sampling import MAX_REJECTIONS, UniformDraws
+
+    streams, _ = native.philox_flight(list(range(128)))
+    rejected = False
+    for key, stream in enumerate(streams):
+        ref = np.random.Generator(np.random.Philox(key=key))
+        ref.random(2)
+        draws = UniformDraws(iter(ref.random, None))
+        for kinetic in (0.0, 1e-6, 1e3, 511e3, 1e8, 1e11):
+            prior = draws.count
+            expected = _sauter_delta(kinetic, draws)
+            delta, count = stream.sauter_delta(kinetic / M_E_EV, MAX_REJECTIONS)
+            assert delta == expected
+            assert count == draws.count - prior
+            rejected |= count > 2
+        np.testing.assert_array_equal(stream.random(5), ref.random(5))
+    assert rejected
+    with pytest.raises(RuntimeError, match="rejection budget"):
+        streams[0].sauter_delta(1.0, 0)

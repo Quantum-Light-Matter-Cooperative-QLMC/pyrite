@@ -17,6 +17,7 @@ pub mod groove;
 pub mod hard_inelastic;
 pub mod mixed_elastic;
 pub mod moment_lookup;
+pub mod photoelectric;
 pub mod photon_navigation;
 pub mod radiative;
 pub mod stopping;

@@ -147,3 +147,22 @@ def test_rejection_exhaustion_is_an_error(monkeypatch, atom):
     monkeypatch.setattr(photo, "MAX_REJECTIONS", 0)
     with pytest.raises(RuntimeError, match="budget"):
         photo.sample_photoelectric("Be", 1000, [0, 0, 1], atom, 1, [0])
+
+
+def test_queue_shell_distribution_tracks_energy_and_relaxation(atom):
+    cache = {}
+    for energy in (1000.0, 1000.0, 50.0, 100.0, 1000.0):
+        # At 50 eV only the outer shell is accessible. At 100 eV the
+        # inner shell is accessible but leaves no electron kinetic energy.
+        args = ("Be", energy, [0, 0, 1], atom, 1, [0.0] * 8)
+        reference = photo.sample_photoelectric(*args)
+        event = photo._sample_photoelectric(*args, shell_cache=cache)
+        assert event.subshell_designator == reference.subshell_designator
+        assert event.electron_energy_eV == reference.electron_energy_eV
+        assert event.draws_used == reference.draws_used
+        np.testing.assert_array_equal(event.electron_direction, reference.electron_direction)
+    changed = replace(
+        atom, subshells=(replace(atom.subshells[0], binding_energy_eV=99), atom.subshells[1])
+    )
+    with pytest.raises(ValueError, match="binding energies"):
+        photo._sample_photoelectric("Be", 1000.0, [0, 0, 1], changed, 1, [], shell_cache=cache)

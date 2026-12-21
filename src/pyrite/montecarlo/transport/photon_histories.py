@@ -9,6 +9,7 @@ an explicit CUDA backend uses device flights/final states with host orchestratio
 Coordinates are sample-frame Å, energies eV.
 """
 
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import fsum
@@ -25,7 +26,7 @@ from ...photon_arrival import advance_photon_clock
 from ..eadl_relaxation import EADLRelaxation, load_eadl_relaxation
 from ._photon_geometry import PhotonGeometry
 from .pair_production import PAIR_THRESHOLD_EV, _mix, sample_pair
-from .photoelectric import sample_photoelectric
+from .photoelectric import _sample_photoelectric
 from .photon_navigation import (
     PHOTON_CHANNEL_ORDER,
     PhotonBox,
@@ -239,10 +240,11 @@ class _Queue:
     exits: list[tuple] = field(default_factory=list)
     charged: list[tuple] = field(default_factory=list)
     interactions: list[tuple] = field(default_factory=list)
-    terms: dict[str, list[list[float]]] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        self.terms = {name: [[] for _ in self.histories] for name in _LEDGER_TERMS}
+    # Most histories contribute to only one or two ledger columns.
+    terms: dict[str, defaultdict[int, list[float]]] = field(
+        default_factory=lambda: {name: defaultdict(list) for name in _LEDGER_TERMS}
+    )
+    photo_shells: dict = field(default_factory=dict)
 
     def book(self, name: str, row: int, energy_eV: float) -> None:
         self.terms[name][row].append(energy_eV)
@@ -324,8 +326,15 @@ def _photoabsorb(queue, parent: _Photon, channel, element, relaxation, rng, posi
     """
     cutoff = min(queue.photon_cutoff_eV, queue.electron_cutoff_eV)
     draws = iter(rng.random, None)
-    event = sample_photoelectric(
-        element, parent.energy, parent.direction, relaxation, cutoff, draws
+    event = _sample_photoelectric(
+        element,
+        parent.energy,
+        parent.direction,
+        relaxation,
+        cutoff,
+        draws,
+        shell_cache=queue.photo_shells,
+        sauter=getattr(rng, "sauter_delta", None),
     )
     queue.particle(
         parent, 0, ELECTRON, channel, position, event.electron_direction,
@@ -806,10 +815,18 @@ def _assemble(queue: _Queue, rows, incident) -> PhotonHistories:
         totals = np.empty(rows.size)
         totals[rows] = incident
     else:
-        totals = np.array([fsum(incident[rows == r]) for r in range(queue.histories.size)])
+        # Preserve source order within each history without rescanning the
+        # entire incident array once per history.
+        grouped = [[] for _ in queue.histories]
+        for row, value in zip(rows, incident, strict=True):
+            grouped[row].append(value)
+        totals = np.array([fsum(values) for values in grouped])
     ledger["incident_eV"] = totals
     for name in _LEDGER_TERMS:
-        ledger[name] = np.array([fsum(values) for values in queue.terms[name]])
+        column = np.zeros(queue.histories.size)
+        for row, values in queue.terms[name].items():
+            column[row] = fsum(values)
+        ledger[name] = column
     ledger["complete"] = ledger["unresolved_eV"] == 0.0
     return PhotonHistories(exits, charged, interactions, ledger)
 

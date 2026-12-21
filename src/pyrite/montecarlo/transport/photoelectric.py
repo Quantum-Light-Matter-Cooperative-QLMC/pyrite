@@ -95,11 +95,10 @@ def sample_photoelectric(
     Zero total accessible photoionization rate fails instead of inventing a hole.
     Validation: photon-photoelectric-sampling
     """
-    ray = incident_ray(energy_eV, direction)
-    if _atomic_number(element) != relaxation.atomic_number:
-        raise ValueError("photoelectric element does not match the EADL relaxation data")
-    if not np.isfinite(cutoff_eV) or cutoff_eV <= 0:
-        raise ValueError("relaxation cutoff must be finite and positive")
+    return _sample_photoelectric(element, energy_eV, direction, relaxation, cutoff_eV, uniforms)
+
+
+def _shell_distribution(element, energy_eV, relaxation):
     designators, rates = subshell_photoionization_cross_sections_ang2(element, energy_eV)
     binding = {s.shell_designator: s.binding_energy_eV for s in relaxation.subshells}
     if any(d not in binding for d in designators):
@@ -109,12 +108,38 @@ def sample_photoelectric(
     ):
         raise ValueError("EPDL and EADL binding energies must match")
     rates = np.where([energy_eV >= binding[d] for d in designators], rates, 0.0)
-    cumulative = cumulative_weights(rates)
+    return designators, binding, cumulative_weights(rates)
+
+
+def _sample_photoelectric(
+    element, energy_eV, direction, relaxation, cutoff_eV, uniforms, *, shell_cache=None, sauter=None
+):
+    ray = incident_ray(energy_eV, direction)
+    if _atomic_number(element) != relaxation.atomic_number:
+        raise ValueError("photoelectric element does not match the EADL relaxation data")
+    if not np.isfinite(cutoff_eV) or cutoff_eV <= 0:
+        raise ValueError("relaxation cutoff must be finite and positive")
+    # A queue owns one relaxation model per element. Keep only the last
+    # exact energy per element, so continuum sources cannot grow the cache.
+    cached = None if shell_cache is None else shell_cache.get(element)
+    if cached is None or cached[0] != energy_eV or cached[1] is not relaxation:
+        distribution = _shell_distribution(element, energy_eV, relaxation)
+        if shell_cache is not None:
+            shell_cache[element] = (energy_eV, relaxation, distribution)
+    else:
+        distribution = cached[2]
+    designators, binding, cumulative = distribution
     draws = UniformDraws(uniforms)
     primary = designators[select_interval(cumulative, next(draws))]
     kinetic = energy_eV - binding[primary]
     if kinetic > 0:
-        delta = _sauter_delta(kinetic, draws)
+        if sauter is None:
+            delta = _sauter_delta(kinetic, draws)
+        else:
+            # The native generator backs this same iterator. Leave its next
+            # draw for the azimuth, then continue into the EADL cascade.
+            delta, consumed = sauter(kinetic / M_E_EV, MAX_REJECTIONS)
+            draws.count += consumed
         electron, _ = scatter_direction(ray, delta, 2 * np.pi * next(draws))
     else:
         electron = ray.copy()

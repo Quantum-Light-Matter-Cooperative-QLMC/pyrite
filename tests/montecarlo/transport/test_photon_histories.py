@@ -310,3 +310,15 @@ def test_empty_batch_is_valid():
     assert histories.exits["energy_eV"].shape == (0,)
     assert histories.exits["direction"].shape == (0, 3)
     assert histories.ledger["history_id"].size == 0
+
+
+def test_interleaved_sources_retain_small_energy_terms_in_sorted_histories():
+    batch = list(_beam(6, 1e4))
+    batch[3] = np.array([1e16, 1, 1, 1, 1, 1], dtype=float)
+    batch[4] = np.array([9, 3, 9, 9, 3, 9])
+    batch[5] = np.arange(6)
+    ledger = _track(batch, []).ledger
+    np.testing.assert_array_equal(ledger["history_id"], [3, 9])
+    for name in ("incident_eV", "escaped_eV"):
+        np.testing.assert_array_equal(ledger[name], [2e4, 1e20 + 30000.0])
+    np.testing.assert_array_equal(ledger["deposited_eV"], [0.0, 0.0])

@@ -11,7 +11,9 @@ use numpy::{
     Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyUntypedArray,
     PyUntypedArrayMethods, ndarray::Array2,
 };
-use pyo3::exceptions::{PyIndexError, PyKeyError, PyMemoryError, PyOverflowError, PyValueError};
+use pyo3::exceptions::{
+    PyIndexError, PyKeyError, PyMemoryError, PyOverflowError, PyRuntimeError, PyValueError,
+};
 use pyo3::prelude::*;
 use pyo3::sync::MutexExt;
 use pyo3::types::{PyBytes, PyDict, PyFloat, PyInt};
@@ -147,6 +149,23 @@ impl NumpyGenerator {
             .expect("generator lock poisoned")
             .random();
         Ok(PyFloat::new(py, value).into_any())
+    }
+
+    /// Consume proposal pairs on the flight stream, without prefetching cascade draws.
+    fn sauter_delta(&self, py: Python<'_>, reduced: f64, attempts: u32) -> PyResult<(f64, usize)> {
+        if !reduced.is_finite() || reduced < 0.0 {
+            return Err(PyValueError::new_err(
+                "expected finite nonnegative reduced energy",
+            ));
+        }
+        let mut rng = self
+            .generator
+            .lock_py_attached(py)
+            .expect("generator lock poisoned");
+        ferrite_transport::photoelectric::sauter_delta(reduced, attempts as usize, || rng.random())
+            .ok_or_else(|| {
+                PyRuntimeError::new_err("photoelectron angular rejection budget exhausted")
+            })
     }
 
     /// Draw a standard normal or a one-dimensional float64 array.
