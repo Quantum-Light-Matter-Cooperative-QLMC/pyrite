@@ -243,6 +243,30 @@ On the 1 MeV case the analog production pass was timed after #1390 and #1392 mad
 
 `reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
 
+### HOPG orientation pilots on CPU
+
+Keep analog scoring for the tested 1 µm HOPG scenes. At 30 and 300 keV,
+analog had the lowest projected cost for both CXR band yield and Eagle XO
+charge across all seven orientation routes. The comparison used analog,
+cone splitting, roulette (floor 0.5) and both together. Each arm ran 128
+primaries per seed, with seed 0 for warm-up and seeds 1–16 paired across
+arms. Projected cost is mean run time times the across-seed sample
+variance. It assumes negligible bias and excludes offline detector analysis.
+
+The largest apparent window gain was 1.044× for split-only yield from
+4,500 to below 5,350 eV at 300 keV with quadrature roll and deterministic
+tilt. Its paired bootstrap 95% interval was 0.914–1.261×. Only two seeds
+produced copies. The windows were chosen using the same pilot spectra and
+can mix reflection families. These measurements do not establish a gain
+at equal precision or qualify individual line widths.
+
+Reproduce the four arms with `checks/orientation_roulette_1535.py` on the
+explicit 10 eV grid. Run `pixi run --locked python -m checks.orientation_observables_1535`
+on the saved JSON files for window moments and BN-coated Eagle XO charge
+from CXR alone. The charge integrates the full bin means before exposure
+or acquisition noise. [Pilot settings and results](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1535)
+include the separate 5 MeV h-BN control, where rare events limit inference.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.
