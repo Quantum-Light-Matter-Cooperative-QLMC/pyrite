@@ -205,7 +205,7 @@ def _(ListedColormap, PlanarPose, aim, colors, fixture, mo, np, plt):
     return labels, section_view, section_x_mm, section_z_mm
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(labels, mo, np, section_view, section_x_mm, section_z_mm):
     _inside = section_view.value.get_mask(*np.meshgrid(section_x_mm, section_z_mm))
     if _inside.any():

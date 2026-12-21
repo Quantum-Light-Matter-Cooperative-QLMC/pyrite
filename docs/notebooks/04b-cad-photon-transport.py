@@ -354,7 +354,7 @@ def _(chords_mm, clear, mo, np, plt, samples, y_mm):
     return beam_rows, passage_view
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(beam_rows, clear, mo, np, passage_view, samples, y_mm):
     _fraction = clear / samples
     _picked = passage_view.value.get_mask(_fraction, beam_rows)
