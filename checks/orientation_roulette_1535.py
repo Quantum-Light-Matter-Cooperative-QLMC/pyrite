@@ -6,6 +6,8 @@ mean, relative to the analog mean squared. At fixed population, time
 times variance estimates the cost of equal absolute precision under
 independent replication. The projection assumes negligible bias. Keep
 paired differences and raw observations for judging that assumption.
+With --families, time retained transport and full scoring only. Replay
+basal and nonbasal lines separately on that transport after timing.
 No production verdict or adaptive coverage claim.
 """
 
@@ -23,6 +25,7 @@ from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.config import FiberAverage
 from pyrite.detectors import EnergyBins
+from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case
 from pyrite.montecarlo.runner import run_case
 from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
@@ -61,7 +64,59 @@ def scene(energy, route, n):
     return case
 
 
-def measure(base, arm, seed):
+def _moments(grid, spec):
+    """Uniform bin means, including both endpoint bins."""
+    weight = spec * (grid[1] - grid[0])
+    total = float(weight.sum())
+    if not total > 0:
+        raise ValueError("no line signal in the chosen band")
+    center = float(weight @ grid / total)
+    return total, center, float(np.sqrt(weight @ (grid - center) ** 2 / total))
+
+
+def _family_replay(case, transport, full):
+    """Replay only the line tally on each closed subset, in a single-process CPU pilot."""
+    from unittest.mock import patch
+
+    from pyrite.montecarlo.runner import fiber_emission
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    domain = fiber_emission.fiber_domain(case)
+    original = fiber_emission.fiber_lines
+
+    def lines(segs, grid, request, n_hat, layers, groove, Ne, extras, tables):
+        args = segs, grid, request, n_hat, layers, groove, Ne, extras, tables
+        if (extras[1] or {}).get("mass_only"):
+            return original(*args)
+        # Scope the subset to line scoring. Continuum and screen see the full model.
+        with patch.object(fiber_emission, "fiber_domain", return_value=subset):
+            return original(*args)
+
+    grid = np.asarray(full["E_grid"])
+    total = np.zeros_like(grid)
+    metrics = {}
+    for name, basal in (("basal", True), ("nonbasal", False)):
+        subset = domain.model.domain(h for h in domain.hkls if (h[:2] == (0, 0)) == basal)
+        with patch.object(fiber_emission, "fiber_lines", lines):
+            part = runner._spectrum_case(case, transport)
+        for key in ("line_roulette", "cone_split", "brem_lattice_share"):
+            if part.get(key) != full.get(key):
+                raise ValueError(f"{name} replay changed {key}")
+        for key in ("E_grid", "brem", "brem_wide"):
+            np.testing.assert_array_equal(part[key], full[key])
+        spectrum = np.asarray(part["spec"])
+        total += spectrum
+        metrics[f"{name}_yield"], metrics[f"{name}_centroid_eV"], metrics[f"{name}_rms_eV"] = (
+            _moments(grid, spectrum)
+        )
+        metrics[f"{name}_hkls"] = subset.hkls
+    residual = float(np.max(np.abs(total - full["spec"])) / np.max(full["spec"]))
+    if not residual <= FOURIER_RESIDUAL_TOL:
+        raise ValueError(f"family sum disagrees with full spectrum: {residual}")
+    return dict(family_peak_residual=residual, **metrics)
+
+
+def measure(base, arm, seed, *, families=False):
     case = {**base, "seed": seed}
     if arm in ("split", "combined"):
         thick = case["E0_keV"] == 5000
@@ -77,23 +132,22 @@ def measure(base, arm, seed):
             case["line_roulette"]["model"] = SPLIT_ROULETTE_MODEL
     request = Case(**case)
     start = perf_counter()
-    result = run_case(request, transport_core="per-electron")
+    if families:
+        transport = runner._transport_case(request, transport_core="per-electron")
+        result = runner._spectrum_case(request, transport)
+    else:
+        result = run_case(request, transport_core="per-electron")
     elapsed = perf_counter() - start
     grid = np.asarray(result["E_grid"])
     spec = np.asarray(result["spec"])
-    # Uniform bin means. Report band moments only, including overlapping peaks.
-    weight = spec * (grid[1] - grid[0])
-    total = float(weight.sum())
-    if not total > 0:
-        raise ValueError("no line signal in the chosen band")
-    center = float(weight @ grid / total)
+    total, center, width = _moments(grid, spec)
     # Unlike yield_band, these are whole-profile masses. Compare roulette
     # with its own unthinned screen, conditional on this transport and seed.
     screen = result.get("line_roulette")
-    audit = {}
+    audit = _family_replay(request, transport, result) if families else {}
     if screen is not None:
         n = case["Ne"]
-        audit = dict(
+        audit.update(
             mass_error=(screen["line_mass_estimate"] - screen["line_mass_analog"]) / n,
             predicted_variance=screen["added_mass_variance"] / n**2,
         )
@@ -105,7 +159,7 @@ def measure(base, arm, seed):
         at_floor=result.get("line_roulette", {}).get("primaries_at_floor", 0),
         yield_band=total,
         centroid_eV=center,
-        rms_width_eV=float(np.sqrt(weight @ (grid - center) ** 2 / total)),
+        rms_width_eV=width,
         spectrum=spec.tolist(),
         **audit,
     )
@@ -166,9 +220,14 @@ def main():
     parser.add_argument(
         "--first-seed", type=int, default=1, help="First measured seed (0 warms up)"
     )
+    parser.add_argument(
+        "--families", action="store_true", help="Replay basal and nonbasal fiber lines after timing"
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     args = parser.parse_args()
+    if args.families and args.route not in FIBER_ROUTES:
+        parser.error("--families requires a fiber route")
     if args.first_seed < 1:
         parser.error("first measured seed must be positive")
     if args.seeds < 2 or args.histories < 4:
@@ -178,11 +237,18 @@ def main():
     measured = range(args.first_seed, args.first_seed + args.seeds)
     for seed in chain((0,), measured):
         for arm in np.roll(ARMS, seed % len(ARMS)).tolist():
-            row = measure(base, arm, seed)
+            row = measure(base, arm, seed, families=args.families)
             if seed:
                 rows.append(row)
         print("completed seed", seed, flush=True)
-    metrics = summary(rows)
+    keys = ["yield_band", "centroid_eV", "rms_width_eV"]
+    if args.families:
+        keys.extend(
+            f"{part}_{key}"
+            for part in ("basal", "nonbasal")
+            for key in ("yield", "centroid_eV", "rms_eV")
+        )
+    metrics = summary(rows, keys)
     payload = dict(
         config=vars(args),
         warmup_seed=0,

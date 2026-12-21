@@ -30,7 +30,8 @@ def test_paired_seed_window(monkeypatch, tmp_path, first):
     monkeypatch.setattr(pilot, "scene", lambda *_: {})
     calls = []
 
-    def measure(base, arm, seed):
+    def measure(base, arm, seed, *, families):
+        assert not families
         calls.append((seed, arm))
         row = dict(arm=arm, seed=seed, seconds=1, yield_band=seed, centroid_eV=1, rms_width_eV=2)
         if arm in ("roulette", "combined"):
@@ -57,3 +58,30 @@ def test_paired_seed_window(monkeypatch, tmp_path, first):
                 second_moment_se=0.5,
             )
         )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("route", ["fiber-mc", "joint"])
+@pytest.mark.parametrize("arm", pilot.ARMS)
+def test_family_replay_keeps_full_screen(route, arm):
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+
+    base = pilot.scene(30, route, 16)
+    with bin_reduction_override("pairs"):
+        full = pilot.measure(base, arm, 1)
+        replay = pilot.measure(base, arm, 1, families=True)
+    assert replay["copies"] == full["copies"]
+    assert (replay["copies"] > 0) == (arm in ("split", "combined"))
+    assert replay["at_floor"] == full["at_floor"]
+    if arm in ("roulette", "combined"):
+        assert replay["at_floor"] > 0
+        assert replay["mass_error"] == full["mass_error"]
+    assert replay["spectrum"] == full["spectrum"]
+    assert all(h[:2] == (0, 0) for h in replay["basal_hkls"])
+    assert all(h[:2] != (0, 0) for h in replay["nonbasal_hkls"])
+    assert replay["family_peak_residual"] < 1e-10
+    assert replay["basal_yield"] > 0
+    assert replay["nonbasal_yield"] > 0
+    assert replay["basal_yield"] + replay["nonbasal_yield"] == pytest.approx(
+        full["yield_band"], rel=1e-10, abs=0
+    )
