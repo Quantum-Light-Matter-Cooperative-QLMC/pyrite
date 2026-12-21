@@ -197,6 +197,9 @@ version = "0.1.0"
 [[package]]
 name = "ferrite-detectors"
 version = "0.1.0"
+dependencies = [
+ "ferrite-special",
+]
 
 [[package]]
 name = "ferrite-materials"

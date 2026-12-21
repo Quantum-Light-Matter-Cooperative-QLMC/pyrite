@@ -204,15 +204,16 @@ pub fn erfc(a: f64) -> f64 {
 
 /// Error function, the integral of `2 exp(-t²) / sqrt(pi)` from zero to `x`.
 #[must_use]
+#[inline]
 pub fn erf(x: f64) -> f64 {
-    if x.is_nan() {
-        return f64::NAN;
+    let a = x.abs();
+    // erfc(6) < exp(-36) / (6 sqrt(pi)) < 2^-54, half the gap
+    // from 1 to its predecessor. Only erf can discard this tail.
+    if a >= 6.0 {
+        return 1.0_f64.copysign(x);
     }
-    if x < 0.0 {
-        return -erf(-x);
-    }
-    if x.abs() > 1.0 {
-        return 1.0 - erfc(x);
+    if a > 1.0 {
+        return (1.0 - erfc(a)).copysign(x);
     }
     let z = x * x;
     x * polevl(z, &NDTR_T) / p1evl(z, &NDTR_U)
@@ -363,6 +364,9 @@ mod tests {
 
     #[test]
     fn special_values_follow_scipy() {
+        assert!(erf(f64::NAN).is_nan());
+        assert_eq!(erf(f64::NEG_INFINITY), -1.0);
+        assert_eq!(erf(f64::INFINITY), 1.0);
         assert_eq!(ndtri(0.0), f64::NEG_INFINITY);
         assert_eq!(ndtri(1.0), f64::INFINITY);
         assert_eq!(ndtri(0.5), 0.0);
@@ -371,6 +375,18 @@ mod tests {
         assert_eq!(ndtr(f64::NEG_INFINITY), 0.0);
         assert_eq!(erfc(-40.0), 2.0);
         assert_eq!(erf(-0.0).to_bits(), (-0.0f64).to_bits());
+    }
+
+    #[test]
+    fn erf_saturates_without_truncating_erfc() {
+        for x in [5.8_f64, 6.0_f64.next_down(), 6.0, 6.0_f64.next_up()] {
+            let tail = erfc(x);
+            assert!(tail > 0.0);
+            assert_eq!(erf(x), 1.0 - tail);
+            assert_eq!(erf(-x), -erf(x));
+        }
+        assert!(erf(5.8) < 1.0);
+        assert_eq!(erf(6.0), 1.0);
     }
 
     #[test]

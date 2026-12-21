@@ -9,3 +9,4 @@ pub mod gaussian;
 pub mod graded;
 pub mod si_sensor;
 pub mod tabulated;
+pub mod timepix;
