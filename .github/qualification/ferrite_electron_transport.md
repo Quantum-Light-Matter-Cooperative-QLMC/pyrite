@@ -167,16 +167,270 @@ It reuses both bound endpoints and skips row-start elastic rates when
 the step already uses bounds. A compound C1 = 0 replay test covers
 the fallback to detailed scattering.
 
-## Open qualification
+## Remaining CPU optimizations and CUDA decision (#2153)
 
-The copied arm is ready for local correctness comparisons at the host-pass
-boundary. The prepared immutable model handle and delivery of owned columns
-through the scorer are follow-up work. Compare fixed and dynamic assignment
-only if matched runs show history imbalance. The joined CUDA tests still need
-to verify retirement through upload and scoring, cancellation and scorer
-failure, queue pressure, and OOM retry. Remote runs must establish warm
-time-to-precision, core-seconds, memory and device timeline attribution
-against the existing feeder and resident CUDA controls. The CPU timings do not establish production readiness on CUDA.
+**Keep Numba as default.** For this 300 keV Si workload, use accounted
+Ferrite transport with a four-history cap and Numba scoring as the CPU
+comparison point. The best new lead is resolving configuration once per
+case. It benefits both engines. There is no evidence here to change the
+CUDA feeder.
+
+[Paired probe](ferrite_electron_cpu.py) · [raw measurements](ferrite_electron_cpu.json.gz)
+· [node-ordering probe](ferrite_electron_nodes.rs)
+
+### Whole cases and scoring
+
+Warm medians in ms. N and F denote compiled Numba and Ferrite, transport
+first. F transport here uses the accounted column allocator. The final
+column gives the paired cost of switching scorers at fixed F transport,
+median [min, max] of FF minus FN in ms. Pair by round, not by sorted time.
+Every scorer saw identical segment-array fingerprints for its fixture.
+
+| Case | CPUs | Pairs | NN | NF | FN | FF | FF − FN |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Si, 24 bins | 1 | 5 | 246.89 | 251.94 | 209.70 | 218.19 | +6.64 [−5.93, 8.78] |
+| Si, 192 bins, repeat | 1 | 7 | 504.53 | 511.46 | 466.09 | 464.23 | −4.47 [−188.25, 115.74] |
+| Si, 24 bins | 4 | 5 | 271.78 | 313.92 | 226.68 | 261.83 | +37.79 [31.72, 49.56] |
+| Si, 192 bins | 4 | 5 | 338.39 | 341.20 | 300.27 | 303.97 | +3.70 [−0.75, 14.23] |
+| MoS₂/Si, 24 bins | 1 | 5 | 96.50 | 96.97 | 95.19 | 96.55 | +1.36 [−0.01, 2.48] |
+| Si, exact moments | 1 | 5 | 642.82 | 668.71 | 383.09 | 401.21 | +15.69 [−207.95, 23.81] |
+| Si, secondary cascade | 1 | 7 | 127.19 | 128.28 | 113.00 | 116.31 | +1.86 [−63.88, 4.89] |
+
+The first one-core wide run was unstable. FN spanned 477–818 ms, FF
+466–923 ms, with a paired median of +105 ms. The repeat reversed that
+median. Retain both runs and call this inconclusive. On four cores the
+wide FN run took 0.447 core-s versus 0.466 on one in the repeat. Narrow
+FN used 0.280 versus 0.210 core-s. Process CPU divided by wall averaged
+about 1.49 and 1.23 cores respectively at the four-core budget (ratios of
+medians). These are separate allocations on a shared laptop.
+
+For each run the **fastest median** below gives absolute whole /
+transport / spectrum ms. Other entries give differences of medians
+relative to it. They need not sum or match the median paired differences.
+
+| Run | NN | NF | FN | FF |
+| --- | ---: | ---: | ---: | ---: |
+| 24 bins, 1 CPU | +37.2 / +34.7 / +2.8 | +42.2 / +33.1 / +9.1 | **209.7 / 84.1 / 124.8** | +8.5 / −0.2 / +7.8 |
+| 192 bins, 1 CPU repeat | +40.3 / +39.1 / +0.6 | +47.2 / +36.8 / +11.6 | +1.9 / +5.5 / −9.5 | **464.2 / 97.8 / 365.5** |
+| 24 bins, 4 CPUs | +45.1 / +40.2 / +3.8 | +87.2 / +42.0 / +42.5 | **226.7 / 102.7 / 124.1** | +35.2 / −0.2 / +35.7 |
+| 192 bins, 4 CPUs | +38.1 / +36.1 / +1.7 | +40.9 / +38.0 / +2.3 | **300.3 / 94.7 / 204.9** | +3.7 / +1.0 / +2.3 |
+| MoS₂/Si | +1.3 / +0.5 / +0.9 | +1.8 / +1.1 / +1.0 | **95.2 / 62.8 / 32.0** | +1.4 / +0.5 / +1.5 |
+| Exact | +259.7 / +259.2 / +1.4 | +285.6 / +254.5 / +15.8 | **383.1 / 244.5 / 137.4** | +18.1 / +7.2 / +13.4 |
+| Cascade | +14.2 / +12.1 / +1.2 | +15.3 / +11.6 / +2.7 | **113.0 / 85.0 / 28.7** | +3.3 / +0.5 / +3.0 |
+
+Narrow one-core Si FN spectrum included 0.074 ms setup and 0.017 ms
+reduction. NN and NF whole paired penalties relative to FN were +36.88
+[24.45, 39.80] and +41.61 [31.04, 47.19] ms. The process peaked at
+532,344 KiB.
+
+**Ranked decisions for further work**
+
+1. **Pursue case-local config reuse after review.** A diagnostic found
+   eight reads of the 26,380-byte local TOML store on Si and 18 on MoS₂/Si.
+   A fresh memoized `console.config._read_store` per call cut FN read time
+   from 24.13 to 3.00 ms and 58.97 to 3.27 ms respectively. Seven shuffled
+   rounds gave the following whole-case results. Cache creation and patch
+   installation were outside timing, the first read was inside. Validate
+   empty stores and changes between cases before adopting this optimization.
+   Avoid retaining operator settings across runs.
+
+   | Fixture | NN → NN with reuse (ms) | FN → FN with reuse (ms) | Paired FN saving (ms) |
+   | --- | ---: | ---: | ---: |
+   | Si | 293.90 → 263.25 | 241.33 → 224.84 | 15.73 [−83.90, 32.95] |
+   | MoS₂/Si | 104.52 → 46.46 | 104.94 → 45.78 | 59.37 [54.07, 122.01] |
+
+   Reuse won 6/7 and 7/7 FN pairs. On the layered case it also won
+   every NN pair. The small difference between engines there is less
+   compelling than the effect of local configuration.
+2. **Retain small batches for this fixture.** Reject widening after a
+   four-history probe here. Revisit sizing with a pilot that predicts
+   long histories well enough to avoid replay (measurements below).
+3. **Defer streaming exact moments** to workloads requiring exact
+   quadrature. The isolated ordering test below justifies a whole-case
+   experiment there. Keep the prepared model and its identity unchanged.
+4. **Reject a blanket fused-scorer switch.** On narrow Si, two native
+   calls took 51.49 ms versus 45.34 ms in 366 Numba tile calls. The wide
+   four-core kernels took 116.18 versus 113.75 ms. More workers or finer
+   tiles alone lack a new rationale (#1857, #1862). Defer row staging
+   changes until a caller can reuse the same rows or remove a gather.
+   BremsLib table staging already uses case constants. Each Si pass
+   gathered two blocks of incident/angle interpolation data, 32,204,936
+   logical bytes in total, costing 23.79 ms on narrow FN. This counts
+   array views too and does not measure DRAM bandwidth. Both scorers
+   consume these arrays. The wide Numba path already groups photon runs.
+5. **Defer binding and flight rewrites** until a profile isolates a
+   material repeat cost in the target workload. The checks below bound
+   the scope of each candidate.
+
+### Batching, claims and rejected work
+
+The unmodified #2152 baseline gave the following seven warm rounds.
+All settings scored 93,619 rows. First NN took 20.87 s with cold JIT,
+then copied and accounted Ferrite started in 244 and 220 ms with shared
+caches. The process peak including compilation was 846,660 KiB. Compare
+warm calls only.
+
+| Width / initial slots | Numba (ms) | Copied (ms) | Accounted (ms) | Paired Numba − accounted (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 4 / 512 | 257.74 | 237.94 | 221.42 | 39.08 [35.90, 61.56] |
+| 64 / 512 | 306.97 | 271.34 | 259.58 | 48.19 [46.24, 66.76] |
+| 4 / 1 | 265.51 | 241.30 | 223.27 | 42.71 [23.35, 100.25] |
+
+The separate copied launch trace at width four spent 40.28 ms in flight,
+1.87 ms converting, 4.18 ms scattering, 0.55 ms building descriptors and
+1.00 ms snapshotting. Temporary requests peaked at 8,533,420 B
+(113,014,188 B at width 64).
+
+The sizing run compared four accounted policies at the same 512 MiB
+scratch budget and 1.25× growth headroom. Warm timings use five rounds.
+Separate instrumented passes use the same 768 MiB token for batch work
+only. The flight column includes rejected flight. Rejected work lists
+all rows simulated on discarded launches followed by the prefixes actually
+stored. The core continues counting past capacity to size the retry.
+
+| Width / initial slots | Warm whole / transport (ms) | Launches | Rejected work / stored | Flight / rejected (ms) | Conversion / allocation within it (ms) | Join (ms) | Peak claim (B) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 / 512 | 220.76 / 88.01 | 18 | 10,963 / 5,916 | 39.49 / 4.49 | 4.31 / 2.07 | 1.17 | 25,277,422 |
+| 64 / 512 | 255.91 / 125.12 | 2 | 93,619 / 32,632 | 70.65 / 33.12 | 6.77 / 1.25 | 0.002 | 64,107,481 |
+| 4 / 1 | 223.80 / 89.21 | 18 | 10,963 / 3,872 | 37.57 / 3.79 | 3.87 / 1.83 | 1.36 | 25,277,422 |
+| 4 then 60 / 512 | 259.91 / 127.43 | 4 | 93,619 / 53,193 | 70.63 / 33.14 | 7.56 / 1.54 | 1.32 | 63,783,880 |
+
+At width four, capacity grew from 512 (or one) to 987 then 3,239.
+The probe also reached 987, then replayed all 60 remaining histories
+at 3,390. Its paired penalty was 41.23 [36.49, 107.97] ms. Starting
+width four at 4,096 saved one launch but the next batch still shrank to
+987 and overflowed. Seven paired savings were 3.52 [−4.65, 7.61] ms.
+Defer a larger initial capacity.
+
+As in #1858, a lone successful batch avoids the join. All policies kept
+12,638,565 B live at the Si reader. Joining 16 batches temporarily held
+both copies. Rust reuses one `Scratch` across lanes within each launch.
+Native vector reservation took 0.004–0.027 ms summed, excluding page
+touches. Defer cross-launch pooling until allocation or joins dominate.
+The layered FN trace spent 0.95 ms in table snapshots and about 0.30 ms
+in descriptors across six launches. Defer immutable handles until larger
+stacks raise this share materially.
+
+### Flight, cascade and scale limits
+
+- Rust `electron::plan_mixed` still brackets the shell window and each
+  element's elastic endpoints. `cores.py`, `_jit_kernel.py` and the mixed
+  helpers also evaluate those bounds. Retain the existing guarded panel
+  reuse, direct hard-fraction check, skipped redundant start rates, guided
+  inversion, stopping hints, paired moments and lazy cutoff. A shared
+  compound bracket needs equal knots and clamping semantics. Defer until
+  a soft mixed compound dominates flight. The C1 = 0 layered control
+  bypasses the soft planner. Rust's analytic SR rate still expresses the
+  energy factor per element where both Python kernels stage it outside
+  the loop. Defer until profiling a multi-element SR caller shows repeated
+  work after compilation. No SR LUT applies to coupled radiation or ELSEPA.
+- Exact Si FN spent 244.55 ms in transport versus 84.13 ms for prepared
+  in separate runs. Profiled flight took 185.60 versus 37.39 ms. This
+  compares costs across different moment policies, never interchangeable
+  physical outputs. Both `_jit_radiative._photon_nodes` and Rust sort,
+  deduplicate and restore the exact cutoff. Merging the ordered prefix
+  with four sorted extras matched Rust's output bits on 4,096 energies
+  from 2–300 keV, 1 keV cutoff, equal and unequal synthetic tips. Nine
+  alternating warm rounds of 65,536 sequences took 114 [98, 121] ns per
+  sequence streaming versus 300 [273, 309] ns constructing and consuming
+  vectors. The probe only covers finite ordered inputs. Require full
+  moment, sampler and event replay before changing either implementation.
+- Si hard-photon completion took 5.84 ms. The separate 19,272-row cascade
+  used three harvests (1.19 ms), a 0.46 ms generation join and 0.43 ms
+  completion. These timers exclude recursive transport. Defer native
+  secondary creation and photon completion until higher multiplicities
+  make that Python work material.
+- Accepted Si histories ranged from 427 to 2,712 rows (median 1,453).
+  Four contiguous groups of 16 would carry 22,627, 19,818, 27,073 and
+  24,101 rows. The binding runs one serial lane, so there is no parallel
+  flight queue to rebalance today. Peak batch claims stayed 25,277,422 B
+  on four cores. Defer dynamic assignment until a parallel producer
+  shows idle workers. #1795 establishes RNG shard addressing only. Full
+  producer replay, retry idempotence and ordered assembly remain unproven.
+
+### Reproduction and evidence boundaries
+
+Linux x86-64 7.0.0-48-generic, i7-13620H, Python 3.13.18, NumPy 2.5.5,
+Numba 0.68.1, rustc 1.93.1, maturin 1.16.0. Production code and bundled
+catalog pinned to PR #2152 at `767f07f08c76f52d8188b18d890817d2eed57164`,
+catalog tree `545a68cb44543f16dc95aaeb0d055620ae4ca4f3`.
+Release ABI3 wheel SHA-256
+`3c1d8eaf34f42cdb1c9244459c764c8b0a88970b0f728c403ac9849a7cdfc1f5`.
+The compressed JSON includes table digest maps, affinity, first calls,
+all warm pairs, process CPU ns, cumulative process peak RSS in KiB,
+phase seconds, array hashes, launch profiles and reservation snapshots.
+The baseline omits the original hostname and full case dump. The node
+log records round, streaming flag, elapsed ns and checksum. Round zero
+warms both arms.
+
+Use the 300 keV Si case above (seed 1469) with 24 or 192 geometric
+bins, or eight primaries and a 1 keV secondary threshold for the cascade.
+The layered case uses 16 primaries at 100 keV, seed 1432, a 1 µm MoS₂
+film on 10 µm Si at 30°, C1 = 0, C2 = 0.05, straggling off, prepared
+moments, 24 bins from 2 to 95 keV. All use CXR off. Run in a fresh
+locked worktree with reference tables, cached Cargo dependencies and
+maturin 1.16.0 on PATH. The commands unpack the wheel in that worktree's
+dedicated environment. The measurements used a local timing lock.
+
+```bash
+mkdir -p scratch
+pixi run --locked maturin build --release --locked --offline -j 3 \
+  -m native/ferrite/Cargo.toml -i python --out scratch
+site=$(pixi run --locked python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+pixi run --locked python -m zipfile -e scratch/pyrite_ferrite-*.whl "$site"
+export CODE_SHA=767f07f08c76f52d8188b18d890817d2eed57164
+export PYRITE_MC_BACKEND=cpu PYRITE_MATH=reproducible PYRITE_FP64=1
+export NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 RAYON_NUM_THREADS=1
+q=.github/qualification
+for mode in accounted attribution; do
+  taskset -c 2 pixi run --locked python "$q/ferrite_electron_copy.py" mixed \
+    "scratch/$mode.json" --mode "$mode" --repeats 7
+done
+for fixture in mixed sizing wide layered exact cascade preset memo layered-memo; do
+  n=5
+  case "$fixture" in cascade|preset|memo|layered-memo) n=7 ;; esac
+  taskset -c 2 pixi run --locked python "$q/ferrite_electron_cpu.py" \
+    "$fixture" "scratch/$fixture.json" --repeats "$n"
+done
+taskset -c 2 pixi run --locked python "$q/ferrite_electron_cpu.py" wide scratch/wide-repeat.json --repeats 7
+for fixture in mixed wide; do
+  NUMBA_NUM_THREADS=4 taskset -c 0,2,8,10 pixi run --locked python \
+    "$q/ferrite_electron_cpu.py" "$fixture" "scratch/$fixture-4.json"
+done
+deps=native/ferrite/target/release/deps
+lib=$(find "$deps" -name 'libferrite_transport-*.rlib')
+rustc --edition=2024 -O -D warnings -L dependency="$deps" --extern "ferrite_transport=$lib" \
+  "$q/ferrite_electron_nodes.rs" -o scratch/nodes
+taskset -c 2 scratch/nodes
+PYRITE_TEST_FERRITE_FLIGHT_SITE="$site" taskset -c 2 pixi run --locked test --slow \
+  tests/montecarlo/transport/test_ferrite_flight_oracle.py --durations=0
+```
+
+The probe checks dispatch separately from shuffled timing (seed 2153,
+baseline 1858). It observes the native mixed batch and allocation callback,
+and either Numba tiles or the native accumulator. All arm score hashes
+matched within each fixture, including replay. Diagnostic segment arrays
+matched exactly, including event order and cascade lineage. Cascade
+energy residual passed the existing relative 1e−9 gate. All 18 installed
+flight-oracle tests passed, including independent counter checks,
+straggling on/off, replay, compounds, SR and Mott. Counter evidence is
+from the oracle, since production batches do not export counters.
+
+**Keep the CUDA follow-up gated.** Each measured reservation closed
+with zero claims and zero reserved bytes. Ordinary CPU timings use the
+unreserved caller. The diagnostic scoped the token to the batch driver
+and tracked retained columns through their last reader. Cascade assembly
+can release them before scoring. A token around the entire CPU transport
+was refused by the hard-photon completion scratch guard. No pipeline
+memory bound follows from the batch measurements.
+
+The single-scattering HOPG CXR control in #2030 still favors dense Numba
+(1.970 s versus 2.786 s for six producers, resident CUDA 1.835 s).
+Nothing here addresses that regression. Reopen only with a supported
+producer change and matched reservations. Preserve that control and run
+a separate mixed CXR-off case. Queue stalls, upload overlap, last-reader
+release, cancellation, scorer failure and OOM retry still need remote
+evidence.
 
 ## HOPG CPU worker admission
 
