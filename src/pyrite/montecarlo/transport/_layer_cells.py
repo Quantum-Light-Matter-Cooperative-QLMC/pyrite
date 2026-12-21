@@ -12,6 +12,16 @@ from __future__ import annotations
 
 from numba import types
 from numba.extending import overload
+from numba.typed import List
+
+
+def typed_layer_rows(rows):
+    """Ragged per-layer lists as Numba typed lists for the lockstep cores.
+
+    Reflected Python lists are deprecated as Numba arguments; a typed list
+    indexes the same ragged rows.
+    """
+    return tuple(List(row) for row in rows)
 
 
 def layer_cell(table, layer, index):

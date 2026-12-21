@@ -30,6 +30,7 @@ from ._host_array_claims import (
     midpoint_host_energy,
     zero_host_vector,
 )
+from ._layer_cells import typed_layer_rows
 from ._lockstep_blocks import lockstep_rng, run_lockstep_blocks
 from .arguments import TransportInputs, resolve_cutoffs_by_electron, resolve_layers_and_elastic
 from .batching import (
@@ -1008,7 +1009,7 @@ def _run_lockstep_lut(t):
             lut.cdf,
             lut.alpha,
         ),
-        (s.L_Js, s.L_Zs, s.L_ks, s.L_coeffs, s.L_E_cross) + t.sbethe_group,
+        typed_layer_rows((s.L_Js, s.L_Zs, s.L_ks, s.L_coeffs, s.L_E_cross)) + t.sbethe_group,
         state,
         segments,
         straggling,
@@ -1031,7 +1032,7 @@ def _run_lockstep_exact(t):
         t.rng,
         control,
         _geometry(t, _ragged_n_el(t.stack)),
-        t.stack.layer_arrays + t.sbethe_group,
+        typed_layer_rows(t.stack.layer_arrays) + t.sbethe_group,
         t.stack.mott_group,
         state,
         segments,
@@ -1069,7 +1070,7 @@ def _run_grooved(t):
             vac_t0_buf,
             vac_id_buf,
         ),
-        t.stack.layer_arrays + t.sbethe_group,
+        typed_layer_rows(t.stack.layer_arrays) + t.sbethe_group,
         t.stack.mott_group,
         state,
         segments,
