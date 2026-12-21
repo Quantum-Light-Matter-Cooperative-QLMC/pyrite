@@ -5,6 +5,7 @@ from functools import partial
 import numpy as np
 
 from ...._backend import REAL, xp
+from ...._native_cpu import require_parallel_cxr_gather
 from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
 from . import _fused, _pair_mask
@@ -180,11 +181,7 @@ def _gather_line_tables(native, bracket, table_rows, *tables):
     if _ferrite_cxr_rayon():
         from numba import get_num_threads
 
-        gather = getattr(native, "line_gather_parallel", None)
-        if not callable(gather):
-            raise RuntimeError(
-                "PYRITE_FERRITE_CXR_RAYON=1 requires a Ferrite wheel with parallel CXR gather."
-            )
+        gather = require_parallel_cxr_gather(native)
         values = gather(*args, threads=get_num_threads())
     else:
         values = native.line_gather(*args)

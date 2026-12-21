@@ -28,6 +28,7 @@ _COMMANDS = {
     "curve": "pyrite.cli.commands.curve.command",
     "target": "pyrite.cli.commands.target.command",
     "tables": "pyrite.cli.commands.tables.command",
+    "doctor": "pyrite.cli.commands.doctor.command",
     "cache": "pyrite.cli.commands.cache.command",
 }
 
@@ -49,6 +50,7 @@ _COMMAND_HELP = {
     "curve": "Inspect tabulated instrument curves and their provenance.",
     "target": "Manage named reusable slab and stack targets.",
     "tables": "Inspect generated cross-section tables and external code trees.",
+    "doctor": "Report backend and Ferrite kernel availability.",
     "cache": "Inspect and clear compiled CPU/GPU kernel caches.",
 }
 
