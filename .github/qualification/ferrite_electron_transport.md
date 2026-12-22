@@ -367,21 +367,34 @@ Use the 300 keV Si case above (seed 1469) with 24 or 192 geometric
 bins, or eight primaries and a 1 keV secondary threshold for the cascade.
 The layered case uses 16 primaries at 100 keV, seed 1432, a 1 µm MoS₂
 film on 10 µm Si at 30°, C1 = 0, C2 = 0.05, straggling off, prepared
-moments, 24 bins from 2 to 95 keV. All use CXR off. Run in a fresh
-locked worktree with reference tables, cached Cargo dependencies and
-maturin 1.16.0 on PATH. The commands unpack the wheel in that worktree's
-dedicated environment. The measurements used a local timing lock.
+moments, 24 bins from 2 to 95 keV. All use CXR off. Start at the root
+of the checkout containing this report, with reference tables, cached
+Cargo dependencies and maturin 1.16.0 on PATH. The measured revision
+predates the probes and the rebase of #2152. The commands copy only the
+three probe files into a fresh worktree at that revision and unpack the
+wheel in its dedicated environment. The measurements used a local timing lock.
 
 ```bash
+set -eo pipefail
+pin=767f07f08c76f52d8188b18d890817d2eed57164
+git cat-file -e "$pin^{commit}" 2>/dev/null || git fetch origin "$pin"
+probes=$(git rev-parse HEAD)
+git worktree add --detach .worktrees/replay-2153 "$pin"
+cd .worktrees/replay-2153
+CODE_SHA=$(git rev-parse HEAD)
+export CODE_SHA
+test "$CODE_SHA" = "$pin"
+test "$(git rev-parse HEAD:src/pyrite/data/catalog)" = 545a68cb44543f16dc95aaeb0d055620ae4ca4f3
+q=.github/qualification
+git archive "$probes" "$q/ferrite_electron_copy.py" "$q/ferrite_electron_cpu.py" \
+  "$q/ferrite_electron_nodes.rs" | tar -x
 mkdir -p scratch
 pixi run --locked maturin build --release --locked --offline -j 3 \
   -m native/ferrite/Cargo.toml -i python --out scratch
 site=$(pixi run --locked python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
 pixi run --locked python -m zipfile -e scratch/pyrite_ferrite-*.whl "$site"
-export CODE_SHA=767f07f08c76f52d8188b18d890817d2eed57164
 export PYRITE_MC_BACKEND=cpu PYRITE_MATH=reproducible PYRITE_FP64=1
 export NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 RAYON_NUM_THREADS=1
-q=.github/qualification
 for mode in accounted attribution; do
   taskset -c 2 pixi run --locked python "$q/ferrite_electron_copy.py" mixed \
     "scratch/$mode.json" --mode "$mode" --repeats 7
