@@ -14,7 +14,7 @@ result does not depend on thread count.
 Non-uniform axes (#1390, #1392) take :func:`host_segmented_bin_mean_reduce`:
 the uniform runs of :func:`uniform_runs` share one line transform
 (:func:`host_fourier_runs_reduce`), and the remaining bins are gathered onto
-one axis (:func:`leftover_bins`) for one numba near/far call.
+one axis (:func:`leftover_bins`) for one host near/far call.
 
 Without these routes, CPU bin-mean scoring builds a dense ``(line, bin)``
 matrix, and its cost grows with lines × bins. With them, the cost grows
@@ -690,7 +690,7 @@ def host_segmented_bin_mean_reduce(E_res, a_width, weight, edges, inv_width, run
 
     A bin mean depends only on its own edges, so each uniform run of
     :func:`uniform_runs` takes :func:`host_fourier_bin_mean_reduce` on its
-    sub-axis, and the remaining bins one numba near/far call
+    sub-axis, and the remaining bins one host near/far call
     (:func:`leftover_bins`). A
     piecewise-uniform axis (as built from resonance-local grids) then costs a
     few transforms instead of ``lines * bins`` pairs.

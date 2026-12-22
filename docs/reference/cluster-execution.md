@@ -116,6 +116,13 @@ wheel with CXR support. The NumPy and CuPy routes remain the defaults. For
 same-host comparisons, set the same table catalog and worker limits in both
 arms. Some attenuation values can differ at floating-point rounding scale.
 
+CPU near/far CXR bin means automatically use Ferrite when the installed
+wheel supports parallel bin reduction. Each reduction uses the active
+Numba thread budget. Missing or older wheels fall back to Numba. To compare
+these paths, set `PYRITE_FERRITE_BIN_MEAN=0` for Numba or
+`PYRITE_FERRITE_BIN_MEAN=1` to require Ferrite. This switch is independent
+of `PYRITE_FERRITE_CXR` and leaves device scoring unchanged.
+
 For a Linux x86-64 gfx1151 target with a compatible amdgpu kernel driver, use
 
 ```bash

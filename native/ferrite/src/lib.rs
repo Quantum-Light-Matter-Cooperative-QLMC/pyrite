@@ -108,6 +108,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        si_sensor::timepix_split_fractions,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(
         line_interp::line_bracket_bucketed,
@@ -126,6 +130,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
+    // Older ABI-1 wheels have only the serial binding without a thread budget.
+    module.add(
+        "spectrum_near_far_bins_parallel",
+        module.getattr("spectrum_near_far_bins")?,
+    )?;
     module.add_function(wrap_pyfunction!(
         window_plan::spectrum_host_window_plan,
         module
@@ -177,6 +186,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
+    module.add_function(wrap_pyfunction!(rng::counter_normals, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
     module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;

@@ -262,8 +262,9 @@ fn contiguous<'a, T: Element>(name: &str, array: &'a PyReadonlyArray1<'_, T>) ->
 }
 
 /// Accumulate into the caller's FP64 output with the same bin and line order as Numba.
-/// The serial qualification binding borrows the arrays under the GIL.
+/// Each worker owns disjoint bins. Borrow the staged arrays under the GIL.
 #[pyfunction]
+#[pyo3(signature = (e, a, w, e_head, e_carry, scale32, edges, head, carry, inv_width, limit, out, *, threads=1))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spectrum_near_far_bins(
     e: PyReadonlyArray1<'_, f64>,
@@ -278,6 +279,7 @@ pub(crate) fn spectrum_near_far_bins(
     inv_width: PyReadonlyArray1<'_, f64>,
     limit: f32,
     mut out: PyReadwriteArray1<'_, f64>,
+    threads: usize,
 ) -> PyResult<()> {
     let e = contiguous("e", &e)?;
     let a = contiguous("a", &a)?;
@@ -307,26 +309,49 @@ pub(crate) fn spectrum_near_far_bins(
     if inv_width.len() != n_edges - 1 || out.len() != n_edges - 1 {
         return Err(PyValueError::new_err("inconsistent bin array lengths"));
     }
-    for (k, out_k) in out.iter_mut().enumerate() {
-        let lo = edges[k];
-        let hi = edges[k + 1];
-        let mut acc = 0.0;
+    // Keep the same j-order and add the existing output only once. Working
+    // across bins lets consecutive exact intervals share their endpoint.
+    const MAX_TILE: usize = 256;
+    let threads = threads.clamp(1, out.len().max(1));
+    // Leave enough tiles to balance the more expensive near-resonance bins.
+    let tile_size = if threads == 1 {
+        MAX_TILE
+    } else {
+        out.len().div_ceil(2 * threads).min(MAX_TILE)
+    };
+    ferrite_parallel::for_each_chunks_mut(threads, out, tile_size, |tile, dst| {
+        let start = tile * tile_size;
+        let mut sums = [0.0; MAX_TILE];
         for j in 0..n {
-            let x_lo32 = scale32[j] * ((head[k] - e_head[j]) + (carry[k] - e_carry[j]));
-            let x_hi32 = scale32[j] * ((head[k + 1] - e_head[j]) + (carry[k + 1] - e_carry[j]));
-            if x_lo32 >= limit || x_hi32 <= -limit {
-                acc += w[j] * f64::from(ONE_F32 / (TWO_PI_SQ_F32 * (x_lo32 * x_hi32)));
-                continue;
+            let offset = |k: usize| scale32[j] * ((head[k] - e_head[j]) + (carry[k] - e_carry[j]));
+            let exact = |k: usize| {
+                let x = a[j] * (edges[k] - e[j]) / PI;
+                (x, sincsq_tail(x))
+            };
+            let mut prev = None;
+            let mut right = offset(start);
+            for (i, sum) in sums[..dst.len()].iter_mut().enumerate() {
+                let k = start + i;
+                let left = right;
+                right = offset(k + 1);
+                if left >= limit || right <= -limit {
+                    *sum += w[j] * f64::from(ONE_F32 / (TWO_PI_SQ_F32 * (left * right)));
+                    prev = None;
+                    continue;
+                }
+                let (x_lo, low) = prev.unwrap_or_else(|| exact(k));
+                let (x_hi, high) = exact(k + 1);
+                prev = Some((x_hi, high));
+                let mut mass = high - low;
+                if x_lo < 0.0 && x_hi >= 0.0 {
+                    mass += 1.0;
+                }
+                *sum += w[j] * (mass * ((PI / a[j]) * inv_width[k]));
             }
-            let x_lo = a[j] * (lo - e[j]) / PI;
-            let x_hi = a[j] * (hi - e[j]) / PI;
-            let mut mass = sincsq_tail(x_hi) - sincsq_tail(x_lo);
-            if x_lo < 0.0 && x_hi >= 0.0 {
-                mass += 1.0;
-            }
-            acc += w[j] * (mass * ((PI / a[j]) * inv_width[k]));
         }
-        *out_k += acc;
-    }
+        for (value, &sum) in dst.iter_mut().zip(&sums) {
+            *value += sum;
+        }
+    });
     Ok(())
 }

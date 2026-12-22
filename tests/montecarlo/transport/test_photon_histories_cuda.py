@@ -74,7 +74,7 @@ def test_device_history_matches_cpu_without_host_sampler_fallback(
         "scene_first_interactions",
         "sample_rayleigh",
         "sample_compton",
-        "sample_photoelectric",
+        "_sample_photoelectric",
         "sample_relaxation_cascade",
         "sample_pair",
     ):

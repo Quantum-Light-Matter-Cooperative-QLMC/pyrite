@@ -1,11 +1,13 @@
-"""Paired serial qualification of the Ferrite host near/far bin mean (#1737)."""
+"""Paired host near/far bin means (#1737). Set NUMBA_NUM_THREADS for both arms."""
 
+import os
 import platform
 import statistics
 import tracemalloc
 from functools import partial
 from importlib import import_module
 from time import perf_counter_ns
+from unittest.mock import patch
 
 import numba
 import numpy as np
@@ -15,6 +17,7 @@ from pyrite.montecarlo.spectrum.cxr._bin_mean_jit import (
     _host_near_far_edges_reduce,
     _near_far_bins,
 )
+from pyrite.montecarlo.spectrum.cxr._fourier_host import host_segmented_bin_mean_reduce
 
 _SEED = 1737
 _REPEATS = 15
@@ -92,22 +95,50 @@ def _benchmark(inputs, kernels):
         print(f"    preparation {_milliseconds(preparation_times)}")
 
 
+def _segmented(e, a, w, edges):
+    # Alternating cell widths send the whole grid through the leftover-bin
+    # route. Include segmentation, packing, dispatch and final scatter.
+    edges = edges.copy()
+    edges[1:-1:2] += 0.1 * (edges[1] - edges[0])
+    inv = 1.0 / np.diff(edges)
+    samples = [[], []]
+    reference = None
+    for i in range(_WARMUPS + _REPEATS):
+        for j in (i % 2, 1 - i % 2):
+            with patch.dict(os.environ, PYRITE_FERRITE_BIN_MEAN=str(j)):
+                start = perf_counter_ns()
+                got = host_segmented_bin_mean_reduce(e, a, w, edges, inv)
+                elapsed = perf_counter_ns() - start
+            if reference is None:
+                reference = got
+            np.testing.assert_allclose(
+                got, reference, rtol=0, atol=1e-12 * np.max(np.abs(reference))
+            )
+            if i >= _WARMUPS:
+                samples[j].append(elapsed)
+    ratios = np.percentile(np.divide(*samples), [25, 50, 75])
+    print(f"  irregular Numba {_milliseconds(samples[0])}, Ferrite {_milliseconds(samples[1])}")
+    print(f"    paired speedup quartiles {ratios.round(3)}")
+
+
 def main():
-    if numba.get_num_threads() != 1 or numba.config.DISABLE_JIT:
-        raise SystemExit("Use NUMBA_NUM_THREADS=1 with JIT enabled.")
-    native = load_native_cpu(force=True).spectrum_near_far_bins
+    if numba.config.DISABLE_JIT:
+        raise SystemExit("Enable the Numba JIT for this comparison.")
+    threads = numba.get_num_threads()
+    native = load_native_cpu(force=True).spectrum_near_far_bins_parallel
     print(
         f"{platform.platform()}, Python {platform.python_version()}, NumPy {np.__version__}, "
         f"Numba {numba.__version__}"
     )
     print(f"Extension {import_module(native.__module__).__file__}")
-    print(f"Seed {_SEED}, {_WARMUPS} warmups, {_REPEATS} alternating pairs, one thread")
+    print(f"Seed {_SEED}, {_WARMUPS} warmups, {_REPEATS} alternating pairs, threads={threads}")
     for inputs in _workloads():
         e, _, _, edges = inputs
         print(
             f"{e.size} lines × {edges.size - 1} bins, {e.dtype} line inputs, stride {e.strides[0]}"
         )
-        _benchmark(inputs, (_near_far_bins, native))
+        _benchmark(inputs, (_near_far_bins, partial(native, threads=threads)))
+        _segmented(*inputs)
 
 
 if __name__ == "__main__":

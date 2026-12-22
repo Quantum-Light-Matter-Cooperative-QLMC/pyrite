@@ -61,6 +61,21 @@ def load_cxr_cpu() -> ModuleType | None:
     return native
 
 
+def load_bin_mean_cpu() -> ModuleType | None:
+    """Prefer the tiled host reduction only on wheels that accept the worker budget."""
+    mode = env_value("PYRITE_FERRITE_BIN_MEAN")
+    if mode not in (None, "1"):
+        return None
+    native = _import_native_cpu(required=mode == "1")
+    if callable(getattr(native, "spectrum_near_far_bins_parallel", None)):
+        return native
+    if mode == "1":
+        raise RuntimeError(
+            "PYRITE_FERRITE_BIN_MEAN=1 requires a wheel with spectrum_near_far_bins_parallel."
+        )
+    return None
+
+
 def require_parallel_cxr_gather(native: ModuleType):
     """Return the Rayon gather binding for an eligible, explicitly enabled route."""
     gather = getattr(native, "line_gather_parallel", None)

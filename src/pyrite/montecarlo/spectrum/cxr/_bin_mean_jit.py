@@ -1,4 +1,4 @@
-"""Numba host near/far bin-mean line sum (#1320, #1390).
+"""Host near/far bin-mean line sum (#1320, #1390).
 
 The host Fourier route (``_fourier_host``) sends lines whose positive mode
 count exceeds ``FOURIER_MAX_LINE_MODES`` here, and on non-uniform axes
@@ -21,9 +21,12 @@ Validation: sinc-bin-integration
 Validation: sinc-bin-far-envelope
 """
 
-import numpy as np
-from numba import njit, prange
+from functools import partial
 
+import numpy as np
+from numba import get_num_threads, njit, prange
+
+from ...._native_cpu import load_bin_mean_cpu
 from ._sine_integral import SI_RATIONAL_COEFFICIENTS
 
 _PI = np.pi
@@ -176,31 +179,37 @@ def host_near_far_edges_reduce(E_res, a_width, weight, edges, inv_width=None, *,
     including the non-uniform axes the Fourier route cannot take.
     ``inv_width`` defaults to ``1 / diff(edges)``; ``exact_widths`` as in
     :func:`host_near_far_bin_mean_reduce`. Zero-weight lines are skipped.
+    Prefer the tiled Ferrite kernel when available, with Numba's active thread
+    count. Set ``PYRITE_FERRITE_BIN_MEAN=0`` for Numba or ``1`` to require Ferrite.
 
     Validation: sinc-bin-integration, sinc-bin-far-envelope
     """
+    kernel = _near_far_bins
+    native = load_bin_mean_cpu()
+    if native is not None:
+        kernel = partial(native.spectrum_near_far_bins_parallel, threads=get_num_threads())
     return _host_near_far_edges_reduce(
-        _near_far_bins, E_res, a_width, weight, edges, inv_width, exact_widths=exact_widths
+        kernel, E_res, a_width, weight, edges, inv_width, exact_widths=exact_widths
     )
 
 
 def _host_near_far_edges_reduce(
     kernel, E_res, a_width, weight, edges, inv_width=None, *, exact_widths=None
 ):
-    # Share preparation with the explicit private Ferrite qualification.
+    # Both kernels use the same contiguous, aligned staging buffers.
     from ._bin_quadrature import BIN_MEAN_EXACT_WIDTHS
 
     widths = BIN_MEAN_EXACT_WIDTHS if exact_widths is None else exact_widths
-    E = np.ascontiguousarray(E_res, dtype=np.float64).ravel()
-    a = np.ascontiguousarray(a_width, dtype=np.float64).ravel()
-    w = np.ascontiguousarray(weight, dtype=np.float64).ravel()
+    E = np.require(E_res, np.float64, ("C", "A")).ravel()
+    a = np.require(a_width, np.float64, ("C", "A")).ravel()
+    w = np.require(weight, np.float64, ("C", "A")).ravel()
     keep = w != 0.0
     if not keep.all():
         E, a, w = E[keep], a[keep], w[keep]
-    edges = np.ascontiguousarray(edges, dtype=np.float64).ravel()
+    edges = np.require(edges, np.float64, ("C", "A")).ravel()
     if inv_width is None:
         inv_width = 1.0 / np.diff(edges)
-    inv_width = np.ascontiguousarray(inv_width, dtype=np.float64).ravel()
+    inv_width = np.require(inv_width, np.float64, ("C", "A")).ravel()
     out = np.zeros(edges.size - 1, dtype=np.float64)
     if E.size == 0 or out.size == 0:
         return out

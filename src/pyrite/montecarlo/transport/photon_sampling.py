@@ -1,12 +1,14 @@
 """Shared scalar inputs and sample-frame rotations for photon references."""
 
 from collections.abc import Iterable, Iterator
+from math import isfinite
 
 import numpy as np
 
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV
 
 MAX_REJECTIONS = 100_000
+_CARTESIAN_AXES = np.eye(3)
 
 
 class UniformDraws(Iterator[float]):
@@ -21,7 +23,7 @@ class UniformDraws(Iterator[float]):
             draw = float(next(self._iterator))
         except (StopIteration, TypeError, ValueError) as exc:
             raise ValueError("photon uniform sequence exhausted or contains a non-scalar") from exc
-        if not np.isfinite(draw) or not 0 <= draw < 1:
+        if not isfinite(draw) or not 0 <= draw < 1:
             raise ValueError("photon uniforms must be finite and in [0, 1)")
         self.count += 1
         return draw
@@ -34,7 +36,7 @@ def incident_ray(energy_eV: float, direction: object) -> np.ndarray:
     ray = np.asarray(direction, dtype=float)
     if ray.shape != (3,) or not np.isfinite(ray).all():
         raise ValueError("incident direction must have shape (3,) and be finite")
-    if not np.isclose(np.linalg.norm(ray), 1, rtol=0, atol=1e-12):
+    if abs(np.linalg.norm(ray) - 1.0) > 1e-12:
         raise ValueError("incident direction must be a unit vector")
     return ray
 
@@ -80,7 +82,7 @@ def scatter_direction(
     Validation: photon-compton-scattering, photon-rayleigh-scattering,
         photon-photoelectric-sampling
     """
-    axis = np.eye(3)[np.argmin(np.abs(ray))]
+    axis = _CARTESIAN_AXES[np.argmin(np.abs(ray))]
     tangent = _cross3(ray, axis)
     tangent /= np.linalg.norm(tangent)
     transverse = np.cos(azimuth) * tangent + np.sin(azimuth) * _cross3(ray, tangent)

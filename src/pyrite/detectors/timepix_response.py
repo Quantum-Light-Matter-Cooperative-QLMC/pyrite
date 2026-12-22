@@ -90,6 +90,7 @@ from .._grid_semantics import (
     rebin_piecewise_constant_density,
     zero_based_detector_edges,
 )
+from .._native_cpu import load_native_cpu
 from .._units import reject_quantity
 from ..materials.crystal import absorption_length_ang
 from . import _si_sensor
@@ -254,6 +255,38 @@ def build_response(
                 mean_rec BELOW E_in and inflates fwhm_rec above the analytic core.
       sigma_diff_um : the diffusion width used (diagnostic).
     """
+    return _build_response(
+        E_in_eV,
+        E_out_edges_eV,
+        _split_fractions,
+        thickness_um=thickness_um,
+        bias_v=bias_v,
+        n_mc=n_mc,
+        neighborhood=neighborhood,
+        seed=seed,
+    )
+
+
+def _ferrite_build_response(E_in_eV, E_out_edges_eV, *, n_mc, seed, thickness_um=None, bias_v=None):
+    """Qualify the 3x3 CPU split without populating the public response caches."""
+    split = getattr(load_native_cpu(force=True), "timepix_split_fractions", None)
+    if split is None:
+        raise RuntimeError("Timepix requires a pyrite-ferrite wheel with timepix_split_fractions.")
+    return _build_response(
+        E_in_eV,
+        E_out_edges_eV,
+        split,
+        thickness_um=thickness_um,
+        bias_v=bias_v,
+        n_mc=n_mc,
+        neighborhood=1,
+        seed=seed,
+    )
+
+
+def _build_response(
+    E_in_eV, E_out_edges_eV, split_fractions, *, thickness_um, bias_v, n_mc, neighborhood, seed
+):
     rng = np.random.default_rng(seed)
     E_in = np.asarray(E_in_eV, dtype=float)
     edges = np.asarray(E_out_edges_eV, dtype=float)
@@ -278,7 +311,7 @@ def build_response(
         N_tot = np.clip(rng.normal(mean_N, np.sqrt(FANO_SI * mean_N), n_mc), 0.0, None)
         # -- stage 3b: split that charge across the 3x3 block by the erf areas;
         #    Q is electrons per pixel, shape (n_mc, 9)
-        Q = _split_fractions(x, y, sigma, pitch, neighborhood) * N_tot[:, None]
+        Q = split_fractions(x, y, sigma, pitch, neighborhood) * N_tot[:, None]
         # -- stage 4: discriminator. A pixel fires if its charge plus independent
         #    counting noise clears the threshold. any_fired -> the photon is counted.
         fired = Q + rng.normal(0.0, SIGMA_THR_E, Q.shape) > THRESHOLD_E

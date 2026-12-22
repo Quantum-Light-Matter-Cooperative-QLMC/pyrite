@@ -78,6 +78,7 @@ jobs:
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/detectors/test_ferrite_timepix.py \
             tests/montecarlo/channeling/test_ferrite_bloch.py \
             tests/montecarlo/quantum/test_channeling_emission.py \
             tests/montecarlo/cascades/test_dielectric_radiative.py \
@@ -417,9 +418,9 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python \
             .github/qualification/ferrite_lattice_case.py parity
 
-      - name: Test forced native CXR bin-mean parity
+      - name: Test default and forced native CXR bin-mean parity
         run: |
-          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=2 \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
 
@@ -439,13 +440,14 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks
 
-      - name: Require native silicon Poisson expectation parity
+      - name: Require native silicon Poisson and Timepix charge split parity
         env:
           PYRITE_REQUIRE_FERRITE_SI_POISSON: '1'
+          PYRITE_REQUIRE_FERRITE_TIMEPIX: '1'
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
-            tests/detectors/test_ferrite_si_poisson.py
+            tests/detectors/test_ferrite_si_poisson.py tests/detectors/test_ferrite_timepix.py
 
       - name: Test forced Ferrite first-flight parity
         env:
