@@ -16,7 +16,8 @@ def _ferrite_version() -> str:
         return "not installed"
 
 
-def _report_route(label, setting, default, loader, *, cpu):
+def _report_route(label, setting, loader, *, cpu, fallback=None):
+    default = "prefer" if fallback else "off"
     override = env_value(setting)
     mode = f"default {default}" if override is None else f"{setting}={override!r}"
     failed = False
@@ -31,10 +32,8 @@ def _report_route(label, setting, default, loader, *, cpu):
         else:
             if native is not None:
                 status = "eligible for supported workloads"
-            elif override is None and default == "prefer":
-                status = (
-                    "using NumPy/Numba when CPU Philox is needed; wheel or capability unavailable"
-                )
+            elif override is None and fallback:
+                status = f"{fallback}; wheel or capability unavailable"
             else:
                 status = "disabled"
     click.echo(f"{label} ({mode}): {status}")
@@ -97,22 +96,23 @@ def command() -> None:
     cpu = BACKEND.name == "cpu"
     failures = [
         _report_route(
-            "Philox", "PYRITE_FERRITE_RNG", "prefer", _native_cpu.load_philox_cpu, cpu=cpu
+            "Philox",
+            "PYRITE_FERRITE_RNG",
+            _native_cpu.load_philox_cpu,
+            cpu=cpu,
+            fallback="using NumPy/Numba when CPU Philox is needed",
         ),
+        _report_route("Counter streams", "PYRITE_FERRITE_RNG", _native_cpu.load_rng_cpu, cpu=cpu),
+        _report_route("CXR interpolation", "PYRITE_FERRITE_CXR", _native_cpu.load_cxr_cpu, cpu=cpu),
         _report_route(
-            "Counter streams", "PYRITE_FERRITE_RNG", "off", _native_cpu.load_rng_cpu, cpu=cpu
-        ),
-        _report_route(
-            "CXR interpolation", "PYRITE_FERRITE_CXR", "off", _native_cpu.load_cxr_cpu, cpu=cpu
+            "CXR near/far bin means",
+            "PYRITE_FERRITE_BIN_MEAN",
+            _native_cpu.load_bin_mean_cpu,
+            cpu=cpu,
+            fallback="using Numba for host near/far bin means",
         ),
     ]
     failures.append(_report_parallel_gather(wheel, cpu=cpu))
-    bin_means = (
-        "available"
-        if _native_cpu._has_kernels(wheel, ("spectrum_near_far_bins",))
-        else "unavailable"
-    )
-    click.echo(f"CXR near/far bin means: {bin_means} for qualification (serial binding)")
     click.echo("Eligibility is evaluated per workload. This command executes no kernels.")
     if any(failures):
         raise click.ClickException(

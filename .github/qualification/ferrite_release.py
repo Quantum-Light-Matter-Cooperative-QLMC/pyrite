@@ -181,9 +181,14 @@ def smoke(directory):
         report = run(cli, "doctor")
         print(report)
         assert "Philox (default prefer): eligible" in report
-        assert "CXR near/far bin means: available" in report
-        disabled = run(cli, "doctor", env=work_env | {"PYRITE_FERRITE_RNG": "0"})
+        assert "CXR near/far bin means (default prefer): eligible" in report
+        disabled = run(
+            cli,
+            "doctor",
+            env=work_env | {"PYRITE_FERRITE_RNG": "0", "PYRITE_FERRITE_BIN_MEAN": "0"},
+        )
         assert "Philox (PYRITE_FERRITE_RNG='0'): disabled" in disabled
+        assert "CXR near/far bin means (PYRITE_FERRITE_BIN_MEAN='0'): disabled" in disabled
 
         # The replay exercises real photon collision and relaxation tables.
         for dataset in ("epdl", "epdl-differential", "eadl"):
@@ -244,6 +249,7 @@ for actual, expected in zip(native.line_gather_parallel(*args, threads=2),
         )
         print(isolated)
         assert "Philox (default prefer): eligible" in isolated
+        assert "CXR near/far bin means (default prefer): eligible" in isolated
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ def cpu(monkeypatch):
     monkeypatch.setattr(
         "pyrite._backend.BACKEND", SimpleNamespace(name="cpu", fallback_reason=None)
     )
+    monkeypatch.delenv("PYRITE_FERRITE_BIN_MEAN", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_RNG", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_CXR_RAYON", raising=False)
@@ -57,7 +58,7 @@ def test_doctor_reports_available_kernels_and_override(monkeypatch, rng, expecte
         abi_version=lambda: 1,
         philox_flight=object,
         NumpyGenerator=SimpleNamespace(philox=object),
-        spectrum_near_far_bins=object,
+        spectrum_near_far_bins_parallel=object,
     )
     monkeypatch.setattr(_native_cpu, "import_module", lambda _name: native)
     if rng is not None:
@@ -66,7 +67,7 @@ def test_doctor_reports_available_kernels_and_override(monkeypatch, rng, expecte
     assert_clean_result(result)
     assert expected in result.stdout
     assert "CXR interpolation (default off): disabled" in result.stdout
-    assert "CXR near/far bin means: available for qualification" in result.stdout
+    assert "CXR near/far bin means (default prefer): eligible" in result.stdout
     assert "executes no kernels" in result.stdout
 
 
@@ -97,3 +98,23 @@ def test_doctor_fails_when_forced_parallel_gather_is_unavailable(monkeypatch):
     assert result.exit_code == 1
     assert "requires a Ferrite wheel with parallel CXR gather" in result.stdout
     assert "forced Ferrite route is unavailable" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("override", "expected", "exit_code"),
+    [
+        (None, "(default prefer): using Numba", 0),
+        ("0", "(PYRITE_FERRITE_BIN_MEAN='0'): disabled", 0),
+        ("1", "requires a wheel with spectrum_near_far_bins_parallel", 1),
+    ],
+)
+def test_doctor_serial_only_bin_means(monkeypatch, override, expected, exit_code):
+    native = SimpleNamespace(abi_version=lambda: 1, spectrum_near_far_bins=object)
+    monkeypatch.setattr(_native_cpu, "import_module", lambda _name: native)
+    if override is not None:
+        monkeypatch.setenv("PYRITE_FERRITE_BIN_MEAN", override)
+    result = invoke(command, ["doctor"])
+    assert result.exit_code == exit_code
+    assert expected in next(
+        line for line in result.stdout.splitlines() if line.startswith("CXR near/far bin means")
+    )

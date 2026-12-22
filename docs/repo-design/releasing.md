@@ -123,7 +123,7 @@ receive the same compatibility checks.
    by locked Cargo dependencies. Review the notices and the six clean-install
    jobs before publication. Each job uses prebuilt dependencies, verifies the
    extra and isolated CLI, and checks Philox replay, the parallel CXR gather,
-   and the serial near/far CXR bin-mean qualification binding.
+   and default parallel near/far CXR bin-mean dispatch and parity.
 2. Confirm ownership of `pyrite-ferrite` and configure its PyPI Trusted Publisher
    for this repository, workflow `ferrite-release.yml`, and GitHub environment
    `pypi-ferrite`. For a first release, configure a

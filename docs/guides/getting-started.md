@@ -70,7 +70,8 @@ If the installer reports that a matching Ferrite wheel is unavailable, install
 `pyrite-mc` (or `pyrite-mc[apps]`) in that environment. PyRITE can use NumPy and
 Numba without Ferrite. If a wheel is present but cannot load, upgrade via the
 extra to align versions. To opt out of native Philox for a run, set
-`PYRITE_FERRITE_RNG=0`. Leave experimental `PYRITE_FERRITE_*` overrides unset
+`PYRITE_FERRITE_RNG=0`. Set `PYRITE_FERRITE_BIN_MEAN=0` to use Numba for
+host near/far CXR bin means. Leave experimental `PYRITE_FERRITE_*` overrides unset
 to use their defaults. To remove Ferrite from a regular Python environment,
 run `python -m pip uninstall pyrite-ferrite`. For an isolated CLI, reinstall
 using the same command and extras with `ferrite` omitted and `--force` added.
