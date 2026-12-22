@@ -570,6 +570,13 @@ def _slice_mix(slices: TimeSlices, per_node: Sequence[np.ndarray]) -> np.ndarray
     return out
 
 
+def _retained_runs(integrated: Any) -> tuple[Any, ...]:
+    """Per-node results of an energy diagnostic run with ``retain_node_results``."""
+    if not integrated.per_node:
+        raise ValueError("temporal slices require retained per-node results")
+    return tuple(integrated.per_node)
+
+
 def planar_temporal_slices(
     space: IncidentPhaseSpace,
     solver_factory: Callable[[float], Any],
@@ -596,7 +603,7 @@ def planar_temporal_slices(
         retain_node_results=True,
         **propagate_kwargs,
     )
-    runs = tuple(integrated.per_node or ())
+    runs = _retained_runs(integrated)
     n_bands = min(np.asarray(r.band_populations).shape[-1] for r in runs)
     observables = {
         name: _slice_mix(slices, [getattr(r, name) for r in runs])
@@ -640,7 +647,7 @@ def axial_temporal_slices(
     integrated = axial_energy_diagnostic(
         nodes.ensemble(), config, entry=entry, retain_node_results=True
     )
-    runs = tuple(integrated.per_node or ())
+    runs = _retained_runs(integrated)
     observables = {
         "density_per_ang2": _slice_mix(slices, [r.density_per_ang2 for r in runs]),
         "surviving": _slice_mix(slices, [r.surviving for r in runs]),
