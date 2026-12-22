@@ -1,8 +1,10 @@
 //! Layer borrows for the exact per-electron shell/BremsLib specialization.
 
 use crate::{
-    elsepa::Element,
+    analytic_elastic::{Mott, ScreenedRutherford},
+    elsepa::{self, Element},
     hard_inelastic::{log_grid_frac_hinted, sample_hard_collision},
+    mixed_elastic::{self, Split},
     moment_lookup::MomentTable,
     radiative::{radiative_moments_scalar, sample_hard_photon_energy_scalar},
     stopping::sbethe_with_hint,
@@ -12,11 +14,20 @@ use super::{Error, Stream};
 
 pub struct Layer<'a> {
     pub bounds: [f64; 2],
-    pub elastic: Vec<Element<'a>>,
+    pub elastic: Vec<Elastic<'a>>,
     pub stopping: (&'a [f64], &'a [f64]),
     pub cutoff_bound: Option<f64>,
     pub shell: Shell<'a>,
     pub radiative: Radiative<'a>,
+    pub mixed: Option<Mixed<'a>>,
+}
+
+/// Mixed (class II) elastic transport for one ELSEPA layer: `C2`, the layer's
+/// step limit [Å] and one split per elastic element.
+pub struct Mixed<'a> {
+    pub c2: f64,
+    pub limit: f64,
+    pub splits: Vec<Split<'a>>,
 }
 
 impl Layer<'_> {
@@ -30,8 +41,129 @@ impl Layer<'_> {
         hint: &mut usize,
         rates: &mut [f64],
     ) -> Result<f64, Error> {
-        let (soft, _) = self.radiative.moments(energy * 1e3, rates)?;
+        let (soft, _) = self
+            .radiative
+            .moments(energy * 1e3, rates, || (energy * 1e3).ln())?;
         Ok(self.stopping(energy, hint) - soft * 1e-3)
+    }
+}
+
+impl<'a> Layer<'a> {
+    fn split(&self, index: usize) -> Result<(&Element<'a>, &Split<'a>), Error> {
+        let mixed = self.mixed.as_ref().ok_or(Error::ElasticTable)?;
+        match (self.elastic.get(index), mixed.splits.get(index)) {
+            (Some(Elastic::Elsepa(element)), Some(split)) => Ok((element, split)),
+            _ => Err(Error::ElasticTable),
+        }
+    }
+
+    /// Match _mixed_has_soft_part without evaluating either moment cubic.
+    pub(super) fn has_soft_part(
+        &self,
+        energy_kev: f64,
+        cursor: &mut elsepa::Cursor,
+    ) -> Result<bool, Error> {
+        for index in 0..self.elastic.len() {
+            let (element, split) = self.split(index)?;
+            let (row, _) = cursor.locate(element.log_energy, energy_kev);
+            if split.has_soft_part(row) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Upper bound [cm⁻¹] of the layer's hard elastic rate on `[low, high]` keV.
+    pub(super) fn hard_bound(&self, low: f64, high: f64) -> Result<f64, Error> {
+        let mut bound = 0.0;
+        for index in 0..self.elastic.len() {
+            let (element, split) = self.split(index)?;
+            bound += split.hard_rate_bound(element.log_energy, element.log_rate, low, high);
+        }
+        Ok(bound)
+    }
+
+    /// Element whose true hard rate holds `target`, or `None` to reject.
+    pub(super) fn hard_element(
+        &self,
+        target: f64,
+        energy_kev: f64,
+    ) -> Result<Option<usize>, Error> {
+        let mut cumulative = 0.0;
+        for index in 0..self.elastic.len() {
+            let (element, split) = self.split(index)?;
+            cumulative += split.hard_rate(element.log_energy, element.log_rate, energy_kev);
+            if target < cumulative {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The layer's soft inverse transport paths [cm⁻¹]; element rates add.
+    pub(super) fn soft_rates(&self, energy_kev: f64) -> Result<(f64, f64), Error> {
+        let (mut soft_1, mut soft_2) = (0.0, 0.0);
+        for index in 0..self.elastic.len() {
+            let (element, split) = self.split(index)?;
+            let (rate_1, rate_2) =
+                split.soft_rates(element.log_energy, element.log_rate, energy_kev);
+            soft_1 += rate_1;
+            soft_2 += rate_2;
+        }
+        Ok((soft_1, soft_2))
+    }
+
+    /// Polar cosine of element `index` at the event energy; mixed transport
+    /// maps the uniform onto the hard part of the quantile first.
+    pub(super) fn elastic_cosine(
+        &self,
+        index: usize,
+        energy_kev: f64,
+        uniform: f64,
+        cursor: &mut elsepa::Cursor,
+    ) -> Result<f64, Error> {
+        match self.elastic.get(index).ok_or(Error::ElasticTable)? {
+            Elastic::Elsepa(element) => {
+                let panel = cursor.locate(element.log_energy, energy_kev);
+                let xi = if self.mixed.is_some() {
+                    self.split(index)?.1.quantile_at(panel.0, uniform)
+                } else {
+                    uniform
+                };
+                element.angles.cosine_at(panel, xi)
+            }
+            Elastic::ScreenedRutherford(element) => Some(element.cosine(energy_kev, uniform)),
+            Elastic::Mott(element) => element.cosine(energy_kev, uniform),
+        }
+        .ok_or(Error::ElasticTable)
+    }
+}
+
+/// Inelastic hazard bound [Å⁻¹] on a log-energy window of the shell grid.
+pub(super) fn shell_bound(shell: &Shell<'_>, log_low: f64, log_high: f64) -> Result<f64, Error> {
+    mixed_elastic::grid_rate_bound(shell.hard_rate, shell.grid, log_low, log_high)
+        .ok_or(Error::ShellTable)
+}
+
+/// One layer element's elastic model: tabulated ELSEPA, analytic
+/// screened Rutherford, or the Browning/Mott fit.
+pub enum Elastic<'a> {
+    Elsepa(Element<'a>),
+    ScreenedRutherford(ScreenedRutherford),
+    Mott(Mott<'a>),
+}
+
+impl Elastic<'_> {
+    /// Elastic rate [cm⁻¹] at the step's starting energy [keV].
+    pub(super) fn rate(&self, energy_kev: f64, cursor: &mut elsepa::Cursor) -> f64 {
+        match self {
+            Self::Elsepa(element) => {
+                let panel = cursor.locate(element.log_energy, energy_kev);
+                elsepa::rate_at(element.log_rate, panel)
+            }
+            Self::ScreenedRutherford(element) => element.rate(energy_kev),
+            Self::Mott(element) => element.rate(energy_kev),
+        }
     }
 }
 
@@ -93,16 +225,24 @@ impl Shell<'_> {
         [dx, dy, dz]: [f64; 3],
         stream: &mut Stream,
         secondaries: bool,
-    ) -> Result<Collision, Error> {
+        thinning: Option<f64>,
+    ) -> Result<Option<Collision>, Error> {
         let [initial_kev, end_kev, cutoff_kev] = energies;
+        let [u_channel, u_loss, u_recoil, u_azimuth] = std::array::from_fn(|_| stream.uniform());
+        // A thinned proposal draws its channel on the step's hazard bound and
+        // is rejected above the true hazard at the event energy.
+        let target = u_channel * thinning.unwrap_or(rates.hazard);
+        if thinning.is_some() && target >= rates.hazard {
+            return Ok(None);
+        }
         let (energy, channel, cosine, azimuth, sx, sy, sz, absorbed) = sample_hard_collision(
-            stream.uniform() * rates.hazard,
+            target,
             initial_kev * 1e3,
             end_kev,
             cutoff_kev,
-            stream.uniform(),
-            stream.uniform(),
-            stream.uniform(),
+            u_loss,
+            u_recoil,
+            u_azimuth,
             dx,
             dy,
             dz,
@@ -119,14 +259,14 @@ impl Shell<'_> {
             secondaries,
         )
         .ok_or(Error::ShellTable)?;
-        Ok(Collision {
+        Ok(Some(Collision {
             energy,
             channel,
             cosine,
             azimuth,
             secondary: [sx, sy, sz],
             absorbed,
-        })
+        }))
     }
 }
 
@@ -147,9 +287,16 @@ pub struct BremsElement<'a> {
 }
 
 impl Radiative<'_> {
-    pub(super) fn moments(&self, energy_ev: f64, rates: &mut [f64]) -> Result<(f64, f64), Error> {
+    pub(super) fn moments(
+        &self,
+        energy_ev: f64,
+        rates: &mut [f64],
+        log_ev: impl FnOnce() -> f64,
+    ) -> Result<(f64, f64), Error> {
         if let Some(table) = self.prepared_moments {
-            let [soft, hard] = table.lookup(energy_ev).map_err(Error::RadiativeMoments)?;
+            let [soft, hard] = table
+                .lookup_log(energy_ev, log_ev)
+                .map_err(Error::RadiativeMoments)?;
             return Ok((soft, hard));
         }
         Ok(self.exact_moments(energy_ev, rates))
@@ -181,10 +328,17 @@ impl Radiative<'_> {
         energy_ev: f64,
         rates: &mut [f64],
         stream: &mut Stream,
-    ) -> Result<(f64, i16), Error> {
+        thinning: Option<f64>,
+    ) -> Result<Option<(f64, i16)>, Error> {
         let (_, total) = self.exact_moments(energy_ev, rates);
-        let target = stream.uniform() * total;
+        let uniform = stream.uniform();
         let xi = stream.uniform();
+        // A thinned proposal uses the step's bound and is rejected above the
+        // true hazard at the event energy.
+        let target = uniform * thinning.unwrap_or(total);
+        if thinning.is_some() && target >= total {
+            return Ok(None);
+        }
         let mut cumulative = 0.0;
         let chosen = self.elements.iter().zip(rates).find(|(_, rate)| {
             cumulative += **rate;
@@ -208,6 +362,6 @@ impl Radiative<'_> {
         .map_err(|e| Error::RadiativeMoments(e.message()))?;
         let atomic_number = i16::try_from(element.atomic_number)
             .map_err(|_| Error::RadiativeMoments("atomic number does not fit int16"))?;
-        Ok((photon, atomic_number))
+        Ok(Some((photon, atomic_number)))
     }
 }

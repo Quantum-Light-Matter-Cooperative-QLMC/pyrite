@@ -51,6 +51,122 @@ The installed-wheel module passed 10 tests. A no-wheel run passed 23
 existing coupled-cascade and thread-worker tests through the normal path.
 The locked native transport crate passed 38 tests.
 
+## Analytic elastic models
+
+The native core also accepts `elastic_model="sr"` and `"mott"`. The binding
+takes per-element analytic inputs through `analytic_elastic`: the staged
+screened-Rutherford `numer / J` and Joy numerator, or the Browning
+coefficients with the optional calibrated `(log10 E, log10 alpha)` table.
+Wheels advertise support in `transport_electron_elastic_models`; the Python
+gate refuses SR and Mott on an older wheel. Rates and cosines keep the Numba
+core's operation order. The Mott screening power uses an opaque base so
+LLVM keeps libm `pow`; a constant-base `powf` becomes `exp10`, which rounded
+374 of 200,000 sampled exponents differently.
+
+[`ferrite_electron_elastic.py`](ferrite_electron_elastic.py) ran the coupled
+host pass (30 keV, seed 11, 1,000 histories, SBETHE shell, synthetic
+BremsLib, secondaries) on macOS arm64 at load 2.5. Every row field was
+bitwise equal to compiled Numba. Times are the warm run of interleaved
+pairs and include Python cascade orchestration.
+
+| Model | Target | Rows | Numba (s) | Ferrite (s) | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SR | Si | 415,487 | 4.27 | 2.14 | 1.99× |
+| SR | C+Si | 943,260 | 19.18 | 9.48 | 2.02× |
+| Mott | Si | 600,418 | 6.43 | 3.12 | 2.06× |
+| Mott | C+Si | 1,196,931 | 24.17 | 12.19 | 1.98× |
+
+Mott used the synthetic SRD 64-format fixture. The installed-wheel lineage
+test covers both models on Si and C+Si. Numba remains the default.
+
+## Mixed elastic transport
+
+The native core also runs `transport_mode="mixed"` (#894): ELSEPA split
+at the per-element hard fraction, with a random hinge for the soft part.
+The binding takes `mixed_elastic=(C2, layers)`: each layer has its step
+limit [Å] and, per element, the hard fraction and the `ln T1` and `ln T2`
+panel cubics of `mixed_core_args`. Wheels advertise support in
+`transport_electron_mixed_elastic`, and the Python gate refuses mixed runs
+on an older wheel.
+
+The flight follows the Numba core's order:
+
+- A step is planned at its hazard bounds over
+  `[max(E (1 - 1.5 C2), E_cut), E]`.
+- The hinge draw follows the elastic optical depth.
+- Each row debits all three clocks at the bounds.
+- Elastic, shell and photon proposals are thinned at the row's end energy.
+- A rejection is a delta that respawns only the proposing clock.
+- A hinge opens a new flight without resetting the clocks.
+
+[`ferrite_electron_mixed.py`](ferrite_electron_mixed.py) ran the coupled
+host pass at `C1 = C2 = 0.05`, with and without shell soft-loss
+straggling. Each run used catalog ELSEPA, 30 keV, seed 11, 1,000 histories,
+SBETHE shell, synthetic BremsLib and secondaries, on macOS arm64 at load 1.7.
+Every row field was bitwise equal to compiled Numba.
+
+| Target | Straggling | Rows | Hinge rows | Delta rows | Numba (s) | Ferrite (s) | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Si | off | 556,455 | 46.8% | 24.3% | 7.03 | 3.50 | 2.01× |
+| C+Si | off | 893,129 | 45.9% | 15.0% | 21.41 | 10.71 | 2.00× |
+| Si | on | 550,533 | 46.9% | 24.5% | 3.24 | 1.80 | 1.80× |
+| C+Si | on | 926,893 | 45.7% | 14.6% | 9.75 | 5.24 | 1.86× |
+
+The installed-wheel lineage test covers mixed transport on Si and C+Si.
+It includes capacity-one replay and requires both hinge and delta rows.
+The transport LUT is still excluded: the LUT runs only without coupled
+radiative transport, and the native core requires it.
+
+### Whole-case CPU comparison
+
+[The whole-case probe](ferrite_electron_copy.py) times `run_case` through
+spectrum scoring and reduction. It excludes scene construction and JIT
+warm-up. The mixed fixture uses 64 primaries at 300 keV in 200 µm of Si,
+seed 1469, C1 = C2 = 0.05, straggling, prepared BremsLib moments and a
+fixed 24-point bremsstrahlung grid. CXR is off. Each arm starts with 512
+rows per history. The warm-up checks that only the Ferrite arms dispatch
+native batches and that those batches receive the mixed tables.
+
+The baseline and updated release extensions ran in separate processes
+on Linux x86-64 (i7-13620H, Python 3.13.18, rustc 1.93.1). Both used the
+same Python checkout and the probe below. With each extension installed,
+run from the checkout root with the CPU backend selected.
+
+```bash
+export PYRITE_MATH=reproducible PYRITE_FP64=1
+export NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+taskset -c 2 pixi run --locked python .github/qualification/ferrite_electron_copy.py \
+  mixed scratch/mixed.json --mode accounted --tuning small --tuning large --repeats 9
+```
+
+Times are whole-case median [min, max] in ms for nine shuffled warm
+rounds per batch width. Copied Ferrite scatters rows into driver scratch.
+Accounted Ferrite fills NumPy-owned columns directly.
+
+| Native build | Batch cap | Numba | Copied Ferrite | Accounted Ferrite |
+| --- | ---: | ---: | ---: | ---: |
+| c1838362d | 4 | 259.05 [254.46, 311.80] | 242.46 [237.35, 277.34] | 228.95 [224.65, 267.98] |
+| Updated | 4 | 251.16 [242.83, 418.11] | 227.87 [215.65, 322.50] | 217.04 [215.28, 364.42] |
+| c1838362d | 64 | 299.39 [293.89, 308.16] | 272.20 [266.60, 296.13] | 263.00 [258.37, 278.18] |
+| Updated | 64 | 288.73 [286.80, 293.86] | 254.12 [252.50, 264.96] | 244.49 [242.53, 248.74] |
+
+All arms scored 93,619 rows and returned identical array fingerprints
+across builds and batch widths. Process peak RSS was 529,988 KiB before
+and 529,936 KiB after, shared across arms. Both updated Ferrite arms beat
+Numba in every round. Accounted transport medians fell from 121.29 ms
+(Numba) to 87.27 ms at width 4 and from 161.73 to 118.54 ms at width 64.
+Scoring still took 124–132 ms. Numba also sped up between processes, so
+compare within each run. The accounted whole-case speedup went from
+1.13× to 1.16× at width 4 and from 1.14× to 1.18× at width 64.
+
+The CPU reference and Ferrite already share prepared two-moment lookup,
+guided ELSEPA inversion, SBETHE search hints and lazy cutoff checks.
+The update also uses the Python device kernel's hard-fraction test,
+guarded ELSEPA panel reuse and shared log energy for prepared moments.
+It reuses both bound endpoints and skips row-start elastic rates when
+the step already uses bounds. A compound C1 = 0 replay test covers
+the fallback to detailed scattering.
+
 ## Open qualification
 
 The copied arm is ready for local correctness comparisons at the host-pass
@@ -60,8 +176,7 @@ only if matched runs show history imbalance. The joined CUDA tests still need
 to verify retirement through upload and scoring, cancellation and scorer
 failure, queue pressure, and OOM retry. Remote runs must establish warm
 time-to-precision, core-seconds, memory and device timeline attribution
-against the existing feeder and resident CUDA controls. The CPU fixtures
-provide no timing or production go/no-go result.
+against the existing feeder and resident CUDA controls. The CPU timings do not establish production readiness on CUDA.
 
 ## HOPG CPU worker admission
 

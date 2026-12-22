@@ -16,7 +16,7 @@ use pyo3::{
 
 use crate::{
     arrays::contiguous,
-    electron_copy::CopiedStack,
+    electron_copy::{AnalyticInput, CopiedStack, MixedInput},
     flight_oracle::{FloatRow, LayerInputs},
 };
 
@@ -259,7 +259,7 @@ pub(crate) fn electron_scratch_row_bytes() -> usize {
 }
 
 #[pyfunction]
-#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None, allocate_output=None))]
+#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None, allocate_output=None, analytic_elastic=None, mixed_elastic=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transport_electron_batch<'py>(
     py: Python<'py>,
@@ -274,6 +274,8 @@ pub(crate) fn transport_electron_batch<'py>(
     bound: Option<Vec<f64>>,
     profile: Option<&Bound<'py, PyList>>,
     allocate_output: Option<&Bound<'py, PyAny>>,
+    analytic_elastic: Option<Vec<Vec<AnalyticInput>>>,
+    mixed_elastic: Option<MixedInput<'_>>,
 ) -> PyResult<LaunchOutcome<'py>> {
     let stamp = || profile.map(|_| Instant::now());
     let elapsed = |start: Option<Instant>| start.map_or(0, |time| time.elapsed().as_nanos());
@@ -283,7 +285,15 @@ pub(crate) fn transport_electron_batch<'py>(
     let entries = entrances(&inputs, start, count)?;
     let entrance_ns = elapsed(entrance_start);
     let table_start = stamp();
-    let stack = CopiedStack::from_python(&layers, interfaces, footprint, &mu, radiation, bound)?;
+    let stack = CopiedStack::from_python(
+        &layers,
+        interfaces,
+        footprint,
+        &mu,
+        radiation,
+        bound,
+        (analytic_elastic, mixed_elastic),
+    )?;
     let table_ns = elapsed(table_start);
     let reserve_start = stamp();
     let config = Control {

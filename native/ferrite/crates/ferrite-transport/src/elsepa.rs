@@ -28,13 +28,49 @@ pub(crate) fn bracket_log(nodes: &[f64], query: f64) -> (usize, f64) {
     (lo, (query - nodes[lo]) / (nodes[hi] - nodes[lo]))
 }
 
+/// Per-history ELSEPA search state. A collision endpoint can be the next
+/// row's start. Check the energy and the current element's grid separately.
+#[derive(Default)]
+pub(crate) struct Cursor {
+    last: Option<(f64, f64)>,
+    lower: usize,
+}
+
+impl Cursor {
+    pub(crate) fn log_ev(&mut self, energy_kev: f64) -> f64 {
+        match self.last {
+            Some((energy, log)) if energy == energy_kev => log,
+            _ => {
+                let log = (energy_kev * 1e3).ln();
+                self.last = Some((energy_kev, log));
+                log
+            }
+        }
+    }
+
+    pub(crate) fn locate(&mut self, nodes: &[f64], energy_kev: f64) -> (usize, f64) {
+        let query = self.log_ev(energy_kev);
+        let i = self.lower;
+        if i + 1 < nodes.len() && nodes[i] <= query && query < nodes[i + 1] {
+            return (i, (query - nodes[i]) / (nodes[i + 1] - nodes[i]));
+        }
+        let result = bracket_log(nodes, query);
+        self.lower = result.0;
+        result
+    }
+}
+
 /// Log-log interpolation of the macroscopic elastic rate in cm⁻¹.
 /// The two slices contain matching active rows, with at least two nodes.
 ///
 /// Validation: elsepa-elastic-sampling
 #[inline]
 pub fn rate(nodes: &[f64], log_rates: &[f64], energy_kev: f64) -> f64 {
-    let (lo, fraction) = bracket(nodes, energy_kev);
+    rate_at(log_rates, bracket(nodes, energy_kev))
+}
+
+#[inline]
+pub(crate) fn rate_at(log_rates: &[f64], (lo, fraction): (usize, f64)) -> f64 {
     (log_rates[lo] + fraction * (log_rates[lo + 1] - log_rates[lo])).exp()
 }
 
@@ -150,7 +186,10 @@ impl<'a> Angles<'a> {
     /// Validation: elsepa-elastic-sampling
     #[inline]
     pub fn cosine(&self, energy_kev: f64, xi: f64) -> Option<f64> {
-        let (lo, fraction) = bracket(self.nodes, energy_kev);
+        self.cosine_at(bracket(self.nodes, energy_kev), xi)
+    }
+
+    pub(crate) fn cosine_at(&self, (lo, fraction): (usize, f64), xi: f64) -> Option<f64> {
         let mu0 = self.invert(lo, xi)?;
         let mu1 = self.invert(lo + 1, xi)?;
         Some(1.0 - 2.0 * geometric_mix(mu0, mu1, fraction))
@@ -180,6 +219,18 @@ pub fn geometric_mix(mu0: f64, mu1: f64, fraction: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_checks_grid_changes_knots_and_clamping() {
+        let mut cursor = Cursor::default();
+        let a = [1.0_f64, 2.0, 3.0, 4.0].map(|e| (e * 1e3).ln());
+        let b = [1.5_f64, 3.5].map(|e| (e * 1e3).ln());
+        for energy in [5.0, 4.0, 3.25, 3.0, 2.5, 2.0, 1.5, 1.0, 0.5] {
+            for nodes in [&a[..], &a[..], &b[..], &a[..]] {
+                assert_eq!(cursor.locate(nodes, energy), bracket(nodes, energy));
+            }
+        }
+    }
 
     #[test]
     fn guided_panels_match_full_search_at_cell_edges_and_plateaus() {

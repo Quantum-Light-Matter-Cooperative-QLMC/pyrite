@@ -48,6 +48,7 @@ def _case(name):
         geometry.Slab("silicon", thickness_ang=2e6, tilt_deg=5, width=None, height=None),
         Detector(),
         physics=Physics(
+            transport_mode="mixed" if name == "mixed" else "single-scattering",
             bremsstrahlung_model="bremslib",
             radiative_model="bremslib-soft-hard",
             radiative_cutoff_eV=1000,
@@ -57,11 +58,13 @@ def _case(name):
     return api.build_case(
         scene,
         Numerics(
-            energy_model="midpoint",
+            transport=config.TransportNumerics(energy_model="midpoint"),
             sampling=config.FixedSampling(64, 64),
             seed=1469,
-            energy_bins=EnergyBins(
-                cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, 24)
+            radiation=config.RadiationNumerics(
+                energy_bins=EnergyBins(
+                    cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, 24)
+                )
             ),
         ),
     )
@@ -120,18 +123,30 @@ def _instrument(scope, records):
     current = None
 
     def timed_descriptors(fn):
-        def measured(*args):
+        def measured(*args, **kwargs):
             start = perf_counter_ns()
-            value = fn(*args)
+            value = fn(*args, **kwargs)
             current["descriptor_ns"] += perf_counter_ns() - start
             return value
 
         return measured
 
-    def native_launch(specs, limits, inputs, layers, interfaces, footprint, mu, rad, bound):
+    def native_launch(
+        specs, limits, inputs, layers, interfaces, footprint, mu, rad, bound, **elastic
+    ):
         profile = []
         outputs = native_batch(
-            specs, limits, inputs, layers, interfaces, footprint, mu, rad, bound, profile=profile
+            specs,
+            limits,
+            inputs,
+            layers,
+            interfaces,
+            footprint,
+            mu,
+            rad,
+            bound,
+            profile=profile,
+            **elastic,
         )
         rows, state = outputs
         start, histories, capacity = specs
@@ -142,7 +157,7 @@ def _instrument(scope, records):
             capacity=capacity,
             rows=int(rows[0].size),
             overflow_histories=int(np.count_nonzero(state[0] > capacity)),
-            table_array_bytes=_ndarray_bytes((layers, mu, rad)),
+            table_array_bytes=_ndarray_bytes((layers, mu, rad, *elastic.values())),
             column_bytes=_ndarray_bytes(outputs),
         )
         return outputs
@@ -171,18 +186,18 @@ def _instrument(scope, records):
     def bind(_native):
         launch = make_core(native_launch)
 
-        def measured(*args):
+        def measured(*args, **kwargs):
             nonlocal current
             current = {"descriptor_ns": 0}
             records.append(current)
-            launch(*args)
+            launch(*args, **kwargs)
 
         return measured
 
     scope.enter_context(patch.object(_ferrite_electron, "_make_core", bind))
     scope.enter_context(patch.object(_ferrite_electron, "_apply", scatter))
     scope.enter_context(patch.object(HostReservation, "temporary", reserve))
-    for name in ("_layers", "_bounds", "_copy_launch_bytes"):
+    for name in ("_layers", "_mixed_layers", "_bounds", "_copy_launch_bytes"):
         original = getattr(_ferrite_electron, name)
         scope.enter_context(patch.object(_ferrite_electron, name, timed_descriptors(original)))
 
@@ -202,9 +217,9 @@ def _attribute(case, tuning):
             def bind_reserved(native):
                 launch = instrumented(native)
 
-                def measured(*args):
+                def measured(*args, **kwargs):
                     with transport_reservation_scope(token):
-                        launch(*args)
+                        launch(*args, **kwargs)
 
                 return measured
 
@@ -247,11 +262,31 @@ def _parity(expected, actual):
     return errors
 
 
+def _first_sample(case, tuning, arm):
+    """Check dispatch during warm-up, leaving timed calls uninstrumented."""
+    if case.to_dict()["transport_mode"] != "mixed":
+        return _sample(case, tuning, arm)
+    native = load_native_cpu(force=True)
+    batch = native.transport_electron_batch
+    dispatched = False
+
+    def checked_batch(*args, **kwargs):
+        nonlocal dispatched
+        assert kwargs.get("mixed_elastic") is not None
+        dispatched = True
+        return batch(*args, **kwargs)
+
+    with patch.object(native, "transport_electron_batch", checked_batch):
+        sample = _sample(case, tuning, arm)
+    assert dispatched == (arm != "numba"), arm
+    return sample
+
+
 def measure(case, tuning, repeats, arms):
     starts = {}
     reference = {}
     for name in arms:
-        reference[name], starts[name] = _sample(case, tuning, name)
+        reference[name], starts[name] = _first_sample(case, tuning, name)
     errors = _parity(reference["numba"], reference["ferrite"]) if "numba" in arms else {}
     hashes = {name: _fingerprints(out) for name, out in reference.items()}
     for candidate in ("owned", "accounted"):
@@ -272,7 +307,7 @@ def measure(case, tuning, repeats, arms):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("silicon", "layered"))
+    parser.add_argument("case", choices=("silicon", "layered", "mixed"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument(
@@ -305,7 +340,7 @@ def main():
             if report["runs"]:
                 assert run["fingerprints"] == report["runs"][tunings[0]]["fingerprints"], tuning
         else:
-            _sample(case, tuning, "ferrite")
+            _first_sample(case, tuning, "ferrite")
             out, sample, records = _attribute(case, tuning)
             if tuning == "replay":
                 assert any(row["overflow_histories"] for row in records), tuning

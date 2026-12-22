@@ -411,7 +411,11 @@ pub fn transport_electron_history(
             Ok(Layer {
                 bounds: *bounds,
                 stopping: elastic.stopping,
-                elastic: elastic.elements,
+                elastic: elastic
+                    .elements
+                    .into_iter()
+                    .map(ferrite_transport::electron::Elastic::Elsepa)
+                    .collect(),
                 cutoff_bound: bound.as_ref().map(|v| v[i]),
                 shell: shell_model(shell)?,
                 radiative: Radiative {
@@ -420,6 +424,7 @@ pub fn transport_electron_history(
                     plasma_ev: plasma[i],
                     prepared_moments: moments.as_ref().map(|tables| &tables[i]),
                 },
+                mixed: None,
             })
         })
         .collect::<PyResult<Vec<_>>>()?;

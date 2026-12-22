@@ -223,6 +223,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         electron_batch::electron_scratch_row_bytes,
         module
     )?)?;
+    module.add(
+        "transport_electron_elastic_models",
+        ("sr", "mott", "elsepa"),
+    )?;
+    module.add("transport_electron_mixed_elastic", true)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,

@@ -676,13 +676,33 @@ def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, stra
 
 
 @pytest.mark.slow
-def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypatch):
+@pytest.mark.parametrize(
+    ("elastic_model", "compound", "mixed_c1"),
+    [
+        ("elsepa", False, None),
+        ("sr", False, None),
+        ("mott", False, None),
+        ("sr", True, None),
+        ("mott", True, None),
+        ("elsepa", False, 0.05),
+        ("elsepa", True, 0.05),
+        ("elsepa", True, 0.0),
+    ],
+)
+def test_native_copy_producer_preserves_cascade_lineage(
+    native_flight, monkeypatch, elastic_model, compound, mixed_c1
+):
     from dataclasses import replace
 
+    from pyrite._mixed_elastic_policy import MixedElasticParameters
     from pyrite.materials import CATALOG
     from pyrite.montecarlo import shell_configuration
     from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
-    from pyrite.montecarlo.transport.events import check_segment_event_contract
+    from pyrite.montecarlo.transport.events import (
+        EVENT_DELTA,
+        EVENT_SOFT_HINGE,
+        check_segment_event_contract,
+    )
     from pyrite.montecarlo.transport.secondaries import secondary_energy_balance
     from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
     from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -691,11 +711,14 @@ def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypat
         pytest.skip("pinned SBETHE reference data have not been fetched")
 
     native = load_native_cpu(force=True)
+    mixed = mixed_c1 is not None
     run_batch = native.transport_electron_batch
     assert isbuiltin(run_batch) and run_batch.__module__ == native_flight.__module__
     ranges = []
 
     def record(ranges_and_capacity, *args, **kwargs):
+        assert ("analytic_elastic" in kwargs) == (elastic_model != "elsepa")
+        assert ("mixed_elastic" in kwargs) == mixed
         outputs = run_batch(ranges_and_capacity, *args, **kwargs)
         ranges.append((ranges_and_capacity, outputs[1][0].copy()))
         return outputs
@@ -717,9 +740,8 @@ def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypat
         max_steps=20_000,
         transport_core="per-electron",
         energy_model="midpoint",
-        elastic_model="elsepa",
+        elastic_model=elastic_model,
         composition=CATALOG.crystal(material).composition,
-        elastic_tables=[[_elsepa_table(20.0, np.linspace(0.0, 1.0, 17))]],
         stopping_tables=[resolve_catalog_table(material).arrays()],
         inelastic_model="shell-soft-hard",
         inelastic_cutoff_eV=50.0,
@@ -730,6 +752,24 @@ def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypat
         radiative_cutoff_eV=1_000.0,
         bremslib_tables={"Si": table},
     )
+    if compound:
+        # Two elements exercise per-element analytic rate selection.
+        kwargs["composition"] = [("C", 0.1136), ("Si", 0.075)]
+        carbon = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=6)
+        kwargs["bremslib_tables"] = {
+            "C": replace(
+                carbon,
+                incident_energy_keV=table.incident_energy_keV,
+                scaled_sdcs_mb=carbon.scaled_sdcs_mb * 2.5e4,
+                scaled_ddcs_mb_sr=carbon.scaled_ddcs_mb_sr * 2.5e4,
+            ),
+            "Si": table,
+        }
+    if mixed:
+        # C1 = 0 leaves every panel entirely hard, including compound layers.
+        kwargs["mixed_elastic"] = MixedElasticParameters(c1=mixed_c1, c2=0.05)
+    elif elastic_model == "elsepa":
+        kwargs["elastic_tables"] = [[_elsepa_table(20.0, np.linspace(0.0, 1.0, 17))]]
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "per-electron")
     monkeypatch.delenv("PYRITE_FERRITE_TRANSPORT", raising=False)
     expected = simulate(**kwargs, per_electron_config=PerElectronTransportConfig(seg_capacity=512))
@@ -779,7 +819,32 @@ def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypat
             expected["secondary_tracks"][field],
             err_msg=field,
         )
+    if mixed_c1 == 0.0:
+        assert not {EVENT_SOFT_HINGE, EVENT_DELTA}.intersection(actual["event_kind"])
+    elif mixed:
+        assert {EVENT_SOFT_HINGE, EVENT_DELTA} <= set(np.unique(actual["event_kind"]))
     check_segment_event_contract(dict(actual, electron_id=actual["track_id"]))
     energy = secondary_energy_balance(actual)
     assert energy["radiated_keV"] > 0.0
     assert abs(energy["residual_keV"]) <= 1e-9 * energy["incident_keV"]
+
+
+def test_bind_core_requires_wheel_elastic_model_support(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.transport._ferrite_electron import _bind_core
+
+    monkeypatch.delenv("PYRITE_FERRITE_TRANSPORT_OWNED", raising=False)
+    older = SimpleNamespace(transport_electron_batch=lambda *args, **kwargs: None)
+    assert callable(_bind_core(older, False, "elsepa"))
+    with pytest.raises(RuntimeError, match="elastic_model='sr'"):
+        _bind_core(older, False, "sr")
+    newer = SimpleNamespace(
+        transport_electron_batch=older.transport_electron_batch,
+        transport_electron_elastic_models=("sr", "mott", "elsepa"),
+    )
+    assert callable(_bind_core(newer, False, "mott"))
+    with pytest.raises(RuntimeError, match="mixed elastic"):
+        _bind_core(newer, False, "elsepa", mixed=True)
+    mixed = SimpleNamespace(**vars(newer), transport_electron_mixed_elastic=True)
+    assert callable(_bind_core(mixed, False, "elsepa", mixed=True))
