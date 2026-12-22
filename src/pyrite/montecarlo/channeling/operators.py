@@ -61,6 +61,7 @@ Lengths in angstroms, energies in eV; kernels in 1/angstrom.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 
@@ -727,6 +728,7 @@ def tds_kernel(
     max_order: int = DEFAULT_MAX_ORDER,
     beam_uvw=None,
     out_of_plane_ang: float = 0.0,
+    on_plane_density: Mapping[str, float] | None = None,
 ) -> ScatteringKernel:
     """Return the Einstein-model thermal diffuse scattering kernel.
 
@@ -755,7 +757,13 @@ def tds_kernel(
     This cosine-only transform requires ``S_xy = 0`` for every species;
     a cross covariance needs the omitted odd-in-``q_y`` sine term.
 
-    Validation: cr-lindblad-jump-operators, cr-planar-exit-out-of-plane
+    ``on_plane_density`` replaces the catalog basis by mean site densities
+    [1/angstrom^3] per element, all on the planes ``x = 0`` modulo the true
+    period (e.g. {110} of a diamond-structure random alloy, #1342). The profile
+    then needs no catalog crystal; it must carry each element's ``B``.
+
+    Validation: cr-lindblad-jump-operators, cr-planar-exit-out-of-plane,
+    cr-planar-strained-superlattice
     """
     _check_grid(n_cells, max_order)
     hbar_v = _kinematics(kinetic_energy_eV)
@@ -769,7 +777,11 @@ def tds_kernel(
     # Terms carry exp(-a^2 G^2 / 4) at most (a^2 the smallest eigenvalue of S);
     # stop below 1e-12.
     max_harmonic = int(np.ceil(np.sqrt(4.0 * 27.7 / a2_min) / g))
-    sites = _site_densities(profile, max_harmonic)
+    if on_plane_density is None:
+        sites = _site_densities(profile, max_harmonic)
+    else:
+        flat = np.ones(2 * max_harmonic + 1, dtype=complex)
+        sites = {element: n * flat for element, n in on_plane_density.items()}
     width = g / n_cells
     bins = _transfer_bins(n_cells, max_order)
     sub, sub_w = _GL[2]
