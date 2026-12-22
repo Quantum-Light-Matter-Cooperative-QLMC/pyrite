@@ -107,6 +107,7 @@ Generated browsing views of every claim in the [detailed validation ledger](phys
 | [`photon-dynamical-selection`](ledger-core-coherent-physics.md#photon-dynamical-selection) | campaign lowering selects joint Maxwell scoring when the same supported reflection trips both central-ray Born tests. For multiple reflections, explicit and automatic requests also require isolation of the selected set. | `rederived` |
 | [`photon-reflection-isolation`](ledger-core-coherent-physics.md#photon-reflection-isolation) | independent two-wave fields require mutual separation of the selected sidebands in units of their combined Fourier-coupling, refraction and finite-slab detuning scales. | `rederived` |
 | [`photon-isolated-joint-field`](ledger-core-coherent-physics.md#photon-isolated-joint-field) | the signed independent correction retains each sideband's interference with shared planar TR. The mutual cross terms in the sum of the independent fields are bounded by the pairwise products of the correction field norms. | `rederived` |
+| [`dtr-dbr-extinction-relief`](ledger-core-coherent-physics.md#dtr-dbr-extinction-relief) | A linear local Bragg-angle shift in symmetric Bragg geometry changes the rocking-integrated real-photon yield through the surface (DTR) or depth-weighted (DBR) reciprocal diffracted intensity. | `anchored` |
 
 ## Crystallography & atomic data
 

@@ -525,3 +525,66 @@ diffraction's effect on the coherent field and the history TR baseline.
 Undersampled negative pair estimates warn and remain unclipped. Neither this path nor its consistency tests provide a
 TR energy-loss/recoil bound, a published dynamical extinction anchor, or
 independent sign-off. Those requirements remain open in #103/#581.
+
+## Extinction relief
+
+A uniform rotation moves the rocking curve. A rotation gradient also
+changes its area because different depths come into resonance at different
+angles. For a broad, locally flat real-photon source, the area ratio gives
+the gain in rocking-integrated yield. This research calculation treats one
+symmetric Bragg reflection with sigma polarization and scalar absorption.
+It excludes temporal dynamics, finite detector windows and coherent PXR.
+Applying the gain to the combined `TwoBeamField.line` would also scale PXR.
+
+Use a frozen distribution of **face-to-face angle changes** in radians.
+A draw $\delta$ sets the local Bragg shift to $\delta(z/T-1/2)$ across
+normal thickness $T$. This specifies the effective mismatch along depth,
+without solving for an elastic displacement field. The [two-wave
+derivation](../../validation/radiation-physics/dtr-dbr-extinction-relief.md)
+gives the normalization and single-scattering limit.
+
+```python
+from pyrite.materials.strain import QuasiStaticDistribution
+from pyrite.montecarlo.spectrum.extinction import BraggSlab
+from pyrite.montecarlo.spectrum.dtr_two_beam import integrated_dtr_yield
+from pyrite.montecarlo.spectrum.diffracted_brem import integrated_dbr_yield
+
+slab = BraggSlab(2.92, 0.73, 35e-6, 69 * 6199.21 / (8000 * 3.136))
+drive = QuasiStaticDistribution(amplitude=100e-6)
+settings = dict(tilt=drive, nodes=16, resolution=2)
+dtr_gain = integrated_dtr_yield(1.0, slab, **settings)
+dbr_gain = integrated_dbr_yield(1.0, slab, [1.0], **settings)
+```
+
+Replace unity with the corresponding perfect-slab integrated yield to
+obtain the deformed yield in the same units. DTR samples the surface.
+DBR uses unattenuated emission masses in equal depth bins starting at the
+detector face. A single bin represents uniform emission. The existing
+field and spectral solvers and campaign identity are unchanged.
+
+### Gains for a sinusoidal drive
+
+For comparison across materials, take $T=4\Lambda$ with extinction scale
+$\Lambda=\sin\theta_B/(k|\chi_h|)$. Use the rounded extinction depths,
+full Darwin widths and absorption lengths in [the strain study, section
+4](../../research/physics/strain-acoustic-modulation-1058.md). Project
+the intensity path length onto the normal using
+$\sin\theta_B=6199.21/(E d)$ for energy in eV and spacing in ångströms.
+Each pair gives DTR / uniform DBR relative to zero gradient (1 / 1).
+
+| Reflection | keV | Spacing (Å) | 10 µrad peak | 100 µrad peak |
+|---|---:|---:|---:|---:|
+| Si (111) | 2.5 | 3.136 | 1.000 / 1.000 | 1.003 / 1.007 |
+| Si (111) | 8 | 3.136 | 1.003 / 1.003 | 1.184 / 1.203 |
+| Si (220) | 17.5 | 1.920 | 1.030 / 1.031 | 1.554 / 1.564 |
+| Diamond (220) | 8 | 1.261 | 1.017 / 1.017 | 1.465 / 1.471 |
+| Diamond (220) | 30 | 1.261 | 1.226 / 1.227 | 1.842 / 1.845 |
+
+The study's absorption-to-extinction ratios compare lengths. Actual gains
+depend on thickness, emission depth and rotation per extinction depth.
+At large gradients the single-scattering area gives the ideal mosaic
+limit without secondary extinction. The table uses 16 folded arcsine nodes
+and resolution 2. Doubling both from defaults changed these gains by
+less than 0.7%. Increase resolution to extend the angular tails and refine
+both grids. Check convergence separately for other slabs, especially
+thick lossless crystals with narrow fringes.
