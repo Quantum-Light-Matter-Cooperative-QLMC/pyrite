@@ -41,7 +41,7 @@ Tilt and strain are taken as independent, so the weights form an outer product.
 - `planar_strain_ensemble` takes no beam geometry, so with nonzero strain its biaxial normal must lie along or perpendicular to the channeling-plane normal. An oblique normal rotates the planes, which would shift the entry incidence, and is refused.
 - `even_tilt` relies on a symmetric well *and* a converged solver: a truncated Bloch basis (`max_order`, `n_cells`) breaks the $\pm\delta\psi$ symmetry at the percent level.
 - Kinematic, single-reflection CBS/PXR lines with constant intensity across the ensemble. Dynamical diffraction, extinction relief and acoustic satellites ([note §2](../../research/physics/strain-acoustic-modulation-1058.md#2-displaced-lattice-satellites-and-the-quasi-static-limit)) are excluded; satellites carry the same second moment as the arcsine tilt ensemble when they are unresolved.
-- Not modelled: time-dependent crystals, depth-dependent strain (superlattices), and CLI or campaign exposure.
+- Not modelled: time-dependent crystals, depth-dependent strain (for kinked planar superlattices see [`cr-planar-strained-superlattice`](../../validation/channeling/cr-planar-strained-superlattice.md)), and CLI or campaign exposure.
 
 ## Limiting cases
 

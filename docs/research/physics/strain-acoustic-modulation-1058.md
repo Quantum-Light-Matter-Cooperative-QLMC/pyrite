@@ -193,6 +193,8 @@ No strain amplitude is quoted. The drive is called both "electromagnetic field" 
 
   The full-dynamics $G(z)$ path used for planar `cr-line-shape` is the closest existing machinery.
 
+**Follow-up (#1342).** The planar case is implemented and compared with the paper in [`cr-planar-strained-superlattice`](../../validation/channeling/cr-planar-strained-superlattice.md). The coarse sum reproduces their rocking directions and populations but is not sufficient at 200–500 Å layers, where the path is shorter than the 1→0 beat length.
+
 ## 8. Resonant hypersound and polarization selection
 
 *Source.* L. Sh. Grigoryan, A. R. Mkrtchyan, A. H. Mkrtchyan, H. F. Khachatryan, W. Wagner and M. A. Piestrup, Radiat. Eff. Defects Solids 153, 221 (2001), DOI `10.1080/10420150108211841` (Zotero `3436K9M2`; PDF read in full).

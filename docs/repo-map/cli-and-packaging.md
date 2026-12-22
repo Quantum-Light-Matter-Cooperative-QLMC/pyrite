@@ -204,6 +204,9 @@ with jump outputs measured on an outgoing order box;
 (continuous carrier-moving transfers per string, exact displacement-mixture
 rejection sampler, continuum loss); all of these work
 without establishing a physical matching surface or native run admission.
+`channeling/superlattice.py` propagates planar channeling and its forward force
+correlation through a kinked strained-layer stack (virtual-crystal alloy, disorder
+scattering, no dechanneling cut); research only.
 `channeling/axial_outgoing_launch.py` maps fibre events (plus the surface
 complement) under a declared matching cut to correlated research lab launches
 (depth, position, CSDA energy, direction, clock, stream key) and per-incident
