@@ -278,7 +278,7 @@ script to quantities.
 | Material schema values | `lattice` (Å, deg), `V_cell`, `B_ang2`, composition | `lattice_parameters`, `cell_volume`, `b_factor`, `number_densities`, `mosaic_fwhm` | Numeric records; detached quantity read-back |
 | Channeling transverse states | `centre`, `k_extent`, `k_resolution`, `axes`, `offset` | `centre_position`, `momentum_extent`, `momentum_resolution`, `sample_positions`, `displacement` | Numeric solver contracts; quantity read-back |
 | Crystal constants and deterministic scientific helpers | `*_eV`, `*_ang`, `*_inv_mm` | — | Numeric contract; follow-up in #816 |
-| CLI options, profile TOML | Option-name and key units; TOML also takes unit strings | — | Numeric CLI; unit-string CLI input is tracked separately |
+| CLI options, profile TOML | Option-name and key units, or explicit unit strings | — | Stored numerically in the option or key unit |
 | `cxr_metrics` peak keys | `peak_flux`, `peak_flux_per_na` | `peak_spectral_flux_density`, `peak_spectral_flux_density_per_na` | Removed in 0.26.0 (deprecated since 0.24.0) |
 
 A future deprecation of a numeric spelling follows the

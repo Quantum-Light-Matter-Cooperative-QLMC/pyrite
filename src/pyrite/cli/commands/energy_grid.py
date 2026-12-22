@@ -17,7 +17,7 @@ from pyrite import remote
 from pyrite.cli import _completion as _cli_completion
 from pyrite.cli._deprecations import canonical_option
 from pyrite.cli._options import remote_option
-from pyrite.cli._unit_params import unit_float
+from pyrite.cli._unit_params import unit_csv, unit_float
 from pyrite.console import config as _cli_config
 from pyrite.console import json as cli_json
 from pyrite.console.output import (
@@ -86,28 +86,28 @@ def _derive_options(function):
     """
     function = click.option(
         "--thickness",
-        type=THICKNESS_CSV_TEXT,
+        type=unit_csv(THICKNESS_CSV_TEXT, "angstrom", "length"),
         metavar="ANGSTROM,...",
         help="Crystal thicknesses in angstrom; comma-separated and positive.",
     )(function)
     function = canonical_option(
         "--azimuth",
         "azimuths",
-        type=AZIMUTH_CSV_TEXT,
+        type=unit_csv(AZIMUTH_CSV_TEXT, "deg", "angle", "angle"),
         metavar="DEG,...",
         help="Azimuths in degrees [0, 360]; comma-separated.",
     )(function)
     function = canonical_option(
         "--polar",
         "tilts",
-        type=TILT_CSV_TEXT,
+        type=unit_csv(TILT_CSV_TEXT, "deg", "angle", "angle"),
         metavar="DEG,...",
         help="Polar tilts in degrees [0, 90); comma-separated.",
     )(function)
     function = canonical_option(
         "--energy",
         "energies",
-        type=ENERGY_CSV_TEXT,
+        type=unit_csv(ENERGY_CSV_TEXT, "keV", "energy"),
         metavar="KEV,...",
         required=True,
         help="Beam energies in keV; comma-separated and positive.",

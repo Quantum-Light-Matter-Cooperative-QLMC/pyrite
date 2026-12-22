@@ -4,7 +4,7 @@ import math
 
 import click
 
-from pyrite.cli._unit_params import unit_float, unit_pair
+from pyrite.cli._unit_params import unit_csv, unit_float, unit_pair
 from pyrite.console.output import (
     FINITE_FLOAT,
     MEASURED_EDGES_CSV,
@@ -127,7 +127,7 @@ def pixel_cli_options(function):
     )
     @click.option(
         "--measured-edges-ev",
-        type=MEASURED_EDGES_CSV,
+        type=unit_csv(MEASURED_EDGES_CSV, "eV", "energy"),
         metavar="EV,...",
         help="Explicit half-open reporting-bin edges in eV, strictly increasing.",
     )

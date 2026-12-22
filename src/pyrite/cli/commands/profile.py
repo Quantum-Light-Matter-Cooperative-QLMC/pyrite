@@ -12,6 +12,7 @@ from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
 from pyrite.cli._deprecations import canonical_option, removed_option
 from pyrite.cli._groups import LazyGroup
+from pyrite.cli._unit_params import unit_csv
 from pyrite.cli.commands import (
     _calculation_options,
     _profile_detectors,
@@ -53,10 +54,15 @@ _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 #: to avoid coupling this CLI module to that private catalog constant).
 _EMISSION_VALUES = ("incoherent", "coherent", "both")
 _RANGE_OPTIONS = (
-    ("thickness", "--thickness", THICKNESS_CSV_RANGE, "ANGSTROM,..."),
-    ("energy", "--energy", ENERGY_CSV_RANGE, "KEV,..."),
-    ("polar", "--polar", TILT_CSV_RANGE, "DEG,..."),
-    ("azimuth", "--azimuth", AZIMUTH_CSV_RANGE, "DEG,..."),
+    (
+        "thickness",
+        "--thickness",
+        unit_csv(THICKNESS_CSV_RANGE, "angstrom", "length"),
+        "ANGSTROM,...",
+    ),
+    ("energy", "--energy", unit_csv(ENERGY_CSV_RANGE, "keV", "energy"), "KEV,..."),
+    ("polar", "--polar", unit_csv(TILT_CSV_RANGE, "deg", "angle", "angle"), "DEG,..."),
+    ("azimuth", "--azimuth", unit_csv(AZIMUTH_CSV_RANGE, "deg", "angle", "angle"), "DEG,..."),
 )
 _PROFILE_UPDATE_LABELS = {
     "ne_line": "cxr histories",

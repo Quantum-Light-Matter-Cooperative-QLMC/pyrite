@@ -10,10 +10,19 @@ until a unit string is seen.
 The result is a copy of the base type whose class also mixes in
 :class:`_UnitConversion`, so ``isinstance`` checks inside Click (range hints)
 and the base type's metavar and name are unchanged.
+
+Comma-separated lists (:func:`unit_csv`, #1333) convert item by item and hand
+canonical text to the base type. Units go on every number, including each part
+of a ``start:stop:step`` range (``"10 um:50 um:10 um"``), or on none: a bare
+number always means the canonical unit, so ``"10,20,30 um"`` would read as
+10 angstrom, 20 angstrom, 30 um and is refused. Zero needs no unit. A list
+without units reaches the base type byte for byte; text-preserving types
+therefore store or relay canonical numbers, never the unit spelling.
 """
 
 from __future__ import annotations
 
+import re
 from functools import cache
 from types import new_class
 from typing import cast
@@ -50,11 +59,47 @@ class _UnitConversion(click.ParamType):
             self.fail(f"{exc}; or give a bare number in {self.unit}", param, ctx)
 
 
+class _UnitListConversion(_UnitConversion):
+    """Mixin converting each number of a comma/colon list to canonical text."""
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, str):
+            value = self._canonical_list(value, param, ctx)
+        return super(_UnitConversion, self).convert(value, param, ctx)
+
+    def _canonical_list(self, value, param, ctx):
+        parts = re.split(r"([,:])", value)
+        bare = None
+        converted = False
+        for index in range(0, len(parts), 2):
+            text = parts[index].strip()
+            if not text:
+                continue  # the base type reports missing items
+            try:
+                number = float(text)
+            except ValueError:
+                parts[index] = repr(self._to_canonical(text, param, ctx))
+                converted = True
+            else:
+                if number != 0 and bare is None:
+                    bare = text
+        if not converted:
+            return value
+        if bare is not None:
+            self.fail(
+                f"{value!r} mixes bare numbers and units ({bare!r} has no unit); give every "
+                f"item and range part a unit, or use bare numbers in {self.unit}",
+                param,
+                ctx,
+            )
+        return "".join(parts)
+
+
 @cache
-def _unit_class(base_class: type) -> type[_UnitConversion]:
+def _unit_class(base_class: type, mixin: type[_UnitConversion]) -> type[_UnitConversion]:
     return cast(
         "type[_UnitConversion]",
-        new_class(f"Unit{base_class.__name__}", (_UnitConversion, base_class)),
+        new_class(f"Unit{base_class.__name__}", (mixin, base_class)),
     )
 
 
@@ -72,8 +117,27 @@ def unit_float(
     so radians, steradians and bare ratios are never implicitly exchanged.
     Declaration shorthand: ``unit_float(POSITIVE_FLOAT, "mm", "length")``.
     """
+    return _with_unit(base, _UnitConversion, unit, expected, kind)
+
+
+def unit_csv(
+    base: click.ParamType | type,
+    unit: str,
+    expected: str,
+    kind: str | None = None,
+) -> click.ParamType:
+    """Make a comma-separated ``base`` also accept a unit on every item.
+
+    Arguments are those of :func:`unit_float`. ``base`` receives canonical
+    numeric text, so its domain checks, ``start:stop:step`` expansion and
+    text-preserving behavior apply unchanged.
+    """
+    return _with_unit(base, _UnitListConversion, unit, expected, kind)
+
+
+def _with_unit(base, mixin, unit, expected, kind) -> click.ParamType:
     source = click.types.convert_type(base)
-    unit_class = _unit_class(type(source))
+    unit_class = _unit_class(type(source), mixin)
     clone = unit_class.__new__(unit_class)
     for klass in type(source).__mro__:
         for slot in getattr(klass, "__slots__", ()):
