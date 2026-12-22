@@ -689,9 +689,9 @@ def run_coherent_prologue_kernel(
     pi_coeffs_im = storage[5 * n_pairs : 6 * n_pairs]
     # Exact recoil puts kappa on the half-width, so it is never hoisted.
     aw_seg = storage[6 * n_pairs : 7 * n_pairs]
-    formation = ()
-    if use_formation:
-        formation = tuple(storage[i * n_pairs : (i + 1) * n_pairs] for i in (7, 8, 9))
+    formation = tuple(
+        storage[i * n_pairs : (i + 1) * n_pairs] for i in ((7, 8, 9) if use_formation else ())
+    )
     line_data = (
         resonances_eV,
         aw_seg,
