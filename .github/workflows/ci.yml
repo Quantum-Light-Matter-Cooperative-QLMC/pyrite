@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # Stacked issue PRs need the same CI as PRs targeting main.
-    branches: [main, "issue-*"]
+    # Stacked issue and dependency PRs need the same CI as PRs targeting main.
+    branches: [main, "issue-*", "automation/pixi-update-*"]
   push:
     branches: [main]
   schedule:
