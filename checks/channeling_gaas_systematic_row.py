@@ -22,8 +22,12 @@ Gaussian tilt spreads (rms in ``k_x/g400``, mirrored about the symmetric
 ``k_x = 0``) applied as an incoherent sum over incidence; ``sigma = 0`` is the
 parameter-free plane-wave prediction.
 
-    pixi run python \
-        checks/channeling_gaas_systematic_row.py --ladder \
+The optional #1363 diagnostics compare disk illumination, elastic off-row
+coupling and a threshold-dipole estimate. Only the disk uses the dissipative
+zone solve. See the validation page for assumptions and convergence.
+
+    pixi run --locked python \
+        checks/channeling_gaas_systematic_row.py --ladder --diagnostics \
         --json docs/validation/check-records/planar-zone/gaas400-ratios-1178.json
 
 Report only: exit 0 when every number is finite, 1 otherwise. No gate; the
@@ -42,9 +46,12 @@ from pathlib import Path
 
 import numpy as np
 
+from pyrite.materials.channeling.axial import axial_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
+from pyrite.montecarlo.channeling.axial_flux_weights import _string_densities, axial_flux_kernels
 from pyrite.montecarlo.channeling.flux_weights import _cached_kernels, flux_factors
 from pyrite.montecarlo.channeling.handoff import _cell_grid, zone_solver
+from pyrite.montecarlo.transport.shell_rates import catalog_shell_oscillators
 
 DATA = (
     Path(__file__).resolve().parents[1]
@@ -144,6 +151,159 @@ def _summarize(xis, keys, weights, ratios, sigmas):
     return rows
 
 
+def disk_average(xis, weights, radius, targets):
+    """Uniform incoherent disk in xi units, projected onto the row before division.
+
+    Gauss-Chebyshev II integrates the normalized semicircle. Mirror at zero
+    and require actual row support across the entire illuminated interval.
+    The projected chord has variance radius^2/4 and collapses at zero radius.
+
+    Validation: cr-zone-incoherent-flux-weight
+    """
+    if radius < 0 or np.max(np.abs(targets)) + radius > xis[-1]:
+        raise ValueError("disk outside computed tilt range")
+    theta = np.arange(1, 257) * np.pi / 257
+    samples = np.abs(targets[:, None] + radius * np.cos(theta))
+    mass = 2 * np.sin(theta) ** 2 / 257
+    return np.column_stack([np.interp(samples, xis, line) @ mass for line in weights.T])
+
+
+def disk_scan(xis, keys, weights, ratios):
+    """Fit one scale per ratio for each common semi-angle."""
+    last = max(points[:, 0].max() for points in ratios.values())
+    targets = xis[: np.searchsorted(xis, last) + 1]
+    if targets[-1] < last:
+        raise ValueError("insufficient output grid")
+    selected = list(LINES.values())
+    lines = weights[:, [keys.index(key) for key in selected]]
+    g400 = 2 * axial_profile(CRYSTAL, (0, 0, 1), TEMPERATURE_K).g_inv_ang[0]
+    rows = []
+    for radius in np.arange(56) / 100:
+        averaged = disk_average(xis, lines, radius, targets)
+        scores = {
+            name: ratio_chi2(targets, selected, averaged, name, points)[0] / len(points)
+            for name, points in ratios.items()
+        }
+        rows.append(
+            dict(
+                radius_xi=radius,
+                mrad=1000 * radius * g400 / momentum(KINETIC_EV),
+                chi2_per_point=scores,
+            )
+        )
+    return rows
+
+
+def momentum(energy):
+    """Relativistic wave number in inverse angstroms."""
+    return np.sqrt(energy * (energy + 2 * M_E_EV)) / HBARC_EV_ANG
+
+
+def dipole_overlap(a, b, outgoing):
+    """Oxley et al. (1999), Eq. 4, isotropic dipole at a single loss.
+
+    Average Q_a.Q_b/(Q_a^2 Q_b^2) over the outgoing sphere. Combine
+    denominators with a Feynman parameter before angular integration.
+    For a=b this reduces to the single-denominator average.
+
+    Validation: cr-zone-incoherent-flux-weight
+    """
+    aa = np.sum(a * a, axis=-1)
+    bb = np.sum(b * b, axis=-1)
+    dd = np.sum((a - b) ** 2, axis=-1)
+
+    def single(square):
+        return np.arctanh(outgoing / np.sqrt(square)) / (outgoing * np.sqrt(square))
+
+    t, w = np.polynomial.legendre.leggauss(64)
+    t = (1 + t) / 2
+    gap = aa[..., None] * t + bb[..., None] * (1 - t) - outgoing**2
+    product = (1 / (gap**2 + 4 * outgoing**2 * dd[..., None] * t * (1 - t))) @ (w / 2)
+    return (single(aa) + single(bb) - dd * product) / 2
+
+
+def nonlocal_estimate(profile, orders, density, xi):
+    """Unscaled K ratio, comparing difference-only and two-index dipole kernels.
+
+    Oxley et al. (1999), Eqs. 4-7 at each K edge. With only the incident
+    beam both normalized expectations are one.
+
+    Validation: cr-zone-incoherent-flux-weight
+    """
+    p = momentum(KINETIC_EV)
+    h = orders * profile.g_inv_ang
+    kx = 2 * xi * profile.g_inv_ang[0]
+    k = np.array([kx, 0.0, np.sqrt(p * p - kx * kx)])
+    shifts = np.column_stack([h, np.zeros(len(h))])
+    diff = shifts[:, None] - shifts[None, :]
+    vectors = diff[..., :2]
+    sites = _string_densities(profile, vectors)
+    shells = catalog_shell_oscillators(CRYSTAL).oscillators
+    result = []
+    for element, number in (("Ga", 31), ("As", 33)):
+        shell = next(s for s in shells if s.atomic_number == number and s.label == "K")
+        outgoing = momentum(KINETIC_EV - shell.ionization_energy_eV)
+
+        local = dipole_overlap(k + diff, k, outgoing)
+        full = dipole_overlap(k + shifts[:, None], k + shifts[None, :], outgoing)
+        norm = dipole_overlap(k, k, outgoing)
+        site = sites[element] / sites[element][0, 0]
+        # Hermitian part of the localized operator, identical real expectation.
+        result.append(
+            [
+                np.sum(density * site * kernel).real / norm
+                for kernel in ((local + local.T) / 2, full)
+            ]
+        )
+    local_ratio, full_ratio = np.divide(*result)
+    return dict(
+        local=local_ratio, two_index=full_ratio, fractional_change=full_ratio / local_ratio - 1
+    )
+
+
+def elastic_density(profile, orders, xi, eta):
+    """Real wedge-averaged coherence for centrosymmetric [001] projection.
+
+    Elastic paraxial propagation only. The normalized triangular depth
+    average of cos(delta*z) is sinc(delta*T/2)^2 (Nuchter & Sigle Eq. 20).
+    With no potential the incident beam retains unit population.
+
+    Validation: cr-zone-incoherent-flux-weight
+    """
+    p = momentum(KINETIC_EV)
+    hv = HBARC_EV_ANG**2 * p / (KINETIC_EV + M_E_EV)
+    delta = orders[:, None] - orders[None, :]
+    i, j = np.moveaxis(delta + profile.max_order, -1, 0)
+    potential = profile.potential_eV[i, j].real
+    transverse = (orders + 2 * np.array([xi, eta])) * profile.g_inv_ang
+    kinetic = (transverse**2).sum(axis=1) / (2 * p)
+    freq, modes = np.linalg.eigh(np.diag(kinetic) + potential / hv)
+    amplitudes = modes * modes[len(orders) // 2]
+    phase = (freq[:, None] - freq[None, :]) * THICKNESS_ANG / (2 * np.pi)
+    return amplitudes @ (np.sinc(phase) ** 2) @ amplitudes.T
+
+
+def partition(order, side):
+    """Matched elastic K ratios. eta is transverse offset in units of g400."""
+    profile = axial_profile(CRYSTAL, (0, 0, 1), TEMPERATURE_K)
+    orders = np.indices((2 * order + 1, 2 * side + 1)).reshape(2, -1).T - [order, side]
+    kernels = axial_flux_kernels(profile, KINETIC_EV, (order, side))
+    i, j = np.moveaxis(orders[:, None] - orders[None, :] + [2 * order, 2 * side], -1, 0)
+    operators = [
+        kernels.harmonics[kernels.keys.index(LINES[name]), i, j].real for name in ("Ga-K", "As-K")
+    ]
+    rows = []
+    for eta in [0.0, 0.37, 0.85, 1.65, 2.35] if side else [0.0]:
+        for xi in (0.0, 0.2, 0.25, 0.3, 0.34, 0.38, 0.4, 0.5):
+            density = elastic_density(profile, orders, xi, eta)
+            ga, arsenic = [np.sum(density * op) for op in operators]
+            row = dict(xi=xi, eta=eta, ga_k_over_as_k=ga / arsenic)
+            if not side and xi == 0.25:
+                row["dipole"] = nonlocal_estimate(profile, orders, density, xi)
+            rows.append(row)
+    return dict(order=order, side=side, rows=rows)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Compute the ratio shapes, compare with Fig. 6 and record."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -158,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--ladder", action="store_true", help="add basis 16, cells 32 and dz 5 arms"
+    )
+    parser.add_argument(
+        "--diagnostics", action="store_true", help="add #1363 disk, elastic and dipole comparisons"
     )
     parser.add_argument("--json", default=None, help="write the record here")
     args = parser.parse_args(argv)
@@ -207,6 +370,24 @@ def main(argv: list[str] | None = None) -> int:
                 "ratios": rows,
             }
         )
+    if args.diagnostics:
+        diagnostics = {
+            "issue": 1363,
+            "disk_basis": 8,
+            "disk_dz_ang": 10.0,
+            "disk": [],
+            "elastic_axis": [0, 0, 1],
+            "dipole_loss": "catalog K edge per element",
+            "elastic": [partition(n, side) for n in (8, 10) for side in (0, n)],
+        }
+        for cells in (16, 32):
+            xis = tilt_grid(cells, 2.25)
+            keys, weights, _ = row_weights(8, cells, 10.0, xis)
+            diagnostics["disk"].append(
+                dict(cells=cells, rows=disk_scan(xis, keys, weights, ratios))
+            )
+        record["diagnostics"] = diagnostics
+        json.dumps(diagnostics, allow_nan=False)
     if args.json:
         Path(args.json).write_text(json.dumps(record, indent=1) + "\n")
     return 0 if finite else 1

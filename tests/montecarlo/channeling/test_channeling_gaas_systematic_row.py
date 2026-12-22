@@ -20,6 +20,10 @@ as +-1 sigma (the paper does not say), with one fitted scale per ratio
   ``sigma_xi = 0.18-0.21`` (2.1-2.4 mrad rms) without reaching 1.5. Those
   numbers are pinned (+-0.5) so the ledger statement cannot go stale.
 
+#1363: a uniform incoherent disk also misses both cross ratios. Elastic
+off-row effects depend on the unknown azimuth, and the threshold dipole
+nonlocal estimate is small. Neither diagnostic changes the plane-wave pin.
+
 Convergence (basis 8/16, cells 16/32, dz 10/5 A) moves chi^2/N by <= 0.3 in
 the cross ratios and <= 0.15 in the same-element ratios
 (``docs/validation/check-records/planar-zone/gaas400-ratios-1178.json``).
@@ -30,6 +34,7 @@ Validation: cr-zone-incoherent-flux-weight
 import runpy
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 CHECK = Path(__file__).resolve().parents[3] / "checks/channeling_gaas_systematic_row.py"
@@ -66,3 +71,39 @@ def test_cross_element_ratio_shapes_record_the_measured_discrepancy(row):
         assert chi2(name)[0] == pytest.approx(plane_wave, abs=0.5), name
         best = min(chi2(name, sigma)[0] for sigma in (0.15, 0.18, 0.21, 0.24))
         assert best == pytest.approx(smeared, abs=0.5), name
+
+
+def test_disk_projects_yields_with_correct_variance():
+    average = runpy.run_path(str(CHECK))["disk_average"]
+    grid = np.linspace(0, 1, 1025)
+    weights = np.column_stack([np.ones_like(grid), grid**2])
+    targets = np.array([0.0, 0.25, 0.5])
+    # Uniform disk has <x^2> = R^2/4. Linear interpolation of x^2
+    # introduces at most dx^2/4 error, including across the mirror.
+    for radius in (0.0, 0.5):
+        result = average(grid, weights, radius, targets)
+        np.testing.assert_allclose(result[:, 0], 1.0, rtol=1e-14)
+        np.testing.assert_allclose(result[:, 1], targets**2 + radius**2 / 4, atol=grid[1] ** 2 / 4)
+    with pytest.raises(ValueError, match="outside"):
+        average(grid, weights, 0.51, targets)
+
+
+def test_elastic_partition_and_dipole_scale():
+    check = runpy.run_path(str(CHECK))
+    # At the weak 200 position, compare the same truncation with and
+    # without transverse orders. Tolerance covers the 8 -> 10 order shift.
+    row = check["partition"](8, 0)["rows"]
+    zone = check["partition"](8, 8)["rows"]
+    bragg = next(r for r in row if r["xi"] == 0.25)
+    assert bragg["ga_k_over_as_k"] == pytest.approx(0.9555, abs=0.0001)
+    assert bragg["dipole"]["fractional_change"] == pytest.approx(6e-7, abs=5e-8)
+    ratios = [r["ga_k_over_as_k"] for r in zone if r["xi"] == 0.25]
+    assert min(ratios) == pytest.approx(0.874, abs=0.005)
+    assert max(ratios) == pytest.approx(0.990, abs=0.005)
+
+
+def test_dipole_diagonal_matches_spherical_average():
+    overlap = runpy.run_path(str(CHECK))["dipole_overlap"]
+    k = np.array([0.0, 0.0, 3.0])
+    # Half the integral of 1/(13 - 12 cos(theta)) over cos(theta).
+    assert overlap(k, k, 2.0) == pytest.approx(np.log(25) / 24, rel=1e-14)
