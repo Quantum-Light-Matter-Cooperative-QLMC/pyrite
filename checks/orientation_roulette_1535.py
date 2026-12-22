@@ -74,7 +74,17 @@ def _moments(grid, spec):
     return total, center, float(np.sqrt(weight @ (grid - center) ** 2 / total))
 
 
-def _family_replay(case, transport, full):
+LINE_GROUPS = {"basal": ("002", "004"), "nonbasal": ("100", "101", "102")}
+
+
+def _record_group(metrics, name, hkls, grid, spectrum):
+    metrics[f"{name}_yield"], metrics[f"{name}_centroid_eV"], metrics[f"{name}_rms_eV"] = _moments(
+        grid, spectrum
+    )
+    metrics[f"{name}_hkls"] = hkls
+
+
+def _family_replay(case, transport, full, *, resolved=False):
     """Replay only the line tally on each closed subset, in a single-process CPU pilot."""
     from unittest.mock import patch
 
@@ -101,8 +111,16 @@ def _family_replay(case, transport, full):
     )
     total = dbr.copy()
     metrics = {"dbr_spectrum": dbr.tolist()}
-    for name, basal in (("basal", True), ("nonbasal", False)):
-        subset = domain.model.domain(h for h in domain.hkls if (h[:2] == (0, 0)) == basal)
+    # At the pilot cutoff there is just one nonzero in-plane shell.
+    # Keep both Friedel partners and all six rolls of each reflection.
+    groups = {}
+    for h, k, ell in domain.hkls:
+        family = "basal" if (h, k) == (0, 0) else "nonbasal"
+        label = f"{h * h + h * k + k * k}0{abs(ell)}" if resolved else family
+        groups.setdefault(label, []).append((h, k, ell))
+    spectra = {}
+    for name, hkls in groups.items():
+        subset = domain.model.domain(hkls)
         with patch.object(fiber_emission, "fiber_lines", lines):
             part = runner._spectrum_case(case, transport)
         for key in ("line_roulette", "cone_split", "brem_lattice_share"):
@@ -112,17 +130,20 @@ def _family_replay(case, transport, full):
             np.testing.assert_array_equal(part[key], full[key])
         spectrum = np.asarray(part["spec"]) - dbr
         total += spectrum
-        metrics[f"{name}_yield"], metrics[f"{name}_centroid_eV"], metrics[f"{name}_rms_eV"] = (
-            _moments(grid, spectrum)
-        )
-        metrics[f"{name}_hkls"] = subset.hkls
+        spectra[name] = spectrum
+        _record_group(metrics, name, subset.hkls, grid, spectrum)
+    if resolved:
+        for family, labels in LINE_GROUPS.items():
+            members = tuple(h for h in domain.hkls if (h[:2] == (0, 0)) == (family == "basal"))
+            summed = np.sum([spectra[label] for label in labels], axis=0)
+            _record_group(metrics, family, members, grid, summed)
     residual = float(np.max(np.abs(total - full["spec"])) / np.max(full["spec"]))
     if not residual <= FOURIER_RESIDUAL_TOL:
         raise ValueError(f"family sum disagrees with full spectrum: {residual}")
     return dict(family_peak_residual=residual, **metrics)
 
 
-def measure(base, arm, seed, *, families=False):
+def measure(base, arm, seed, *, families=False, lines=False):
     case = {**base, "seed": seed}
     if arm in ("split", "combined"):
         thick = case["E0_keV"] == 5000
@@ -138,7 +159,7 @@ def measure(base, arm, seed, *, families=False):
             case["line_roulette"]["model"] = SPLIT_ROULETTE_MODEL
     request = Case(**case)
     start = perf_counter()
-    if families:
+    if families or lines:
         transport = runner._transport_case(request, transport_core="per-electron")
         result = runner._spectrum_case(request, transport)
     else:
@@ -150,7 +171,7 @@ def measure(base, arm, seed, *, families=False):
     # Unlike yield_band, these are whole-profile masses. Compare roulette
     # with its own unthinned screen, conditional on this transport and seed.
     screen = result.get("line_roulette")
-    audit = _family_replay(request, transport, result) if families else {}
+    audit = _family_replay(request, transport, result, resolved=lines) if families or lines else {}
     if screen is not None:
         n = case["Ne"]
         audit.update(
@@ -229,11 +250,12 @@ def main():
     parser.add_argument(
         "--families", action="store_true", help="Replay basal and nonbasal fiber lines after timing"
     )
+    parser.add_argument("--lines", action="store_true", help="Resolve five fiber reflection groups")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     args = parser.parse_args()
-    if args.families and args.route not in FIBER_ROUTES:
-        parser.error("--families requires a fiber route")
+    if (args.families or args.lines) and args.route not in FIBER_ROUTES:
+        parser.error("--families or --lines requires a fiber route")
     if args.first_seed < 1:
         parser.error("first measured seed must be positive")
     if args.seeds < 2 or args.histories < 4:
@@ -243,17 +265,16 @@ def main():
     measured = range(args.first_seed, args.first_seed + args.seeds)
     for seed in chain((0,), measured):
         for arm in np.roll(ARMS, seed % len(ARMS)).tolist():
-            row = measure(base, arm, seed, families=args.families)
+            row = measure(base, arm, seed, families=args.families, lines=args.lines)
             if seed:
                 rows.append(row)
         print("completed seed", seed, flush=True)
     keys = ["yield_band", "centroid_eV", "rms_width_eV"]
-    if args.families:
-        keys.extend(
-            f"{part}_{key}"
-            for part in ("basal", "nonbasal")
-            for key in ("yield", "centroid_eV", "rms_eV")
-        )
+    if args.families or args.lines:
+        parts = list(LINE_GROUPS)
+        if args.lines:
+            parts.extend(chain.from_iterable(LINE_GROUPS.values()))
+        keys.extend(f"{part}_{key}" for part in parts for key in ("yield", "centroid_eV", "rms_eV"))
     metrics = summary(rows, keys)
     payload = dict(
         config=vars(args),

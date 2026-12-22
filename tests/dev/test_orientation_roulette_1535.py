@@ -30,8 +30,8 @@ def test_paired_seed_window(monkeypatch, tmp_path, first):
     monkeypatch.setattr(pilot, "scene", lambda *_: {})
     calls = []
 
-    def measure(base, arm, seed, *, families):
-        assert not families
+    def measure(base, arm, seed, *, families, lines):
+        assert not families and not lines
         calls.append((seed, arm))
         row = dict(arm=arm, seed=seed, seconds=1, yield_band=seed, centroid_eV=1, rms_width_eV=2)
         if arm in ("roulette", "combined"):
@@ -87,3 +87,23 @@ def test_family_replay_keeps_full_screen(route, arm):
     assert replay["basal_yield"] + replay["nonbasal_yield"] + dbr_yield == pytest.approx(
         full["yield_band"], rel=1e-10, abs=0
     )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("energy,route", [(30, "fiber"), (300, "joint")])
+def test_individual_lines_reconstruct_families(energy, route):
+    base = pilot.scene(energy, route, 16)
+    grouped = pilot.measure(base, "combined", 1, families=True)
+    lines = pilot.measure(base, "combined", 1, families=True, lines=True)
+    for key in ("spectrum", "copies", "at_floor", "mass_error", "dbr_spectrum"):
+        assert grouped[key] == lines[key]
+    for family, labels in (("basal", ("002", "004")), ("nonbasal", ("100", "101", "102"))):
+        assert sorted(h for label in labels for h in lines[f"{label}_hkls"]) == sorted(
+            grouped[f"{family}_hkls"]
+        )
+        for metric in ("yield", "centroid_eV", "rms_eV"):
+            key = f"{family}_{metric}"
+            assert lines[key] == pytest.approx(grouped[key], rel=1e-8, abs=0)
+        assert sum(lines[f"{label}_yield"] for label in labels) == pytest.approx(
+            grouped[f"{family}_yield"], rel=1e-8, abs=0
+        )

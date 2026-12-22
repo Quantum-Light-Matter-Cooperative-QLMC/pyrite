@@ -49,3 +49,81 @@ def test_seed_pairing_and_missing_arm():
     rows[-1] = rows[-2]
     with pytest.raises(ValueError, match="seed"):
         analyze(payload)
+
+
+def test_stop_uses_common_targets_and_censors_unresolved_arms(monkeypatch):
+    from checks import orientation_observables_1535 as obs
+
+    def sample(base, arm, seed):
+        scale = 0.01 if arm == "analog" else 1
+        return dict(arm=arm, seed=seed, yield_band=10 + scale * (-1) ** seed, copies=0)
+
+    monkeypatch.setattr(obs, "_sample", sample)
+    data = obs.benchmark({}, 101, 20, {"yield_band": 0.2}, 16)
+    assert len(data["arms"]["analog"]["rows"]) == 16
+    assert data["arms"]["analog"]["reached"]
+    for arm in ("combined", "roulette", "split"):
+        result = data["arms"][arm]
+        assert not result["reached"]
+        assert result["metrics"]["yield_band"]["se"] == pytest.approx(1 / np.sqrt(19))
+        assert [r["seed"] for r in result["rows"]] == list(range(101, 121))
+        assert result["seconds"] > 0
+
+
+@pytest.mark.parametrize("energy,minimum", [(30, 16), (5000, 64)])
+def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, minimum):
+    import json
+    import sys
+
+    from checks import orientation_observables_1535 as obs
+
+    calls = []
+
+    def measure(base, arm, seed, *, lines):
+        assert lines == (energy == 30)
+        calls.append((arm, seed))
+        level = 1 + (-1) ** seed * 0.01
+        return dict(
+            arm=arm,
+            seed=seed,
+            yield_band=level * 1e-7,
+            centroid_eV=level,
+            rms_width_eV=level,
+            spectrum=np.ones_like(GRID).tolist(),
+            **({"002_yield": level} if lines else {}),
+        )
+
+    out = tmp_path / "result.json"
+    monkeypatch.setattr(obs, "measure", measure)
+    monkeypatch.setattr(obs, "scene", lambda *_: {"E0_keV": energy})
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "test",
+            "--benchmark",
+            str(energy),
+            "--sha",
+            "test",
+            "--out",
+            str(out),
+            "--cap",
+            str(minimum + 1),
+        ],
+    )
+    obs.main()
+    data = json.loads(out.read_text())
+    assert calls[:4] == [(arm, 0) for arm in obs.ARMS]
+    if energy == 30:
+        assert calls[4:12] == [("analog", seed) for seed in range(81, 89)]
+        assert data["targets"]["002_yield"] == pytest.approx(0.02)
+        assert "weak_rms_eV" in data["targets"]
+        # Identical spectra leave charge constant. Zero SE cannot certify it.
+        assert all(not a["reached"] for a in data["arms"].values())
+    else:
+        assert data["targets"] == {"yield_band": 1e-8}
+        assert all(a["reached"] for a in data["arms"].values())
+    for result in data["arms"].values():
+        assert [r["seed"] for r in result["rows"]] == list(
+            range(145, 145 + minimum + (energy == 30))
+        )
