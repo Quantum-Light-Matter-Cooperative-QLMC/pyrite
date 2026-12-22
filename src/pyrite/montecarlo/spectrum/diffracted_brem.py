@@ -588,3 +588,21 @@ def diffracted_brem_spectrum(
     return dbr_from_depth_weights(
         weights, energy_grid, reflections, n_hat, thickness_ang, quadrature=quadrature, s_hat=s_hat
     )
+
+
+def integrated_dbr_yield(perfect_yield, slab, depth_weights, *, tilt=None, nodes=8, resolution=1):
+    """Rocking-integrated symmetric Bragg sigma DBR in the input yield units.
+
+    Takagi–Taupin (arXiv:0802.3722, Eq. 1) for flat angular density.
+    Use unattenuated emission masses from the detector face in equal bins.
+    Zero differential tilt [rad] preserves the perfect yield.
+
+    Validation: dtr-dbr-extinction-relief
+    """
+    from .extinction import integrated_gain
+
+    if depth_weights is None:
+        raise ValueError("DBR requires depth weights")
+    return perfect_yield * integrated_gain(
+        slab, tilt, depth_weights=depth_weights, nodes=nodes, resolution=resolution
+    )

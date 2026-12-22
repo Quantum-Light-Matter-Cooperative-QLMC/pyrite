@@ -317,3 +317,17 @@ def two_beam_straight_field(
         )
     fields = np.asarray(result).reshape((*s.shape, 2, 3))
     return TwoBeamField(fields[..., 0, :], fields[..., 1, :])
+
+
+def integrated_dtr_yield(perfect_yield, slab, *, tilt=None, nodes=8, resolution=1):
+    """Rocking-integrated surface TR reflected in symmetric Bragg geometry.
+
+    Apply the Takagi–Taupin area ratio (arXiv:0802.3722, Eq. 1) to
+    isolated sigma DTR with flat illumination, never to TwoBeamField.line.
+    Zero differential tilt [rad] preserves the input yield and units.
+
+    Validation: dtr-dbr-extinction-relief
+    """
+    from .extinction import integrated_gain
+
+    return perfect_yield * integrated_gain(slab, tilt, nodes=nodes, resolution=resolution)

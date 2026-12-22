@@ -1124,3 +1124,14 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** shared single-row reference spectra, zero harmonics, nonnegative total power and whole-history replay.
 - **Anchor:** `tests/montecarlo/spectrum/test_dtr_production.py`
 - **Notes:** #2060. This bound applies to the computed single-sideband fields. Independent source-to-code check completed for #2060.
+
+## `dtr-dbr-extinction-relief`
+
+- **Claim:** A linear local Bragg-angle shift in symmetric Bragg geometry changes the rocking-integrated real-photon yield through the surface (DTR) or depth-weighted (DBR) reciprocal diffracted intensity.
+- **Code:** `montecarlo/spectrum/extinction.py::{BraggSlab,integrated_gain,_area}`, `montecarlo/spectrum/dtr_two_beam.py::integrated_dtr_yield`, `montecarlo/spectrum/diffracted_brem.py::integrated_dbr_yield`
+- **Source:** [Takagi–Taupin directional equations (1a,b)](https://arxiv.org/pdf/0802.3722), Authier, *Dynamical Theory of X-ray Diffraction*. [Model](../physics/radiation-physics/diffracted-transition-radiation.md#extinction-relief).
+- **Assumptions:** Isolated symmetric Bragg, sigma polarization, flat incident angular density, scalar absorption, conjugate coupling, frozen linear detuning. Tilt is the effective change across the slab in radians. Uniform rotation leaves the area unchanged. Large gradient approaches the single-scattering area.
+- **Status:** anchored
+- **Checks:** Perfect slab, strong gradient, zero tilt, depth weighting and quadrature.
+- **Anchor:** `tests/montecarlo/spectrum/test_extinction.py`
+- **Notes:** #1344. [Independent derivation](radiation-physics/dtr-dbr-extinction-relief.md) matched. Integrated research diagnostic only. No coherent PXR rescaling.
