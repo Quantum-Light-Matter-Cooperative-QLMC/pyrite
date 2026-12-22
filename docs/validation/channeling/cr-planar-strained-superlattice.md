@@ -146,7 +146,9 @@ form drops the radiation of the sharp entrance and exit. Two evaluations share i
 - No scattering: the density matrix reproduces the coherent amplitude with an
   $O(\mathrm dz^2)$ error.
 - Independent geometry: a split-step in growth depth through real 45° interfaces
-  agrees within $10^{-3}$ of the spectral peak ($x=0.15$ and 0.5, three periods).
+  agrees within $10^{-3}$ of the spectral peak ($x=0.15$ and 0.5, three periods) with
+  the same photon phase. Keeping the transverse photon phase changes the hard band by up
+  to 0.2% ($x=0.5$) and 0.9% (ten periods).
 - Thick layer: the integrated 1→0 line approaches the golden-rule yield of
   `cr-yield-assembly`.
 - One species: no alloy term; pure Si is the catalog profile without bonding charge.
@@ -225,3 +227,68 @@ the 15 Å step changes the spectrum by ≤ 1.0%, 8 → 16 Bloch cells by ≤ 0.0
 The decision for #1342 is therefore that the full model is required at the layer
 thicknesses of interest. The coarse model remains a check of the channel
 directions, levels and populations.
+
+## Fresh-context verification (2026-12-22)
+
+**Result: rederived at `bb4e40e23`.** A context that did not write the derivation or
+code first checked `43ae8acad`, found the layer path wrong, and rechecked the fix at
+`bb4e40e23`. The verifier read the code and
+the author's page alongside the source, not strictly after it. The propagation and
+real-space oracles below do not use the superlattice module.
+
+**Interface map and layer path.** Let $\hat n$ be the growth axis, $\hat y$ the
+in-plane axis and $\eta=\pi/4+\Theta$ the beam angle from $\hat n$. The momentum
+$k_y+sG_y$ is conserved exactly, because $G_y=4\pi/a_\parallel$ is common to all
+layers. Continuity on the interface then leaves every amplitude $a_s$ unchanged.
+With $k_{n,s}=\sqrt{k^2-(k_y+sG_y)^2}$, the depth equation in layer $j$ is
+
+$$
+i\,\frac{\mathrm da_s}{\mathrm dn}=
+\frac{(\kappa_j+sg_j)^2-\kappa_j^2}{k_n+sG_{n,j}+k_{n,s}}\,a_s
++\frac{1}{\hbar v\cos\eta}\sum_{s'}U^{(j)}_{s-s'}a_{s'} .
+$$
+
+This is $H_j$ along a path $t_j/\cos\theta_s$, where $\theta_s$ is the direction of
+order $s$. To leading order the path is $t_j/\cos(\pi/4+\Theta)$, the *beam* path,
+and is the same for every layer angle. At `43ae8acad` the code used
+$L_j=t_j\sqrt{1+a_\parallel^2/a_{\perp,j}^2}$, the *channel* path. It is off by a
+relative $\Theta-\psi_j$ in every layer that the beam does not channel in. With the
+beam path the remaining error is of order $sg/p\approx10^{-4}s$.
+
+A split-step propagation in $n$ through the real 45° interfaces (one-way,
+non-paraxial) gave the spectra below. An independent matrix exponential of the exact
+equation agreed with it to $6\times10^{-6}$ of the peak.
+
+Errors are the largest over the sampled photon energies and three beam directions,
+relative to the peak of the 20–200 keV or 0.2–1.2 MeV band.
+
+| Stack | `43ae8acad`, either band | `bb4e40e23`, 20–200 keV | `bb4e40e23`, 0.2–1.2 MeV |
+|---|---|---|---|
+| $x=0.15$, 2 × 500 Å | 1.3% | 0.005% | 0.04% |
+| $x=0.15$, 2 × 5000 Å | 9.5% | 0.02% | 0.5% |
+| $x=0.15$, 10 × (2 × 500 Å) | 47% | 0.10% | 0.9% |
+| $x=0.5$, 3 × (2 × 200 Å) | 14% | 0.007% | 0.17% |
+
+The old error was a phase that accumulates. It moved ten-period band integrals by up to
+5% in 20–200 keV and 9% in 0.2–1.2 MeV. At `bb4e40e23` they agree to 0.04% and 0.4%. The
+oracle keeps the transverse photon phase, which the code neglects; recoil is in neither.
+Without scattering, the step-extrapolated density matrix agrees with the oracle to
+0.05% of the peak in the three stacks tested (not 2 × 5000 Å).
+
+**Scattering.** Real-space integrals of the projected potential contrast reproduce
+the alloy diagonal to $2\times10^{-6}$ at $x\le0.3$ Å and the off-diagonal
+elements to 0.7% (four Bloch cells). The variance of the thermally displaced potential
+reproduces the TDS diagonal to 0.3%.
+
+**Emission.** The prefactor equals the weak-undulator on-axis result
+$\alpha N^2\gamma^2K^2/E$. At `bb4e40e23` the code agrees with the oracle, normalized that way, to
+0.013% in both bands for one period. A dense augmented generator for
+$(\rho,\sigma,S)$ with two Bloch cells and all three mechanisms agrees with the
+Richardson-extrapolated solver to $10^{-6}$ at both commits. At `bb4e40e23` it used the
+verifier's own form of the exact kinetic term at integer and half-integer $s$. The opposite ordering $F\rho$ differs by factors
+of 0.4–2.3 at most energies, so the test discriminates. At `43ae8acad` a $1.6\times10^5$ Å layer gave 0.977 of the
+golden-rule 1→0 yield in a ±7 keV window; the missing 2.3% is the $\mathrm{sinc}^2$ tail.
+
+**Paper.** The directions, levels, Fig. 5 extrema and coarse rocking centroids
+reproduce. $3.5\gamma^2\pi\hbar c/L$ gives 1.33 MeV at 200 Å and 0.53 MeV at 500 Å, not
+200 keV. The Si tilt is 0.158°, so the paper's 0.15° (2.6 mrad) is a rounding.

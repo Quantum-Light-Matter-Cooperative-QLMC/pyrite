@@ -101,7 +101,7 @@ def test_density_matrix_reduces_to_the_coherent_amplitude(incidence):
     assert error[0] / error[1] == pytest.approx(4.0, rel=0.1)
 
 
-def _tilted_interface_spectrum(layers, incidence, photons, repeats, dn=2.0, orders=20):
+def _tilted_interface_spectrum(layers, incidence, photons, repeats, dn=1.0, orders=20):
     """Split-step in growth depth ``n`` through real 45-degree interfaces.
 
     Lab-frame potential ``sum_m U_m exp(i m (Phi(n) + G_y y))`` with ``Phi' = G_n`` of
@@ -155,7 +155,7 @@ def test_coherent_amplitude_matches_propagation_through_tilted_interfaces(x, sid
     photons = np.linspace(20e3, 1.2e6, 40)
     exact = _tilted_interface_spectrum(layers, incidence, photons, repeats)
     ours = coherent_spectrum(layers, E_KIN, incidence, photons, repeats=repeats).spectrum
-    # A channel-path or paraxial-depth error of O(kink) fails this by an order of magnitude.
+    # Using the channel path instead of the beam path fails every case (0.4% to 14%).
     np.testing.assert_allclose(ours, exact, atol=1e-3 * exact.max(), rtol=0)
 
 

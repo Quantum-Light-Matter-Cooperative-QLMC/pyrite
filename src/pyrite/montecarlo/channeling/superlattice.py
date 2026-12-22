@@ -336,7 +336,7 @@ def _photon_wavenumber(photon_energy_eV, beta: float) -> np.ndarray:
 def _photon_factor(photon_energy_eV, gamma: float, beta: float) -> np.ndarray:
     """``d^2N/dE dOmega`` per ``|int F e^{iqz} dz|^2`` [1/(eV sr eV^2)], forward.
 
-    Jackson (3rd ed.) Eq. (14.65) with ``beta'`` normal to ``n = beta/|beta|``:
+    Jackson (3rd ed.), radiation integral in acceleration form, with ``beta'`` normal to ``n = beta/|beta|``:
     ``alpha / (4 pi^2 E) |int beta' e^{i omega (1 - beta) t} dt|^2 / (1 - beta)^2``
     and ``beta' dt = F dz / (gamma m c^2 beta)``.
     """
