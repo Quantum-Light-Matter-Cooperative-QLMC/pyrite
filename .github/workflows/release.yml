@@ -141,6 +141,9 @@ jobs:
             rm -rf -- "$work/venv"
           done
 
+      - name: Verify the pinned Ferrite wheels are published
+        run: pixi run --locked python .github/qualification/ferrite_release.py published
+
       - name: Upload distributions
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

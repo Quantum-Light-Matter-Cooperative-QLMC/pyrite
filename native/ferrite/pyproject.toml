@@ -6,8 +6,9 @@ build-backend = "maturin"
 name = "pyrite-ferrite"
 version = "0.1.0"
 description = "Optional native CPU component for PyRITE"
+readme = "README.md"
 requires-python = ">=3.13"
-license-files = ["LICENSE-LAPACK", "LICENSE-NUMPY", "LICENSE-NUMPY-RANDOM", "LICENSE-SCIPY", "LICENSE-SCIPY-NDIMAGE"]
+license-files = ["LICENSE-*"]
 
 [tool.maturin]
 module-name = "_pyrite_ferrite"

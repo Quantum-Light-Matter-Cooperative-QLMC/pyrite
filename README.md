@@ -64,6 +64,10 @@ pip install pyrite-mc
 Pint is included for physical quantity inputs through `pyrite.units`; numeric
 configuration and simulation storage retain their documented units.
 
+For prebuilt CPU acceleration on supported systems, install the optional
+[Ferrite extra](docs/guides/getting-started.md#add-ferrite-cpu-acceleration)
+and run `pyrite doctor` to see which routes are eligible.
+
 For selectable **uv/pip installation instructions**, GPU and other extras, and your first results, see the **[getting-started guide](https://pyrite.readthedocs.io/en/latest/guides/getting-started.html)**. For library usage, see the **[Python API guide](https://pyrite.readthedocs.io/en/latest/guides/python-api-workflow.html)**.
 
 ## Research status and validation

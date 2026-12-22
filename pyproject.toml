@@ -54,6 +54,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ferrite = ["pyrite-ferrite==0.1.0"]
 # Compatibility spelling: Pint is now installed by the core dependency set.
 units = []
 dask = ["distributed>=2025.1", "dask-jobqueue>=0.9"]

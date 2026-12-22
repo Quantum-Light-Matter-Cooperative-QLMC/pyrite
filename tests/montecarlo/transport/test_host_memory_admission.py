@@ -15,6 +15,21 @@ from pyrite.montecarlo.transport.host_pass import _row_buffers
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def test_host_memory_falls_back_without_pread(monkeypatch, tmp_path):
+    monkeypatch.delattr(host_memory.os, "pread", raising=False)
+    monkeypatch.setattr(host_memory, "_CGROUP_ROOT", tmp_path / "missing-cgroup")
+    monkeypatch.setenv("PYRITE_MC_HOST_LIMIT_BYTES", "8000")
+    monkeypatch.setattr(
+        host_memory.psutil, "virtual_memory", lambda: SimpleNamespace(available=10000)
+    )
+    monkeypatch.setattr(
+        host_memory.psutil,
+        "Process",
+        lambda: SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=5000)),
+    )
+    assert host_memory.host_headroom_bytes() == 2700
+
+
 def test_max_steps_no_longer_preallocates_per_electron_host_rows(monkeypatch):
     monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 1 << 25)
     p = SimpleNamespace(

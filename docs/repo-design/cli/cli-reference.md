@@ -77,6 +77,7 @@ Choose a family for its complete help, options, defaults, and examples.
 - [`pyrite curve`](cli-reference-curve.md) — Inspect instrument curves authored in curves/ as CSV or TOML.
 - [`pyrite target`](cli-reference-target.md) — Manage reusable slab and stack targets, attached per profile material.
 - [`pyrite tables`](cli-reference-tables.md) — Inspect generated cross-section tables and external code trees.
+- [`pyrite doctor`](cli-reference-doctor.md) — Report backend and Ferrite kernel availability before running a workload.
 - [`pyrite cache`](cli-reference-cache.md) — Inspect, warm, and clear compiled kernels and regenerable caches.
 
 ```{toctree}
@@ -99,6 +100,7 @@ cli-reference-grating
 cli-reference-curve
 cli-reference-target
 cli-reference-tables
+cli-reference-doctor
 cli-reference-cache
 ```
 
@@ -154,6 +156,7 @@ Commands:
   curve         Inspect tabulated instrument curves and their provenance.
   target        Manage named reusable slab and stack targets.
   tables        Inspect generated cross-section tables and external code trees.
+  doctor        Report backend and Ferrite kernel availability.
   cache         Inspect and clear compiled CPU/GPU kernel caches.
 ```
 
@@ -412,6 +415,7 @@ Existing command fragments remain available below; each link opens the full fami
 - <span id="pyrite-tables-sources-list"></span>[`pyrite tables sources list`](cli-reference-tables.md#pyrite-tables-sources-list)
 - <span id="pyrite-tables-sources-set"></span>[`pyrite tables sources set`](cli-reference-tables.md#pyrite-tables-sources-set)
 - <span id="pyrite-tables-verify"></span>[`pyrite tables verify`](cli-reference-tables.md#pyrite-tables-verify)
+- <span id="pyrite-doctor"></span>[`pyrite doctor`](cli-reference-doctor.md#pyrite-doctor)
 - <span id="pyrite-cache"></span>[`pyrite cache`](cli-reference-cache.md#pyrite-cache)
 - <span id="pyrite-cache-clear"></span>[`pyrite cache clear`](cli-reference-cache.md#pyrite-cache-clear)
 - <span id="pyrite-cache-status"></span>[`pyrite cache status`](cli-reference-cache.md#pyrite-cache-status)
