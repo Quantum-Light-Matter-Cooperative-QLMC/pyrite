@@ -68,6 +68,33 @@ The same $\Delta F$ enters the Mott–Bethe potentials as $Z - f_0 \to Z - f_0 -
 
 Identity: the crystal-conditional `structure_factor_model` marker joins dataset and case digests only for crystals that carry the table. It hashes the catalog record (measured values, source `B`, origin, convention), not the derived floats, so digests are identical on every platform; derivation changes bump the marker version. Validation: `bonding-charge-structure-factors`.
 
+(forbidden-222-temperature)=
+### Temperature limits of the (222) correction
+
+Use the Si and diamond $(222)$ values at **room temperature only**. The
+reference $B$ values describe 293–298 K for Si and 294 K for diamond.
+These temperatures describe the source refinements, not a measured tolerance
+band for $(222)$. The catalog reproduces the tabulated amplitudes at
+$B_{\rm src}$. No wider interval has been validated for either crystal.
+
+X-ray coupling uses the catalog $B$, even when the channeling calculation
+specifies another temperature. Planar and axial profiles default to 293.15 K
+and use their own thermal factors. For example, the second harmonic of
+$(111)$ and the $[110]$ zone member $(2\bar 2 2)$ both sample this family.
+Changing `temperature_K` changes the harmonic attenuation of the **whole**
+measured amplitude. It cannot separate the bonding charge from the
+anharmonic motion already present in the measurement.
+
+This matters for hot Si. [Roberto, Batterman & Keating (1974), Tables I–II](https://doi.org/10.1103/PhysRevB.9.2590)
+corrected the earlier neutron temperature scale and separated the two
+contributions. Between 23 and 793 °C their measured X-ray amplitude falls
+from 1.460 to 1.229 electrons per cell (about 16%). Over the same interval
+the channeling factor gives only an 11% drop, using
+$\exp[-(B(1066.15\,\mathrm K)-B(296.15\,\mathrm K))\,3/a^2]$
+with $a=5.4309$ Å and Si thermal factors 1.626 and 0.486 Å², respectively.
+Treat off-room-temperature results that depend on this family as
+extrapolations. The Si measurements give no error bound for diamond.
+
 ## What the structure factor feeds
 
 | Quantity | Relation | Documented in |
@@ -89,7 +116,7 @@ In the $\mathbf g \to 0$ limit every phase factor and every Debye–Waller facto
 | $f', f'' \to 0$ | $S$ becomes real up to the basis phases; no anomalous contribution |
 | single-atom basis at the origin | $S = F(g)e^{-W}$ |
 
-Extinction follows from the phase convention: for diamond, {eq}`eq-structure-factor-definition` must give exactly zero for $(200)$ and $(222)$ and nonzero for $(111)$, $(220)$, $(311)$, $(400)$. This fixes the phase sign and the fractional-coordinate convention.
+For diamond in the independent-atom limit (`bonding_charge=False`), {eq}`eq-structure-factor-definition` must give exactly zero for $(200)$ and $(222)$ and nonzero for $(111)$, $(220)$, $(311)$, $(400)$. This fixes the phase sign and the fractional-coordinate convention.
 
 ## Assumptions and limits
 
@@ -97,7 +124,7 @@ Extinction follows from the phase convention: for diamond, {eq}`eq-structure-fac
 * Independent, spherical, neutral atoms — the form-factor approximation carried in from the atomic layer — except for the reflections a crystal's measured structure-factor table lists (Si and diamond; see above). Reflections beyond that table use the independent-atom sum.
 * A single isotropic scalar $B$ per crystal, applied to every site.
 * No thermal diffuse scattering: the intensity removed from the Bragg peak by {eq}`eq-structure-factor-debye-waller` is not re-emitted anywhere in the model.
-* No temperature knob. $B$ is a static catalog value; a sample at a different temperature from the source refinement is not represented.
+* X-ray structure factors use the static catalog $B$. See {ref}`forbidden-222-temperature` for the limits of channeling at other temperatures.
 
 ## Implementation
 
