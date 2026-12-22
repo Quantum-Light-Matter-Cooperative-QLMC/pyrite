@@ -11,6 +11,7 @@ from pyrite.campaign.profile_cxr_grid import cxr_grid_sources
 from pyrite.campaign.profiles import DEFAULT_N_ELECTRONS, DEFAULT_N_ELECTRONS_BREM
 from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
+from pyrite.cli._unit_params import unit_csv
 from pyrite.cli.commands import _profile_shared
 from pyrite.cli.commands._profile_shared import confirm_standard, write
 from pyrite.console import json as cli_json
@@ -175,12 +176,14 @@ def _policy_options(function):
         ),
         click.option(
             "--band-ev",
+            type=unit_csv(str, "eV", "energy"),
             callback=_energy_band,
             metavar="START,STOP",
             help="Monitor band in eV (default: the case's line band).",
         ),
         click.option(
             "--batch-means-band-ev",
+            type=unit_csv(str, "eV", "energy"),
             callback=_energy_band,
             metavar="START,STOP",
             help="Band in eV for reported per-bin batch-means errors; costs one extra reduction.",

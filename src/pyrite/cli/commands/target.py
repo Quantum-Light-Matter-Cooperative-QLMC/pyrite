@@ -212,7 +212,7 @@ def _field_options(function):
         (
             ("--layer", "layers"),
             {
-                "type": (str, float),
+                "type": click.Tuple((str, unit_float(float, "angstrom", "length"))),
                 "multiple": True,
                 "metavar": "MATERIAL ANGSTROM",
                 "help": "Stack layer in beam order, entrance first; repeatable.",

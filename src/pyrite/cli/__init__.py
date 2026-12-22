@@ -104,9 +104,10 @@ def command() -> None:
     notebooks.
 
     Run ``pyrite COMMAND --help`` for command options, units, defaults, and side
-    effects. Single-value physical options take a bare number in the unit their
-    help names, or an explicit unit string such as ``--distance-mm "5 cm"``;
-    comma-separated sweep lists take bare numbers.
+    effects. Physical options take a bare number in the unit their help names, or
+    an explicit unit string such as ``--distance-mm "5 cm"``. In comma-separated
+    lists and start:stop:step ranges, give every number a unit or none:
+    ``--thickness "100 um,0.2 mm"``, ``--energy "30 keV:60 keV:10 keV"``.
 
     \b
     Examples:
