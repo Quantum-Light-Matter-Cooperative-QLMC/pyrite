@@ -48,9 +48,9 @@ ROW = runpy.run_path(str(Path(__file__).with_name("channeling_gaas_systematic_ro
 load_ratios = ROW["load_ratios"]
 LATTICE_ANG, IN_PLANE_DEG, DETECTOR_DEG = 5.6533, 8.0, 155.0
 #: Photon windows [eV]. ``Ga-L`` holds Ga L-alpha only: As Ll (1120 eV) and
-#: L-eta (1155 eV) overlap the rest of the Ga L family, and As yields move
-#: against Ga near alignment. ``Ga-L-band`` is that blended family, recorded to
-#: show the effect.
+#: L-eta (1155 eV) overlap the rest of the Ga L family, EADL overstates those
+#: branches several-fold, and As yields move against Ga near alignment.
+#: ``Ga-L-band`` is the blended family, recorded to show the effect.
 WINDOWS = {
     "Ga-K": (9150.0, 9350.0),
     "As-K": (10400.0, 10650.0),
@@ -141,8 +141,8 @@ def wedge_nodes(order: int) -> tuple[np.ndarray, np.ndarray]:
 def on_off_ratios(xis, order: int, histories: int, basis: int = 8, mapper=map) -> np.ndarray:
     """Wedge-averaged ``R[xi, line]``; the off arm is taken once, at ``xi = 0``.
 
-    Without the zone the yields moved by at most 2e-3 between tilts in a
-    20-history probe, small against the 3-4% measured error bars.
+    Its values are constants that the free scale absorbs. Without the zone the
+    yields are flat in tilt to 4e-4, except As-K (up to 1.4%).
 
     Validation: cr-channeling-detector-components
     """

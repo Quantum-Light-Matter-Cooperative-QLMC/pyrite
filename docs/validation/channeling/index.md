@@ -74,6 +74,7 @@ cr-axial-fiber-angular
 cr-axial-z-dependent-hamiltonian
 cr-axial-directional-observation
 cr-zone-row-angular-spread
+cr-channeling-detector-components
 cr-axial-cuda-backend
 cr-axial-exit-angular
 cr-axial-realspace-propagation
