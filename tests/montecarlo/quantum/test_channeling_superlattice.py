@@ -12,6 +12,7 @@ import pytest
 
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling.bloch import (
+    _hamiltonian,
     entry_populations,
     longitudinal_kinematics,
     transverse_states,
@@ -100,6 +101,64 @@ def test_density_matrix_reduces_to_the_coherent_amplitude(incidence):
     assert error[0] / error[1] == pytest.approx(4.0, rel=0.1)
 
 
+def _tilted_interface_spectrum(layers, incidence, photons, repeats, dn=2.0, orders=20):
+    """Split-step in growth depth ``n`` through real 45-degree interfaces.
+
+    Lab-frame potential ``sum_m U_m exp(i m (Phi(n) + G_y y))`` with ``Phi' = G_n`` of
+    the local layer, and the exact free phase ``k_{n,s}`` of each ``k_y + s G_y``.
+    """
+    gamma, beta = longitudinal_kinematics(E_KIN)
+    k = gamma * beta * M_E_EV / HBARC_EV_ANG
+    hbar_v, eta = HBARC_EV_ANG * beta, np.pi / 4 + incidence
+    s = np.arange(-orders, orders + 1)
+    lag = s[:, None] - s[None, :]
+    k_n = np.sqrt(k**2 - (k * np.sin(eta) + 4 * np.pi * s / layers[0].a_parallel_ang) ** 2)
+    q = photons * (1.0 - beta) / hbar_v
+    psi, phi, depth = (s == 0).astype(complex), 0.0, 0.0
+    chi = np.zeros((photons.size, s.size), dtype=complex)
+    for layer in layers * repeats:
+        profile = virtual_crystal_profile(layer)
+        u = np.zeros(lag.shape, dtype=complex)
+        inside = (np.abs(lag) < profile.potential_eV.size) & (lag != 0)
+        u[inside] = profile.potential_eV.real[np.abs(lag[inside])]
+        force = -1j * lag * profile.g_inv_ang * u
+        steps = round(layer.thickness_ang / dn)
+        step = layer.thickness_ang / steps
+        ds = step / np.cos(eta)
+        energy, vectors = np.linalg.eigh(u)
+        kick = (vectors * np.exp(-1j * energy * ds / hbar_v)) @ vectors.conj().T
+        free = np.exp(0.5j * step * (k_n - k_n[orders]))
+        for _ in range(steps):
+            phi -= 0.5 * step * 4 * np.pi / layer.a_normal_ang
+            turn = np.exp(1j * s * phi)
+            psi, chi = turn.conj() * free * psi, turn.conj() * free * chi
+            source = np.exp(1j * q * (depth + 0.5 * ds))[:, None] * ds
+            chi = chi + 0.5 * source * (force @ psi)
+            psi, chi = kick @ psi, chi @ kick.T
+            chi = chi + 0.5 * source * (force @ psi)
+            psi, chi = free * turn * psi, free * turn * chi
+            phi -= 0.5 * step * 4 * np.pi / layer.a_normal_ang
+            depth += ds
+    scale = (gamma * M_E_EV * beta * (1.0 - beta)) ** 2
+    return np.sum(np.abs(chi) ** 2, axis=1) / (4 * np.pi**2 * 137.035999 * photons * scale)
+
+
+@pytest.mark.parametrize("x", [0.15, 0.5])
+@pytest.mark.parametrize("side", ["Si", "SiGe", "midway"])
+def test_coherent_amplitude_matches_propagation_through_tilted_interfaces(x, side):
+    if x == 0.15:
+        layers, repeats = (_si(), _sige()), 3
+    else:
+        layers = (_si(200.0, 5.390, 5.484), _sige(200.0, 0.5, 5.590, 5.484))
+        repeats = 3
+    incidence = {"Si": layers[0].axis_rad, "SiGe": layers[1].axis_rad, "midway": 0.0}[side]
+    photons = np.linspace(20e3, 1.2e6, 40)
+    exact = _tilted_interface_spectrum(layers, incidence, photons, repeats)
+    ours = coherent_spectrum(layers, E_KIN, incidence, photons, repeats=repeats).spectrum
+    # A channel-path or paraxial-depth error of O(kink) fails this by an order of magnitude.
+    np.testing.assert_allclose(ours, exact, atol=1e-3 * exact.max(), rtol=0)
+
+
 def test_equal_layers_without_kink_recover_bulk():
     halves, whole = (_si(400.0), _si(600.0)), (_si(1000.0),)
     for incidence in (2.76e-3, 2.5e-3):
@@ -121,7 +180,13 @@ def test_depth_step_matches_the_density_matrix_solver():
     solver = SuperlatticeSolver((layer,), E_KIN, n_cells=4, max_order=12)
     reference = DensityMatrixSolver(solver.profiles[0], E_KIN, solver.kernels[0], margin_eV=1e12)
     expected = reference.propagate(600.0, 15.0).band_populations[-1]
-    layer_map = _LayerMap(layer, solver.profiles[0], solver.kernels[0], 0.0, solver.gamma, 15.0)
+    # The reference engine's own paraxial Hamiltonian, so only the depth step is compared.
+    profile, kernel = solver.profiles[0], solver.kernels[0]
+    paraxial = [
+        _hamiltonian(profile, solver.gamma, r * profile.g_inv_ang / 4, kernel.orders)
+        for r in range(4)
+    ]
+    layer_map = _LayerMap(600.0, profile, kernel, paraxial, 15.0)
     rho = np.zeros((4, 25, 25), dtype=complex)
     rho[0, 12, 12] = 1.0
     for _ in range(layer_map.steps):

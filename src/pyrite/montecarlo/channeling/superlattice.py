@@ -18,8 +18,8 @@ kink at each interface (Ashrafi, Saenz, Ueberall & Fusina, JOSA B 8, 2513
 reciprocal vector along the interface common to both layers. Matching the
 wavefunction on the interface therefore keeps each transferred order: a wave
 ``q = kappa_j + s g_j`` (``s`` integer for Bragg orders, fractional after random
-transfers) continues as ``kappa_j' + s g_j'``, where ``kappa_j = p (psi - axis_j) /
-hbar`` is the local momentum of the incident wave. On amplitudes labelled by ``s``
+transfers) continues as ``kappa_j' + s g_j'``, where ``kappa_j = k sin(psi - axis_j)``
+is the local momentum of the incident wave. On amplitudes labelled by ``s``
 the map ``T e^{i p dpsi x / hbar}`` is the identity, hence unitary.
 
 **Emission.** Forward photons, dipole limit, force form of the velocity
@@ -42,7 +42,7 @@ from ...materials.atomic import Z_TABLE, cromer_mann_f0
 from ...materials.channeling.potential import F0_S_MAX_INV_ANG, PlanarProfile
 from ...materials.crystal import ALPHA_FS, E2_EV_ANG, HBARC_EV_ANG, M_E_EV
 from ..transport.shell_oscillators import MaterialShellOscillators, build_shell_oscillators
-from .bloch import _hamiltonian, entry_populations, longitudinal_kinematics, transverse_states
+from .bloch import entry_populations, longitudinal_kinematics, transverse_states
 from .operators import (
     _GL,
     _Q_MAX_INV_ANG,
@@ -94,12 +94,13 @@ class SuperlatticeLayer:
         """Angle of the [110] channel from the 45-degree direction, positive toward [010]."""
         return float(np.pi / 4.0 - np.arctan2(self.a_normal_ang, self.a_parallel_ang))
 
-    @property
-    def path_ang(self) -> float:
-        """Path along [110] through the layer: thickness over the direction cosine."""
-        return self.thickness_ang * float(
-            np.hypot(self.a_normal_ang, self.a_parallel_ang) / self.a_normal_ang
-        )
+    def path_ang(self, incidence_rad: float) -> float:
+        """Beam path through the layer, ``t / cos(pi/4 + incidence)``.
+
+        Set by the beam, not by the channel direction: the wave is matched on
+        planes of constant growth depth (:func:`_hamiltonians`).
+        """
+        return self.thickness_ang / float(np.cos(np.pi / 4.0 + incidence_rad))
 
     @property
     def site_density(self) -> float:
@@ -335,7 +336,7 @@ def _photon_wavenumber(photon_energy_eV, beta: float) -> np.ndarray:
 def _photon_factor(photon_energy_eV, gamma: float, beta: float) -> np.ndarray:
     """``d^2N/dE dOmega`` per ``|int F e^{iqz} dz|^2`` [1/(eV sr eV^2)], forward.
 
-    Jackson Eq. (14.67) with ``beta'`` normal to ``n = beta/|beta|``:
+    Jackson (3rd ed.) Eq. (14.65) with ``beta'`` normal to ``n = beta/|beta|``:
     ``alpha / (4 pi^2 E) |int beta' e^{i omega (1 - beta) t} dt|^2 / (1 - beta)^2``
     and ``beta' dt = F dz / (gamma m c^2 beta)``.
     """
@@ -391,27 +392,27 @@ def coherent_spectrum(
 
     ``S = |chi|^2`` summed over every final transverse state, with
     ``chi(z) = int_0^z dz' U(z, z') F(z') psi(z') e^{iqz'}`` integrated exactly in
-    each layer's eigenbasis. Orders are common to the stack; layer ``j``
-    evaluates its kinetic energy at ``p (incidence - axis_j) / hbar + h g_j``.
+    each layer's eigenbasis of :func:`_hamiltonians`. Orders are common to the stack.
 
     Validation: cr-planar-strained-superlattice
     """
     gamma, beta = longitudinal_kinematics(kinetic_energy_eV)
     hbar_v = HBARC_EV_ANG * beta
-    p = gamma * beta * M_E_EV / HBARC_EV_ANG
     q = _photon_wavenumber(photon_energy_eV, beta)
     orders = np.arange(-max_order, max_order + 1)
     built = []
     for layer in layers:
         profile = virtual_crystal_profile(layer)
-        kappa = p * (float(incidence_rad) - layer.axis_rad)
-        energy, vectors = np.linalg.eigh(_hamiltonian(profile, gamma, kappa, orders))
+        path = layer.path_ang(incidence_rad)
+        energy, vectors = np.linalg.eigh(
+            _hamiltonians(layer, profile, gamma, incidence_rad, orders)[0]
+        )
         rate = energy / hbar_v
         force = vectors.conj().T @ _force(profile, orders) @ vectors
         detuning = q[:, None, None] + rate[None, :, None] - rate[None, None, :]
-        x = 0.5 * detuning * layer.path_ang
-        window = layer.path_ang * np.exp(1j * x) * np.sinc(x / np.pi)
-        built.append((vectors, np.exp(-1j * rate * layer.path_ang), window * force))
+        x = 0.5 * detuning * path
+        window = path * np.exp(1j * x) * np.sinc(x / np.pi)
+        built.append((vectors, np.exp(-1j * rate * path), window * force))
     psi = np.zeros(orders.size, dtype=complex)
     psi[max_order] = 1.0
     chi = np.zeros((q.size, orders.size), dtype=complex)
@@ -422,7 +423,7 @@ def coherent_spectrum(
         source = (transfer @ state) * np.exp(1j * q * depth)[:, None]
         chi = ((chi @ vectors.conj() + source) * phase) @ vectors.T
         psi = vectors @ (phase * state)
-        depth += layers[index].path_ang
+        depth += layers[index].path_ang(incidence_rad)
         trace.append(float(np.vdot(psi, psi).real))
         _check_window(float(np.sum(np.abs(psi[[0, 1, -2, -1]]) ** 2)), window_tolerance)
     factor = _photon_factor(photon_energy_eV, gamma, beta)
@@ -433,14 +434,15 @@ def coherent_spectrum(
 class _LayerMap:
     """GKSL depth step of one layer in the plane-wave basis, no dechanneling cut.
 
-    Blocks ``r`` hold ``q = kappa_j + (r + h n_cells) g / n_cells``, with ``kappa_j`` the
-    exact incident momentum, so the beam needs no snapping to the grid. The
+    Block ``r`` holds ``s = h + r / n_cells`` counted from the exact incident momentum,
+    so the beam needs no snapping to the grid; ``hamiltonians`` has one matrix per
+    block. The
     kernel depends only on transfers and is unchanged by that offset.
     """
 
-    def __init__(self, layer, profile, kernel, kappa: float, gamma: float, dz_ang: float) -> None:
-        self.steps = max(1, int(np.ceil(layer.path_ang / dz_ang)))
-        self.dz = layer.path_ang / self.steps
+    def __init__(self, path_ang: float, profile, kernel, hamiltonians, dz_ang: float) -> None:
+        self.steps = max(1, int(np.ceil(path_ang / dz_ang)))
+        self.dz = path_ang / self.steps
         self.force = _force(profile, kernel.orders)
         orders, n_cells = kernel.orders, kernel.n_cells
         self.slots = orders  # negative orders index the FFT grid from its end
@@ -453,16 +455,7 @@ class _LayerMap:
         self.has_jumps = bool(np.any(kernel.momentum_kernel))
         loss = _toeplitz(kernel.diagonal_coefficients, orders)
         rate = -1j / kernel.hbar_v_eV_ang
-        self.half = np.array(
-            [
-                expm(
-                    0.5
-                    * self.dz
-                    * (rate * _hamiltonian(profile, gamma, kappa + r * step, orders) - 0.5 * loss)
-                )
-                for r in range(n_cells)
-            ]
-        )
+        self.half = np.array([expm(0.5 * self.dz * (rate * h - 0.5 * loss)) for h in hamiltonians])
         self.half_dag = np.conj(np.swapaxes(self.half, -1, -2))
 
     def jump(self, rho: np.ndarray) -> np.ndarray:
@@ -486,6 +479,37 @@ class _LayerMap:
             first = self.jump(rho)
             rho = rho + self.dz * first + 0.5 * self.dz**2 * self.jump(first)
         return self.half @ rho @ self.half_dag
+
+
+def _hamiltonians(
+    layer: SuperlatticeLayer,
+    profile: PlanarProfile,
+    gamma: float,
+    incidence_rad: float,
+    orders: np.ndarray,
+    n_cells: int = 1,
+) -> np.ndarray:
+    """``H_j`` [eV] per beam path at fixed growth depth, for ``s = h + r / n_cells``.
+
+    With ``k_y + s G_y`` conserved along the interface and ``k_{n,s} = sqrt(k^2 -
+    (k_y + s G_y)^2)``, the growth-depth phase rate of order ``s`` relative to the
+    incident wave is ``[(kappa + s g)^2 - kappa^2] / (k_n + s G_n + k_{n,s})``.
+    Times ``hbar v cos(eta)``, ``eta = pi/4 + incidence``, it tends to the paraxial
+    ``hbar^2 [(kappa + s g)^2 - kappa^2] / (2 gamma m)`` as ``s g / k -> 0``.
+
+    Validation: cr-planar-strained-superlattice
+    """
+    beta = float(np.sqrt(1.0 - 1.0 / gamma**2))
+    k = gamma * beta * M_E_EV / HBARC_EV_ANG
+    eta = np.pi / 4.0 + float(incidence_rad)
+    g = profile.g_inv_ang
+    kappa = k * np.sin(float(incidence_rad) - layer.axis_rad)
+    s = orders + np.arange(n_cells)[:, None] / n_cells
+    k_n, k_y = k * np.cos(eta), k * np.sin(eta)
+    along = k_y + 4.0 * np.pi * s / layer.a_parallel_ang
+    normal = k_n - 4.0 * np.pi * s / layer.a_normal_ang + np.sqrt(k**2 - along**2)
+    kinetic = HBARC_EV_ANG * beta * np.cos(eta) * s * g * (2.0 * kappa + s * g) / normal
+    return _toeplitz(profile.potential_eV, orders) + kinetic[:, :, None] * np.eye(orders.size)
 
 
 def _toeplitz(coefficients: np.ndarray, orders: np.ndarray) -> np.ndarray:
@@ -559,14 +583,14 @@ class SuperlatticeSolver:
         energies = np.atleast_1d(np.asarray(photon_energy_eV, dtype=float))
         q = _photon_wavenumber(energies, self.beta)
         sequence = _stack(self.layers, repeats)
-        momentum = self.gamma * self.beta * M_E_EV / HBARC_EV_ANG
         maps = [
             _LayerMap(
-                layer,
+                layer.path_ang(incidence_rad),
                 profile,
                 kernel,
-                momentum * (float(incidence_rad) - layer.axis_rad),
-                self.gamma,
+                _hamiltonians(
+                    layer, profile, self.gamma, incidence_rad, kernel.orders, kernel.n_cells
+                ),
                 dz_ang,
             )
             for layer, profile, kernel in zip(self.layers, self.profiles, self.kernels, strict=True)

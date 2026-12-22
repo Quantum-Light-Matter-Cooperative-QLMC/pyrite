@@ -50,7 +50,12 @@ PAPER_SPACING = {
     "Si": (5.62, 3.84, 2.77, 2.12, 1.59, 1.20),
     "SiGe x=0.5": (7.01, 5.04, 3.61, 2.77, 2.08, 1.56, 1.13),
 }
-BANDS_EV = {"line_20_200_keV": (20e3, 200e3), "hard_0.2_1.2_MeV": (200e3, 1.2e6)}
+BANDS_EV = {
+    "line_20_200_keV": (20e3, 200e3),
+    "wide_20_300_keV": (20e3, 300e3),
+    "wide_20_1200_keV": (20e3, 1.2e6),
+    "hard_0.2_1.2_MeV": (200e3, 1.2e6),
+}
 N_CHUNKS = 4
 PARTS = ("levels", "rocking", "coherent", "scatter")
 

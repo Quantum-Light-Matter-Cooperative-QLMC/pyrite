@@ -23,11 +23,11 @@ $j$ is channeled at
 $$
 \psi_j=\frac{\pi}{4}-\arctan\frac{a_{\perp,j}}{a_\parallel},\qquad
 d_j=\frac{1}{2\sqrt{a_{\perp,j}^{-2}+a_\parallel^{-2}}},\qquad
-L_j=t_j\sqrt{1+a_\parallel^2/a_{\perp,j}^2},
+L_j=\frac{t_j}{\cos(\pi/4+\Theta)},
 $$
 
-where $d_j$ is the (220) spacing and $L_j\approx\sqrt2\,t_j$ the electron path
-through a layer of thickness $t_j$. All eight sites of the cell lie on (220)
+where $d_j$ is the (220) spacing and $L_j\approx\sqrt2\,t_j$ the *beam* path
+through a layer of thickness $t_j$ (not the channel path, see below). All eight sites of the cell lie on (220)
 planes, so every structure factor is one. The virtual-crystal potential is the
 site average of `cr-planar-continuum-potential`,
 
@@ -70,17 +70,27 @@ layer coordinates
 
 $$
 q=\kappa_1+s\,g_1\;\longrightarrow\;q'=\kappa_2+s\,g_2,\qquad
-\kappa_j=\frac{p\,(\Theta-\psi_j)}{\hbar},
+\kappa_j=k\sin(\Theta-\psi_j),
 $$
 
 so $T\,e^{ip\Delta\psi x/\hbar}$ is the identity on amplitudes labelled by $s$.
 It is unitary, and a return to the first layer undoes it exactly. Integer $s$ are
 Bragg orders. Random transfers make $s$ fractional and stay on the Bloch grid
-$s=h+r/n_{\rm cells}$. The two layers differ only through $H_j$:
+$s=h+r/n_{\rm cells}$.
+
+Matching happens at constant growth depth $n$, not at constant distance along a
+channel. With $\eta=\pi/4+\Theta$, $k_n=k\cos\eta$ and
+$k_{n,s}=\sqrt{k^2-(k\sin\eta+sG_y)^2}$, the depth rate of order $s$ relative to the
+incident wave is exact in the kinetic term. Written per beam path $\mathrm dn/\cos\eta$,
 
 $$
-(H_j)_{ss'}=\frac{\hbar^2(\kappa_j+sg_j)^2}{2\gamma m}\,\delta_{ss'}+U^{(j)}_{s-s'} .
+(H_j)_{ss'}=\hbar v\cos\eta\,\frac{(\kappa_j+sg_j)^2-\kappa_j^2}{k_n+sG_{n,j}+k_{n,s}}\,\delta_{ss'}+U^{(j)}_{s-s'},
 $$
+
+which tends to the paraxial $\hbar^2[(\kappa_j+sg_j)^2-\kappa_j^2]/2\gamma m$ as $sg_j/k\to0$.
+The dropped constant $\kappa_j^2$ is a common phase. Using the channel path
+$t_j\sqrt{1+a_\parallel^2/a_{\perp,j}^2}$ instead is wrong by a relative
+$\Theta-\psi_j$, a phase that accumulates over the stack.
 
 Two consequences matter for an implementation:
 
@@ -91,9 +101,8 @@ Two consequences matter for an implementation:
   above the default margin, and the next interface brings it back. The engine
   here keeps every state of the order window.
 
-The interface is treated as normal to the beam. It is inclined by 45°, which
-changes the depth of order $s$ by a relative $O(\Delta\psi)$: 0.5% at
-$x=0.15$ and 2% at $x=0.5$.
+The 45° inclination is therefore included. What remains neglected is backscatter
+and the small spread of directions in the potential and photon phases.
 
 ## Emission
 
@@ -120,7 +129,7 @@ form drops the radiation of the sharp entrance and exit. Two evaluations share i
 
 ## Assumptions and scope
 
-- Paraxial, forward direction, dipole limit; no recoil, absorption, divergence
+- One-way propagation, forward direction, dipole limit; no recoil, absorption, divergence
   or energy spread; no stopping in the stack.
 - Independent atoms, Einstein TDS, uncorrelated alloy occupation, one isotropic
   displacement per element (Ashrafi's values). No bonding charge.
@@ -136,6 +145,8 @@ form drops the radiation of the sharp entrance and exit. Two evaluations share i
 - Equal layers with no kink reproduce one layer of the total thickness.
 - No scattering: the density matrix reproduces the coherent amplitude with an
   $O(\mathrm dz^2)$ error.
+- Independent geometry: a split-step in growth depth through real 45° interfaces
+  agrees within $10^{-3}$ of the spectral peak ($x=0.15$ and 0.5, three periods).
 - Thick layer: the integrated 1→0 line approaches the golden-rule yield of
   `cr-yield-assembly`.
 - One species: no alloy term; pure Si is the catalog profile without bonding charge.
@@ -179,9 +190,9 @@ channels ($\Theta=0$) to the largest value on the rocking curve:
 |---|---|---|
 | Coarse line sum | $6\times10^{-13}$ | no lines |
 | 2 × 20000 Å | 0.003 | 0.81 |
-| 2 × 5000 Å | 0.009 | 0.84 |
+| 2 × 5000 Å | 0.009 | 0.83 |
 | 2 × 500 Å | 0.107 | 1.00 |
-| 10 × (2 × 500 Å) | 0.098 | 0.92 |
+| 10 × (2 × 500 Å) | 0.083 | 0.92 |
 
 - *Line band.* The two rocking families survive at 500 Å, as Ashrafi argues, but on
   a pedestal of about a tenth of the peak rather than on zero.
@@ -189,23 +200,25 @@ channels ($\Theta=0$) to the largest value on the rocking curve:
   $\psi$ emits coherent bremsstrahlung near $2\gamma^2\hbar cg\psi$: 0.44 MeV midway,
   0.88 MeV from the unchanneled layers when the beam is on a channel. The coarse
   model has no such term. The paper's advice to accept a wide photon interval
-  (> 200 keV) therefore reduces the contrast instead of preserving it.
+  (> 200 keV) therefore reduces the contrast: for ten periods the midway signal is
+  0.08 of the peak in 20–200 keV, 0.19 in 20–300 keV and 0.33 in 20–1200 keV. The two
+  families stay visible in all three.
 
 With scattering, 10 × (2 × 500 Å), 20–200 keV:
 
 | Beam direction | Scattering-free (photons/sr) | With scattering |
 |---|---|---|
-| Si channel, +2.761 mrad | 0.168 | 0.191 |
-| SiGe channel, −2.746 mrad | 0.241 | 0.236 |
+| Si channel, +2.761 mrad | 0.178 | 0.195 |
+| SiGe channel, −2.746 mrad | 0.232 | 0.236 |
 | Midway, 0 | 0.027 | 0.039 |
 
-Scattering raises the midway pedestal from 11% to 17% of the SiGe peak. Alloy
+Scattering raises the midway pedestal from 12% to 17% of the SiGe-channel value. Alloy
 disorder alone changes the spectrum by at most 1% over three periods. At the plane its rate is
 $1.3\times10^{-4}$ Å⁻¹, against $5.6\times10^{-4}$ for TDS and $5.1\times10^{-4}$ for
 electrons.
 
 **Convergence** (three periods, 30–190 keV, on the Si channel and midway): halving
-the 15 Å step changes the spectrum by ≤ 1.1%, 8 → 16 Bloch cells by ≤ 0.04%, and
+the 15 Å step changes the spectrum by ≤ 1.0%, 8 → 16 Bloch cells by ≤ 0.03%, and
 32 → 48 orders by ≤ 1.2%. Trace lost through the order window after ten periods is
 ≤ 0.9%. The band integrals use 16 photon energies.
 
