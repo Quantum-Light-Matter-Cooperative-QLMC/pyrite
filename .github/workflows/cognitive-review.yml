@@ -2,7 +2,7 @@ name: Cognitive complexity review
 
 on:
   pull_request:
-    branches: [main, "issue-*"]
+    branches: [main, "issue-*", "automation/pixi-update-*"]
     paths:
       - 'src/pyrite/**'
       - 'pyproject.toml'
