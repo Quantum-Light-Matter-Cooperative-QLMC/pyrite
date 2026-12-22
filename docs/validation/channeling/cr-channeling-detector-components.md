@@ -90,7 +90,7 @@ Multiplying each line by a random constant changes no $\chi^2$, as derived. For 
 
 **Runner.** Four thicknesses and 200 histories were rerun at $\xi=0$, 0.3125, 0.5625 and 1.5. The yields reproduce the record to within $3\times10^{-4}$. Runs at $-0.3125$ and $-0.5625$ agree with the positive tilts to within $3\times10^{-4}$, so the pass does not depend on the entry sign.
 
-**Off arm.** All 29 tilts were run without the zone, with 20 histories. Ga-K, Ga-L and As-L move by at most $4\times10^{-4}$. As-K falls by 1.4% at $\xi=1.6875$ and rises by 1.1% at $\xi=1.75$. At $\xi=1.5$ the change is a narrow dispersive feature near 10.6 keV, which fits the runner's two-beam Kossel term; that term was not switched off to confirm it. The off-arm step of 2.5% between the last two tilts accounts for most of the 2.8% As-K step in the record. Dividing by the off arm at the same tilt changes As-K/As-L from 0.889 to 0.857 and leaves Ga-K/Ga-L at 0.434. The approximation is harmless, but the bound of $2\times10^{-3}$ in the `on_off_ratios` docstring is too small for As-K.
+**Off arm.** All 29 tilts were run without the zone, with 20 histories. Ga-K, Ga-L and As-L move by at most $4\times10^{-4}$. As-K falls by 1.4% at $\xi=1.6875$ and rises by 1.1% at $\xi=1.75$. At $\xi=1.5$ the change is a narrow dispersive feature near 10.6 keV, which fits the runner's two-beam Kossel term; that term was not switched off to confirm it. The off-arm step of 2.5% between the last two tilts accounts for most of the 2.8% As-K step in the record. Dividing by the off arm at the same tilt changes As-K/As-L from 0.889 to 0.857 and leaves Ga-K/Ga-L at 0.434. The approximation leaves both verdicts unchanged. The corrected `on_off_ratios` docstring gives the As-K excursion separately.
 
 **Wedge order.** Against a fine integral of zone-kernel cumulative yields, Gauss–Legendre orders 3, 4 and 6 are within 0.9%, 0.8% and 0.7% for every tilt and line. The measured error bars are 3–4%.
 
@@ -136,7 +136,7 @@ At the tabulated 4–5% the whole family passes with about 0.54. The pass theref
 
 **What the experiment recorded.** A Ge detector cannot separate Ga Lα, Ga Lβ$_1$, As Lℓ and As Lη, so the measured "Ga L" is at least the whole family. The As Lα,β peak is only about 0.2 keV higher and partly overlaps it. The paper does not say how the peaks were separated. A residual of the As main peak above roughly 15% of the Ga L intensity would, on top of Lℓ and Lη, break the agreement. This is an unquantified assumption.
 
-The narrow window is a reasonable proxy for Ga L$_3$ emission. It is not a model of the measured peak. The ledger discloses the change of window but not the branching cause.
+The narrow window is a reasonable proxy for Ga L$_3$ emission. It is not a model of the measured peak. The ledger records both the window change and the branching discrepancy.
 
 ## Status
 
@@ -146,6 +146,14 @@ The `anchored` status can be supported if it is limited to the two same-element 
 - how the flux is shared between the sublattices, since both cross-element ratios fail;
 - the accuracy of an unadmitted case, which has no error budget;
 - PXR/CBS, zone PXR/DCR and bremsstrahlung, which have no measured comparison.
+
+## What planar admission would require
+
+The GaAs comparison runs with `admission="accept-inaccurate"`. The runner records it as `unadmitted` and assigns no error budget. The fitted scale removes the absolute yield, so even perfect agreement in both shapes would leave the error in the line source undetermined.
+
+The [planar reference](cr-planar-fiber-unraveling.md) underlies the error budget in `quantum/_planar_envelope.py`. The existing Si entry bounds the relative error of a band-integrated forward line source. Its bound cannot be transferred to GaAs or interpreted as an uncertainty on characteristic K/L ratios at 155°.
+
+To qualify this case under the same rule, a paired-arm comparison would have to establish the forward line-source bound and joint confidence for 400 keV plane-wave electrons near GaAs (010) at 293.15 K, with the resolved dechanneling margin, basis size 8, 16 Bloch cells and a 10 Å step. Each distinct absolute incidence angle needs its own entry. Thickness coverage must include the quadrature nodes used in the regression (order 3) and the [recorded scan](../check-records/planar-zone/gaas400-detector-on-off-1198.json) (order 4). Evidence at isolated nodes cannot establish a bound over the entire 0–303 nm wedge. Maintainers would then review the evidence for inclusion in the table.
 
 ## Documented absences
 
