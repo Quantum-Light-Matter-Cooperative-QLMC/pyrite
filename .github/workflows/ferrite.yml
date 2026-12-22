@@ -2,7 +2,7 @@ name: Ferrite
 
 on:
   pull_request:
-    branches: [main, "issue-*"]
+    branches: [main, "issue-*", "automation/pixi-update-*"]
   push:
     branches: [main]
   workflow_dispatch:
