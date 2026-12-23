@@ -172,7 +172,7 @@ the fallback to detailed scattering.
 **Keep Numba as default.** For this 300 keV Si workload, use accounted
 Ferrite transport with a four-history cap and Numba scoring as the CPU
 comparison point. The best new lead is resolving configuration once per
-case. It benefits both engines. There is no evidence here to change the
+case. It benefits both engines. Keep dense Numba as the
 CUDA feeder.
 
 [Paired probe](ferrite_electron_cpu.py) · [raw measurements](ferrite_electron_cpu.json.gz)
@@ -429,21 +429,89 @@ flight-oracle tests passed, including independent counter checks,
 straggling on/off, replay, compounds, SR and Mott. Counter evidence is
 from the oracle, since production batches do not export counters.
 
-**Keep the CUDA follow-up gated.** Each measured reservation closed
-with zero claims and zero reserved bytes. Ordinary CPU timings use the
+Each measured CPU batch reservation closed with zero claims and zero
+reserved bytes. Ordinary CPU timings use the
 unreserved caller. The diagnostic scoped the token to the batch driver
 and tracked retained columns through their last reader. Cascade assembly
 can release them before scoring. A token around the entire CPU transport
 was refused by the hard-photon completion scratch guard. No pipeline
 memory bound follows from the batch measurements.
 
-The single-scattering HOPG CXR control in #2030 still favors dense Numba
-(1.970 s versus 2.786 s for six producers, resident CUDA 1.835 s).
-Nothing here addresses that regression. Reopen only with a supported
-producer change and matched reservations. Preserve that control and run
-a separate mixed CXR-off case. Queue stalls, upload overlap, last-reader
-release, cancellation, scorer failure and OOM retry still need remote
-evidence.
+### CUDA feeder comparison
+
+**Retain dense Numba.** In [#2030](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2030),
+six Numba producers took 1.970 s against 2.786 s for Ferrite and 1.835 s
+for resident CUDA. Ferrite launch scratch reached 5.02 GB in the first
+warm rotation against 3.51 GB of Numba host batch scratch. To test whether
+smaller launches helped, job 25497 repeated the single-scattering HOPG
+CXR control at two widths. Each rotation ran 24 cases of 20,000 histories
+(seeds 272–295) with six producers per feeder, prefetch depth eight,
+1,536 MiB per task and 2,048 MiB for scoring.
+
+[Seven warm rotations per width](ferrite_electron_cuda.json) after warm-up.
+Times are whole-run medians in seconds. Savings are the range of Numba
+minus Ferrite within rotations. Scratch is the median peak logical claim
+for Ferrite launches in decimal GB.
+
+| History cap | Numba (s) | Accounted Ferrite (s) | Resident CUDA (s) | Paired savings (s) | Scratch (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 8.693 | 7.518 | 6.262 | 0.140–2.391 | 5.02 |
+| 4,096 | 9.332 | 6.633 | 6.350 | 1.104–6.328 | 1.62 |
+
+Ferrite won all 14 feeder pairs. Resident CUDA remained fastest and took
+over three times its #2030 time. The widths ran in separate blocks and
+the feeder ranking already reversed at default width. Repeat under
+machine conditions comparable to #2030 before switching feeders or
+attributing a time saving to the cap.
+
+At both widths the feeders matched all 10,519,607 rows, ordered payload
+digests and spectrum digests. Both passed the frozen precision gates
+against resident CUDA despite different resident digests. Each feeder
+passed 24 held-reader checks and closed its warm reservations. Both
+stopped after seed 272 on request, drained after post-score failure and
+injected OOM, and matched clean results on explicit eight-case replay.
+The thread path aborts on OOM. It provides no automatic retry.
+
+Host traces showed every subsequent producer finishing before the
+preceding score returned. Nsight injection conflicted with the allocator
+guard. Job 25514 used CUDA events instead. Summed uploads for Numba and
+Ferrite took 162 and 140 ms at default width, 214 and 139 ms at 4,096.
+Uploads and scoring ran in order on one stream. These single diagnostic
+passes cannot establish copy-engine utilization.
+
+### Mixed Si release diagnostic
+
+The six-worker path requires CXR and excludes mixed transport. Job 25520
+used separate per-electron CPU transport, deferred photon completion and
+FP64 CUDA scoring on the 300 keV Si case (CXR off, seed 1469, cap four).
+After warm-up, both producers ran with timing disabled and
+matched all 93,619 rows and score fingerprints. Ferrite made 18 native
+launches. Peak claims under the same 1,536 MiB transport token were
+29,902,043 B for Numba and 25,334,318 B for Ferrite. Both reached zero
+before cycle collection.
+
+Job 25497 failed its final mixed diagnostic because buffers were created
+outside the reservation. Job 25514 corrected the scope but retained host
+claims after synchronization. Jobs 25517–25519 still retained 18,359,962 B
+of Numba claims. The successful run changed warm-up and timing together.
+Vary these independently before claiming cold release or assigning cause.
+
+### Remote provenance
+
+[Job record and archive locations](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2153).
+Deployment `72d0573bc7cf78cdca8dc42113afd64965dfdde7`, bundled catalog,
+one RTX 5080, 12 physical CPUs, 32 GiB, one thread per numerical library.
+Portable wheel SHA-256
+`2a9787fb62492682cf03e7186e977c47cfe7738f827b5248933484831d7c979a`.
+The archived job scripts use the #2030 pilot and reducer. Job 25497 ran
+`ferrite_feeder.py benchmark --out "$dest"` and
+`follow.py "$dest/faults.json" faults` first with
+`PYRITE_MC_ELECTRON_BATCH_MAX` unset, then with 4096. Use the corresponding
+archived `follow.py` for `timeline` (25514) and `mixed` (25520).
+The linked JSON extracts warm samples in execution order within each
+rotation, stream intervals summed per feeder, precision checks and mixed
+ledgers. The remote timings have no per-arm core-second or RSS breakdown.
+
 
 ## HOPG CPU worker admission
 

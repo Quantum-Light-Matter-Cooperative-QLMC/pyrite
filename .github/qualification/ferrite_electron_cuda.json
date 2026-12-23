@@ -1,0 +1,366 @@
+{
+  "default": {
+    "wall_ns_by_rotation": [
+      {
+        "numba": 8481936367,
+        "ferrite": 7622890582,
+        "resident": 6261721461
+      },
+      {
+        "numba": 8254930581,
+        "resident": 6395738324,
+        "ferrite": 7808392229
+      },
+      {
+        "resident": 6327607117,
+        "numba": 9057849787,
+        "ferrite": 6666586022
+      },
+      {
+        "resident": 6159896883,
+        "ferrite": 7156665301,
+        "numba": 8833465700
+      },
+      {
+        "ferrite": 7518467199,
+        "resident": 6149970363,
+        "numba": 8692756857
+      },
+      {
+        "ferrite": 7327300780,
+        "numba": 8717116336,
+        "resident": 6191438619
+      },
+      {
+        "numba": 8304486798,
+        "ferrite": 8164017638,
+        "resident": 6344097663
+      }
+    ],
+    "upload_ms": {
+      "numba": 162.49546813964844,
+      "ferrite": 139.5113983154297
+    },
+    "resident_precision": {
+      "numba": {
+        "axes_equal": true,
+        "rows_equal": true,
+        "digests_equal": false,
+        "confidence": true,
+        "components": {
+          "spec": {
+            "outside": 0,
+            "max_ratio": 4.531006938804518e-09,
+            "max_seed_error_over_pilot_peak": 7.769091699494431e-14
+          },
+          "brem_wide": {
+            "outside": 0,
+            "max_ratio": 2.1662686151165795e-09,
+            "max_seed_error_over_pilot_peak": 8.817285205442738e-14
+          },
+          "spec_characteristic": {
+            "outside": 0,
+            "max_ratio": 2.571763100741189e-09,
+            "max_seed_error_over_pilot_peak": 1.046775482127755e-13
+          }
+        },
+        "passes": true
+      },
+      "ferrite": {
+        "axes_equal": true,
+        "rows_equal": true,
+        "digests_equal": false,
+        "confidence": true,
+        "components": {
+          "spec": {
+            "outside": 0,
+            "max_ratio": 4.531006938804518e-09,
+            "max_seed_error_over_pilot_peak": 7.769091699494431e-14
+          },
+          "brem_wide": {
+            "outside": 0,
+            "max_ratio": 2.1662686151165795e-09,
+            "max_seed_error_over_pilot_peak": 8.817285205442738e-14
+          },
+          "spec_characteristic": {
+            "outside": 0,
+            "max_ratio": 2.571763100741189e-09,
+            "max_seed_error_over_pilot_peak": 1.046775482127755e-13
+          }
+        },
+        "passes": true
+      }
+    },
+    "launch_scratch_bytes": [
+      5020376224,
+      5020376224,
+      5020376224,
+      5020376224,
+      5020376224,
+      5020376224,
+      5020376224
+    ]
+  },
+  "4096": {
+    "wall_ns_by_rotation": [
+      {
+        "numba": 9243346970,
+        "ferrite": 6633257733,
+        "resident": 6415907719
+      },
+      {
+        "numba": 9549506946,
+        "resident": 6261905046,
+        "ferrite": 6306735597
+      },
+      {
+        "resident": 6179246761,
+        "numba": 7767996132,
+        "ferrite": 6664306146
+      },
+      {
+        "resident": 6475565071,
+        "ferrite": 6632204255,
+        "numba": 9665981237
+      },
+      {
+        "ferrite": 7443505322,
+        "resident": 6174228941,
+        "numba": 8937038811
+      },
+      {
+        "ferrite": 6433433363,
+        "numba": 9332397812,
+        "resident": 6462515743
+      },
+      {
+        "numba": 13414509268,
+        "ferrite": 7086216369,
+        "resident": 6350147552
+      }
+    ],
+    "upload_ms": {
+      "numba": 214.0059356689453,
+      "ferrite": 138.8449649810791
+    },
+    "resident_precision": {
+      "numba": {
+        "axes_equal": true,
+        "rows_equal": true,
+        "digests_equal": false,
+        "confidence": true,
+        "components": {
+          "spec": {
+            "outside": 0,
+            "max_ratio": 4.531006938804518e-09,
+            "max_seed_error_over_pilot_peak": 7.769091699494431e-14
+          },
+          "brem_wide": {
+            "outside": 0,
+            "max_ratio": 2.1662686151165795e-09,
+            "max_seed_error_over_pilot_peak": 8.817285205442738e-14
+          },
+          "spec_characteristic": {
+            "outside": 0,
+            "max_ratio": 2.571763100741189e-09,
+            "max_seed_error_over_pilot_peak": 1.046775482127755e-13
+          }
+        },
+        "passes": true
+      },
+      "ferrite": {
+        "axes_equal": true,
+        "rows_equal": true,
+        "digests_equal": false,
+        "confidence": true,
+        "components": {
+          "spec": {
+            "outside": 0,
+            "max_ratio": 4.531006938804518e-09,
+            "max_seed_error_over_pilot_peak": 7.769091699494431e-14
+          },
+          "brem_wide": {
+            "outside": 0,
+            "max_ratio": 2.1662686151165795e-09,
+            "max_seed_error_over_pilot_peak": 8.817285205442738e-14
+          },
+          "spec_characteristic": {
+            "outside": 0,
+            "max_ratio": 2.571763100741189e-09,
+            "max_seed_error_over_pilot_peak": 1.046775482127755e-13
+          }
+        },
+        "passes": true
+      }
+    },
+    "launch_scratch_bytes": [
+      1617461648,
+      1585086864,
+      1617461648,
+      1617461648,
+      1585086864,
+      1617461648,
+      1643020688
+    ]
+  },
+  "mixed": {
+    "numba": {
+      "hashes": {
+        "E_grid": "bee229468a8bf87d47c3ce2246b7db6f0c95447f85b4af4bc701a7cbb2ddb408",
+        "spec": "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca",
+        "spec_characteristic": "cd4600c2acd46f6729576eaf862b71f959f57e4f4feffad59bc55202213f5192",
+        "brem": "3796c23cefa1018d6c79d19bc2a1cee2c17072e4e80f8f0ce61d9b9a4cb29db9",
+        "E_grid_brem": "13bc78529cbf71aae1f582b323a9fb9cbf0b372fb6268aa7eb4a2e630d7e824c",
+        "brem_wide": "36ed6da154a333062a9aefe6df5112d25ecb0b7c692562cd99e440500ee7428f"
+      },
+      "ledger": {
+        "budget_bytes": 1610612736,
+        "reserved_bytes": 0,
+        "claimed_bytes": 0,
+        "peak_reserved_bytes": 1610612736,
+        "peak_claimed_bytes": 29902043,
+        "active_tasks": 0,
+        "closed": true,
+        "peak_claimed_bytes_by_phase": {
+          "transport stream keys": 1024,
+          "stream hash scratch": 512,
+          "beam entrance positions": 1536,
+          "initial beam directions": 1536,
+          "initial beam energies": 512,
+          "radiative plasma table": 8,
+          "radiative layer tables": 44484,
+          "transport entry clock": 512,
+          "point bunch offsets": 512,
+          "bunch front delay": 512,
+          "bunch time sum": 512,
+          "face arrival delay": 512,
+          "bunch arrival times": 512,
+          "initial phase-space snapshots": 3584,
+          "packed SBETHE stopping tables": 2500,
+          "packed transport layer tables": 184,
+          "transport straggling loss": 512,
+          "transport batch replay snapshot": 512,
+          "per-electron host batch scratch": 3498120,
+          "transport batch status": 72,
+          "retained transport output grow/assembly": 28095795,
+          "transport exit count mask": 4,
+          "trajectory time-offset gather": 748952,
+          "vacuum time-offset gather": 0,
+          "initial time-offset snapshot": 512,
+          "representative-energy sum": 748952,
+          "representative-energy output": 748952
+        },
+        "claims_by_phase": {
+          "transport stream keys": 2,
+          "stream hash scratch": 2,
+          "beam entrance positions": 1,
+          "initial beam directions": 1,
+          "initial beam energies": 1,
+          "radiative plasma table": 1,
+          "radiative layer tables": 1,
+          "transport entry clock": 1,
+          "point bunch offsets": 1,
+          "bunch front delay": 1,
+          "bunch time sum": 1,
+          "face arrival delay": 1,
+          "bunch arrival times": 1,
+          "initial phase-space snapshots": 1,
+          "packed SBETHE stopping tables": 1,
+          "packed transport layer tables": 2,
+          "transport straggling loss": 1,
+          "transport batch replay snapshot": 16,
+          "per-electron host batch scratch": 18,
+          "transport batch status": 18,
+          "retained transport output grow/assembly": 8,
+          "transport exit count mask": 16,
+          "trajectory time-offset gather": 1,
+          "vacuum time-offset gather": 1,
+          "initial time-offset snapshot": 1,
+          "representative-energy sum": 1,
+          "representative-energy output": 1
+        }
+      },
+      "count": 93619
+    },
+    "accounted": {
+      "hashes": {
+        "E_grid": "bee229468a8bf87d47c3ce2246b7db6f0c95447f85b4af4bc701a7cbb2ddb408",
+        "spec": "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca",
+        "spec_characteristic": "cd4600c2acd46f6729576eaf862b71f959f57e4f4feffad59bc55202213f5192",
+        "brem": "3796c23cefa1018d6c79d19bc2a1cee2c17072e4e80f8f0ce61d9b9a4cb29db9",
+        "E_grid_brem": "13bc78529cbf71aae1f582b323a9fb9cbf0b372fb6268aa7eb4a2e630d7e824c",
+        "brem_wide": "36ed6da154a333062a9aefe6df5112d25ecb0b7c692562cd99e440500ee7428f"
+      },
+      "ledger": {
+        "budget_bytes": 1610612736,
+        "reserved_bytes": 0,
+        "claimed_bytes": 0,
+        "peak_reserved_bytes": 1610612736,
+        "peak_claimed_bytes": 25334318,
+        "active_tasks": 0,
+        "closed": true,
+        "peak_claimed_bytes_by_phase": {
+          "transport stream keys": 1024,
+          "stream hash scratch": 512,
+          "beam entrance positions": 1536,
+          "initial beam directions": 1536,
+          "initial beam energies": 512,
+          "radiative plasma table": 8,
+          "radiative layer tables": 44484,
+          "transport entry clock": 512,
+          "point bunch offsets": 512,
+          "bunch front delay": 512,
+          "bunch time sum": 512,
+          "face arrival delay": 512,
+          "bunch arrival times": 512,
+          "initial phase-space snapshots": 3584,
+          "packed SBETHE stopping tables": 2500,
+          "packed transport layer tables": 184,
+          "transport straggling loss": 512,
+          "transport batch replay snapshot": 512,
+          "transport batch status": 72,
+          "Ferrite owned launch scratch": 4594796,
+          "Ferrite retained transport columns": 12638565,
+          "transport exit count mask": 4,
+          "join Ferrite owned transport columns": 12638565,
+          "trajectory time-offset gather": 748952,
+          "vacuum time-offset gather": 0,
+          "initial time-offset snapshot": 512,
+          "representative-energy sum": 748952,
+          "representative-energy output": 748952
+        },
+        "claims_by_phase": {
+          "transport stream keys": 2,
+          "stream hash scratch": 2,
+          "beam entrance positions": 1,
+          "initial beam directions": 1,
+          "initial beam energies": 1,
+          "radiative plasma table": 1,
+          "radiative layer tables": 1,
+          "transport entry clock": 1,
+          "point bunch offsets": 1,
+          "bunch front delay": 1,
+          "bunch time sum": 1,
+          "face arrival delay": 1,
+          "bunch arrival times": 1,
+          "initial phase-space snapshots": 1,
+          "packed SBETHE stopping tables": 1,
+          "packed transport layer tables": 2,
+          "transport straggling loss": 1,
+          "transport batch replay snapshot": 16,
+          "transport batch status": 18,
+          "Ferrite owned launch scratch": 18,
+          "Ferrite retained transport columns": 18,
+          "transport exit count mask": 16,
+          "join Ferrite owned transport columns": 1,
+          "trajectory time-offset gather": 1,
+          "vacuum time-offset gather": 1,
+          "initial time-offset snapshot": 1,
+          "representative-energy sum": 1,
+          "representative-energy output": 1
+        }
+      },
+      "count": 93619
+    }
+  }
+}
