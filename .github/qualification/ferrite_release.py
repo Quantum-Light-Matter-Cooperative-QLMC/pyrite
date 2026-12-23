@@ -24,8 +24,24 @@ def wheel_name(platform):
     native = tomllib.loads((NATIVE / "pyproject.toml").read_text(encoding="utf-8"))
     version = native["project"]["version"]
     main = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    cargo = tomllib.loads((NATIVE / "Cargo.toml").read_text(encoding="utf-8"))
+    assert cargo["package"]["version"] == version
+    assert "abi3-py313" in cargo["dependencies"]["pyo3"]["features"]
     assert main["project"]["optional-dependencies"]["ferrite"] == [f"pyrite-ferrite=={version}"]
     return f"pyrite_ferrite-{version}-cp313-abi3-{platform}.whl"
+
+
+# Workspace MIT licenses omitted from published crate archives. Match the
+# revision recorded by Cargo, including faer's separate algorithm notices.
+WORKSPACE_LICENSES = {
+    "9d4107bdd6a75598aed4a60fe46200c9e9f4e653": "equator",
+    "c9061f3da9a7cc53b0d388f26ab6bb95422823c3": "equator",
+    "0539947ffb757a739d7e703a7d2fa0c792a909c1": "faer",
+    "8dfcceee8eb3d81231366acc9d3f157ac5e7057a": "faer",
+    "806b012a6f5ee0615042bf64675180fb97ff2ccc": "nano-gemm",
+    "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7": "nano-gemm",
+    "5eb07fd7b68edf0a5e19f71737d315f72a510295": "pulp",
+}
 
 
 def write_notices():
@@ -51,6 +67,18 @@ def write_notices():
         }
         if package["license_file"]:
             notices.add(source / package["license_file"])
+        if not notices or package["name"] == "faer":
+            vcs = json.loads((source / ".cargo_vcs_info.json").read_text(encoding="utf-8"))
+            revision = vcs["git"]["sha1"]
+            owner = WORKSPACE_LICENSES.get(revision)
+            if not owner or package["license"] != "MIT":
+                raise ValueError(f"Review missing license for {source.name} at {revision}")
+            sections.extend(
+                (
+                    f"Workspace LICENSE at {revision}",
+                    (NATIVE / "notices" / owner).read_text(encoding="utf-8"),
+                )
+            )
         for path in sorted(notices):
             sections.extend((path.relative_to(source).as_posix(), path.read_text(encoding="utf-8")))
     (NATIVE / DEPENDENCY_NOTICES).write_text(
@@ -65,6 +93,24 @@ def audit(directory, platform):
         "Generate locked Rust dependency notices before building."
     )
     with ZipFile(wheel) as archive:
+        info = wheel.name.split("-cp313-")[0] + ".dist-info"
+        tags = archive.read(f"{info}/WHEEL").decode().splitlines()
+        assert f"Tag: cp313-abi3-{platform}" in tags
+        assert "Root-Is-Purelib: false" in tags
+        suffix = ".pyd" if platform == "win_amd64" else ".abi3.so"
+        extension = "_pyrite_ferrite/_pyrite_ferrite" + suffix
+        payload = {name for name in archive.namelist() if not name.startswith(info + "/")}
+        assert payload == {"_pyrite_ferrite/__init__.py", extension}, payload
+        # Leave the dynamic imports in the build log for release review.
+        with tempfile.TemporaryDirectory() as temp:
+            binary = archive.extract(extension, temp)
+            if platform == "win_amd64":
+                command = ["llvm-objdump", "-p"]
+            elif platform == "macosx_11_0_arm64":
+                command = ["otool", "-L"]
+            else:
+                command = ["readelf", "-d"]
+            subprocess.run([*command, binary], check=True)
         for license_file in NATIVE.glob("LICENSE-*"):
             (path,) = [
                 name
@@ -128,6 +174,8 @@ def _executable(directory, name):
 
 
 def smoke(directory):
+    from ferrite_bundle import bundle, check_universal_fallback, predecessor
+
     (pyrite,) = directory.glob("pyrite_mc-*.whl")
     (ferrite,) = directory.glob("pyrite_ferrite-*.whl")
     # pipx requires a trusted ancestor for metadata, which excludes a shared /tmp.
@@ -208,8 +256,8 @@ def smoke(directory):
             (package / "__init__.py").touch()
         shutil.copy(ROOT / "tests/helpers/backend.py", helpers)
 
-        print(
-            run(
+        def replay():
+            output = run(
                 python,
                 "-m",
                 "pytest",
@@ -219,7 +267,10 @@ def smoke(directory):
                 "test_ferrite_numpy_rng.py::test_photon_queue_philox_parity",
                 "test_native_cxr_bin_mean_parity.py",
             )
-        )
+            print(output)
+            assert "skipped" not in output
+
+        replay()
         parallel_gather = """
 import numpy as np
 from pyrite._native_cpu import load_cxr_cpu
@@ -239,6 +290,9 @@ for actual, expected in zip(native.line_gather_parallel(*args, threads=2),
 
         tool_env = work_env | {
             "PIPX_HOME": str(Path(tool_temp) / "tools"),
+            "TMPDIR": tool_temp,
+            "TEMP": tool_temp,
+            "TMP": tool_temp,
             "PIPX_DEFAULT_BACKEND": "pip",
             "PIPX_BIN_DIR": str(Path(tool_temp) / "commands"),
             "PIP_CONSTRAINT": str(constraints),
@@ -250,6 +304,67 @@ for actual, expected in zip(native.line_gather_parallel(*args, threads=2),
         print(isolated)
         assert "Philox (default prefer): eligible" in isolated
         assert "CXR near/far bin means (default prefer): eligible" in isolated
+
+        # Stage both candidates without any standalone Ferrite wheel. Resolve
+        # offline against the dependencies already installed for the extra.
+        candidates = work / "candidates"
+        candidates.mkdir()
+        shutil.copy(pyrite, candidates)
+        python_tag = sys.implementation.cache_tag.replace("cpython-", "cp")
+        platform_wheel = bundle(pyrite, ferrite, candidates, python_tag)
+        check_universal_fallback(pip, candidates, work, python_tag)
+
+        pip("uninstall", "-y", "pyrite-mc", "pyrite-ferrite")
+        pip("install", "--no-index", "--find-links", candidates, "pyrite-mc")
+        pip("check")
+        bundled = run(cli, "doctor")
+        print(bundled)
+        assert "(bundled)" in bundled
+        assert "Philox (default prefer): eligible" in bundled
+        assert "CXR near/far bin means (default prefer): eligible" in bundled
+        replay()
+        # Upgrade a user with a stale extra through both distribution paths.
+        old_main = predecessor(work, "pyrite-mc")
+        old_native = predecessor(work, "pyrite-ferrite")
+        pip("install", "--no-index", old_main, old_native)
+        pip("install", "--no-index", "--upgrade", pyrite)
+        fallback = run(cli, "doctor")
+        assert "found 0" in fallback and "using NumPy/Numba" in fallback
+        forced = subprocess.run(
+            [cli, "doctor"],
+            cwd=work,
+            env=work_env | {"PYRITE_FERRITE_RNG": "1"},
+            capture_output=True,
+            text=True,
+        )
+        assert forced.returncode == 1 and "forced Ferrite route is unavailable" in forced.stderr
+        pip("install", "--no-index", old_main)
+        pip("install", "--no-index", "--upgrade", "--find-links", candidates, "pyrite-mc")
+        assert "(bundled)" in run(cli, "doctor")
+        pip("uninstall", "-y", "pyrite-ferrite")
+        assert "Philox (default prefer): eligible" in run(cli, "doctor")
+        pip("check")
+
+        # The isolated install must not use the extra's constraint or environment.
+        tool_env.pop("PIP_CONSTRAINT")
+        tool_env["PIPX_HOME"] = str(Path(tool_temp) / "plain")
+        tool_env["PIPX_BIN_DIR"] = str(Path(tool_temp) / "plain-bin")
+        print(
+            run(
+                python,
+                "-m",
+                "pipx",
+                "install",
+                "--python",
+                python,
+                str(platform_wheel),
+                env=tool_env,
+            )
+        )
+        isolated = run(
+            _executable(Path(tool_env["PIPX_BIN_DIR"]), "pyrite"), "doctor", env=tool_env
+        )
+        assert "(bundled)" in isolated and "Philox (default prefer): eligible" in isolated
 
 
 if __name__ == "__main__":

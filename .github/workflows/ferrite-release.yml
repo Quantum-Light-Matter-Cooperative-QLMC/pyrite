@@ -6,6 +6,7 @@ on:
       - native/ferrite/**
       - .github/workflows/ferrite-release.yml
       - .github/qualification/ferrite_release.py
+      - .github/qualification/ferrite_bundle.py
       - src/pyrite/_native_cpu.py
       - src/pyrite/cli/commands/doctor.py
       - tests/helpers/backend.py
