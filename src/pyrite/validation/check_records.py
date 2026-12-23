@@ -275,6 +275,11 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/characteristic_device_memory_1455.py": (),
     # Characteristic primary-band attribution (#1692): engineering evidence.
     "checks/characteristic_band_1692.py": (),
+    "checks/cherenkov_joint_692.py": (
+        "cherenkov-joint-slab-field",
+        "cherenkov-joint-face-energy",
+        "cherenkov-guided-spectrum",
+    ),
     "checks/axial_mcwf_precision_cuda.py": (),
     "checks/axial_split_step_precision_cuda.py": (),
     "checks/axial_mcwf_return_flux.py": (),

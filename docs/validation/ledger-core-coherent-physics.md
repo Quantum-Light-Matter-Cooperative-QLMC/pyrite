@@ -64,6 +64,61 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_tracks.py` (analytic, CSDA and convergence references); `tests/montecarlo/spectrum/test_cherenkov_track_geant4_reference.py` (Geant4 slowing electron, `checks/cherenkov_geant4/reference/silica_e_stop.npz`)
 - **Notes:** Issue #692 stage 2. Geant4 11.4.2 `G4Cerenkov`, 1 MeV e- stopping in 2.20 g/cm³ fused silica, Malitson index, secondaries killed (qlmc-queen job 22911): `row_cherenkov_yield` on the 203,976 recorded radiating steps predicts 544,807 photons in 1.5–5.9 eV against 544,103 (ratio 0.9987, z = −0.95), spectrum reduced chi-square 1.13 over 88 bins, and threshold-straddling steps agree (z = −1.29). Geant4's step-mean-beta rule is 3.5e-4 below the exact integral on those steps. Geant4 implements the same lossless law and the comparison uses identical steps, so it anchors normalization, slowing-down integration and in-step threshold crossing, not tracking. [Fresh-context verification](radiation-physics/cherenkov-track-integration.md): `rederived` at `a3cb6b301` (primitive, log1p mean form, split additivity, population, CSDA limit; independent 30-digit quadrature agrees to the 6e-10 `ALPHA_FS` truncation; interpolation error O(L²) measured); the owner applied `anchored` from the green analytic, CSDA and Geant4 anchors. Review follow-ups applied at the next commit: docstring no longer claims a rest-mass gate; `cherenkov_track_source` no longer accepts prebuilt rows that would bypass the row refusals. The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this source must not be added to a TR result for the same layer; #692 adopts case-level refusal. No production selector, escape or detector observable. Human sign-off belongs to #277. 
 
+## `cherenkov-joint-slab-field`
+
+- **Claim:** The reciprocal current integral over a complete primary passage gives the downstream propagating s and p amplitudes at the exit plane. Each squared modulus gives photons/eV/sr per crossing, including interface and track interference.
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with tangential electric and magnetic continuity at both interfaces.
+- **Status:** rederived
+- **Assumptions:** Laterally infinite, isotropic nonmagnetic weak-loss film between vacuum half spaces. A single prescribed electron enters from upstream and exits either face. Straight vacuum legs extend to infinity. Each linear-energy row has a piecewise linear clock with exact cell transit times.
+- **Checks:** Uniform vacuum motion cancels. Compare the straight crossing with planar-stack radiation and native histories with reciprocal fields and finite-plane propagation.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
+- **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
+
+## `cherenkov-guided-spectrum`
+
+- **Claim:** The power-normalized projection of a complete electron passage onto the discrete guided branches gives TE and TM guided photon densities per eV after azimuth integration.
+- **Code:** `montecarlo/spectrum/_cherenkov_guided.py`
+- **Source:** [Mode excitation from currents](https://backend.orbit.dtu.dk/ws/files/222973980/MFP_thesis_20180505_after_defence_A4.pdf#page=47), §4.2, Eq. (4.3), with Maxwell continuity and positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Real scalar refractive index at each frequency, nonmagnetic symmetric infinite film in vacuum, prescribed primary path with straight exterior legs.
+- **Checks:** Vacuum, normal incidence and a thick film with a trapped Cherenkov cone.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_guided.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-guided-spectrum.md). No finite sidewall or dissipation bound.
+
+## `cherenkov-joint-face-energy`
+
+- **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`, `montecarlo/spectrum/_cherenkov_accounting.py::_joint_face_energy`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with the [downstream field normalization](radiation-physics/cherenkov-joint-slab-field.md).
+- **Status:** rederived
+- **Assumptions:** Laterally infinite homogeneous reciprocal film in vacuum, prescribed single primary electron, straight exterior legs, full specified band. No detector weighting or guided-mode contribution.
+- **Checks:** Uniform vacuum cancellation, vacuum velocity jump returning through the entrance, independent planar-stack integration for an inclined weak-loss crossing, and grid refinement on a native silica history.
+- **Anchor:** Analytic vacuum reversal and independent stack checks in `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-joint-face-energy.md) at `c54baaefd`. [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
+
+## `cherenkov-tr-component-accounting`
+
+- **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.
+- **Code:** `montecarlo/spectrum/_cherenkov_accounting.py`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §6.7).
+- **Status:** rederived
+- **Assumptions:** One passage, complete disjoint outward energies and a separate conservative bound on the remainder in the same band. Uncoupled radiative transport.
+- **Checks:** Reject history, bunch and two-beam TR, overlapping source supports, missing residual energy bounds and excessive feedback or recoil. Zero radiation permits zero soft loss.
+- **Anchor:** Private policy tests in `tests/montecarlo/spectrum/test_cherenkov_accounting.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-tr-component-accounting.md) at `c54baaefd`. [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). No validated residual bound or production call sites yet. The study cuts do not certify feedback accuracy.
+
+## `cherenkov-optical-escape`
+
+- **Claim:** For a prescribed local Frank–Tamm cone in a homogeneous weak-loss rectangular slab, a real-index Snell/Fresnel interface after Beer–Lambert attenuation partitions each ray into first-pass escape, absorption and retained reflection. A finite downstream rectangle collects the transmitted rays that intersect it, integrated with their incident cone-azimuth measure. Transport-row tallies sum these fractions weighted by the cell-integrated Frank–Tamm source.
+- **Code:** `montecarlo/spectrum/_cherenkov_slab.py`, `montecarlo/spectrum/_cherenkov_slab_tracks.py`
+- **Source:** The bulk cone of `frank-tamm-homogeneous-dielectric`; [Fresnel amplitude and normal-flux factors](https://www.rp-photonics.com/fresnel_equations.html); [Potylitsyn (2024)](https://doi.org/10.61011/EOS.2024.02.58444.5385-23), Eqs. (7), (10), (13) and Figs. 4 and 8 for finite-track comparisons; [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2) for the reciprocal-field reference.
+- **Status:** rederived
+- **Assumptions:** Rays start at local bulk emission points on straight midpoint rows with linear kinetic energy in a passive, isotropic, nonmagnetic slab with vacuum faces. The continuous cone must reach a flat face before any sidewall. Only bulk attenuation uses the imaginary index. The first-pass retained tally includes TIR and Fresnel reflection; later paths and boundary-field formation are outside the operator.
+- **Checks:** Normal and Brewster s/p powers, Snell angles, absorption and first-pass closure on either face, critical incidence and TIR, a sidewall missed by sampled azimuths, finite-aperture ring/strip overlap and a tilted detector plane. The track checks cover threshold splitting, both slab faces, normalization, disjoint history additivity and native silica transport.
+- **Anchor:** Production accuracy remains open. `tests/montecarlo/spectrum/test_cherenkov_slab.py` pins first-pass identities and the comparison with Potylitsyn. `tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py` compares the planar-stack field, matched far-field apertures and normal-incidence finite-plane propagating flux. `tests/montecarlo/spectrum/test_cherenkov_slab_tracks.py` compares matched native histories and includes a 1.5–3 eV band integral.
+- **Notes:** Issue #692 stage 3. [Fresh-context derivation and evidence limits](radiation-physics/cherenkov-optical-escape.md). The reviewer rederived the prescribed local cone at `eac03b2a6`. Native 20 µm wide-aperture rays exceed the complete reciprocal field by 6.66% across the band, above the 5% study target. A production applicability gate remains open.
+
 ## `optical-finite-boundary-field`
 
 - **Claim:** Vector equivalent surface currents with the finite-distance outgoing Green function are a candidate finite-radiator TR/DR model; DR can be emitted without an electron crossing the material.

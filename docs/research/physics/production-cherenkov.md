@@ -19,26 +19,26 @@ for isotropic fused silica.
 
 Electron and positron histories may change speed and direction inside the
 slab. First support downstream finite scalar apertures and planar observation
-cells in vacuum. Restrict the accepted source/ray domain to paths that reach
-a supported flat face. Refuse cases with nonzero unmodelled edge contributions;
-do not discard those rays and call the remainder the full slab prediction.
+cells in vacuum. The current coherent scorer assumes infinite transverse
+extent. No finite width, height or beam clearance is qualified. A track
+that crosses both faces well inside the edges can excite guided fields and
+repeated reflections that later reach a sidewall. The perfect-conductor
+screen reference cannot establish a dielectric edge bound.
 Grooves, coatings, multilayers, anisotropy, resonant/strong-loss media, focusing
 optics and secondary optical cascades remain outside this boundary.
 
-This is an incoherent photon expectation from transported charged tracks,
-not bunch-coherent Cherenkov emission. The first scorer should use deterministic
-position/energy/cone-azimuth quadrature. It must consume no transport random
-draws. Photon counting noise is a later observation operation with an explicit
-seed contract.
+Sum amplitudes coherently within a passage and intensities across independent
+histories. Use deterministic quadrature without consuming transport random
+draws. Photon counting noise belongs to a later observation operation.
 
 ## Source, escape and instrument are different observables
 
 | Quantity | Normalization and meaning |
 | --- | --- |
-| Internal source | photons/(incident primary eV), integrated over the entire emission cone and in-material paths |
-| Downstream escaped | photons/(incident primary eV), after absorption and flat-face boundary propagation, before detector acceptance |
+| `cherenkov_internal` | photons/(incident primary eV), integrated over the entire emission cone and in-material paths |
+| `optical_joint` (downstream) | photons/(incident primary eV), after absorption and flat-face boundary propagation, before detector acceptance |
 | Collected | photons/(incident primary eV), integrated over an explicitly finite aperture or planar cell |
-| Detected | calibrated photoelectrons/counts, or energy/readout per pulse according to the explicitly selected detector model |
+| `optical_detected` | calibrated photoelectrons/counts, or energy/readout per pulse according to the explicitly selected detector model |
 
 Each quantity retains its own photon-energy coordinates and records whether
 values are node densities or bin integrals. Preserve polarization until the
@@ -61,7 +61,7 @@ parent-history weights; the number of emitted tracks is not a replacement
 denominator. A physical pulse population multiplies this expectation once;
 there is no coherent population-square factor.
 
-## Local-source validity is a release gate
+## Internal source and comparison rays
 
 Reuse the anchored Frank–Tamm equation for the internal bulk source. Integrate
 actual in-material arclength and instantaneous speed/direction, splitting at
@@ -92,46 +92,113 @@ accepted detector may see little energy while the total emitted energy is
 large; collected energy cannot justify neglecting feedback. Refuse unsupported
 feedback regimes rather than subtracting an unvalidated mean loss.
 
-## Escape and reflection contract
+## Joint field and the 5% study target
 
-The boundary scorer must propagate polarized source photons with absorption,
-Snell refraction, Fresnel **power** coefficients and total internal reflection.
-Conserve photon number in the declared band and close the lossless energy
-ledger. Preserve source position and path to the boundary so that finite
-detector acceptance is geometrically meaningful.
+The [joint field](../../validation/radiation-physics/cherenkov-joint-slab-field.md)
+retains both vacuum legs, velocity changes, polarization, complex propagation
+and repeated reflections. First-pass rays are a comparison tool only. Their
+photon partition cannot normalize the joint field, which can radiate below
+the bulk threshold.
 
-The initial supported observable may be the explicitly labelled *first-pass
-downstream* escape. In that mode reflected/TIR photons remain in a separate
-retained tally; they are not absorbed, lost, or silently reassigned to later
-downstream escape. Close the source partition with upstream first-pass escape
-and absorption as well, even when only downstream observations are requested.
-A total downstream observable requires validated repeated
-reflection transport or a quantitative bound on every omitted contribution.
-For finite lateral dimensions, later reflected rays can encounter unsupported
-edges. A retained ledger alone does not solve their eventual fate.
+For resolved positive reference yields compare the absolute difference in
+accepted photons divided by the matched reference yield. Use the same
+histories, band and aperture. Report sampling spread and refinement changes
+separately. The 5% target applies to the combined prediction. Agreement
+between two solvers with the same omissions cannot certify that target.
 
-Validation must include subcritical, critical and supercritical incidence,
-zero loss, finite absorption, polarization, oblique charged paths, nonnormal
-detector planes and aperture clipping. A transparent radiator can produce
-internal photons while its direct downstream cone is totally internally
-reflected. A nonzero source therefore does not guarantee a nonzero detector
-signal; the production example must test its actual escape geometry.
+For one seed-29 primary at 230 keV in 25 µm silica, the 2 eV rectangle
+spanning 4–24 µm in x and ±20 µm in y, 12 µm beyond the exit, collects
+0.015489 photons/eV with the 256-node joint calculation and 0.015450 with
+the 576-node reciprocal calculation. Both propagate only outgoing modes
+with the same FFT. The 384-to-576 refinement changes the latter by less
+than 0.05%. Replacing the rectangle by its solid angle at the exit origin
+returns only 54.54% of the plane result. Refuse this far-field shortcut
+there. One history gives no sampling uncertainty estimate. Neither
+calculation bounds evanescent or particle-bound fields.
+
+A finite-slab qualification needs a reference with dielectric sidewalls,
+matched passage and acceptance, and convergence in lateral dimensions and
+detector distance. Keep finite geometries disabled until those residuals
+fit within the error allowance. The 4 mm transport width in the benchmark
+has no effect on the optical boundary conditions.
 
 ## TR combination policy
 
-Adopt refusal for the first production version: enabling bulk Cherenkov and
-any planar-stack TR/history/bunch/two-beam scorer for the same case is invalid.
-Apply the same validation at API lowering, campaign resolution, replay and
-recompute, before starting transport. Different numerical energy grids are
-not proof of disjoint physical fields.
+The [current integral](../../validation/radiation-physics/cherenkov-joint-slab-field.md)
+already includes the planar interfaces. Reject history, bunch and two-beam
+TR before transport and at replay, even with different grids. Two-beam
+scoring can also place a signed correction in the line spectrum. Removing
+only the standalone TR array cannot undo it.
 
-The [existing TR boundary](../../physics/radiation-physics/cherenkov-radiation.md#scope-boundary)
-already identifies the Cherenkov pole in a Cherenkov-active layer. No
-intensity subtraction, guessed cross term or sum of the two source laws
-defines a validated separation. A future joint-field model needs its own
-derivation, model identity and evidence. The proposed
-`cherenkov-tr-component-accounting` claim should initially anchor only the
-refusal policy, not advertise a combined-field prediction.
+Count the full outgoing joint signal once. Keep its own grid outside
+`LINE_COMPONENT_KEYS`. Internal Frank–Tamm yield, aperture projections and
+detector counts add nothing to the radiated-energy total. Require disjoint
+physical support for continuum bremsstrahlung (including external data),
+PXR/CBS, channeling and characteristic lines. Require uncoupled radiative
+transport pending separation of soft bremsstrahlung losses from the
+velocity-change field. Reject unresolved supports.
+
+The private accounting checks screen each passage before averaging. Sum
+full-band upstream and downstream outward energy over the complete faces
+in eV. Add a conservative bound on the remaining lateral, stored and
+dissipated energy and numerical error for the feedback check only. An
+aperture yield cannot supply the full-face terms. The private scorer integrates both
+faces of an infinite film. It lacks a remainder bound. A missing bound fails
+the check, even for transparent material. The provisional screens reuse
+the internal study limits of 1% of continuous loss and photon energy at
+most 0.1% of the minimum passage kinetic energy. Passing them alone gives
+no production accuracy guarantee. These checks have no public selector.
+
+## Energy through both faces
+
+For upstream collection, reflect the observation geometry about the
+midplane. The outward axial direction changes sign. The transverse
+directions, particle clock and order of integration stay fixed. Keep the
+same s axis and choose p with positive tangential projection. On the
+observed side the reciprocal vacuum field contains incident and reflected
+waves. On the opposite side it contains the transmitted wave. A particle
+that returns through the entrance samples the same half-space on both
+exterior legs, with opposite endpoint signs.
+
+For each face, sum the squared s and p amplitudes, multiply by photon
+energy and integrate over the full band and the outward hemisphere.
+The private scorer uses trapezoids in eV, Gauss–Legendre integration in
+the outward direction cosine and uniform azimuths. The [independent derivation](../../validation/radiation-physics/cherenkov-joint-face-energy.md)
+covers propagating modes. The [accounting review](../../validation/radiation-physics/cherenkov-tr-component-accounting.md)
+assumes complete source supports and an independent bound on the remaining
+energy. The following checks exercise the face integrals.
+
+- For a 250 nm film with complex index 1.46 + 0.00001i, a straight electron
+  at 0.92 times the speed of light and transverse direction cosine 0.28
+  gives 0.00596551 eV downstream and 0.00052143 eV upstream over 1.4–3.2 eV
+  (33 energies, 48 polar and 64 azimuthal nodes). A separate planar-stack
+  calculation using 64 nodes each in energy, polar angle and azimuth
+  gives 0.00596514 and 0.00052145 eV respectively.
+- For one 230 keV primary in 1 µm of silica (seed 11, four rows), the
+  1.5–3 eV study gives 0.00628180 eV downstream and 0.00025712 eV upstream
+  at 65 energies, 64 polar and 64 azimuthal nodes and four clock cells per
+  row. The two faces together account for about 0.00135% of the 485.4 eV
+  continuous loss on this history. No bound on total feedback follows
+  from this ratio. A transparent film can still retain guided radiation.
+
+## CPU and GPU scoring design
+
+Run `pixi run --locked python -m checks.cherenkov_joint_692` for the warm
+CPU baseline. The first of four seed-29 histories has 94 rows. At 2 eV
+and two cells per row the 33 and 65 node square grids give 0.07523 and
+0.07677 photons/eV over slopes ±2. On an i7-13620H with NumPy 2.5.5,
+median times were 42 and 123 ms. Doubling cells at 65 nodes took 240 ms
+and changed the yield by less than 0.001%. Three energies took 360 ms.
+Peak traced allocations grew from 0.75 to 2.85 MB with angular refinement.
+The field routine used 104 ms exclusive of its helpers in a 124 ms profile.
+
+Keep the CPU calculation as the FP64 reference. Stream energies and tile
+directions so temporary storage scales with tile size. For CUDA, test one
+thread per history, energy and direction with a coherent ordered loop over
+cells and both polarizations in registers. Reduce independent histories
+after squaring, or after plane propagation for finite apertures. Compare
+complex amplitudes and integrated flux on identical rows before accepting
+a speedup. Device throughput and transfer costs remain unmeasured.
 
 ## Identity and portable response records
 
@@ -266,15 +333,28 @@ rederived it, and the Geant4 slowing-electron comparison
 within 0.13 %. That validates the internal source only. The selector, escape
 and observations remain open.
 
-Before wiring track integration into replay, audit the stored segment schema for
-path endpoints, speed evolution, direction, material membership, particle
-species, parent IDs and statistical weights. A capture missing those inputs
-must fail explicitly; replay may not reconstruct them from a new transport
-run. Live, batched, directional and replay paths must call the same scorer.
+### First-pass slab optics (stage 3)
 
-The proposed track-integration, optical-escape and TR-accounting claims in
-#692 have no validated implementation or new ledger status from this contract.
-Require fresh-context derivations and the issue's independent anchors before
-claiming `anchored`. CPU/CUDA parity requires identical stored rows as well
+The internal first-pass operator propagates a prescribed local bulk cone to a
+flat face. It checks the entire cone for sidewall hits before sampling
+azimuth, tracks loss and retained reflection, and can test rays against a
+finite downstream rectangle. An internal CPU scorer integrates these
+outcomes over midpoint transport rows and reports source, first-pass loss,
+escape and uncalibrated aperture counts per incident primary. The validation
+record documents the numerical refinement and the matched native-history
+comparison.
+
+[Finite-slab comparisons](../../validation/radiation-physics/cherenkov-optical-escape.md)
+show that formation error depends on the aperture as well as the slab
+thickness. In a published normal-incidence aerogel example, a 1 mm slab
+agrees within 0.8% over the forward hemisphere. At 600 nm, a matched
+annulus with a 2 mrad polar half-width gives an 11% excess with the local
+source. The published inclined case still differs by 8.2% over the
+hemisphere. A production gate requires a validity envelope covering the
+intended transport and observation geometry and fresh-context verification.
+
+Live, batched, directional and replay paths must call the same scorer.
+Replay must refuse captures missing the required path and population fields
+identified in stage 2. CPU/CUDA parity requires identical stored rows as well
 as a bounded native production smoke. Existing optical/TR hardware evidence
-does not establish Cherenkov parity. No human sign-off is assigned here.
+does not establish Cherenkov parity. Human sign-off is tracked in #277.
