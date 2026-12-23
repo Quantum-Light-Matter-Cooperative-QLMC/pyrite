@@ -15,7 +15,11 @@ import shutil
 import sys
 import tomllib
 import warnings
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cache
 from os import PathLike
 from pathlib import Path
 
@@ -175,6 +179,21 @@ def _read_store() -> dict[str, object]:
     return loaded
 
 
+_case_reader: ContextVar[Callable[[], dict[str, object]] | None] = ContextVar(
+    "pyrite_case_store_reader", default=None
+)
+
+
+@contextmanager
+def _case_store_scope() -> Generator[None]:
+    """Read TOML lazily once per case, keeping environment and explicit overrides live."""
+    token = _case_reader.set(cache(_read_store))
+    try:
+        yield
+    finally:
+        _case_reader.reset(token)
+
+
 def _stored_value(key: str, store: dict[str, object]) -> str | None:
     section, name = key.split(".", 1)
     table = store.get(section)
@@ -203,7 +222,8 @@ def resolve(key: str, per_call: str | None = None) -> ResolvedValue:
         if not environment:
             raise ConfigError(f"{env_name} must be a non-empty string")
         return ResolvedValue(environment, env_name)
-    stored = _stored_value(key, _read_store())
+    reader = _case_reader.get() or _read_store
+    stored = _stored_value(key, reader())
     if stored is not None:
         return ResolvedValue(stored, "config store")
     if key == "catalog.user":

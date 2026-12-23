@@ -115,3 +115,76 @@ def test_cxr_runner_forwards_node_support_control(monkeypatch, layered, cutoff):
     monkeypatch.setattr(case_driver, "mc_cxr_spectrum", spectrum)
     case_driver._cxr_for_segments_once(segs, np.arange(1000.0, 1010.0), case, None, layers, None)
     assert seen == ["auto" if cutoff == "absent" else cutoff]
+
+
+@pytest.mark.parametrize("initial", [None, "", '[workspace]\nroot = "first"'])
+def test_case_reads_one_store_snapshot(monkeypatch, tmp_path, initial):
+    from pyrite.console import config
+
+    path = tmp_path / "config.toml"
+    monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.delenv("PYRITE_HOME", raising=False)
+    if initial is not None:
+        path.write_text(initial)
+
+    def transport(*args, **kwargs):
+        root = config.resolve("workspace.root").value
+        path.write_text('[workspace]\nroot = "next"')
+        return root
+
+    def score(case, root, timing):
+        assert config.resolve("workspace.root").value == root
+        assert config.resolve("workspace.root", "explicit").value == "explicit"
+        return {"root": root}
+
+    monkeypatch.setattr(runner, "_transport_case", transport)
+    monkeypatch.setattr(case_driver, "_spectrum_with_recovery", score)
+    assert runner.run_case(_CASE)["root"] == ("first" if initial else ".")
+    assert runner.run_case(_CASE)["root"] == "next"
+
+
+def test_failed_case_releases_store_and_keeps_environment_live(monkeypatch, tmp_path):
+    from pyrite.console import config
+
+    path = tmp_path / "config.toml"
+    path.write_text('[workspace]\nroot = "first"')
+    monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.delenv("PYRITE_HOME", raising=False)
+
+    def fail(*args, **kwargs):
+        assert config.resolve("workspace.root").value == "first"
+        with monkeypatch.context() as env:
+            env.setenv("PYRITE_HOME", "override")
+            assert config.resolve("workspace.root").value == "override"
+        raise RuntimeError("transport failed")
+
+    monkeypatch.setattr(runner, "_transport_case", fail)
+    with pytest.raises(RuntimeError, match="transport failed"):
+        runner.run_case(_CASE)
+    path.write_text('[workspace]\nroot = "next"')
+    assert config.resolve("workspace.root").value == "next"
+
+
+def test_directional_case_defers_store_until_first_lookup(monkeypatch, tmp_path):
+    from pyrite.console import config
+
+    path = tmp_path / "config.toml"
+    path.write_text("[invalid")
+    monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.delenv("PYRITE_HOME", raising=False)
+
+    def transport(*args, **kwargs):
+        assert config.resolve("workspace.root", "explicit").value == "explicit"
+        path.write_text('[workspace]\nroot = "first"')
+        root = config.resolve("workspace.root").value
+        path.unlink()
+        return root
+
+    def directions(case, root, n_hats):
+        assert root == config.resolve("workspace.root").value == "first"
+        return {}
+
+    monkeypatch.setattr(runner, "_transport_case", transport)
+    monkeypatch.setattr(case_driver, "_directional_outputs", directions)
+    runner.run_case_directions(_CASE, [[0.0, 0.0, 1.0]])
+    assert config.resolve("workspace.root").value == "."

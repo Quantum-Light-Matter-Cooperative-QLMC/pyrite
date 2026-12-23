@@ -29,6 +29,7 @@ from ..._device_access import guard_runner_entry, guard_scoring_entry
 from ..._device_constants import case_constants_scope
 from ..._math_mode import with_case_math_mode
 from ..._physics_fallback import collect_physics_fallbacks
+from ...console.config import _case_store_scope
 from ..case import (
     AxialAdmissionError as AxialAdmissionError,
 )
@@ -100,6 +101,7 @@ from .. import runner as _pkg  # isort: skip
 
 
 @guard_runner_entry
+@_case_store_scope()
 @with_case_math_mode
 @with_realization
 @route_shard_sum
@@ -176,6 +178,7 @@ def _directional_outputs(case, transport, n_hats, spectrum=None) -> dict[str, An
 
 
 @guard_runner_entry
+@_case_store_scope()
 @with_case_math_mode
 @with_realization
 def run_case_directions(

@@ -38,7 +38,7 @@ _NATIVE_MEASURES = (
 )
 
 
-def _case(name):
+def _case(name, *, bins=24, secondaries=False):
     if name == "layered":
         audit = runpy.run_path(str(_ROOT / "checks/native_cpu_audit.py"))
         run, _ = audit["case_workload"]("layered")
@@ -52,6 +52,7 @@ def _case(name):
             bremsstrahlung_model="bremslib",
             radiative_model="bremslib-soft-hard",
             radiative_cutoff_eV=1000,
+            secondary_threshold_eV=1000 if secondaries else None,
             cxr_source="none",
         ),
     )
@@ -59,23 +60,29 @@ def _case(name):
         scene,
         Numerics(
             transport=config.TransportNumerics(energy_model="midpoint"),
-            sampling=config.FixedSampling(64, 64),
+            sampling=config.FixedSampling(8, 8) if secondaries else config.FixedSampling(64, 64),
             seed=1469,
             radiation=config.RadiationNumerics(
                 energy_bins=EnergyBins(
-                    cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, 24)
+                    cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, bins)
                 )
             ),
         ),
     )
 
 
-def _settings(tuning, arm):
-    capacity, width = _TUNING[tuning]
+def _settings(tuning, arm, *, brem_threads=None):
+    capacity, width = {**_TUNING, "probe": (512, None), "preset": (4096, 4)}[tuning]
     settings = PerElectronTransportConfig(
-        seg_capacity=capacity, max_batch=width, probe_electrons=0, schedule="full-history"
+        seg_capacity=capacity,
+        max_batch=width,
+        probe_electrons=4 if tuning == "probe" else 0,
+        schedule="full-history",
     )
     native_flags = {key: "0" for key in os.environ if key.startswith("PYRITE_FERRITE_")}
+    if brem_threads is not None:
+        native_flags["PYRITE_FERRITE_BREM"] = "1"
+        native_flags["PYRITE_FERRITE_BREM_THREADS"] = str(brem_threads)
     native_flags["PYRITE_FERRITE_TRANSPORT"] = str(int(arm != "numba"))
     native_flags["PYRITE_FERRITE_TRANSPORT_OWNED"] = {"owned": "1", "accounted": "accounted"}.get(
         arm, "0"
@@ -88,8 +95,8 @@ def _settings(tuning, arm):
     )
 
 
-def _sample(case, tuning, arm):
-    schedule, flags = _settings(tuning, arm)
+def _sample(case, tuning, arm, *, brem_threads=None):
+    schedule, flags = _settings(tuning, arm, brem_threads=brem_threads)
     with schedule, flags:
         wall, cpu = perf_counter_ns(), process_time_ns()
         out = run_case(case, transport_core="per-electron", record_timing=True)
