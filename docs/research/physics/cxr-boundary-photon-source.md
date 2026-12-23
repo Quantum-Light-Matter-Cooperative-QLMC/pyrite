@@ -829,6 +829,42 @@ center minimum among these three directions. The single-flight example
 remains a stress test. These small samples cannot establish population
 contrast, a finite-disk response or an ensemble tail tolerance.
 
+### A broadband weak-direct control on independent primaries
+
+Use **165° at lab azimuth zero** as a low-yield angular control against
+119° for the combined flight-incoherent h-BN benchmark. Run
+`pixi run --locked python -m checks.cxr_aperture_411 --weak-direct`.
+On seeds 421–436, scan polar angles from 15° through 165° in 15° steps
+at fixed 0.066 sr. Select the lowest mean over 250–1500 eV before
+evaluating either held-out batch. The winner is an endpoint of this
+grid. No continuous optimum is implied.
+
+The first two yield columns use identical angular acceptance. The next
+two use the [slab support bounds](#even-ray-marginals-do-not-fix-the-disk-count)
+for a 2.922 mm disk at 20 mm facing each axis. All yields are in units
+of $10^{-9}$ photons per incident electron. The final column subtracts
+the inner 119° cone from the outer 165° cone within each primary and
+reports the mean and one standard error.
+
+| Held-out seeds | 165° | 119° | Outer 165° | Inner 119° | Outer minus inner ± SE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 453–468 | 7.084 | 41.41 | 11.61 | 23.97 | −12.37 ± 0.48 |
+| 469–484 | 7.739 | 44.33 | 12.60 | 25.67 | −13.08 ± 1.85 |
+
+The 165° cone received 17.1% and 17.5% of the 119° yield. Even the
+outer-to-inner ratios stayed below 0.50 in these samples, conditional
+on positive straight rays from the slab. The contrast comes mainly from
+750–1000 eV. In 500–750 eV the outer-minus-inner differences were
+positive (+2.95 and +0.66 in the same units), so the geometric argument
+cannot establish suppression in every band. This comparison establishes
+neither a shadow nor a scattered yield.
+
+Use 2×6 nodes in polar cosine and azimuth for selection. Increasing to
+4×12 on held-out primaries changed each of the four full-band means by
+less than 0.02%. The five adjacent 250 eV integrals summed over primaries
+matched the full-band integral at each node within relative tolerance
+$10^{-10}$. One CPU run took 7.69 s with 283792 KiB peak RSS.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete

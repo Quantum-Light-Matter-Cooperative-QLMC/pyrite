@@ -18,9 +18,9 @@ DRAWS = 48
 SLAB_RADIUS_MM = np.linalg.norm([0.5, 0.5, 0.0004605])
 
 
-def grid(refinement=1, *, areas=AREAS, orders=ORDERS):
-    """Nested cones about 119 degrees, lab azimuth zero, returned in sample axes."""
-    theta = np.deg2rad(119)
+def grid(refinement=1, *, areas=AREAS, orders=ORDERS, polar_deg=119):
+    """Nested cones at a lab polar angle in degrees, lab azimuth zero, returned in sample axes."""
+    theta = np.deg2rad(polar_deg)
     rotation = sample_to_lab_R(*np.deg2rad([17, 130]))
     axis = np.array([np.sin(theta), 0, np.cos(theta)])
     tangent = np.array([np.cos(theta), 0, -np.sin(theta)])
@@ -209,12 +209,98 @@ def support_study():
             )
 
 
+def cone_bands(rows, angle, refinement, area=0.066):
+    """Per-primary photons in five adjacent 250 eV bands for one angular cone."""
+    directions, weights, _ = grid(refinement, areas=[area], orders=[(2, 6)], polar_deg=angle)
+    bands = [(lo, lo + 250) for lo in range(250, 1500, 250)]
+    totals = np.zeros((rows["Ne"], len(bands)))
+    for direction, weight in zip(directions, weights, strict=True):
+        audit = dict(
+            mass_only=True,
+            band_eV=flight.BAND,
+            start_eV=flight.BAND[0],
+            stop_eV=flight.BAND[1],
+            spectral_bands_eV=bands,
+            n_electrons=rows["Ne"],
+        )
+        # As in flight_masses, ignore overflow in the unused edge-bound diagnostic.
+        with np.errstate(over="ignore"):
+            flight.mc_cxr_spectrum(
+                rows,
+                np.array(flight.BAND),
+                **flight.PARAMS,
+                n_hat=direction,
+                truncation_audit=audit,
+            )
+        mass = audit.get("electron_spectral_mass", np.zeros_like(totals.T))
+        if not np.isfinite(mass).all() or np.any(mass < 0):
+            raise ValueError("invalid angular mass")
+        np.testing.assert_allclose(mass.sum(), audit.get("band_mass", 0.0), rtol=1e-10, atol=0)
+        totals += weight * mass.T
+    return totals
+
+
+def weakest(scan):
+    """Select by training mean over all five bands at fixed acceptance."""
+    return min(scan, key=lambda angle: scan[angle].sum(axis=1).mean())
+
+
+def paired_difference(candidate, reference):
+    """Candidate minus reference for each band and their sum, paired by primary."""
+    delta = candidate - reference
+    values = np.column_stack((delta, delta.sum(axis=1)))
+    return values.mean(axis=0), values.std(axis=0, ddof=1) / np.sqrt(len(values))
+
+
+def weak_direct_study():
+    """Freeze the low-yield angle before scoring any held-out histories."""
+
+    def histories(start):
+        return batch.pack([flight.prefix(None, seed=s) for s in range(start, start + 16)])[0]
+
+    train = histories(421)
+    scan = {angle: cone_bands(train, angle, 1) for angle in range(15, 180, 15)}
+    angle = weakest(scan)
+    print("training means", {a: float(m.sum(axis=1).mean()) for a, m in scan.items()})
+    print("selected polar angle", angle, flush=True)
+    inner, outer = disk_cone_bounds_rad(2.922, 20, SLAB_RADIUS_MM)
+    small, large = 2 * np.pi * (1 - np.cos([inner, outer]))
+    for start in (453, 469):
+        rows = histories(start)
+        for refinement in (1, 2):
+            candidate = cone_bands(rows, angle, refinement)
+            reference = cone_bands(rows, 119, refinement)
+            print("first seed, refinement", start, refinement)
+            for label, values in (("selected", candidate), ("119", reference)):
+                print(label, values.mean(axis=0), "total", values.sum(axis=1).mean())
+            delta, se = paired_difference(candidate, reference)
+            print("difference by band and total", delta, "paired SE", se)
+            possible = cone_bands(rows, angle, refinement, large)
+            guaranteed = cone_bands(rows, 119, refinement, small)
+            gap, error = paired_difference(possible, guaranteed)
+            print(
+                "outer selected, inner 119",
+                possible.sum(axis=1).mean(),
+                guaranteed.sum(axis=1).mean(),
+                "gap",
+                gap,
+                "SE",
+                error,
+                flush=True,
+            )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--weak-direct", action="store_true", help="scan and test a low-yield cone")
+    modes.add_argument(
         "--support", action="store_true", help="bound vacuum counts by source extent"
     )
-    if parser.parse_args().support:
+    args = parser.parse_args()
+    if args.weak_direct:
+        weak_direct_study()
+    elif args.support:
         support_study()
     else:
         for first in (421, 437):
