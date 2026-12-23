@@ -120,7 +120,11 @@ receive the same compatibility checks.
    `win_amd64` and checks them with Twine. Linux builds check the manylinux
    shared-library policy in the tagged build environment. The wheels include
    the project license, notices for incorporated code, and the notices shipped
-   by locked Cargo dependencies. Review the notices and the six clean-install
+   by locked Cargo dependencies. For crates missing their workspace MIT text,
+   verify the copies in `native/ferrite/notices/` against the root LICENSE at
+   the revision in each crate's `.cargo_vcs_info.json`. Retain faer's separate
+   algorithm notices. Check the dynamic imports in each build log for new
+   runtime dependencies. Review the notices and the six clean-install
    jobs before publication. Each job uses prebuilt dependencies, verifies the
    extra and isolated CLI, and checks Philox replay, the parallel CXR gather,
    and default parallel near/far CXR bin-mean dispatch and parity.
@@ -142,10 +146,24 @@ receive the same compatibility checks.
 The first rollout keeps Ferrite opt-in. Platform dependency markers describe
 OS, machine, and Python version. They cannot express the Linux libc or the
 interpreter's wheel tags, so a marker-selected mandatory dependency could make
-a plain install fail before PyRITE starts. Automatic installation requires
-qualified platform-specific PyRITE wheels with platform-specific dependency
-metadata plus an installable universal fallback. Qualify their selection and
-upgrade behavior before changing the default.
+a plain install fail before PyRITE starts. A platform wheel with a mandatory Ferrite
+dependency has a similar failure mode on a partial mirror.
+
+The clean-install jobs also stage a candidate for automatic installation.
+Each CPython 3.13 or 3.14 platform wheel contains Ferrite under
+`pyrite._pyrite_ferrite`, with its notices and software bill of materials.
+The exact interpreter and ABI tags limit selection to the tested builds.
+The universal wheel remains available for other targets. The private copy takes
+precedence over a separately installed extra and has distinct paths so removing
+either distribution leaves the other intact. Check `pyrite doctor` for the
+`(bundled)` version and replay results in each job. Download the
+`ferrite-smoke-*` workflow artifacts to inspect the six tested candidates
+and the universal wheel. **Check combined PyRITE wheel selection** logs
+their SHA-256 digests and checks offline pip selection with all seven wheels
+present. Confirm that free-threaded builds, musl, older glibc, Windows arm64
+and Intel macOS select the universal wheel. These foreign-target checks
+skip dependencies and do not execute the wheels. Review the matrix and
+upgrade results before enabling platform uploads in the PyRITE release workflow.
 
 ### Zenodo authorship
 

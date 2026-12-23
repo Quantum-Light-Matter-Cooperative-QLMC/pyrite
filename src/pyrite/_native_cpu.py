@@ -1,11 +1,14 @@
 """Load the optional CPU extension for qualified kernels and explicit pilots."""
 
 from importlib import import_module
+from pathlib import Path
 from types import ModuleType
 
 from ._util.env import env_value
 
-_NATIVE_MODULE = "_pyrite_ferrite"
+# A platform wheel owns its private copy independently of a previous extra.
+_BUNDLE_VERSION = Path(__file__).with_name("_pyrite_ferrite") / "VERSION"
+_NATIVE_MODULE = "pyrite._pyrite_ferrite" if _BUNDLE_VERSION.is_file() else "_pyrite_ferrite"
 _NATIVE_ABI = 1
 _CXR_KERNELS = ("line_bracket", "line_gather")
 _RNG_KERNELS = ("stream_keys", "daughter_keys", "keyed_uniforms")

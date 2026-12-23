@@ -10,6 +10,8 @@ from ...console.config import resolve
 
 
 def _ferrite_version() -> str:
+    if _native_cpu._BUNDLE_VERSION.is_file():
+        return _native_cpu._BUNDLE_VERSION.read_text(encoding="utf-8").strip() + " (bundled)"
     try:
         return version("pyrite-ferrite")
     except PackageNotFoundError:

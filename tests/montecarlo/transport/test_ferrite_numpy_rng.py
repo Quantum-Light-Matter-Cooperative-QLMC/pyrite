@@ -14,7 +14,9 @@ _PHILOX_KEYS = [0, 1, 2**64 + 3, 2**128 - 1]
 def native():
     if ON_DEVICE:
         pytest.skip("Ferrite NumPy generators are a CPU qualification path")
-    module = pytest.importorskip("_pyrite_ferrite")
+    from pyrite import _native_cpu
+
+    module = pytest.importorskip(_native_cpu._NATIVE_MODULE)
     if not hasattr(module, "NumpyGenerator"):
         pytest.skip("installed pyrite-ferrite wheel predates the NumPy generators")
     return module
