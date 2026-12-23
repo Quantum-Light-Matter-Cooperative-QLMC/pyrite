@@ -1,11 +1,31 @@
 # PXR/CBS boundary photon source: flight sampling and boundary limits (#411)
 
-**Status:** Research contract and escaped-yield pilot, not a physical CXR
-sampler, photon-transport handoff, or physics validation. The first slice used
-`main` at `e7a9c84f` (2026-11-09). No production defaults, spectral outputs,
-validation statuses, or photon-tracker admissions change. This is the
-reference-surface branch of [#411](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/411),
-not a restart of [#341](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/341).
+**Research decision for [#411](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/411).**
+Keep continuous angular scoring for the small vacuum apertures studied here.
+Weighted flight samples estimate escaped means. They supply neither exit
+positions for the photon tracker nor an electron energy debit.
+
+- **A. Downstream transport.** The [single-flight counterexample](#one-h-bn-flight-rules-out-sharp-wigner-crossings-2078)
+  excludes sharp positive crossings under the stated coherence requirement.
+  A restricted smoothing model would need its own aperture error bound.
+  The same blurs changed the large disk count by 0.0012% and multiplied
+  the weak-direct count by 6.25. For phase-sensitive counts propagate the
+  field to the aperture. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
+  supports conditional scoring of redistributed photons for one synthetic
+  interaction only. At 160 nodes the redistributed band figure of merit
+  rose about 1500-fold while median time rose 24%. Physical CXR counts
+  still require a joint source and a multiple-interaction comparison.
+- **B. Inside the radiator.** The [h-BN length scales](cxr-intrinsic-event-feedback.md#length-scales-in-the-benchmark)
+  support a local line-integrated number rate. Retain the complete flight
+  for spectral shape. Near Bragg directions the (002) extinction length
+  is shorter than the slab thickness and absorption length. Independent-atom
+  scattering cannot replace coherent lattice propagation there.
+- **C. Electron feedback.** Keep recoil disabled. In the eight-primary
+  [energy budget](cxr-intrinsic-event-feedback.md), intrinsic (00l) radiation
+  carried about 0.014 eV per primary against 2785 eV of collision loss.
+  Coupled stopping already includes orientation-averaged CBS. A correlated
+  event needs a final-state law, a treatment of reabsorption and a stopping
+  partition that avoids duplicate debits.
 
 ## Decision for the first slice
 
@@ -319,8 +339,8 @@ coefficients of variation of 30.5% and 12.1% respectively.
 Peak RSS was 275068 KiB for the entire command. With lower primary variance
 in B, sampling noise consumed more of the variance budget. The 12-draw
 result crossed below parity. The 48-draw setting beat direct scoring in
-both batches and keeps fewer records than the 192-draw setting. Carry
-both into the next memory comparison. Two small batches cannot establish
+both batches and keeps fewer records than the 192-draw setting. The
+[streaming comparison](#streaming-constraint-for-2073) used both budgets. Two small batches cannot establish
 an optimal budget. The calculation assumes the same fixed angular grid
 and says nothing about per-bin or detector FOM, GPU throughput or physical
 photon multiplicities. All rows and proposal arrays remain resident.
@@ -399,31 +419,35 @@ disjoint accounting of the direct term.
 
 ### Streaming constraint for #2073
 
-The joint proposal above needs all flights for its normalization. Its
-indices can repeat and the output count is a numerical budget. It cannot
-be applied directly to the sparse hard-photon records. A streaming
-alternative to test is weighted reservoir sampling of completed flights
-with separate uniform and pilot components. Retain the selected flight
-states and running totals across yields, then sample directions and
-energies after the primary terminates. Account for the cost of evaluating
-the pilot before discarding each flight and for the retained state per lane.
-Compare with full rows across independent primaries before selecting a
-driver design. This still estimates escaped means only.
+Sparse hard-photon records cannot recover discarded flights.
+The [bounded reservoir experiment](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2077)
+evaluated the pilot before discard and retained selected completed flights
+across continuation yields. The archived prototype (tag
+`archive/issue-2077-cxr-streaming`) reproduced seeded draws across flush
+schedules. At 16 rows per block the lane arrays occupied 10,736 and
+35,504 bytes for 48 and 192 draws respectively. Across CPU batches
+421–452 and 1421–1452 the mean errors stayed within 0.72 conditional
+standard errors. Partial coherent formation and NVIDIA parity remain untested.
+
+On Radeon 8060S (ROCm, revision `34be9c184`), 1,024 primaries produced
+51,221 rows. Times are median seconds for transport, selection and scoring
+over five warm rotated repeats. Memory is the device pool total after each
+arm. Streaming here uses 16-row device pilot blocks.
+
+| Draws per primary | Retained (s) | Streaming (s) | Retained (MiB) | Streaming (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 48 | 1.369 | 4.610 | 111.5 | 83.2 |
+| 192 | 1.686 | 5.107 | 113.1 | 102.2 |
 
 ### Driver decision
 
-Keep the direct bremsstrahlung path unchanged. The initial uniform estimator
-would key a separate stream by run seed, global primary and physical flight,
-carry the sampled direction and unfinished formation across yields, then
-commit at most one weighted record per flight. Reserve
-capacity for coincident terminal and hard-photon records or resume with a
-pending record exactly once. Test forced yields against full rows. Current
-sparse records alone cannot recover discarded flights. The pilot rejects
-substeps and uses one primary only. Before CUDA integration, compare the
-resonance-aware proposal across independent primaries at matched uncertainty. Physical
-events additionally require an intrinsic emission law, a propagation model
-and a validated stopping partition. The reference-surface analysis
-remains relevant for finite-distance observables.
+Keep the direct bremsstrahlung path unchanged. Streaming saved up to
+28 MiB at 3.0–3.4 times the request time here. Increasing the block to
+128 rows cut pilot calls from 15–16 to two and pilot time from
+0.79–1.03 s to 0.11–0.28 s across the measured requests. It lost the
+memory advantage and still trailed retained rows. Reconsider only if
+retained rows limit device memory and selection can run across lanes
+within a bounded staging budget.
 
 ## Fixed benchmark for the next derived source
 
@@ -723,11 +747,11 @@ cannot establish that a physical positive boundary radiance exists.
 | Gate | Required evidence / decision | Current state |
 | --- | --- | --- |
 | `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, coarse graining open |
-| PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | **Not implemented** |
+| PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | [Angular Stokes parameters](../../validation/radiation-physics/cxr-stokes-output.md) do not determine surface coherency |
 | Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), physical redistribution open |
 | `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | [Anchored for one synthetic interaction](../../validation/detectors/cxr-photon-detector-estimator.md) with [cost comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080). Physical source open. |
-| `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | **Deferred** |
-| Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | **Deferred**, coordinate with #527 |
+| `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | [Local number rate rederived](../../validation/radiation-physics/cxr-internal-source-coarse-graining.md). No local spectral birth law admitted. |
+| Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | [Conditional energy balance rederived](../../validation/radiation-physics/cxr-intrinsic-event-feedback.md). [Feedback disabled](cxr-intrinsic-event-feedback.md#missing-inputs). |
 
 No physical boundary source can be promoted until a model and
 independent derivation exist; future claim promotion follows the
