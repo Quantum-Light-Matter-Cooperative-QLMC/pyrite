@@ -23,8 +23,20 @@ REFERENCE = {
 }
 
 
-def case_for(seed, arm=0, n=None):
+def policy_for(seed, arm):
     from pyrite._cone_splitting import ConeSplitting
+
+    stress = seed == 153323
+    return ConeSplitting(
+        cone_factor=6.0 if stress else 8.0,
+        min_energy_fraction=0.4,
+        angle_scale=1.0,
+        target_weight=1.95313e-6 if stress else (3.125e-5, 6.25e-5)[arm],
+        max_copies_per_electron=2048 if stress else 1024,
+    )
+
+
+def case_for(seed, arm=0, n=None):
     from pyrite.campaign.config import material_sweep
     from pyrite.campaign.sweep import build_cases
 
@@ -39,13 +51,7 @@ def case_for(seed, arm=0, n=None):
     )
     options = {"cxr_source": "none"} if stress else {}
     case = dict(build_cases(sweep, n_electrons=n, n_electrons_brem=n, **options)[0])
-    policy = ConeSplitting(
-        cone_factor=6.0 if stress else 8.0,
-        min_energy_fraction=0.4,
-        angle_scale=1.0,
-        target_weight=1.95313e-6 if stress else (3.125e-5, 6.25e-5)[arm],
-        max_copies_per_electron=2048 if stress else 1024,
-    )
+    policy = policy_for(seed, arm)
     policy.validate_case(case)
     return dict(case, seed=seed, cone_split=policy.to_dict())
 
@@ -279,6 +285,87 @@ def measure(seed):
     )
 
 
+def _verify_arm(seed, index, arm):
+    total, peak, seconds = REFERENCE[seed][index]
+    stress = seed == 153323
+    counts = np.asarray(arm["screen"])
+    replay = np.asarray(arm["replay"])
+    if (
+        counts.shape != (2048 if stress else 32, 4)
+        or counts.dtype.kind not in "iu"
+        or replay.dtype.kind not in "iu"
+        or not np.array_equal(counts, replay)
+        or np.any(counts < 0)
+        or np.any(counts[:, 1] > counts[:, 0])
+    ):
+        raise ValueError(f"invalid root replay for {seed} arm {index}")
+    proposals, kept, primary, copies = counts.T
+    rows = primary + copies
+    if (
+        arm["mismatched_roots"] != 0
+        or arm["historical_match"] is not True
+        or arm["weighted_s"] != seconds
+        or arm["policy"] != policy_for(seed, index).to_dict()
+        or not total == arm["copies"] == kept.sum()
+        or not peak == arm["peak"] == kept.max()
+        or arm["proposal_peak"] != proposals.max()
+        or (stress and proposals.max() != 1192)
+        or arm["rows"] != rows.sum()
+        or arm["peak_rows"] != rows.max()
+    ):
+        raise ValueError(f"calibration failed for {seed} arm {index}")
+    return int(rows.sum())
+
+
+def summarize(results):
+    """Recompute the frozen gate from raw roots before ranking the paired arms."""
+    if [r["seed"] for r in results] != list(REFERENCE):
+        raise ValueError("missing, duplicated or out-of-order calibration seeds")
+    costs = [0, 0]
+    elapsed = 0.0
+    for result in results:
+        seed = result["seed"]
+        arms = result["arms"]
+        wall = result["screen_s"]
+        if (
+            result["columns"] != ["proposals", "survivors", "primary_rows", "copy_rows"]
+            or len(arms) != len(REFERENCE[seed])
+            or not np.isfinite(wall)
+            or wall <= 0
+        ):
+            raise ValueError(f"invalid calibration record for {seed}")
+        for index, arm in enumerate(arms):
+            rows = _verify_arm(seed, index, arm)
+            if len(arms) == 2:
+                costs[index] += rows
+        if len(arms) == 2:
+            elapsed += wall
+    winner = int(np.argmin(costs))
+    avoided = sum(ref[1 - winner][2] for ref in REFERENCE.values() if len(ref) == 2)
+    return dict(
+        finalist=results[0]["arms"][winner]["policy"],
+        rows=costs,
+        historical_avoided_s=avoided,
+        paired_screen_s=elapsed,
+        retrospective_net_s=avoided - elapsed,
+    )
+
+
+def matched_replay(weights, stress):
+    """Read job 25554 JSONL files in 21853, 23585 order. No CUDA required."""
+    results = []
+    for path, code, size in ((weights, "75354bf1bf55", 4), (stress, "11a341f9a951", 1)):
+        warm, *records = map(json.loads, path.read_text().splitlines())
+        if (
+            warm["code"] != code
+            or len(records) != size
+            or warm["device"] != "NVIDIA GeForce RTX 5080"
+        ):
+            raise ValueError(f"unexpected calibration deployment for {path}")
+        results.extend(records)
+    return summarize(results)
+
+
 if __name__ == "__main__":
     from pyrite._backend import BACKEND
 
@@ -296,23 +383,7 @@ if __name__ == "__main__":
         result = measure(seed)
         print(json.dumps(result), flush=True)
         results.append(result)
-    if any(
-        a["mismatched_roots"] or not a["historical_match"]
-        for result in results
-        for a in result["arms"]
-    ):
-        raise SystemExit("calibration failed, no finalist")
-    paired = [r for r in results if len(r["arms"]) == 2]
-    costs = [sum(r["arms"][i]["rows"] for r in paired) for i in range(2)]
-    winner = int(np.argmin(costs))
-    avoided = sum(r["arms"][1 - winner]["weighted_s"] for r in paired)
-    print(
-        json.dumps(
-            dict(
-                finalist=paired[0]["arms"][winner]["policy"],
-                rows=costs,
-                historical_avoided_s=avoided,
-                paired_screen_s=sum(r["screen_s"] for r in paired),
-            )
-        )
-    )
+    try:
+        print(json.dumps(summarize(results)))
+    except ValueError as error:
+        raise SystemExit(f"{error}, no finalist") from error
