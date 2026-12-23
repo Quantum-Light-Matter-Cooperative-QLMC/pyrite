@@ -334,6 +334,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/pixel_reconstruction_oracle.py": (),
     # Sizing evidence for pair conversion (#275): magnitudes, no pass/fail
     # anchor, so it emits no records.
+    "checks/orientation_draws_1899.py": (),  # #1899 fixed-budget pilot
     "checks/pair_conversion_yield.py": (),
     # Native-output/parser inventory (#276), not a transport-physics anchor.
     # Dispatch/runtime evidence (#485), not a transport-physics anchor.
