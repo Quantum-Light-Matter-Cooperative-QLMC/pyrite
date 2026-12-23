@@ -44,10 +44,12 @@ ONLINE_SHARDS = {
     "core": ("core",),
 }
 
-# Timed JIT-disabled runs 46052539664, 46590328382 and 49361866896 identify
-# these modules as the largest contributors to their shard runtimes.
+# Timed JIT-disabled runs 46052539664, 46590328382, 49361866896 and 50627873354
+# identify these modules as the largest contributors to their shard runtimes.
 # Compiled jobs still use the full primary suite.
 ONLINE_SPLIT_SHARDS = {
+    "spectrum-beam-spread": ("spectrum", "montecarlo/spectrum/test_beam_energy_spread_grid.py"),
+    "spectrum-sinc-bin": ("spectrum", "montecarlo/spectrum/test_sinc_bin_integration.py"),
     "transport-selection": ("transport", "montecarlo/transport/test_streamed_selection.py"),
     "transport-line-grid": ("transport", "montecarlo/transport/test_streamed_line_grid.py"),
     "transport-streamed-adaptive": ("transport", "montecarlo/transport/test_streamed_adaptive.py"),

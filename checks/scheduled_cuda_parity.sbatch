@@ -1,6 +1,6 @@
 #!/bin/bash
 # Issue #344: run only on the lab's SLURM CUDA partition after `pyrite remote sync`.
-# Submit on the box (the remote sync includes checks/, not tests/):
+# Submit from the synced checkout on the lab host:
 #   sbatch checks/scheduled_cuda_parity.sbatch
 # Results go to VALIDATION_344_DIR (default ~/runs/344-validation), outside the
 # checkout, so deleting or resyncing the checkout keeps the evidence.

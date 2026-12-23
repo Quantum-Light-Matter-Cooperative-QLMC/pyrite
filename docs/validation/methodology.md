@@ -24,7 +24,8 @@ The main CI workflow runs on PRs, pushes to `main`, and weekly on Sundays at
 Pushes to `main`, weekly runs, and manual dispatches partition the primary
 test suites with `NUMBA_DISABLE_JIT=1` and `PYRITE_ONLINE_TESTS=1`. The
 streamed selection, streamed line-grid, streamed adaptive scoring, grooved
-transport, runner reflection selection, adaptive cutoffs, and cone-splitting
+transport, runner reflection selection, adaptive cutoffs, cone-splitting,
+beam energy spread grid, and sinc bin integration
 modules have dedicated jobs because they dominate JIT-disabled worker time.
 Each module runs once in this tier. The shared
 silicon reflection-selection fixture uses a thinner slab with JIT disabled
@@ -80,7 +81,7 @@ code review before reaching `main`.
 For GPU parity, first run `pyrite remote sync` from a clean checkout. On the lab
 host, submit `sbatch checks/scheduled_cuda_parity.sbatch`; it requests the
 `gpu-cuda` partition, because the plain `gpu` partition also spans the ROCm
-node. `pyrite remote sync` ships `checks/` but not `tests/`. Each SLURM
+node. `pyrite remote sync` ships `checks/`, `tests/`, and `docs/`. Each SLURM
 allocation writes `~/runs/344-validation/<job-id>/report.json` (override the
 root with `VALIDATION_344_DIR`), the per-case spectrum
 snapshots and subprocess logs; copy these records back and review the results

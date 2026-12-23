@@ -574,7 +574,7 @@ particular, multi-mode scripts must run their comparison/check mode, not just
 capture or reduction. No row here promotes a physics claim.
 
 The default CPU schedule includes `brem_angular_comparison.py` and
-`transition_radiation_omission.py` (blocked by #1064 and #1065), plus
+`transition_radiation_omission.py` (resolved in #1064 and #1065), plus
 `longitudinal_coherence_regimes.py` (local smoke passed, covering two claims),
 `shell_ionization_comparison.py` (remote gate passed in 51.69 s), and the
 optional `dans_diffraction_oracle.py` / `xraylib_cascade_oracle.py` gates
@@ -600,8 +600,8 @@ comparison and explicit-only source comparison use `--download` to obtain their
 pinned references. Manifest command rows record exact arguments and elapsed
 wall seconds.
 The ledger index and all listed parts must be present before producers run;
-remote sync omits documentation, so stage those tracked inputs and historical
-`docs/validation/check-records/` separately in a dedicated profiling checkout.
+remote sync includes the tracked ledger and historical records under
+`docs/validation/` alongside the check scripts and test fixtures.
 Missing index/parts are rejected before execution rather than losing timing
 metadata after an expensive probe.
 `--all-mapped` is refused while any mapped entry lacks a reviewed recipe;
@@ -676,7 +676,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `geant4_performance/audit_primary_pairing.py` | Local CPU/I/O only; no transport | Bench JSON/NPZ records, including reruns at a second block/launch layout and a second nominal seed | Pairing admissibility for audited cells only; no convergence verdict |
 | `geant4_performance/amend_convergence_design.py` | Local CPU/I/O only; `--check` reads committed JSON | Committed v1 design (must reproduce) | Design integrity only; no transport, submission or headline |
 | `adaptive_tail_1254.py` | Bounded CPU replay; no transport, workload scales with capture size | #1252 `.values.npz` and adjacent JSON metadata | Finite-reference RSE ratio >= 0.5 and 30 MeV stop ratio <= 10; capture exhaustion is inconclusive beyond the saved prefix |
-| `abtem_channeling_oracle.py` | Optional CPU oracle; unmeasured | abTEM environment; explicit run and compare modes and captured artifacts | Gate (explicit mode where applicable) |
+| `abtem_channeling_oracle.py` | Remote abTEM oracle | Si capture and comparison below | Gate only with explicit `compare --tolerance` and complete inputs |
 | `axial_depth_calibration.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
 | `axial_fiber_andersen.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
 | `axial_fiber_angular_map.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
@@ -782,7 +782,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `feranchuk_vs_zhai_check.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `andersen1983_interband.py` | Local CPU; about 2 min | Packaged physics data plus Andersen's transcribed Ni vibration amplitudes (temporary thermal table) | Diagnostic |
 | `w_transport_tails` | Remote CPU transport and capped offline reduction | Frozen W geometry, Geant4 11.4.2 and released PyRITE transport tables | Diagnostic |
-| `kephart_occupation.py` | Remote CPU solver; unmeasured | Two steps: run mode always exits 0; `--refit` over stored run JSONs gates on `--tolerance` and documented outliers | Gate (`--refit` only) |
+| `kephart_occupation.py` | Remote CPU solver, 3–9.5 h per production group (array 15397) | Six cases and the detector observable below | Forward solve is diagnostic. `--refit` gates legacy data only. |
 | `planar_line_anchors.py` | Remote CPU solver; ~1-10 min per case on a loaded laptop | Packaged physics/catalog data; transcribed sources in `tests/data/channeling/` | Diagnostic |
 | `kinematic_validity_check.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `line_setup_support_286.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Diagnostic |
@@ -797,7 +797,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `optical_transition_cuda.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Gate (explicit mode where applicable) |
 | `quantum_decoherence_budget.py` | Remote CPU; 1.51 s (one sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
 | `radiation_error_estimator_calibration.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
-| `recoil_in_crystal_527.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate |
+| `recoil_in_crystal_527.py` | CPU, 0.84–19.30 s (job 22262) | `tests/data/recoil/huang-2023-table-s4.json` and catalog | Partial gate. Two sampled geometries below 1 eV do not establish the ledger bound of ≤0.6 eV. |
 | `sb85_eta_small_kappa_fit.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `segment_escape_split_ladder.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `shell_ionization_comparison.py` | Remote CPU table; 51.69 s (one warm sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
@@ -821,6 +821,28 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `plotly_browser_bench_622.py` | Local; about 10 min for the default matrix in two browsers | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; a GPU for representative WebGL | Measurement record (no gate) |
 | `plotly_map_pilot_622.py` | Local; about 4 min per browser at 25 x 25 (marimo app + headless Firefox/Chrome) | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; no catalog tables | UI gate record; per-step pass/fail, no physics verdict |
 
+### Candidate comparisons outside the scheduled CPU recipes
+
+- **Si frozen phonons.** Use the [Si oracle budget](../docs/validation/channeling/cr-density-matrix-split-operator-abtem.md)
+  of 0.004 absolute for bands 0–3. On the lab host run
+  `checks/abtem_channeling_oracle.py run --axis-index 11 --sampling 0.0125 --seed 504 --configs 0 16 --out si.npz`
+  with the remaining Si(110) defaults, then
+  `checks/abtem_channeling_oracle.py compare si.npz --bands 4 --dz 25 --tolerance 0.004 --out si.json`.
+  Require a single revision, 16 distinct configurations, all four bands and
+  depths through 10,000 Å. Preserve the capture command alongside the file
+  because the archive omits the configuration indices. The ledger specifies
+  16 configurations while the fine-grid table labels its anchor as eight.
+  Keep this a separate measurement until that provenance is reconciled.
+- **Kephart occupation lengths.** The [channeling ledger](../docs/validation/ledger-channeling.md)
+  distinguishes the 300 eV replay from the current 4.125 ψ_c cutoff. Job
+  22262 on `51a94de61` took 8.35, 4.00 and 4.01 s for the four stored files
+  with `--refit` and `--tolerance 0.20`. Si(100) at 54.5 MeV gave 1.351 times
+  the reference. The historical 40% exception applies only to that replay.
+  For the current cutoff run `checks/kephart_occupation.py --margins --critical-angle-multiples 4.125 --orders 64 --cells 32 --dz 15.625 --out current.json`
+  on the lab CPU partition. Require exactly one result for each of the six
+  cases and a finite `detector_ratio.bound` within 20% of unity in every case.
+  The forward command writes results even when that comparison fails.
+
 ### First bounded table-recipe measurements
 
 Job 10901, revision `80218ed8a`, 2026-11-10: one warm-reference sample per
@@ -842,8 +864,8 @@ packaged EEDL data. The remote manifest, exact arguments, logs, records and
 ledger preview remain under `evidence/validation-344-profile/10901/` in the
 dedicated profiling checkout; they were not promoted into tracked claim
 records. Job 10900 evaluated both gates but could not render its preview
-because remote sync omits ledger documentation. Stage the tracked ledger
-inputs before remote refresh; the driver now checks that prerequisite before
+because that checkout lacked the ledger documentation. Current sync includes
+the tracked inputs. The driver checks that prerequisite before
 starting a producer.
 
 ### Optional oracle recipe measurements
