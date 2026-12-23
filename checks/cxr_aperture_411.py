@@ -168,13 +168,13 @@ def benchmark(seeds):
     resolution_check(rows, slots, edges, seeds, fine)
 
 
-def support_grid(support_mm, refinement):
-    """Partition the guaranteed, central and possible vacuum caps for the 119° disk."""
+def support_grid(support_mm, refinement, polar_deg=119):
+    """Partition the guaranteed, central and possible vacuum caps for a rotated disk."""
     inner, outer = disk_cone_bounds_rad(2.922, 20, support_mm)
     angles = [inner, np.arctan2(2.922, 20), outer]
     areas = 2 * np.pi * (1 - np.cos(angles))
     unique, inverse = np.unique(areas, return_inverse=True)
-    d, w, stops = grid(refinement, areas=unique, orders=[(2, 6)] * len(unique))
+    d, w, stops = grid(refinement, areas=unique, orders=[(2, 6)] * len(unique), polar_deg=polar_deg)
     return d, w, np.asarray(stops)[inverse]
 
 
@@ -212,9 +212,15 @@ def support_study():
 def cone_bands(rows, angle, refinement, area=0.066):
     """Per-primary photons in five adjacent 250 eV bands for one angular cone."""
     directions, weights, _ = grid(refinement, areas=[area], orders=[(2, 6)], polar_deg=angle)
+    return band_caps(rows, directions, weights, [len(weights)])[0]
+
+
+def band_caps(rows, directions, weights, stops):
+    """Accumulate nested cones in one pass, preserving primary and band axes."""
+    caps = {}
     bands = [(lo, lo + 250) for lo in range(250, 1500, 250)]
     totals = np.zeros((rows["Ne"], len(bands)))
-    for direction, weight in zip(directions, weights, strict=True):
+    for index, (direction, weight) in enumerate(zip(directions, weights, strict=True), 1):
         audit = dict(
             mass_only=True,
             band_eV=flight.BAND,
@@ -237,7 +243,28 @@ def cone_bands(rows, angle, refinement, area=0.066):
             raise ValueError("invalid angular mass")
         np.testing.assert_allclose(mass.sum(), audit.get("band_mass", 0.0), rtol=1e-10, atol=0)
         totals += weight * mass.T
-    return totals
+        if index in stops:
+            caps[index] = totals.copy()
+    return np.stack([caps[stop] for stop in stops])
+
+
+def tolerance_study():
+    """Test a 1% center-count tolerance on the two fixed held-out axes."""
+    rows = batch.pack([flight.prefix(None, seed=s) for s in range(453, 485)])[0]
+    for angle in (119, 165):
+        for support in (0.010, 0.015):
+            for refinement in (1, 2):
+                d, w, stops = support_grid(support, refinement, angle)
+                inner, center, outer = band_caps(rows, d, w, stops)
+                print("angle, support mm, refinement", angle, support, refinement)
+                scale = np.append(center.mean(axis=0), center.sum(axis=1).mean())
+                print("center", scale)
+                for side, a, b in (("loss", center, inner), ("gain", outer, center)):
+                    delta, _ = paired_difference(a, b)
+                    margin, se = paired_difference(a - b, 0.01 * center)
+                    print(
+                        side, "percent", 100 * delta / scale, "excess", margin, "SE", se, flush=True
+                    )
 
 
 def weakest(scan):
@@ -297,9 +324,14 @@ if __name__ == "__main__":
     modes.add_argument(
         "--support", action="store_true", help="bound vacuum counts by source extent"
     )
+    modes.add_argument(
+        "--tolerance", action="store_true", help="test 1% vacuum disk bounds by band"
+    )
     args = parser.parse_args()
     if args.weak_direct:
         weak_direct_study()
+    elif args.tolerance:
+        tolerance_study()
     elif args.support:
         support_study()
     else:
