@@ -174,9 +174,9 @@ def _executable(directory, name):
 
 
 def smoke(directory):
-    from ferrite_bundle import bundle, check_universal_fallback, predecessor
+    from ferrite_bundle import bundle, predecessor
 
-    (pyrite,) = directory.glob("pyrite_mc-*.whl")
+    (pyrite,) = directory.glob("pyrite_mc-*-py3-none-any.whl")
     (ferrite,) = directory.glob("pyrite_ferrite-*.whl")
     # pipx requires a trusted ancestor for metadata, which excludes a shared /tmp.
     with (
@@ -312,7 +312,6 @@ for actual, expected in zip(native.line_gather_parallel(*args, threads=2),
         shutil.copy(pyrite, candidates)
         python_tag = sys.implementation.cache_tag.replace("cpython-", "cp")
         platform_wheel = bundle(pyrite, ferrite, candidates, python_tag)
-        check_universal_fallback(pip, candidates, work, python_tag)
 
         pip("uninstall", "-y", "pyrite-mc", "pyrite-ferrite")
         pip("install", "--no-index", "--find-links", candidates, "pyrite-mc")
@@ -365,6 +364,7 @@ for actual, expected in zip(native.line_gather_parallel(*args, threads=2),
             _executable(Path(tool_env["PIPX_BIN_DIR"]), "pyrite"), "doctor", env=tool_env
         )
         assert "(bundled)" in isolated and "Philox (default prefer): eligible" in isolated
+        shutil.copy(platform_wheel, directory)
 
 
 if __name__ == "__main__":
@@ -379,7 +379,11 @@ if __name__ == "__main__":
             check_published()
         case ["smoke", directory]:
             smoke(Path(directory).resolve())
+        case ["matrix", directory]:
+            from ferrite_bundle import check_matrix
+
+            check_matrix(Path(directory).resolve(), PLATFORMS)
         case _:
             raise SystemExit(
-                "Usage: ferrite_release.py wheel DIRECTORY PLATFORM | notices | published | prepare-upload DIRECTORY | smoke DIRECTORY"
+                "Usage: ferrite_release.py wheel DIRECTORY PLATFORM | notices | published | prepare-upload DIRECTORY | smoke DIRECTORY | matrix DIRECTORY"
             )

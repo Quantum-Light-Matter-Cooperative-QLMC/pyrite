@@ -142,10 +142,40 @@ jobs:
       - name: Resolve plain, extra and isolated CLI installs
         run: python .github/qualification/ferrite_release.py smoke smoke-dist
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ferrite-smoke-${{ matrix.os }}-${{ matrix.python }}
+          path: smoke-dist/pyrite_mc-*-cp*.whl
+          if-no-files-found: error
+
+  selection:
+    name: Check combined PyRITE wheel selection
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: ferrite-smoke-*
+          merge-multiple: true
+          path: candidates/
+
+      - run: |
+          python -m pip install twine
+          python -m twine check --strict candidates/*.whl
+          python .github/qualification/ferrite_release.py matrix candidates
+
   publish:
     name: Publish Ferrite wheels to PyPI
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    needs: smoke
+    needs: selection
     runs-on: ubuntu-latest
     environment:
       name: pypi-ferrite

@@ -4,6 +4,10 @@ import base64
 import csv
 import hashlib
 import io
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -71,27 +75,64 @@ def predecessor(directory, name):
     return path
 
 
-def check_universal_fallback(pip, candidates, work, python_tag):
-    """Exercise pip's foreign target selection without executing foreign binaries."""
-    for selector, target in (
-        ("--platform", "musllinux_1_2_x86_64"),
-        ("--platform", "manylinux_2_17_x86_64"),
-        ("--platform", "win_arm64"),
-        ("--abi", python_tag + "t"),
-    ):
-        destination = work / target
-        pip(
-            "install",
-            "--no-index",
-            "--no-deps",
-            "--only-binary=:all:",
-            "--find-links",
-            candidates,
-            selector,
-            target,
-            "--target",
-            destination,
-            "pyrite-mc",
-        )
-        assert (destination / "pyrite/__init__.py").is_file()
-        assert not (destination / "pyrite/_pyrite_ferrite").exists()
+def check_matrix(directory, platforms):
+    """Check offline pip selection against the complete staged release."""
+    (universal,) = directory.glob("pyrite_mc-*-py3-none-any.whl")
+    prefix = universal.name.removesuffix("-py3-none-any.whl")
+    targets = {}
+    for version in ("313", "314"):
+        abi = f"cp{version}"
+        for platform in platforms:
+            targets[version, abi, platform] = f"{prefix}-{abi}-{abi}-{platform}.whl"
+            targets[version, abi + "t", platform] = universal.name
+        for platform in (
+            "musllinux_1_2_x86_64",
+            "manylinux_2_17_x86_64",
+            "win_arm64",
+            "macosx_11_0_x86_64",
+        ):
+            targets[version, abi, platform] = universal.name
+
+    staged = {path.name for path in directory.glob("*.whl")}
+    expected = set(targets.values())
+    if staged != expected:
+        raise SystemExit(f"Missing wheels {expected - staged}, unexpected {staged - expected}")
+    for name in sorted(staged):
+        print(hashlib.sha256((directory / name).read_bytes()).hexdigest(), name, flush=True)
+
+    for (version, abi, platform), expected_name in targets.items():
+        with tempfile.TemporaryDirectory() as destination:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "--isolated",
+                    "install",
+                    "--quiet",
+                    "--no-index",
+                    "--no-deps",
+                    "--only-binary=:all:",
+                    "--find-links",
+                    directory,
+                    "--implementation",
+                    "cp",
+                    "--python-version",
+                    version,
+                    "--platform",
+                    platform,
+                    "--abi",
+                    abi,
+                    "--target",
+                    destination,
+                    "pyrite-mc",
+                ],
+                check=True,
+            )
+            root = Path(destination)
+            metadata = (root / f"{prefix}.dist-info/WHEEL").read_text(encoding="utf-8")
+            tag = expected_name.removeprefix(prefix + "-").removesuffix(".whl")
+            print(abi, platform, tag, flush=True)
+            assert f"Tag: {tag}" in metadata.splitlines(), metadata
+            assert (root / "pyrite/__init__.py").is_file()
+            assert (root / "pyrite/_pyrite_ferrite").exists() == (expected_name != universal.name)

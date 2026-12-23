@@ -156,9 +156,14 @@ The exact interpreter and ABI tags limit selection to the tested builds.
 The universal wheel remains available for other targets. The private copy takes
 precedence over a separately installed extra and has distinct paths so removing
 either distribution leaves the other intact. Check `pyrite doctor` for the
-`(bundled)` version and replay results in each job. These candidates stay in
-temporary directories. Review the matrix and upgrade results before enabling
-platform uploads in the PyRITE release workflow.
+`(bundled)` version and replay results in each job. Download the
+`ferrite-smoke-*` workflow artifacts to inspect the six tested candidates
+and the universal wheel. **Check combined PyRITE wheel selection** logs
+their SHA-256 digests and checks offline pip selection with all seven wheels
+present. Confirm that free-threaded builds, musl, older glibc, Windows arm64
+and Intel macOS select the universal wheel. These foreign-target checks
+skip dependencies and do not execute the wheels. Review the matrix and
+upgrade results before enabling platform uploads in the PyRITE release workflow.
 
 ### Zenodo authorship
 
