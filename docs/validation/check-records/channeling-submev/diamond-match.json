@@ -1,0 +1,612 @@
+{
+  "medium": "diamond(111)",
+  "bonding_charge": true,
+  "temperature_K": 293.15,
+  "kinetic_keV": 500,
+  "incident_k_over_g": 0.35,
+  "thickness_nm": 100,
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "all_band_cone_means": [
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 50,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.1024135164671922e-06,
+        "longitudinal": 1.4824789926892624e-05,
+        "cross": -1.0357200270950172e-08,
+        "total": 1.5916846243088866e-05
+      },
+      "vacuum": {
+        "transverse": 2.4611170284774835e-06,
+        "longitudinal": 1.0047832945804556e-10,
+        "cross": -1.9271016569221933e-08,
+        "total": 2.4419464902377195e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 50,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.609802879470773e-07,
+        "longitudinal": 0.00024167874268806922,
+        "cross": -1.61164728592887e-07,
+        "total": 0.0002423785582474234
+      },
+      "vacuum": {
+        "transverse": 2.7313268975960703e-06,
+        "longitudinal": 5.5773869605051286e-08,
+        "cross": -4.836919856169334e-07,
+        "total": 2.303408781584188e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 70,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.1522357339205375e-06,
+        "longitudinal": 6.2588049588415015e-06,
+        "cross": -6.9191769861974765e-09,
+        "total": 7.404121515775842e-06
+      },
+      "vacuum": {
+        "transverse": 3.644614137229345e-06,
+        "longitudinal": 1.486220638364173e-10,
+        "cross": -2.8515831978225855e-08,
+        "total": 3.6162469273149555e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 70,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.580299672252623e-07,
+        "longitudinal": 9.368260205109973e-05,
+        "cross": -9.819408255955381e-08,
+        "total": 9.444243793576544e-05
+      },
+      "vacuum": {
+        "transverse": 3.6982647850243648e-06,
+        "longitudinal": 7.187937947582224e-08,
+        "cross": -6.344284010472842e-07,
+        "total": 3.135715763452903e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 110,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 6.443807888302988e-07,
+        "longitudinal": 4.874027026785029e-07,
+        "cross": -3.7590594864478805e-09,
+        "total": 1.1280244320223536e-06
+      },
+      "vacuum": {
+        "transverse": 2.399298300356632e-06,
+        "longitudinal": 9.712754430272684e-11,
+        "cross": -1.8681210861579118e-08,
+        "total": 2.3807142170393554e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 4,
+      "azimuth_nodes": 8,
+      "energy_eV": 110,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 4.2256671158362903e-07,
+        "longitudinal": 1.6288832622688237e-06,
+        "cross": -5.54572792652613e-08,
+        "total": 1.995992694587191e-06
+      },
+      "vacuum": {
+        "transverse": 1.7233237197656397e-06,
+        "longitudinal": 2.7416740463217172e-08,
+        "cross": -2.596175259878856e-07,
+        "total": 1.4911229342409713e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 50,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.102413516467205e-06,
+        "longitudinal": 1.4824789926892917e-05,
+        "cross": -1.035720027096655e-08,
+        "total": 1.5916846243089154e-05
+      },
+      "vacuum": {
+        "transverse": 2.4611170284773996e-06,
+        "longitudinal": 1.004783294574705e-10,
+        "cross": -1.9271016569365945e-08,
+        "total": 2.441946490237491e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 50,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.609802881755283e-07,
+        "longitudinal": 0.0002416787405231567,
+        "cross": -1.6116472552324919e-07,
+        "total": 0.00024237855608580898
+      },
+      "vacuum": {
+        "transverse": 2.731326898008947e-06,
+        "longitudinal": 5.577387461387846e-08,
+        "cross": -4.836919825362849e-07,
+        "total": 2.3034087900865407e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 70,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.152235733920543e-06,
+        "longitudinal": 6.258804958841589e-06,
+        "cross": -6.91917698621114e-09,
+        "total": 7.4041215157759205e-06
+      },
+      "vacuum": {
+        "transverse": 3.6446141372293373e-06,
+        "longitudinal": 1.4862206383618515e-10,
+        "cross": -2.851583197823785e-08,
+        "total": 3.6162469273149356e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 70,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.58029966273805e-07,
+        "longitudinal": 9.368259919183955e-05,
+        "cross": -9.819408004360021e-08,
+        "total": 9.444243507806975e-05
+      },
+      "vacuum": {
+        "transverse": 3.698264785221925e-06,
+        "longitudinal": 7.18793813934599e-08,
+        "cross": -6.344283994801085e-07,
+        "total": 3.1357157671352767e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 110,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 6.443807888303078e-07,
+        "longitudinal": 4.874027026785167e-07,
+        "cross": -3.759059486457119e-09,
+        "total": 1.1280244320223673e-06
+      },
+      "vacuum": {
+        "transverse": 2.399298300356655e-06,
+        "longitudinal": 9.712754430264977e-11,
+        "cross": -1.8681210861558124e-08,
+        "total": 2.3807142170393995e-06
+      }
+    },
+    {
+      "max_order": 12,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 110,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 4.225667114571424e-07,
+        "longitudinal": 1.6288795690718736e-06,
+        "cross": -5.545728387691558e-08,
+        "total": 1.9959889966521e-06
+      },
+      "vacuum": {
+        "transverse": 1.7233237192399586e-06,
+        "longitudinal": 2.7416737277016198e-08,
+        "cross": -2.5961752268348894e-07,
+        "total": 1.4911229338334858e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 50,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.1024139648757671e-06,
+        "longitudinal": 1.4824789926928463e-05,
+        "cross": -1.0357204929575858e-08,
+        "total": 1.5916846686874652e-05
+      },
+      "vacuum": {
+        "transverse": 2.461117463805981e-06,
+        "longitudinal": 1.0047834727315392e-10,
+        "cross": -1.9271019983276268e-08,
+        "total": 2.4419469221699775e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 50,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.609806539310726e-07,
+        "longitudinal": 0.00024167874053392002,
+        "cross": -1.6116480321045026e-07,
+        "total": 0.00024237855638464063
+      },
+      "vacuum": {
+        "transverse": 2.7313274103198533e-06,
+        "longitudinal": 5.5773885279970164e-08,
+        "cross": -4.836920744919295e-07,
+        "total": 2.303409221107894e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 70,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 1.1522361204683625e-06,
+        "longitudinal": 6.258804958862469e-06,
+        "cross": -6.919180139753444e-09,
+        "total": 7.404121899191079e-06
+      },
+      "vacuum": {
+        "transverse": 3.6446148547878907e-06,
+        "longitudinal": 1.486220931032046e-10,
+        "cross": -2.8515837593205677e-08,
+        "total": 3.6162476392877882e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 70,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 8.580302782379231e-07,
+        "longitudinal": 9.368259919783955e-05,
+        "cross": -9.819413198012247e-08,
+        "total": 9.444243534409735e-05
+      },
+      "vacuum": {
+        "transverse": 3.698265516361089e-06,
+        "longitudinal": 7.18793956663538e-08,
+        "cross": -6.344285252834682e-07,
+        "total": 3.1357163867439743e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 110,
+      "half_angle_rad": 0.05,
+      "film": {
+        "transverse": 6.443810349425986e-07,
+        "longitudinal": 4.874027026872979e-07,
+        "cross": -3.759061222840527e-09,
+        "total": 1.128024676407056e-06
+      },
+      "vacuum": {
+        "transverse": 2.399298853992933e-06,
+        "longitudinal": 9.712756676844369e-11,
+        "cross": -1.8681215179256778e-08,
+        "total": 2.3807147663804448e-06
+      }
+    },
+    {
+      "max_order": 24,
+      "polar_nodes": 8,
+      "azimuth_nodes": 16,
+      "energy_eV": 110,
+      "half_angle_rad": 0.25,
+      "film": {
+        "transverse": 4.2256688515680325e-07,
+        "longitudinal": 1.6288795716084442e-06,
+        "cross": -5.545730741568648e-08,
+        "total": 1.995989149349561e-06
+      },
+      "vacuum": {
+        "transverse": 1.723324163512954e-06,
+        "longitudinal": 2.7416744871585644e-08,
+        "cross": -2.596175927788015e-07,
+        "total": 1.491123315605738e-06
+      }
+    }
+  ],
+  "aligned_gaussian_beam": {
+    "energy_eV": 70,
+    "plane_normal_rms_rad": 0.002,
+    "sigma_limit": 6,
+    "all_band_cone_means": [
+      {
+        "max_order": 12,
+        "incident_nodes": 32,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268234,
+          "transverse": 8.846012903329833e-07,
+          "longitudinal": 6.258811007469381e-06,
+          "cross": -6.613850471971606e-09,
+          "total": 7.136798447330391e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268234,
+          "transverse": 2.6909648664619273e-06,
+          "longitudinal": 1.0948699850811596e-10,
+          "cross": -2.1022807100821763e-08,
+          "total": 2.670051546359613e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 32,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268234,
+          "transverse": 7.31773557111338e-07,
+          "longitudinal": 9.368549115804762e-05,
+          "cross": -1.08247172581201e-07,
+          "total": 9.430901754257776e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268234,
+          "transverse": 2.5177896457010056e-06,
+          "longitudinal": 4.72927524416681e-08,
+          "cross": -4.219946700436514e-07,
+          "total": 2.1430877280990218e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 64,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268266,
+          "transverse": 8.324597019554771e-07,
+          "longitudinal": 6.2588056103021205e-06,
+          "cross": -5.907637792781024e-09,
+          "total": 7.085357674464815e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268266,
+          "transverse": 2.555461377497085e-06,
+          "longitudinal": 1.0399569273963508e-10,
+          "cross": -1.996700552971173e-08,
+          "total": 2.5355983676601152e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 64,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268266,
+          "transverse": 6.794686399360531e-07,
+          "longitudinal": 9.368316960758109e-05,
+          "cross": -9.369532603543765e-08,
+          "total": 9.426894292148177e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268266,
+          "transverse": 2.4181589032333547e-06,
+          "longitudinal": 4.5697848943632245e-08,
+          "cross": -4.069086077191846e-07,
+          "total": 2.0569481444578034e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 128,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268184,
+          "transverse": 8.325906728346765e-07,
+          "longitudinal": 6.258805587033374e-06,
+          "cross": -5.905951281734186e-09,
+          "total": 7.085490308586317e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268184,
+          "transverse": 2.5549377392899873e-06,
+          "longitudinal": 1.0397455151466395e-10,
+          "cross": -1.996293577050734e-08,
+          "total": 2.535078778070993e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 128,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268184,
+          "transverse": 6.795303116659705e-07,
+          "longitudinal": 9.36831589949936e-05,
+          "cross": -9.365138415189368e-08,
+          "total": 9.426903792250766e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268184,
+          "transverse": 2.4178805753669763e-06,
+          "longitudinal": 4.569484756787804e-08,
+          "cross": -4.0687490507294975e-07,
+          "total": 2.0567005178619054e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 256,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 8.325914865231765e-07,
+          "longitudinal": 6.258805587508281e-06,
+          "cross": -5.9059983567859635e-09,
+          "total": 7.085491075674671e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.5549511874042577e-06,
+          "longitudinal": 1.039750996416802e-10,
+          "cross": -1.9963040943002003e-08,
+          "total": 2.535092121560897e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 256,
+        "polar_nodes": 4,
+        "azimuth_nodes": 8,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 6.795311135059481e-07,
+          "longitudinal": 9.368315924822063e-05,
+          "cross": -9.365254938183422e-08,
+          "total": 9.426903781234471e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.417892583904822e-06,
+          "longitudinal": 4.56950566130181e-08,
+          "cross": -4.068768269541963e-07,
+          "total": 2.0567108135636474e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 256,
+        "polar_nodes": 6,
+        "azimuth_nodes": 12,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 8.325914865231741e-07,
+          "longitudinal": 6.2588055875083e-06,
+          "cross": -5.905998356778481e-09,
+          "total": 7.085491075674696e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.5549511874042534e-06,
+          "longitudinal": 1.0397509964170674e-10,
+          "cross": -1.996304094300225e-08,
+          "total": 2.5350921215608936e-06
+        }
+      },
+      {
+        "max_order": 12,
+        "incident_nodes": 256,
+        "polar_nodes": 6,
+        "azimuth_nodes": 12,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 6.795311134875983e-07,
+          "longitudinal": 9.368315638846438e-05,
+          "cross": -9.365254766932809e-08,
+          "total": 9.426903495428261e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.4178925840539814e-06,
+          "longitudinal": 4.569505854161607e-08,
+          "cross": -4.0687682596178174e-07,
+          "total": 2.056710816633818e-06
+        }
+      },
+      {
+        "max_order": 20,
+        "incident_nodes": 256,
+        "polar_nodes": 6,
+        "azimuth_nodes": 12,
+        "half_angle_rad": 0.05,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 8.325917577288102e-07,
+          "longitudinal": 6.258805587520703e-06,
+          "cross": -5.906000656957861e-09,
+          "total": 7.085491344592558e-06
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.5549517176273916e-06,
+          "longitudinal": 1.0397512122971122e-10,
+          "cross": -1.996304508731354e-08,
+          "total": 2.5350926476613055e-06
+        }
+      },
+      {
+        "max_order": 20,
+        "incident_nodes": 256,
+        "polar_nodes": 6,
+        "azimuth_nodes": 12,
+        "half_angle_rad": 0.25,
+        "film": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 6.795313423841551e-07,
+          "longitudinal": 9.368315639274136e-05,
+          "cross": -9.365258563969204e-08,
+          "total": 9.42690351494858e-05
+        },
+        "vacuum": {
+          "incident_mass": 0.9999999980268255,
+          "transverse": 2.417893098150054e-06,
+          "longitudinal": 4.569506841648269e-08,
+          "cross": -4.0687691342575484e-07,
+          "total": 2.056711253140784e-06
+        }
+      }
+    ]
+  }
+}

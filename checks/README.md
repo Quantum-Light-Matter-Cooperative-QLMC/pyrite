@@ -282,6 +282,15 @@ the same catalog, precision and GPU.
 | `axial_mcwf_return_flux.py` | MCWF study of return-flux deficit under an energy-cut handoff, including TDS and electronic jumps (#548); optional `--loss-coupling` records cut/clearance and cross-cut loss histograms (#623). Research only; no native launch model or physical validation verdict. |
 | `channeling_material_survey.py` | Catalog-wide thermal, shell-oscillator, plane-incidence and static-profile availability inventory (#525). JSON report only; no physics-validation verdict or ledger evidence record. |
 | `channeling_submev_screen.py` | Static sub-MeV planar screen (#585): Si/diamond low-index bound bands over the half zone, bound→bound vacuum forward line ranges with velocity-form dipoles, aligned-entry bound populations, and harmonic/k-sampling refinement. JSON only; no support verdict or ledger evidence record. |
+| `channeling_submev_width.py` | Si and diamond (111) bound 1→0 scattering widths and forward dispersive phase matches with optical uncertainty probes (#585). Compare grids and bonding charge. |
+| `channeling_submev_slab.py` | Finite-film response for a prescribed transverse current and a separate straight-charge transition radiation calculation in 500 keV diamond(111) (#585). |
+| `channeling_submev_current.py` | Depth-dependent transverse current versus frozen entry in diamond(111) at 500 keV (#585). |
+| `channeling_submev_zone.py` | Boundary-split Bloch quadrature for diamond(111) 500 keV entry and frozen film response (#585). |
+| `channeling_submev_match.py` | Match the collisionless transition current across both diamond film faces and average over incident tilt (#585). |
+| `channeling_submev_joint.py` | Resolve joint thermal kicks and partition their covariance (`--partition`) in the matched diamond film (#585). |
+| `channeling_submev_amplitudes.py` | Compare complex free-carbon and scalar amplitudes at equal differential cross section in diamond(111) (#585). |
+| `channeling_submev_tail.py` | Compare diamond thermal transfer windows (`--windows`) against full-angle carbon panels and weight the forward photon response (`--power` uniform, `--local` density dependent, #585). |
+| `channeling_submev_scattering.py` | Test common thermal scattering on both electron histories of a matched p mode (#585). |
 | `trajectory_viewer_benchmark.py` | Tracks-only Plotly/PyVista loading, construction, camera screenshot, filtering and memory probe on identical saved captures. Replication diagnoses resource scaling, not transport physics; no ledger records. |
 | `physics_adapter_overhead.py` | Bounded default-physics CPU phase benchmark across matched source revisions; separate startup/warm timings, source keys, output hashes and RSS. No transport-validity claim; see [overhead evidence](../docs/repo-design/compute/physics-adapter-overhead.md). |
 | `cxr_reduction_benchmark.py` | Remote-GPU CUDA CXR reducer launch benchmark (#200): captures one production batch, then times the unchanged reducers with hashes, RSS and device details. Performance evidence only; no physics-validation verdict or ledger records. |
@@ -677,6 +686,15 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `channeling_zone_angular_spread.py` | Local or remote CPU transport + spectra; 9 rescorings per probe | Pinned tables/catalog; `channeling_demo` profile | Measurement record (no gate) |
 | `channeling_modulated_emission.py` | Remote CPU; 21.58 s (one sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
 | `channeling_overflow.py` | Remote CPU solver; 27.45 s (one sample, defaults) | Writable `--out` path | Diagnostic: exit 1 reports an unclosed material tail (defaults: T = 32/64 unresolved 0.033/0.0096), which the anchored claim disclaims |
+| `channeling_submev_width.py` | Local CPU, ~13 s single thread | Bundled profiles and checks/fixtures/submev | JSON diagnostic only, no spectral admission |
+| `channeling_submev_slab.py` | Local CPU, single thread | Diamond optical fixture and planar-width.json, run as a module | JSON diagnostic only, no absolute channeling yield |
+| `channeling_submev_current.py` | Local CPU, single thread | Diamond optical fixture and bundled scattering inputs, run as a module | JSON relative response only |
+| `channeling_submev_zone.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON collisionless entry and relative film response |
+| `channeling_submev_match.py` | Local CPU, single thread | Diamond optical fixture and bundled planar potential, run as a module | JSON all-band relative mode powers and interference |
+| `channeling_submev_joint.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | Diagnostic JSON with matched fixed and diffusing in-plane momentum, power and trace loss |
+| `channeling_submev_amplitudes.py` | Single CPU thread, remote for `--transfer-windows` | Vendored ELSEPA, Fortran compiler and diamond profile, run as a module | Diagnostic JSON with matched powers and finite forward depths |
+| `channeling_submev_tail.py` | Local CPU, single thread | Vendored ELSEPA, Fortran compiler and diamond profile, run as a module | Diagnostic JSON with single-scattering depths, matched window powers, transport moments or uniform and local first-order power changes |
+| `channeling_submev_scattering.py` | Local CPU, single thread | Diamond optical fixture and bundled planar TDS, run as a module | JSON fixed-direction power, electron trace and cutoff sensitivity. Add `--boundary` for padded screens and free phase errors or `--recoil` for the matched forward comparison. Use `--kick` for depth-dependent single-kick power |
 | `coherent_flat_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Review |
 | `coherent_physical_population_remote.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Review |
 | `coherent_transverse_coherence.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |

@@ -75,7 +75,11 @@ def test_demo_epsilon_equals_its_evidence_record():
 
 @pytest.mark.parametrize(
     "updates, field",
-    [({"energy_keV": 5000.0}, "kinetic_energy_eV"), ({"thickness_ang": 50000.0}, "thickness_ang")],
+    [
+        ({"energy_keV": 300.0}, "kinetic_energy_eV"),
+        ({"energy_keV": 5000.0}, "kinetic_energy_eV"),
+        ({"thickness_ang": 50000.0}, "thickness_ang"),
+    ],
 )
 def test_unadmitted_planar_refuses_by_default_naming_the_opt_in(updates, field):
     with pytest.raises(PlanarAdmissionError, match=f"differs in {field}.*accept-inaccurate"):

@@ -1,0 +1,264 @@
+{
+  "deck": "IZ     6\nMNUCL  3\nNELEC  6\nMELEC  4\nMUFFIN 0\nIELEC  -1\nMEXCH  1\nMCPOL  0\nMABS   0\nIHEF   0\nEV     5.00000E+05\n",
+  "elsepa_digest": "daf35c10075a85f724e04bfde064d7eb854d436abebce7c2e0c1e33520623f8b",
+  "max_relative_dcs_error": 1.1498831177680913e-05,
+  "medium": "diamond(111)",
+  "temperature_K": 293.15,
+  "bonding_charge": true,
+  "kinetic_keV": 500,
+  "thickness_nm": 100,
+  "energy_eV": 70,
+  "phi_rad": 0,
+  "polarization": "p",
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "incident_k_over_g": 0.35,
+  "cells": 3,
+  "x_electron_order": 20,
+  "x_padding": 20,
+  "y_spacing_inv_ang": 7.529411764705882,
+  "y_window_bins": 20,
+  "y_padding_bins": 19,
+  "steps": 16,
+  "rows": [
+    {
+      "transfer_order": 13,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.02975869946378779,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8795382676761405e-05,
+          "trace_loss": 1.1498190901626515e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013844265131401622,
+          "trace_loss": 1.1498190901626515e-06
+        }
+      ],
+      "collision_kx_over_g": 0.0
+    },
+    {
+      "transfer_order": 13,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.029758795866569706,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.879539940139756e-05,
+          "trace_loss": 1.1498641165896828e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013844265880771516,
+          "trace_loss": 1.1498641165896828e-06
+        }
+      ],
+      "collision_kx_over_g": 0.35
+    },
+    {
+      "transfer_order": 13,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.029759031960615134,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8795349845020116e-05,
+          "trace_loss": 1.149718814708045e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013844263150040951,
+          "trace_loss": 1.149718814708045e-06
+        }
+      ],
+      "collision_kx_over_g": -0.65
+    },
+    {
+      "transfer_order": 13,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.02976013398757492,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8795443523728275e-05,
+          "trace_loss": 1.149958461676981e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013844266796462533,
+          "trace_loss": 1.149958461676981e-06
+        }
+      ],
+      "collision_kx_over_g": 1.35
+    },
+    {
+      "transfer_order": 17,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030508791274048236,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.889291661705883e-05,
+          "trace_loss": 5.174516048644939e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.0001384087318891976,
+          "trace_loss": 5.174516048644939e-06
+        }
+      ],
+      "collision_kx_over_g": 0.0
+    },
+    {
+      "transfer_order": 17,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030508886163181342,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.889294163129857e-05,
+          "trace_loss": 5.174632240589894e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013840874260649842,
+          "trace_loss": 5.174632240589894e-06
+        }
+      ],
+      "collision_kx_over_g": 0.35
+    },
+    {
+      "transfer_order": 17,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.03050911854385634,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.889286695062598e-05,
+          "trace_loss": 5.174224740334132e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013840870613897395,
+          "trace_loss": 5.174224740334132e-06
+        }
+      ],
+      "collision_kx_over_g": -0.65
+    },
+    {
+      "transfer_order": 17,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.0305102031507556,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.889300643480284e-05,
+          "trace_loss": 5.1748073354174196e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013840876108041388,
+          "trace_loss": 5.1748073354174196e-06
+        }
+      ],
+      "collision_kx_over_g": 1.35
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.893222564696683e-05,
+          "trace_loss": 8.485804989022405e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839785540358353,
+          "trace_loss": 8.485804989022405e-06
+        }
+      ],
+      "collision_kx_over_g": 0.0
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724698425954825,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8932253556055967e-05,
+          "trace_loss": 8.486082563097241e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839786682382364,
+          "trace_loss": 8.486082563097241e-06
+        }
+      ],
+      "collision_kx_over_g": 0.35
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724929569652493,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.893216993883951e-05,
+          "trace_loss": 8.485177115380438e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839782837756257,
+          "trace_loss": 8.485177115380438e-06
+        }
+      ],
+      "collision_kx_over_g": -0.65
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030726008393991533,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8932325255003216e-05,
+          "trace_loss": 8.486642529503818e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.0001383978873684849,
+          "trace_loss": 8.486642529503818e-06
+        }
+      ],
+      "collision_kx_over_g": 1.35
+    }
+  ]
+}

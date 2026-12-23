@@ -1,0 +1,158 @@
+{
+  "deck": "IZ     6\nMNUCL  3\nNELEC  6\nMELEC  4\nMUFFIN 0\nIELEC  -1\nMEXCH  1\nMCPOL  0\nMABS   0\nIHEF   0\nEV     5.00000E+05\n",
+  "elsepa_digest": "daf35c10075a85f724e04bfde064d7eb854d436abebce7c2e0c1e33520623f8b",
+  "max_relative_dcs_error": 1.1498831177680913e-05,
+  "medium": "diamond(111)",
+  "temperature_K": 293.15,
+  "bonding_charge": true,
+  "kinetic_keV": 500,
+  "thickness_nm": 100,
+  "energy_eV": 70,
+  "phi_rad": 0,
+  "polarization": "p",
+  "optical_sha256": "a6fc499c1ad9a330217a4e43b477c69cf1f145b678d2b45b013ba4aef1172e05",
+  "incident_k_over_g": 0.35,
+  "cells": 3,
+  "y_spacing_inv_ang": 7.529411764705882,
+  "steps": 16,
+  "rows": [
+    {
+      "transfer_order": 17,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030508791274048236,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8893705738579755e-05,
+          "trace_loss": 5.308081302279888e-07
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013840917489235365,
+          "trace_loss": 5.308081302279888e-07
+        }
+      ],
+      "x_electron_order": 26,
+      "y_window_bins": 26,
+      "x_padding": 23,
+      "y_padding_bins": 23
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8932225646966503e-05,
+          "trace_loss": 8.485804980251643e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839785540358345,
+          "trace_loss": 8.485804980251643e-06
+        }
+      ],
+      "x_electron_order": 20,
+      "y_window_bins": 20,
+      "x_padding": 29,
+      "y_padding_bins": 29
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8933516123196065e-05,
+          "trace_loss": 1.2981551446022976e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839857291045486,
+          "trace_loss": 1.2981551446022976e-06
+        }
+      ],
+      "x_electron_order": 26,
+      "y_window_bins": 20,
+      "x_padding": 23,
+      "y_padding_bins": 29
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8932231838882027e-05,
+          "trace_loss": 8.311976717578773e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839786270911358,
+          "trace_loss": 8.311976717578773e-06
+        }
+      ],
+      "x_electron_order": 20,
+      "y_window_bins": 26,
+      "x_padding": 29,
+      "y_padding_bins": 23
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8933523493267252e-05,
+          "trace_loss": 1.1094043890214067e-06
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839858128159442,
+          "trace_loss": 1.1094043890214067e-06
+        }
+      ],
+      "x_electron_order": 26,
+      "y_window_bins": 26,
+      "x_padding": 23,
+      "y_padding_bins": 23
+    },
+    {
+      "transfer_order": 19,
+      "quadrature": 8,
+      "scalar": false,
+      "mean_depth": 0.030724604045067726,
+      "min_eigenvalue_inv_ang": 0.0,
+      "modes": [
+        {
+          "theta_rad": 0.05,
+          "power": 1.8933685736769177e-05,
+          "trace_loss": 3.764145817264364e-07
+        },
+        {
+          "theta_rad": 0.25,
+          "power": 0.00013839865328439433,
+          "trace_loss": 3.764145817264364e-07
+        }
+      ],
+      "x_electron_order": 29,
+      "y_window_bins": 29,
+      "x_padding": 20,
+      "y_padding_bins": 20
+    }
+  ]
+}
