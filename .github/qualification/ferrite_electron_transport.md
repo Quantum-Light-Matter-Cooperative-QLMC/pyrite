@@ -440,7 +440,7 @@ memory bound follows from the batch measurements.
 
 ### Case-local configuration reuse
 
-At `a93d6f809`, `run_case` and `run_case_directions` read the user TOML
+`run_case` and `run_case_directions` read the user TOML
 store on first use and reuse that snapshot until return or failure. A new
 case sees file changes. Explicit and environment overrides remain live.
 Direct calls to separate transport and scoring phases have no shared
@@ -524,8 +524,9 @@ outside the reservation. Job 25514 corrected the scope but retained host
 claims after synchronization. Jobs 25517–25519 still retained 18,359,962 B
 of Numba claims. The successful run changed warm-up and timing together.
 
-Job 25525 separated the two variables on a T400 using the same deployment,
-wheel, catalog, case and transport token. Each cell started a fresh process.
+Jobs 25523 (RTX 5080) and 25525 (T400) separated the two variables on
+the same deployment, wheel, catalog, case and transport token. Each cell
+started a fresh process on each GPU. Both GPUs gave the same results.
 The development node had 12 physical CPUs and 16 GiB of host memory.
 Job 25524 could not admit a chunk because the conservative policy reserved
 the full 2 GiB device. Subsequent diagnostics selected the same balanced
@@ -538,8 +539,11 @@ policy as the RTX 5080. These are release checks only.
 
 Values are Numba transport claims after synchronization and dropping the
 last explicit reader. Collection did not release either cold claim.
-Both cold processes stopped at the Numba assertion before testing Ferrite.
-Both warmed processes also released Ferrite claims before collection.
+On both GPUs, the cold runs stopped at the Numba assertion before testing
+Ferrite.
+Both warmed processes on each GPU released Ferrite claims before
+collection. Both producers matched all 93,619 rows and score fingerprints
+with timing on and off.
 
 Job 25526 repeated the timed cold control. During characteristic scoring,
 the device gather in `_select_cutoff_rows` initialized `cupyx.optimizing`,
@@ -557,8 +561,8 @@ released everything when it ran before transport.
 
 For this environment, initialize `cupyx` before acquiring the first host
 payload. Keep last-reader accounting intact. This diagnosis covers the
-separate mixed diagnostic on the development GPU. The original RTX 5080
-failed with the same byte count but lacks a captured traceback. Production
+separate mixed diagnostic on the T400. The RTX 5080 reproduced the
+retained byte count in job 25523 without tracing the import. Production
 backend startup and optional dependencies remain unchanged.
 
 ### Remote provenance
