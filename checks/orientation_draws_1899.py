@@ -40,6 +40,7 @@ import numpy as np
 NAMESPACE = 0x189900
 SCHEMES = ("iid", "rollmid", "rolljit", "sobol")
 _HALF_CELL = 2.0**-53
+TALLY_LIMIT_BYTES = 128 << 20
 
 
 # --- draws -----------------------------------------------------------------
@@ -282,16 +283,23 @@ class Scene:
         """``(primaries, 1 + bands)`` exact line masses; column 0 is the whole line mass."""
         from checks.fiber_randomized_rolls import _host
 
-        audit = {
-            "start_eV": float(self.grid[0]),
-            "stop_eV": float(self.grid[-1]),
-            "n_electrons": count,
-            "mass_only": True,
-            "spectral_bands_eV": bands,
-        }
-        self._score(segs, seed, draws, count, audit=audit)
-        whole = _host(audit["electron_mass"]).reshape(1, -1)
-        return np.concatenate((whole, _host(audit["electron_spectral_mass"]))).T.astype(np.float64)
+        # The device tally refuses outputs above 128 MiB, so large populations
+        # score their bands in groups; the draws repeat exactly.
+        group = max(1, TALLY_LIMIT_BYTES // (8 * count))
+        columns = []
+        for start in range(0, len(bands), group):
+            audit = {
+                "start_eV": float(self.grid[0]),
+                "stop_eV": float(self.grid[-1]),
+                "n_electrons": count,
+                "mass_only": True,
+                "spectral_bands_eV": tuple(bands[start : start + group]),
+            }
+            self._score(segs, seed, draws, count, audit=audit)
+            if not columns:
+                columns.append(_host(audit["electron_mass"]).reshape(1, -1))
+            columns.append(_host(audit["electron_spectral_mass"]))
+        return np.concatenate(columns).T.astype(np.float64)
 
 
 def _hopg30_case(histories, seed, grid):
