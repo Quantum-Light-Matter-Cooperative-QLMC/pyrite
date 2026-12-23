@@ -285,6 +285,37 @@ Here $I=P\,F_c+(1-P)$. Sec. 3 treats inelastically scattered electrons as plane 
 
 **Verdict:** confirmed with findings for the #1178 measured-comparison extension. The status stays `anchored`. Only the same-element shapes are measured anchors.
 
+### GaAs sublattice partition diagnostics (#1363)
+
+The [comparison record](../check-records/planar-zone/gaas400-ratios-1178.json) includes the `--diagnostics` arms. The four measured shapes still support only the two within-element comparisons.
+
+**Illumination.** Projecting a uniform incoherent disk of radius $R$ onto the row gives the normalized chord $2\sqrt{R^2-u^2}/(\pi R^2)$ for $|u|\le R$. Its variance is $R^2/4$. We average each mirrored shell yield before division, then fit the original scale. Zero radius recovers the plane wave. Extending the grid to $\xi=2.25$ covers the last point at 1.63 plus the largest disk. We sampled $R=0$ to 0.55 in steps of 0.01 (0–6.40 mrad), including apertures wider than the Bragg angle. The paper gives no convergence. On both grids $R=0.33$ (3.84 mrad) minimizes the largest $\chi^2/N$. With 32 cells the scores in Fig. 6 order are 0.80, 1.15, 3.46 and 3.42. Even optimizing the cross ratios separately gives minima of 3.24 and 3.36.
+
+**Off-row reflections.** As a sensitivity test, use the square [001] GaAs projection with orthogonal equivalent cubic axes. Write $\mathbf{k}_\perp=g_{400}(\xi,\eta)$ and let $p$ be the incident wave number. The paraxial generator in inverse Å is
+
+$$
+H_{hg}=\delta_{hg}\frac{|\mathbf{k}_\perp+\mathbf{h}|^2}{2p}
+ + \frac{U_{h-g}}{\hbar v}.
+$$
+
+Use the same axial potential and K operators in both arms. Keep orders −10 through 10 along the row and either zero or −10 through 10 across it. Both arms omit dissipation to isolate elastic coupling. For this real projection, the triangular depth weight $2(T-z)/T^2$ from Nüchter & Sigle Eq. 20 multiplies each real mode pair by $[\sin(x)/x]^2$, with $x=(\lambda_i-\lambda_j)T/2$. Degenerate pairs retain unit weight. With zero potential the incident order alone remains populated.
+
+At $\xi=0.25$ the unscaled Ga-K/As-K ratio is 0.9555 on the row. Adding transverse beams gives 0.9629, 0.9183, 0.8971, 0.8737 and 0.9897 at $\eta=0,0.37,0.85,1.65,2.35$. Reducing both cutoffs to 8 changes these values by less than 0.004. At $\xi=0.34$ the row gives 1.8404 and all five offsets lower it (0.9008–1.6421). The on-axis case is a stress test. The experiment selected a systematic row without specifying the transverse offset. These sampled changes cannot identify the experimental orientation or be added directly to the dissipative prediction.
+
+**Nonlocality.** Oxley, Allen & Rossouw (1999), *Ultramicroscopy* 80, 109–124, Eqs. 1–7, integrate over the full scattered sphere. For a scale estimate, take a single loss at each catalog K threshold (Ga 10371 eV, As 11871 eV) and an isotropic dipole transition. Write $\mathbf a=\mathbf k+\mathbf h$, $\mathbf b=\mathbf k+\mathbf g$, $c$ for the outgoing wave number and $d=|\mathbf a-\mathbf b|$. The dipole product gives $\mathbf Q_h\cdot\mathbf Q_g/(Q_h^2 Q_g^2)$ with $\mathbf Q_h=\mathbf a-c\hat{\mathbf n}$. Expand the dot product and combine denominators with a parameter $t$. The spherical mean is
+
+$$
+D=\tfrac12[J(a)+J(b)-d^2 L],\qquad J(a)=\frac{\operatorname{atanh}(c/a)}{ac},
+$$
+
+$$
+L=\int_0^1\frac{dt}{[ta^2+(1-t)b^2-c^2]^2+4c^2d^2t(1-t)}.
+$$
+
+Multiply by the thermal site factor and normalize to the incident diagonal. Compare against the Hermitian part of $D(\mathbf k+\mathbf h-\mathbf g,\mathbf k)$ with the same elastic row density. Both give unity for the incident beam alone. At 200 the local ratio 0.95172542 becomes 0.95172599, a relative increase of $6.0\times10^{-7}$ ($5.8\times10^{-7}$ at order 8). This isolates the two-index dependence within the dipole approximation. It cannot bound the full energy integral with Hartree–Fock transitions.
+
+**Independent review.** The source derivation, units, normalization, signs and limits passed. Exact piecewise-linear semicircle integration gave a worst score of 3.42514 at radius 0.33 on the 16-cell grid. Independent depth quadrature and a closed-form angular average reproduced the dipole shift. The supplemental calculations leave the claim `anchored` and the cause unresolved.
+
 ## Axial planar limit and Trofymenko shared physics (#1175)
 
 Implementation-context evidence, not a fresh-context verification. The axial extension above is unchanged and so is its status.
