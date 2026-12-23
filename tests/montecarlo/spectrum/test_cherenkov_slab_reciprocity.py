@@ -526,7 +526,9 @@ def test_local_cones_against_piecewise_velocity_field(thickness_mm, record_prope
         assert abs(excess) < 0.02
 
 
-def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm, nodes):
+def _normal_plane_annulus(
+    inner_mm, outer_mm, distance_mm, *, beta, thickness_mm, nodes, energy_eV=2.0
+):
     """Propagate both normal-crossing p fields and integrate their normal flux.
 
     Use outgoing propagating vacuum modes only. With p=sin(theta), the
@@ -534,7 +536,6 @@ def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm
     density |A|^2 per sr. The radial E and azimuthal H azimuth integrals
     both give J1; E's radial projection supplies one factor cos(theta).
     """
-    energy_eV = 2.0
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
     theta = np.linspace(0.0, np.pi / 2, nodes, endpoint=False) + np.pi / (4 * nodes)
     p, q = np.sin(theta), np.cos(theta)
@@ -551,7 +552,13 @@ def _normal_plane_annulus(inner_mm, outer_mm, distance_mm, *, beta, thickness_mm
         vacuum_betas=(beta, beta),
     )
     wave = np.column_stack((direct[:, 1], complete[:, 1]))
-    wave *= (p * np.exp(1j * k * distance_mm * q))[:, None]
+    return _annular_flux(wave, p, q, k, inner_mm, outer_mm, distance_mm)
+
+
+def _annular_flux(wave, p, q, k, inner_mm, outer_mm, distance_mm):
+    """Propagate p amplitudes on the uniform polar midpoint grid above."""
+    nodes = len(p)
+    wave = wave * (p * np.exp(1j * k * distance_mm * q))[:, None]
     r = np.linspace(inner_mm, outer_mm, nodes // 8 + 1)
     hankel = j1(k * r[:, None] * p) * (np.pi / (2 * nodes))
     radial_e = hankel @ (q[:, None] * wave)

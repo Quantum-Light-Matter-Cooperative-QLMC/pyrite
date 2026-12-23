@@ -147,3 +147,55 @@ uses the same rounded physical constants as the implementation.
 The symbolic comparison supports **rederived** for the prescribed
 piecewise clock. Convergence to a continuously varying speed requires
 a separate refinement check.
+
+## Scope of the regression anchor
+
+The anchor covers the downstream propagating amplitudes of the infinite
+film with the prescribed clock. In `test_cherenkov_field.py`, a straight
+inclined crossing checks both polarization densities against the planar
+stack with real and complex index. A separate angular integral checks
+finite acceptance. Transported passages check the complex amplitudes
+against reciprocal fields for both exit faces. The vacuum, half-wave and
+phase-matched cases test cancellation, subthreshold emission and the
+removable pole. Clock refinement tests a separate discretization error.
+
+### Where finite collection changes the result
+
+The [finite-disk Maxwell reference](cherenkov-finite-disk.md) measures
+signed scattered flux after subtraction of the vacuum charge field.
+For a centered normal crossing at 0.8 times the speed of light, use real
+index 1.46 and fix the thickness L to the 2 eV vacuum wavelength
+(619.921 nm). Integrate over an annulus of radii 0.5L to 2L at each
+distance from the exit. Hold all dimensions fixed over 1.5–2.5 eV.
+
+The table gives 100 times the propagating prediction divided by the
+Maxwell result minus 100, in percent. The film control extends through
+the radial absorber. The last column reports the largest absolute
+spectral discrepancy among the 17 sampled energies.
+
+| Distance | Radius | Band error (%) | Peak spectral error (%) |
+| --- | --- | ---: | ---: |
+| L | film | +2.13 | 4.66 |
+| L | L | −4.57 | 9.16 |
+| L | 2L | +2.43 | 5.59 |
+| L | 4L | +2.11 | 5.07 |
+| 2L | film | −0.84 | 1.77 |
+| 2L | L | −5.26 | 16.33 |
+| 2L | 2L | −1.46 | 4.44 |
+| 2L | 4L | −0.96 | 3.60 |
+
+Reproduce with `checks.cherenkov_joint_692 --disk-band` at
+`211d1ba74271`. The table uses 2048 polar nodes and 128 cells per
+vacuum wavelength. The change in integrated Maxwell flux from 64 to
+128 cells was up to 0.64%, larger than the smallest disk's margin
+against 5% at distance 2L. Doubling absorber width at 64 cells changed
+the integral by less than 0.002%. Refining from 9 to 17 energies changed
+the Maxwell integral by less than 0.06% and the propagating integral by
+less than 0.09%. These are refinement sensitivities. One deterministic
+crossing gives no sampling uncertainty estimate.
+
+`test_joint_band_against_finite_disks` propagates the joint amplitude
+directly and checks the discrete comparisons. The spectral residuals
+show why a broadband agreement cannot justify arbitrary detector
+weighting. The study establishes neither a general clearance rule nor
+a calibrated detector count for transported trajectories.

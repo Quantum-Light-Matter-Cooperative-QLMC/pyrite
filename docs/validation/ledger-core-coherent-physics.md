@@ -62,18 +62,51 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Assumptions:** linear kinetic energy within a row (interpolation error second order in the row's fractional loss, globally O(L²) like the midpoint-RK2 rows); straight row at constant direction; the transport layer carries the bound `CherenkovMedium` (caller-owned correspondence); weak loss, sharp threshold, no feedback of the emission on transport (refused above `max_energy_fraction` of the scored rows' aggregate soft loss, in-band energy only: a mean, not per-row, bound) and no single-photon recoil (refused above `max_recoil_fraction`); transported tracks only: delta rays below `secondary_threshold_eV`, or all of them without secondary transport, contribute no light (possible percent-level underestimate for MeV electrons in thick radiators); internal source only: no interface/TR, absorption, escape or detector factor
 - **Checks:** constant-speed row equals `frank_tamm_yield` times length (1e-12); closed form against 4e5-point quadrature across the dispersive fused-silica threshold (1e-8); exact split, permutation and batch additivity; zero-length, subthreshold, other-layer and `n <= 1` zeros; positron charge, primary/secondary split and zero-yield denominators (synthetic rows; no real secondary/positron transport result scored yet); in-band energy budget bookkeeping; stopped transported fused-silica histories against the CSDA integral `int Y(T)/S(T) dT` (1e-4; observed 4e-6); long lossy flights converge monotonically under `subdivide_flights`; refusals of frozen, grooved, channeling-zone, nonmonotone rows, out-of-band grids, short populations, feedback and recoil gates
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_tracks.py` (analytic, CSDA and convergence references); `tests/montecarlo/spectrum/test_cherenkov_track_geant4_reference.py` (Geant4 slowing electron, `checks/cherenkov_geant4/reference/silica_e_stop.npz`)
-- **Notes:** Issue #692 stage 2. Geant4 11.4.2 `G4Cerenkov`, 1 MeV e- stopping in 2.20 g/cm³ fused silica, Malitson index, secondaries killed (qlmc-queen job 22911): `row_cherenkov_yield` on the 203,976 recorded radiating steps predicts 544,807 photons in 1.5–5.9 eV against 544,103 (ratio 0.9987, z = −0.95), spectrum reduced chi-square 1.13 over 88 bins, and threshold-straddling steps agree (z = −1.29). Geant4's step-mean-beta rule is 3.5e-4 below the exact integral on those steps. Geant4 implements the same lossless law and the comparison uses identical steps, so it anchors normalization, slowing-down integration and in-step threshold crossing, not tracking. [Fresh-context verification](radiation-physics/cherenkov-track-integration.md): `rederived` at `a3cb6b301` (primitive, log1p mean form, split additivity, population, CSDA limit; independent 30-digit quadrature agrees to the 6e-10 `ALPHA_FS` truncation; interpolation error O(L²) measured); the owner applied `anchored` from the green analytic, CSDA and Geant4 anchors. Review follow-ups applied at the next commit: docstring no longer claims a rest-mass gate; `cherenkov_track_source` no longer accepts prebuilt rows that would bypass the row refusals. The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this source must not be added to a TR result for the same layer; #692 adopts case-level refusal. No production selector, escape or detector observable. Human sign-off belongs to #277. 
+- **Notes:** Issue #692 stage 2. Geant4 11.4.2 `G4Cerenkov`, 1 MeV e- stopping in 2.20 g/cm³ fused silica, Malitson index, secondaries killed (qlmc-queen job 22911): `row_cherenkov_yield` on the 203,976 recorded radiating steps predicts 544,807 photons in 1.5–5.9 eV against 544,103 (ratio 0.9987, z = −0.95), spectrum reduced chi-square 1.13 over 88 bins, and threshold-straddling steps agree (z = −1.29). Geant4's step-mean-beta rule is 3.5e-4 below the exact integral on those steps. Geant4 implements the same lossless law and the comparison uses identical steps, so it anchors normalization, slowing-down integration and in-step threshold crossing, not tracking. [Fresh-context verification](radiation-physics/cherenkov-track-integration.md): `rederived` at `a3cb6b301` (primitive, log1p mean form, split additivity, population, CSDA limit; independent 30-digit quadrature agrees to the 6e-10 `ALPHA_FS` truncation; interpolation error O(L²) measured); the owner applied `anchored` from the green analytic, CSDA and Geant4 anchors. Review follow-ups applied at the next commit: docstring no longer claims a rest-mass gate; `cherenkov_track_source` no longer accepts prebuilt rows that would bypass the row refusals. The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this source must not be added to a TR result for the same layer; #692 adopts case-level refusal. No production selector, escape or detector observable. Human sign-off belongs to #277.
 
 ## `cherenkov-joint-slab-field`
 
 - **Claim:** The reciprocal current integral over a complete primary passage gives the downstream propagating s and p amplitudes at the exit plane. Each squared modulus gives photons/eV/sr per crossing, including interface and track interference.
 - **Code:** `montecarlo/spectrum/_cherenkov_field.py`
 - **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with tangential electric and magnetic continuity at both interfaces.
-- **Status:** rederived
+- **Status:** anchored
 - **Assumptions:** Laterally infinite, isotropic nonmagnetic weak-loss film between vacuum half spaces. A single prescribed electron enters from upstream and exits either face. Straight vacuum legs extend to infinity. Each linear-energy row has a piecewise linear clock with exact cell transit times.
 - **Checks:** Uniform vacuum motion cancels. Compare the straight crossing with planar-stack radiation and native histories with reciprocal fields and finite-plane propagation.
-- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. Production applicability remains open.
-- **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. `tests/montecarlo/spectrum/test_cherenkov_disk.py::test_joint_band_against_finite_disks` measures the limits of propagating-only collection.
+- **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. The anchor covers the infinite-film propagating field only. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the model.
+
+## `cherenkov-finite-disk`
+
+- **Claim:** The axisymmetric scattered Maxwell field gives signed axial spectral flux across a downstream annulus for a centered normal crossing of a finite dielectric disk.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk.py::_disk_flux`
+- **Source:** Maxwell curl equations (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge field](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Uniform axial motion, scalar nonmagnetic disk in vacuum. Scattered field alone, including evanescent terms.
+- **Checks:** Unit index, spatial refinement, absorbing layer sensitivity and matched infinite-film comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-finite-disk.md). No rectangular or off-axis qualification.
+
+## `cherenkov-offset-disk`
+
+- **Claim:** Summing azimuthal Maxwell modes gives the signed spectral flux of the scattered field through a concentric annulus for an off-axis normal crossing of a dielectric disk.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py::_offset_modes`
+- **Source:** Maxwell curls (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge transform](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval and azimuthal orthogonality.
+- **Status:** rederived
+- **Assumptions:** Uniform straight axial motion, homogeneous scalar nonmagnetic disk in vacuum. Full azimuth acceptance. Subtract the vacuum field before forming flux.
+- **Checks:** Vacuum, centered limit, displaced vacuum field and translation of an extended film.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-offset-disk.md). No detector, heating or general track qualification.
+
+## `cherenkov-disk-energy`
+
+- **Claim:** For a uniform crossing of a finite lossless disk, the net scattered spectral energy flux through a closed vacuum cylinder equals the volume work driving the scattered field, order by order in azimuth.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::_disk_energy_modes`
+- **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [azimuthal modes](radiation-physics/cherenkov-offset-disk.md).
+- **Status:** rederived
+- **Assumptions:** Prescribed constant axial velocity, real positive scalar index, nonmagnetic finite disk in vacuum. Complete closed surface after vacuum subtraction.
+- **Checks:** Zero contrast, clearance invariance and equality of surface and volume integrals.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-disk-energy.md). No bound on numerical error or material heating.
 
 ## `cherenkov-guided-spectrum`
 
