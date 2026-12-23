@@ -40,6 +40,11 @@ class TabulatedEfficiency:
     callers that need a hard failure check :meth:`covers` first. The sample
     values, not only the name, are dataclass fields, so they enter any
     response or observation identity built from the owning object.
+
+    Limits: a sample energy returns its sample value; a constant table is constant
+    inside the band.
+
+    Validation: tabulated-efficiency-interpolation
     """
 
     energy_eV: tuple[float, ...]

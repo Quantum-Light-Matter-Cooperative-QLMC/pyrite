@@ -77,6 +77,8 @@ class AlongSlitSpread:
     values interpolate linearly in energy and energies outside the table are
     not delivered (capture zero, never extrapolated). Values come from the
     user's private spot-diagram data; nothing is bundled.
+
+    Validation: grating-slit-image-width
     """
 
     energy_eV: tuple[float, ...] = ()
@@ -375,6 +377,10 @@ def detected_image_2d(
     column_centers_mm, row_centers_mm, image
         ``image`` has shape ``(sensor.rows, sensor.columns)`` in the integral
         units of ``spec``.
+
+    Notes
+    -----
+    Validation: grating-slit-image-width
     """
     E = np.asarray(E_grid_eV, float)
     spec = np.asarray(spec, float)
@@ -454,6 +460,8 @@ def alexs_spectrometer_image(
 
     ``response`` is an :class:`~pyrite.detectors.AlexS`; ``sensor`` defaults to
     the 2k512 format and must match ``response.sensor_format``.
+
+    Validation: grating-slit-image-width, alexs-adu-conversion
     """
     from .alexs_response import AlexsFormat, alexs_frame, quantum_efficiency, signal_electrons
 

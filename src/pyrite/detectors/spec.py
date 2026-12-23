@@ -201,6 +201,10 @@ class Timepix3:
         Simulated photons per coarse input energy.
     seed
         Response-matrix random seed.
+
+    Notes
+    -----
+    Validation: detector-timepix
     """
 
     thickness_um: float | None = None
@@ -293,6 +297,10 @@ class EagleXO:
         Apply photon-counting energy blur after quantum efficiency.
     n_pix
         Pixels in one photon cluster for the read-noise contribution.
+
+    Notes
+    -----
+    Validation: detector-eaglexo
     """
 
     coating: str = "BN"
@@ -387,6 +395,10 @@ class LegacyEDS:
         Apply the historical polymer/aluminium/silicon efficiency curve.
     convolve
         Apply a Gaussian energy blur; scoring then requires ``fwhm_eV``.
+
+    Notes
+    -----
+    Validation: eds-window-efficiency, detector-gaussian-blur
     """
 
     apply_qe: bool = False

@@ -135,7 +135,14 @@ def sigma_diffusion_um(thickness_um=None, bias_v=None, temperature_k=None):
     Backside illumination means every photon drifts the whole thickness, so we
     use d, not the (energy-dependent) absorption depth. Lower bias -> longer
     drift -> wider cloud -> more sharing; sigma ~ 1/sqrt(V) is the dominant knob.
-    Example: d=300 um, V=100 V, T=300 K -> sigma ~ 6.8 um (on a 55 um pitch)."""
+    Example: d=300 um, V=100 V, T=300 K -> sigma ~ 6.8 um (on a 55 um pitch).
+
+    Source: Einstein relation with uniform-field drift. Assumes full depletion,
+    constant field ``V/d``, constant temperature and no charge repulsion. Limits:
+    ``sigma -> 0`` for ``V -> inf`` or ``d -> 0``.
+
+    Validation: timepix-charge-diffusion
+    """
     d = SENSOR_THICKNESS_UM if thickness_um is None else thickness_um
     V = BIAS_VOLTAGE_V if bias_v is None else bias_v
     T = TEMPERATURE_K if temperature_k is None else temperature_k
@@ -159,7 +166,14 @@ def absorption_efficiency(E_eV, thickness_um=None):
     black there) and only starts dropping above ~10 keV as Si turns transparent.
     The Si K-edge at 1.839 keV is present but invisible in eps_abs because the
     sensor is already fully absorbing on both sides of it -- it would only show
-    in a much thinner sensor. Accepts scalars or arrays."""
+    in a much thinner sensor. Accepts scalars or arrays.
+
+    Assumes normal incidence and photoabsorption only (no scattering, no
+    fluorescence escape). Limits: ``eps -> t / L_abs`` for a thin sensor and
+    ``eps -> 1`` for a thick one. Energies outside the ``f2`` table give NaN.
+
+    Validation: si-sensor-absorption
+    """
     reject_quantity(E_eV, field="E_eV", unit="eV")
     reject_quantity(thickness_um, field="thickness_um", unit="um")
     d = SENSOR_THICKNESS_UM if thickness_um is None else thickness_um
@@ -178,7 +192,12 @@ def energy_fwhm_eV(E_eV, n_pix=1):
       * Fano statistics on the pair count: Var = F*N pairs = F*(E/W), i.e.
         W*F*E in eV^2 (tens of eV at a few keV -- negligible here).
     This is the analytic core only; the MC effective width (build_response's
-    fwhm_rec) is larger because it also includes the charge-loss tail."""
+    fwhm_rec) is larger because it also includes the charge-loss tail.
+
+    Limits: ``n_pix = 0`` leaves the Fano width; ``E -> 0`` leaves the ToT width.
+
+    Validation: si-counting-resolution
+    """
     reject_quantity(E_eV, field="E_eV", unit="eV")
     E = np.asarray(E_eV, dtype=float)
     sigma2 = n_pix * SIGMA_TOT_EV**2 + W_EHP_EV * FANO_SI * E  # variance [eV^2]
@@ -201,7 +220,13 @@ def _split_fractions(x_um, y_um, sigma_um, pitch_um, half=1):
     per-pixel fraction. With sigma ~ 7-10 um and pitch 55 um, 3*sigma stays well
     inside the 3x3 block (half=1), so the fractions sum to ~1 and almost no
     charge escapes the block. Fully vectorized over the n_photon hit positions;
-    returns shape (n_photon, (2*half+1)^2)."""
+    returns shape (n_photon, (2*half+1)^2).
+
+    Limits: ``sigma -> 0`` puts all charge in the hit pixel; a hit on a pixel
+    corner gives four equal quarters.
+
+    Validation: timepix-charge-sharing
+    """
     k = np.arange(-half, half + 1)  # pixel indices, e.g. [-1,0,1]
     lo = (k - 0.5) * pitch_um  # each pixel's lower edges
     hi = (k + 0.5) * pitch_um  # each pixel's upper edges
@@ -254,6 +279,16 @@ def build_response(
                 (2.3548 * std of the detected events). The charge-loss tail pulls
                 mean_rec BELOW E_in and inflates fwhm_rec above the analytic core.
       sigma_diff_um : the diffusion width used (diagnostic).
+
+    Notes
+    -----
+    Assumes normal incidence, one interaction per photon at the back face,
+    independent Gaussian noise per pixel, and no fluorescence escape, pile-up or
+    Compton scatter. Limit: without sharing, the firing probability is
+    ``Phi((E/W - Q_thr) / sqrt(sigma_thr**2 + F E/W))`` and the peak width is
+    :func:`energy_fwhm_eV` with ``n_pix=1``.
+
+    Validation: timepix-event-redistribution
     """
     return _build_response(
         E_in_eV,
@@ -287,6 +322,10 @@ def _ferrite_build_response(E_in_eV, E_out_edges_eV, *, n_mc, seed, thickness_um
 def _build_response(
     E_in_eV, E_out_edges_eV, split_fractions, *, thickness_um, bias_v, n_mc, neighborhood, seed
 ):
+    """Per-photon Monte Carlo behind :func:`build_response`.
+
+    Validation: timepix-event-redistribution
+    """
     rng = np.random.default_rng(seed)
     E_in = np.asarray(E_in_eV, dtype=float)
     edges = np.asarray(E_out_edges_eV, dtype=float)
@@ -655,7 +694,10 @@ def poisson_counts(E_grid_eV, detected_per_s, time_s, rng=None):
                          current (and any per-nA factor).
     Returns (counts_per_bin, expected_per_bin): the integer Poisson draw and its
     mean, per energy bin -- plot counts as the 'measurement', expected as the
-    smooth truth."""
+    smooth truth.
+
+    Validation: detector-poisson-counts
+    """
     rng = np.random.default_rng() if rng is None else rng
     reject_quantity(E_grid_eV, field="E_grid_eV", unit="eV")
     reject_quantity(time_s, field="time_s", unit="s")

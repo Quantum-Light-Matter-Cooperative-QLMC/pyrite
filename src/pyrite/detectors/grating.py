@@ -95,7 +95,10 @@ _COATING_MOLAR_MASS_G_MOL = {
 
 def coating_number_density_per_ang3(element):
     """Atomic number density [1/Angstrom^3] of a coating element (rho/A * N_A,
-    cm^-3 -> Ang^-3), for the elements in `_COATING_DENSITY_G_CM3`."""
+    cm^-3 -> Ang^-3), for the elements in `_COATING_DENSITY_G_CM3`.
+
+    Validation: grating-throughput
+    """
     if element not in _COATING_DENSITY_G_CM3:
         raise KeyError(
             f"No coating density/molar-mass data for '{element}'. "
@@ -105,12 +108,18 @@ def coating_number_density_per_ang3(element):
 
 
 def wavelength_angstrom(E_eV):
-    """Photon wavelength [Angstrom] from energy [eV] (lambda = hc / E)."""
+    """Photon wavelength [Angstrom] from energy [eV] (lambda = hc / E).
+
+    Validation: grating-equation-dispersion
+    """
     return HC_EV_ANG / np.asarray(E_eV, float)
 
 
 def groove_spacing_angstrom(groove_density_per_mm):
-    """Groove spacing d [Angstrom] from line density [lines/mm] (1 mm = 1e7 A)."""
+    """Groove spacing d [Angstrom] from line density [lines/mm] (1 mm = 1e7 A).
+
+    Validation: grating-equation-dispersion
+    """
     return 1.0e7 / float(groove_density_per_mm)
 
 
@@ -343,7 +352,12 @@ class Grating:
     def diffraction_angle_rad(self, E_eV):
         """Diffraction angle beta [rad] from the grating normal for energy E_eV
         (array-safe). sin beta = m lambda/d - sin alpha; energies that would need
-        ``abs(sin(beta)) > 1`` (no propagating order) return NaN."""
+        ``abs(sin(beta)) > 1`` (no propagating order) return NaN.
+
+        Limit: ``m = 0`` gives specular reflection, ``beta = -alpha``.
+
+        Validation: grating-equation-dispersion
+        """
         lam = wavelength_angstrom(E_eV)
         s = self.order * lam / self.d_angstrom - np.sin(self.alpha_rad)
         s = np.where(np.abs(s) <= 1.0, s, np.nan)
@@ -351,7 +365,12 @@ class Grating:
 
     def angular_dispersion_rad_per_angstrom(self, E_eV):
         """d(beta)/d(lambda) = m / (d cos beta) [rad/Angstrom]; the grating's
-        grating-only dispersion before any detector geometry."""
+        grating-only dispersion before any detector geometry.
+
+        Derivative of the grating equation at fixed ``alpha``; zero for ``m = 0``.
+
+        Validation: grating-equation-dispersion
+        """
         beta = self.diffraction_angle_rad(E_eV)
         return self.order / (self.d_angstrom * np.cos(beta))
 
@@ -400,6 +419,8 @@ class Grating:
         applied again. Energies outside the curve's band return zero (never
         extrapolated). Without a curve, the unchanged product of Fresnel
         `reflectivity(E)` and the placeholder `groove_efficiency` scalar.
+
+        Validation: grating-throughput
         """
         if self.efficiency_curve is not None:
             return self.efficiency_curve(E_eV)
@@ -425,7 +446,10 @@ def _catalog_mount(mount, sign: float) -> FlatFieldMount | None:
 def detector_position_mm(beta_rad, beta_ref_rad, distance_mm):
     """Where a ray diffracted at beta lands on a flat detector a distance
     ``distance_mm`` from the grating, whose face is perpendicular to the
-    reference direction ``beta_ref_rad``: x = L tan(beta - beta_ref) [mm]."""
+    reference direction ``beta_ref_rad``: x = L tan(beta - beta_ref) [mm].
+
+    Validation: grating-flux-remap
+    """
     return distance_mm * np.tan(np.asarray(beta_rad, float) - beta_ref_rad)
 
 
@@ -490,6 +514,10 @@ def disperse_spectrum(
     position_mm, intensity_per_mm
         Propagating detector positions and flux density per mm. Their integral
         equals the input integral after any requested throughput weighting.
+
+    Notes
+    -----
+    Validation: grating-flux-remap
     """
     E = np.asarray(E_grid_eV, float)
     spec = np.asarray(spec, float)
@@ -573,6 +601,8 @@ def bin_to_pixels(position_mm, intensity_per_mm, ccd, center_mm=None):
     positions the fixed pixel grid relative to the dispersed light.
 
     Returns ``(pixel_centers_mm, flux_per_pixel)``, both length ``ccd.n_pix``.
+
+    Validation: grating-flux-remap
     """
     x = np.asarray(position_mm, dtype=float)
     inten = np.asarray(intensity_per_mm, dtype=float)
@@ -645,6 +675,10 @@ def detected_image(
     -------
     pixel_centers_mm, counts_per_pixel
         Arrays of length ``ccd.n_pix``. Counts use the integral units of ``spec``.
+
+    Notes
+    -----
+    Validation: grating-flux-remap
     """
     x, inten = disperse_spectrum(
         E_grid_eV,
@@ -660,7 +694,14 @@ def detected_image(
 def resolving_power(E_eV, grating, distance_mm, pixel_mm, beta_ref_rad=None):
     """Pixel-limited resolving power lambda/dlambda at E_eV: one detector pixel
     subtends dlambda = pixel_mm / (dx/dlambda), with the linear dispersion
-    dx/dlambda = distance * d(beta)/d(lambda) / cos^2(beta - beta_ref)."""
+    dx/dlambda = distance * d(beta)/d(lambda) / cos^2(beta - beta_ref).
+
+    With the default ``beta_ref = beta`` this is ``lambda L m / (p d cos beta)``;
+    it falls to zero as the pixel pitch grows. Slit width and aberrations are
+    excluded.
+
+    Validation: grating-pixel-resolving-power
+    """
     beta = grating.diffraction_angle_rad(E_eV)
     if beta_ref_rad is None:
         beta_ref_rad = beta
@@ -786,7 +827,9 @@ def energy_fwhm_eV(E_eV, n_pix=4, read_noise_e=None):
     Not applied by default anywhere in this module (the ALEX-s is used here as
     an imaging, not photon-counting, detector) -- exposed for parity with
     `eaglexo_response` and future photon-counting-mode use. No new physics
-    equation vs. that existing formula, so no separate ledger row.
+    equation vs. that existing formula, so both share one ledger row.
+
+    Validation: si-counting-resolution
     """
     rn = READ_NOISE_E if read_noise_e is None else read_noise_e
     E = np.asarray(E_eV, dtype=float)
@@ -831,6 +874,8 @@ def detected_image_physical(
 
     Returns ``(pixel_centers_mm, counts_per_pixel)``, same contract as
     `detected_image`.
+
+    Validation: grating-ccd-diffusion-blur
     """
     E = np.asarray(E_grid_eV, dtype=float)
     spec = np.asarray(spec, dtype=float) * qe_absorption(E, active_um=active_um, peak=peak_qe)

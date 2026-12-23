@@ -359,7 +359,10 @@ def gaussian_ctr_forward_voltage(
     voltage_offsets_v: tuple[float, float] = (0.0, 0.0),
     max_spectral_elements: int = 4_000_000,
 ) -> np.ndarray:
-    """Return calibrated unsaturated model two-port voltages of Gaussian CTR."""
+    """Return calibrated unsaturated model two-port voltages of Gaussian CTR.
+
+    Validation: optical-instrument-observable
+    """
     shifts = np.asarray(mirror_displacement_m, dtype=float)
     if shifts.ndim != 1 or shifts.size == 0 or not np.all(np.isfinite(shifts)):
         raise ValueError("mirror_displacement_m must be a finite nonempty 1-D array")

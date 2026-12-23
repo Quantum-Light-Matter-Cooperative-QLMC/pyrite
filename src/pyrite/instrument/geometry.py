@@ -82,6 +82,8 @@ def planar_detector_rays(detector: PlanarDetector) -> PixelRays:
     Pixels are point samples with their full pitch area. An unpixelated
     detector instead uses its exact finite-rectangle solid angle; see
     :func:`pyrite._planar_geometry.planar_rays`.
+
+    Validation: planar-face-solid-angle, positioned-filter-attenuation
     """
     if not isinstance(detector, PlanarDetector):
         raise TypeError("detector must be a PlanarDetector")
@@ -160,7 +162,10 @@ def ray_box_path_lengths(rays: PixelRays, plate: FilterPlate) -> np.ndarray:
 
 
 def filter_path_lengths(rays: PixelRays, filters: tuple[FilterPlate, ...]) -> np.ndarray:
-    """Stack exact per-pixel plate lengths as ``(ny, nx, n_filter)``."""
+    """Stack exact per-pixel plate lengths as ``(ny, nx, n_filter)``.
+
+    Validation: positioned-filter-attenuation
+    """
     if not filters:
         empty = np.empty((*rays.shape, 0), dtype=float)
         empty.setflags(write=False)
@@ -171,7 +176,10 @@ def filter_path_lengths(rays: PixelRays, filters: tuple[FilterPlate, ...]) -> np
 
 
 def angular_tiles(rays: PixelRays, angular_shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
-    """Return fine-pixel tile indices and solid-angle-weighted lab directions."""
+    """Return fine-pixel tile indices and solid-angle-weighted lab directions.
+
+    Validation: pixel-angular-interpolation
+    """
     ay, ax = angular_shape
     ny, nx = rays.shape
     if ay <= 0 or ax <= 0 or ay > ny or ax > nx:

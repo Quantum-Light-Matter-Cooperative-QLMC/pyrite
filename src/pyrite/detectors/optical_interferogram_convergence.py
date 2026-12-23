@@ -101,6 +101,8 @@ def interferogram_convergence(
     ``zero_opd_m = 0`` and ``phase_offset_rad = 0`` (an even interferogram).
     Host NumPy; cost is four forward scans of at most
     ``2 * n_delay * (2 n_energy - 1)`` spectral elements each.
+
+    Validation: optical-instrument-observable
     """
     lo, hi = (float(v) for v in band_eV)
     if not (np.isfinite(lo) and np.isfinite(hi) and 0 < lo < hi):

@@ -21,6 +21,8 @@ def attenuation_matrix(filters: Sequence[FilterPlate], energy_eV: np.ndarray) ->
     zero photon energy -- the lower node of a grid that starts at 0 eV -- takes
     the photoabsorption limit ``mu -> +inf`` as ``E -> 0+``, so the plate is
     opaque there; tabulated coefficients exist only for positive energies.
+
+    Validation: positioned-filter-attenuation
     """
     energy = np.asarray(energy_eV, dtype=float)
     if energy.ndim != 1 or not np.all(np.isfinite(energy)) or np.any(energy < 0.0):

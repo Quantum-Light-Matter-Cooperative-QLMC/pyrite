@@ -163,6 +163,8 @@ def jitter_profile_at_sigma(
     scale; the scale is a bounded one-dimensional search within ``e^{+-3}`` of
     ``scale_guess`` because the covariance depends on it. Returns
     ``(objective, scale, offsets, predicted, quadratic_form)``.
+
+    Validation: optical-instrument-observable
     """
 
     def objective(scale):

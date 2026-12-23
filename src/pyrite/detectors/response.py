@@ -16,7 +16,7 @@ def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
 
         QE(E) = grid_open * T_polymer(E) * T_Al(E)
 
-    computed from Henke f2 attenuation for a polyimide film (C22 H10 N2 O5,
+    computed from EPDL2025 total attenuation for a polyimide film (C22 H10 N2 O5,
     rho = 1.42 g/cm^3) of thickness polymer_nm, an aluminum light-blocking
     coat of al_nm, and the etched-Si support grid (open-area fraction
     grid_open; the grid bars are opaque at these energies). Defaults model a
@@ -39,6 +39,13 @@ def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
     -------
     numpy.ndarray
         Dimensionless efficiency shaped like ``E_eV``.
+
+    Notes
+    -----
+    Assumes normal incidence and narrow-beam removal. Limits: zero thicknesses
+    give ``grid_open``; factors multiply over layers.
+
+    Validation: eds-window-efficiency
     """
     E = np.asarray(E_eV, dtype=float)
     # polyimide C22 H10 N2 O5: formula units per Ang^3 at rho = 1.42 g/cm^3
@@ -70,7 +77,10 @@ def _gaussian_window_probabilities(E, edges, sigma_eV):
 
 
 def _gaussian_outside_mass(E, values, sigma_eV):
-    """Gaussian-blurred source mass below and above the grid's cell edges."""
+    """Gaussian-blurred source mass below and above the grid's cell edges.
+
+    Validation: detector-gaussian-blur
+    """
     edges, widths = node_bin_edges_and_widths(E)
     source_mass = values * widths
     below_probability, above_probability = _gaussian_window_probabilities(E, edges, sigma_eV)
@@ -153,6 +163,14 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
         ``return_outside=True``, returns ``(spectrum, (below, above))``;
         ``below`` and ``above`` are floats for a one-dimensional spectrum and
         arrays over leading dimensions otherwise.
+
+    Notes
+    -----
+    Source: convolution with a normalized Gaussian,
+    ``sigma = FWHM / (2 sqrt(2 ln 2))``. Limits: ``FWHM -> 0`` returns the input on
+    a uniform grid; a flat spectrum stays flat away from the edges.
+
+    Validation: detector-gaussian-blur
     """
     E = np.asarray(E_grid_eV, dtype=float)
     values = np.asarray(spec, dtype=float)
