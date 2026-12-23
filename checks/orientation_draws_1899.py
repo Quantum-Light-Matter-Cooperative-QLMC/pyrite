@@ -16,6 +16,8 @@ only from whole runs with fresh transport and a fresh scramble.
               plus dense panels on the largest and on random primaries.
 ``spectra``   fresh transport per seed, all arms and population prefixes.
 ``summarize`` replicate variances, whole-spectrum bootstrap, guard passes.
+``ladder``    deviation from the finest iid K on the same frozen paths.
+``attribute`` variance-gain ceilings and path or orientation origin of tails.
 
 Run as ``python -m checks.orientation_draws_1899 MODE ...`` from the checkout.
 """
@@ -623,6 +625,99 @@ def summarize(a):
     print(text)
 
 
+#: #1143 margins on yield, centroid, peak and FWHM, in :func:`shape` order.
+MARGINS = np.array([1e-3, 1e-3, 1e-2, 1e-2])
+
+
+def ladder(a):
+    """Frozen-path deviation of every scramble from the finest iid K at the same budget."""
+    records, data = load_arms(a.directory)
+    grid = data[0]["grid"]
+    parsed = {}
+    for name in records[0]["arms"]:
+        scheme, draws, count, replicate = name.split("-")
+        parsed[name] = (scheme, int(draws[1:]), int(count[1:]), int(replicate[1:]))
+    report = {}
+    for count in sorted({v[2] for v in parsed.values()}):
+        finest = max(v[1] for v in parsed.values() if v[0] == "iid" and v[2] == count)
+        chosen = [k for k, v in parsed.items() if v[:3] == ("iid", finest, count)]
+        refs = [
+            np.array(list(shape(grid, np.mean([d[k] for k in chosen], axis=0)).values()))
+            for d in data
+        ]
+        for arm in sorted({v[:2] for v in parsed.values() if v[2] == count} - {("iid", finest)}):
+            names = [k for k, v in parsed.items() if v[:2] == arm and v[2] == count]
+            # (seed, scramble, observable); scrambles of one seed share paths.
+            dev = np.array(
+                [
+                    [list(r["arms"][k]["metrics"].values()) for k in names] / ref - 1.0
+                    for r, ref in zip(records, refs, strict=True)
+                ]
+            )
+            by_seed = dev.mean(axis=1)
+            report[f"{arm[0]}-k{arm[1]}-n{count}"] = dict(
+                reference=f"iid-k{finest} x{len(chosen)}",
+                bias=by_seed.mean(axis=0),
+                bias_se=by_seed.std(axis=0, ddof=1) / np.sqrt(len(by_seed)),
+                rms=np.sqrt((dev**2).mean(axis=(0, 1))),
+                worst=np.abs(dev).max(axis=(0, 1)),
+                margin_pass=float(np.mean((np.abs(dev) <= MARGINS).all(axis=2))),
+                runs=int(dev.shape[0] * dev.shape[1]),
+                seconds=float(np.median([r["arms"][k]["seconds"] for r in records for k in names])),
+            )
+    text = json.dumps(report, default=lambda v: v.tolist(), indent=1)
+    (a.directory / "ladder.json").write_text(text + "\n")
+    print(text)
+
+
+def attribute_tail(data, top):
+    """Is the largest single-draw score a property of the path or of its draw?"""
+    cohort = data["cohort"]
+    leaders = np.isin(cohort, data["top"])
+    control = np.isin(cohort, data["control"])
+    single = data["single"][cohort, 0].astype(float)
+    sizes = sorted({int(k[5:].split("_")[0]) for k in data if k.startswith("dense")})
+    out = {}
+    for size in sizes:
+        halves = [data[f"dense{size}_{r}"].astype(float) for r in (0, 1)]
+        means = [h.mean(axis=0) for h in halves]
+        mean = (means[0] + means[1]) / 2
+        spread = np.sqrt((halves[0].var(axis=0, ddof=1) + halves[1].var(axis=0, ddof=1)) / 2)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out[size] = dict(
+                top_conditional_over_single=np.median(mean[leaders] / single[leaders]),
+                top_orientation_cv=np.median(spread[leaders] / mean[leaders]),
+                control_orientation_cv=np.nanmedian(spread[control] / mean[control]),
+                top_conditional_over_control=mean[leaders].mean() / mean[control].mean(),
+                rank_overlap_between_panels=rank_overlap(*means, top),
+                rank_overlap_with_single=rank_overlap(mean, single, top),
+                panel_disagreement=np.median(np.abs(means[0] - means[1])[leaders] / mean[leaders]),
+            )
+    return out
+
+
+def attribute(a):
+    report = {}
+    for path in sorted(a.directory.glob("tails-*.json")):
+        record = json.loads(path.read_text())
+        parts = {k: np.array(v) for k, v in record["variance"].items()}
+        share = parts["main_effect"] / parts["total"]
+        report[path.stem] = dict(
+            histories=record["histories"],
+            main_share=share,
+            path_share=parts["path_effect"] / parts["total"],
+            variance_gain_ceiling=1.0 / (1.0 - np.clip(share, 0.0, 1.0)),
+            vov_single=record["single"]["vov"],
+            vov_conditional=record["conditional"]["vov"],
+            tail=attribute_tail(dict(np.load(path.with_suffix(".npz"))), a.top),
+        )
+    if not report:
+        raise ValueError("no tails records in this directory")
+    text = json.dumps(report, default=lambda v: v.tolist(), indent=1)
+    (a.directory / "attribution.json").write_text(text + "\n")
+    print(text)
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -644,9 +739,12 @@ def parse_args(argv=None):
         else:
             p.add_argument("--arms", type=parse_arm, nargs="+", required=True)
             p.add_argument("--scores", action="store_true")
-    p = commands.add_parser("summarize")
-    p.set_defaults(run=summarize)
-    p.add_argument("directory", type=Path)
+    for name, run in (("summarize", summarize), ("ladder", ladder), ("attribute", attribute)):
+        p = commands.add_parser(name)
+        p.set_defaults(run=run)
+        p.add_argument("directory", type=Path)
+        if name == "attribute":
+            p.add_argument("--top", type=int, default=16)
     return parser.parse_args(argv)
 
 

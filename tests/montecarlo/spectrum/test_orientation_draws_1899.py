@@ -5,6 +5,7 @@ import pytest
 
 from checks.orientation_draws_1899 import (
     VarianceSplit,
+    attribute_tail,
     bootstrap_ratio,
     coordinated_uniforms,
     parse_arm,
@@ -114,3 +115,23 @@ def test_bootstrap_ratio_and_arm_parsing():
     assert parse_arm("sobol:16:4096:3") == ("sobol", 16, 4096, 3)
     with pytest.raises(Exception, match="bad arm"):
         parse_arm("halton:1:2")
+
+
+@pytest.mark.parametrize("origin", ["path", "orientation"])
+def test_tail_attribution_separates_paths_from_draws(origin):
+    rng = np.random.default_rng(3)
+    draws = (
+        rng.exponential(size=(2, 512, 200)) if origin == "orientation" else np.ones((2, 512, 200))
+    )
+    paths = np.ones(200) if origin == "orientation" else rng.exponential(size=200)
+    single = (paths * (rng.exponential(size=200) if origin == "orientation" else 1.0))[:, None]
+    order = np.argsort(single[:, 0])
+    data = dict(cohort=np.arange(200), top=order[-20:], control=order[:150], single=single)
+    data |= {f"dense512_{r}": draws[r] * paths for r in (0, 1)}
+    out = attribute_tail(data, 20)[512]
+    if origin == "path":
+        assert out["top_conditional_over_single"] == pytest.approx(1.0)
+        assert out["rank_overlap_with_single"] == 1.0
+    else:
+        assert out["top_conditional_over_single"] < 0.6
+        assert out["top_conditional_over_control"] == pytest.approx(1.0, abs=0.1)
