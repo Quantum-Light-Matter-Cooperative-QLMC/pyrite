@@ -171,7 +171,7 @@ the fallback to detailed scattering.
 
 **Keep Numba as default.** For this 300 keV Si workload, use accounted
 Ferrite transport with a four-history cap and Numba scoring as the CPU
-comparison point. The best new lead is resolving configuration once per
+comparison point. Configuration reuse now reads the store once per
 case. It benefits both engines. Keep dense Numba as the
 CUDA feeder.
 
@@ -225,13 +225,14 @@ reduction. NN and NF whole paired penalties relative to FN were +36.88
 
 **Ranked decisions for further work**
 
-1. **Pursue case-local config reuse after review.** A diagnostic found
+1. **Adopt case-local configuration reuse.** A diagnostic found
    eight reads of the 26,380-byte local TOML store on Si and 18 on MoS₂/Si.
    A fresh memoized `console.config._read_store` per call cut FN read time
    from 24.13 to 3.00 ms and 58.97 to 3.27 ms respectively. Seven shuffled
    rounds gave the following whole-case results. Cache creation and patch
-   installation were outside timing, the first read was inside. Validate
-   empty stores and changes between cases before adopting this optimization.
+   installation were outside timing. The first read was inside. See the
+   [implementation measurements](#case-local-configuration-reuse) and
+   tests for empty stores and changes between cases.
    Avoid retaining operator settings across runs.
 
    | Fixture | NN → NN with reuse (ms) | FN → FN with reuse (ms) | Paired FN saving (ms) |
@@ -437,6 +438,34 @@ can release them before scoring. A token around the entire CPU transport
 was refused by the hard-photon completion scratch guard. No pipeline
 memory bound follows from the batch measurements.
 
+### Case-local configuration reuse
+
+At `a93d6f809`, `run_case` and `run_case_directions` read the user TOML
+store on first use and reuse that snapshot until return or failure. A new
+case sees file changes. Explicit and environment overrides remain live.
+Direct calls to separate transport and scoring phases have no shared
+scope. No default engine or numerical policy changed.
+
+The same 26,380-byte store and cap-four fixtures above gave these warm
+whole-case medians. Each pair used the same engine and seed. The control
+kept the scope but replaced `console.config.cache` with the identity
+function. Seven pairs per engine ran on CPU 2 with one thread, shuffling
+the two arms within each pair (seed 2153). Savings are the median and
+range of the seven within-pair differences.
+
+| Case | Engine | Control (ms) | Reuse (ms) | Paired saving (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Si | NN | 246.98 | 224.89 | 21.03 [15.22, 23.93] |
+| Si | FN | 213.95 | 194.98 | 20.11 [−7.01, 24.03] |
+| MoS₂/Si | NN | 92.39 | 39.33 | 52.87 [50.40, 54.34] |
+| MoS₂/Si | FN | 90.35 | 37.82 | 52.30 [52.09, 53.95] |
+
+Each candidate read the store once. All score fingerprints matched.
+Separate diagnostics matched segment fingerprints for 93,619 and 4,289
+rows, confirmed 18 and six native launches respectively and closed every
+reservation. The measured savings depend on store size and lookup count.
+Missing and empty stores were tested for correctness only.
+
 ### CUDA feeder comparison
 
 **Retain dense Numba.** In [#2030](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2030),
@@ -494,7 +523,43 @@ Job 25497 failed its final mixed diagnostic because buffers were created
 outside the reservation. Job 25514 corrected the scope but retained host
 claims after synchronization. Jobs 25517–25519 still retained 18,359,962 B
 of Numba claims. The successful run changed warm-up and timing together.
-Vary these independently before claiming cold release or assigning cause.
+
+Job 25525 separated the two variables on a T400 using the same deployment,
+wheel, catalog, case and transport token. Each cell started a fresh process.
+The development node had 12 physical CPUs and 16 GiB of host memory.
+Job 25524 could not admit a chunk because the conservative policy reserved
+the full 2 GiB device. Subsequent diagnostics selected the same balanced
+policy as the RTX 5080. These are release checks only.
+
+| Process warm-up | Timing off | Timing on |
+| --- | ---: | ---: |
+| None | 18,359,962 B | 18,359,962 B |
+| One unreserved case | 0 B | 0 B |
+
+Values are Numba transport claims after synchronization and dropping the
+last explicit reader. Collection did not release either cold claim.
+Both cold processes stopped at the Numba assertion before testing Ferrite.
+Both warmed processes also released Ferrite claims before collection.
+
+Job 25526 repeated the timed cold control. During characteristic scoring,
+the device gather in `_select_cutoff_rows` initialized `cupyx.optimizing`,
+which imported Optuna. Its optional Redis import failed. The deferred
+`ModuleNotFoundError` kept a traceback whose frame chain reached
+`_spectrum_case_impl` and the host segment dictionary. This live reference
+explains why collection and a device fence could not retire the claims.
+
+In two separate fresh processes, importing just `cupyx` or just `optuna`
+before transport sufficed. Neither process ran a warm-up case. Both
+producers returned to zero before collection and matched all 93,619 rows
+and score fingerprints. A timed CPU control also reproduced the same
+retention when the first Optuna import ran inside segment staging and
+released everything when it ran before transport.
+
+For this environment, initialize `cupyx` before acquiring the first host
+payload. Keep last-reader accounting intact. This diagnosis covers the
+separate mixed diagnostic on the development GPU. The original RTX 5080
+failed with the same byte count but lacks a captured traceback. Production
+backend startup and optional dependencies remain unchanged.
 
 ### Remote provenance
 
