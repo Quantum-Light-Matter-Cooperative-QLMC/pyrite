@@ -865,6 +865,36 @@ less than 0.02%. The five adjacent 250 eV integrals summed over primaries
 matched the full-band integral at each node within relative tolerance
 $10^{-10}$. One CPU run took 7.69 s with 283792 KiB peak RSS.
 
+### How tightly would the rays need to be confined?
+
+Run `pixi run --locked python -m checks.cxr_aperture_411 --tolerance`.
+Pool the same 32 held-out primaries (453–484) and fix both disk axes.
+Use 1% of the centered disk count as an illustrative geometric error
+budget. Under the [positive straight-ray assumption](#even-ray-marginals-do-not-fix-the-disk-count),
+a centered 10 µm ball suffices for both sample means in each of the five
+250 eV bands. At 15 µm the bounds cannot certify 1% in any of them.
+A wider bound alone does not imply a larger actual error.
+
+Loss and gain divide the mean inner shortfall and outer excess by the
+mean center count, respectively, over 250–1500 eV. The last column gives
+the mean and one paired standard error of outer minus 1.01 times center,
+in $10^{-12}$ photons per incident electron. Negative values indicate
+room left in the upper budget.
+
+| Axis | Radius (µm) | Loss | Gain | Upper budget excess ± SE |
+| ---: | ---: | ---: | ---: | ---: |
+| 119° | 10 | 0.672% | 0.674% | −139.66 ± 8.62 |
+| 119° | 15 | 1.007% | 1.012% | +5.20 ± 0.38 |
+| 165° | 10 | 0.756% | 0.760% | −17.79 ± 1.06 |
+| 165° | 15 | 1.133% | 1.141% | +10.47 ± 0.45 |
+
+The largest 10 µm gain was 0.782% at 165° in 750–1000 eV.
+Refining each disjoint angular region from 2×6 to 4×12 nodes changed
+each band’s loss and gain by less than 0.013 percentage points.
+One CPU run took 19.78 s with 289552 KiB peak RSS. Neither radius is a
+measured source extent. A field calculation would still need to account
+for tails outside the ball and diffraction before using this budget.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete

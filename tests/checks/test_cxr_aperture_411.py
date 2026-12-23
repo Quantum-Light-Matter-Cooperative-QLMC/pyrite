@@ -89,3 +89,20 @@ def test_band_audit_keeps_primary_ids_and_normalizes_solid_angle_once(monkeypatc
     monkeypatch.setattr(study.flight, "mc_cxr_spectrum", score)
     result = study.cone_bands({"Ne": 2}, 165, 1, area=0.04)
     np.testing.assert_allclose(result, 0.04 * counts.T, rtol=1e-14)
+
+
+@pytest.mark.parametrize("support", [0.0, 0.010, 0.015])
+def test_band_caps_preserve_nested_disk_edges_and_primary_weights(monkeypatch, support):
+    counts = np.arange(1, 11, dtype=float).reshape(5, 2)
+
+    def score(rows, grid, **kwargs):
+        kwargs["truncation_audit"].update(electron_spectral_mass=counts, band_mass=counts.sum())
+
+    monkeypatch.setattr(study.flight, "mc_cxr_spectrum", score)
+    d, w, stops = study.support_grid(support, 1, 165)
+    caps = study.band_caps({"Ne": 2}, d, w, stops)
+    # Recover each tangency from its integrated solid angle, including coincident edges.
+    mu = 1 - caps / counts.T / (2 * np.pi)
+    offsets = 20 * np.sqrt(1 - mu**2) - 2.922 * mu
+    expected = np.broadcast_to(np.array([-support, 0, support])[:, None, None], (3, 2, 5))
+    np.testing.assert_allclose(offsets, expected, atol=1e-13)
