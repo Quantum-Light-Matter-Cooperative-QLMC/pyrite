@@ -341,6 +341,7 @@ Generated browsing views of every claim in the [detailed validation ledger](phys
 | [`bounded-quadric-navigation`](ledger-transport-background.md#bounded-quadric-navigation) | Bounded polynomial leaves produce ordered material visits and forward normals in CPU assembly inspection. | `anchored` |
 | [`photon-primary-charged-reentry`](ledger-transport-background.md#photon-primary-charged-reentry) | Target exits and their shell descendants continue through disjoint boxes, translated box programs, resolved curved and triangle filters or finite cylinders and back into the target. Each material segment contributes once to the weighted aperture continuum per original incident electron. | `rederived` |
 | [`step-box-lowering`](ledger-transport-background.md#step-box-lowering) | A reviewed occurrence of an axis-aligned rectangular STEP definition lowers to a rigid analytic filter box in lab coordinates with its path and substance preserved. | `anchored` |
+| [`electron-local-dose`](ledger-transport-background.md#electron-local-dose) | Mean local collisional energy per sampled primary divided by intersected material mass estimates voxel dose under the local electron approximation. | `anchored` |
 
 ## Mosaicity & multilayer (code-cross-checked; need sign-off + measured data)
 

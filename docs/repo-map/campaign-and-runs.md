@@ -136,6 +136,13 @@ reject marked/unmarked mixing even without a supplied dataset identity.
 A `reduction="shard-sum"` record (#1395) also names `shard_electrons`; `run_case`
 routes such a case to `runner/shard_scoring.py`, and joined scoring refuses it.
 
+### `campaign/dose.py`
+
+Experimental `pyrite.transport.score_dose` scores uncoupled midpoint electron
+trajectories and streamed artifacts into Cartesian material voxels.
+`DoseResult` keeps per-primary statistics and the history energy ledger.
+See [local electron dose](../reference/python-api/transport.md#local-electron-dose).
+
 ### `scoring.py`, `campaign/trajectory_product.py`, `campaign/trajectory_io.py`
 
 Stable two-step workflow (#1162). `campaign.trajectories.simulate_trajectories`

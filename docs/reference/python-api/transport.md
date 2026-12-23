@@ -194,3 +194,72 @@ provided). Scheduling does not change scientific case/checkpoint identity.
 Live scratch is bounded; retained trajectories still scale with total rows
 and can exhaust host RAM. See the
 [production qualification and limits](../../validation/beam-transport/equal-precision-pilot.md#production-continuation-qualification-799).
+
+## Local electron dose
+
+Experimental `score_dose` accepts host trajectories, including files opened
+with `pyrite.storage.load_trajectories(path, stream=True)`. Streaming keeps
+whole histories together. The row limit excludes shared track metadata,
+the per-primary ledger and one full column for fingerprint checks.
+From a checkout, run `pixi run --locked marimo edit docs/examples/local_dose_notebook.py`
+to explore the effect of lateral aperture on dose. For a flat
+slab or planar stack, supply Cartesian edges in slab-frame Å. For example,
+score a normally incident 20 keV beam over the full footprint.
+
+```python
+import numpy as np
+from pyrite import Physics
+from pyrite.beams import Beam, PointBunch, Spot
+from pyrite.config import FixedSampling, Numerics
+from pyrite.geometry import Footprint, Slab
+from pyrite.transport import score_dose, simulate_trajectories
+
+tracks = simulate_trajectories(
+    Beam(20.0, transverse=Spot(), longitudinal=PointBunch()),
+    Slab(
+        "silicon", 100000.0, tilt_deg=0, allow_normal_incidence=True, footprint=Footprint(5.0, 5.0)
+    ),
+    physics=Physics(radiative_model="uncoupled", inelastic_model="continuous", straggling=False),
+    numerics=Numerics(sampling=FixedSampling(cxr_histories=256, brem_histories=256), seed=488),
+    E_cut_keV=1.0,
+)
+depth = np.r_[np.linspace(0.0, 32483.617602263417, 5), 100000.0]
+score = score_dose(tracks, x_ang=[-25e6, 25e6], y_ang=[-25e6, 25e6], z_ang=depth)
+print(score.depth_keV, score.dose_Gy, score.totals_keV)
+score.save("dose.npz")
+```
+
+Array order is x, y, z. Each voxel averages over its intersected material
+mass, so the full footprint dilutes a narrow beam. Use smaller lateral
+bins for local structure. Face hits stay on the incident side. A tangent
+uses the higher bin at an internal edge. The final edge is included.
+
+`energy_keV` and `stderr_keV` are the mean and standard error per primary,
+including missed entries. `dose_Gy` is Gy per primary. Vacuum dose and
+single-history standard errors are undefined (NaN). `scaled_dose(1e-12)`
+gives Gy for 1 pC or Gy/s for 1 pA. The NPZ stores numeric arrays, JSON
+`provenance` and raw `history_<term>_keV` ledger arrays readable with
+`numpy.load(..., allow_pickle=False)`.
+
+The incident ledger splits into missed, escaped, binding reserved and
+deposited energy. Deposited energy splits into continuous, cutoff and
+subthreshold terms, or equivalently inside and outside the scoring grid.
+Layer totals include both regions. A residual over 1e-8 keV per primary
+raises an error. Use a common tracking cutoff for comparable histories.
+
+Only uncoupled midpoint electron transport is supported. Shell soft/hard
+transport requires explicit secondary tracking. Descendants contribute
+once to their originating history. Continuous losses are uniform along
+each row and cutoff residuals and subthreshold kinetic energies stay local.
+Binding, photon transport and atomic relaxation are excluded. This
+approximation can bias small voxels and surfaces. See the
+[derivation and silicon comparison](../../validation/beam-transport/electron-local-dose.md).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.transport.score_dose
+   pyrite.transport.DoseResult
+```

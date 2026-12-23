@@ -574,6 +574,8 @@ simulate = { classification = "retained", canonical = "pyrite:simulate", reason 
 score_spectra = { classification = "retained", canonical = "pyrite:score_spectra", reason = "Foundational two-step simulation entry point (#1162), the scoring counterpart of simulate." }
 
 [package_exports."pyrite.transport"]
+DoseResult = { target = "pyrite.campaign.dose:DoseResult", status = "experimental" }
+score_dose = { target = "pyrite.campaign.dose:score_dose", status = "experimental" }
 Case = { target = "pyrite.montecarlo.case:Case", status = "advanced-stable" }
 # #1162: simulate_trajectories returns the typed Trajectories (Mapping-compatible
 # for one deprecation window); its default cutoff/step budget are now production.
