@@ -42,3 +42,20 @@ def test_all_sky_variance_agrees_with_direct_second_moment():
     conditional = np.mean([(m[:2] ** 2 / q[0]).sum() - 81, (m[2:] ** 2 / q[1]).sum() - 1])
     assert ratio == pytest.approx(variance / (variance + conditional / study.DRAWS))
     assert hit == pytest.approx(1.0)
+
+
+def test_support_caps_integrate_isotropic_band_in_photons_per_primary():
+    # For a unit isotropic photon, the fraction inside a cap is (1-cos(theta))/2.
+    # Tangencies satisfy D sin(theta) - R cos(theta) = +/- b.
+    for support in (0.0, 0.05, study.SLAB_RADIUS_MM):
+        d, w, stops = study.support_grid(support, 1)
+        fractions = study.cap_totals(np.full((2, len(d)), 1 / (4 * np.pi)), w, stops)
+        mu = 1 - 2 * fractions
+        residual = 20 * np.sqrt(1 - mu**2) - 2.922 * mu
+        np.testing.assert_allclose(residual, [[-support, 0, support]] * 2, atol=1e-13)
+        assert np.all(w > 0)
+
+
+def test_support_caps_refuse_invalid_angular_mass():
+    with pytest.raises(ValueError, match="mass"):
+        study.cap_totals(np.array([[1.0, -0.1, 2.0]]), np.ones(3), [1, 2, 3])

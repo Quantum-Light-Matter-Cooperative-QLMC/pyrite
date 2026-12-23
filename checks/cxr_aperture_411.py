@@ -1,11 +1,13 @@
 """CPU angular acceptance study for #411. Run pixi run --locked python -m checks.cxr_aperture_411."""
 
+import argparse
 from time import perf_counter
 
 import numpy as np
 
 from checks import cxr_batch_411 as batch
 from checks import cxr_flight_sampling_411 as flight
+from checks.cxr_filter_first_collision_411 import disk_cone_bounds_rad
 from pyrite.montecarlo.geometry import sample_to_lab_R
 
 # Each annulus ends on a measurement boundary. The last ring covers the hemisphere
@@ -13,6 +15,7 @@ from pyrite.montecarlo.geometry import sample_to_lab_R
 AREAS = (0.0066, 0.066, 0.66, 2 * np.pi, 4 * np.pi)
 ORDERS = ((1, 4), (2, 4), (2, 10), (4, 9), (5, 12))
 DRAWS = 48
+SLAB_RADIUS_MM = np.linalg.norm([0.5, 0.5, 0.0004605])
 
 
 def grid(refinement=1, *, areas=AREAS, orders=ORDERS):
@@ -165,6 +168,54 @@ def benchmark(seeds):
     resolution_check(rows, slots, edges, seeds, fine)
 
 
+def support_grid(support_mm, refinement):
+    """Partition the guaranteed, central and possible vacuum caps for the 119° disk."""
+    inner, outer = disk_cone_bounds_rad(2.922, 20, support_mm)
+    angles = [inner, np.arctan2(2.922, 20), outer]
+    areas = 2 * np.pi * (1 - np.cos(angles))
+    unique, inverse = np.unique(areas, return_inverse=True)
+    d, w, stops = grid(refinement, areas=unique, orders=[(2, 6)] * len(unique))
+    return d, w, np.asarray(stops)[inverse]
+
+
+def cap_totals(mass, weights, stops):
+    """Integrate per-primary band photons/sr over nested caps, retaining primary pairing."""
+    if not np.all(np.isfinite(mass)) or np.any(mass < 0):
+        raise ValueError("expected finite nonnegative angular mass")
+    return np.cumsum(mass * weights, axis=1)[:, stops - 1]
+
+
+def support_study():
+    """Condition on a centered support ball without assigning any exit positions."""
+    seeds = np.arange(421, 453)
+    rows, slots, edges = batch.pack([flight.prefix(None, seed=s) for s in seeds])
+    for support in (0.01, 0.05, SLAB_RADIUS_MM):
+        for refinement in (1, 2):
+            d, w, stops = support_grid(support, refinement)
+            mass = np.array([flight.flight_masses(slots, n) for n in d]).T
+            totals = cap_totals(np.add.reduceat(mass, edges[:-1], axis=0), w, stops)
+            direct = flight.direct_band(rows, d, w).cumsum()[stops - 1]
+            np.testing.assert_allclose(totals.sum(axis=0), direct, rtol=1e-10, atol=0)
+            # Difference within each primary before estimating uncertainty.
+            annulus = totals[:, 2] - totals[:, 0]
+            values = np.column_stack((totals, annulus))
+            print("support mm", support, "nodes", len(w), "inner center outer annulus")
+            print(
+                "mean",
+                values.mean(axis=0),
+                "SE",
+                values.std(axis=0, ddof=1) / np.sqrt(len(seeds)),
+                flush=True,
+            )
+
+
 if __name__ == "__main__":
-    for first in (421, 437):
-        benchmark(np.arange(first, first + 16))
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--support", action="store_true", help="bound vacuum counts by source extent"
+    )
+    if parser.parse_args().support:
+        support_study()
+    else:
+        for first in (421, 437):
+            benchmark(np.arange(first, first + 16))
