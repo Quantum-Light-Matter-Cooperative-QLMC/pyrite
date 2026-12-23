@@ -15,7 +15,11 @@ from pyrite.montecarlo.runner.line_roulette import LineScreen
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 from tests.helpers import host_backend_only
-from tests.montecarlo.runner.test_cone_split_option import _sampled_mosaic_split
+from tests.montecarlo.runner.test_cone_split_option import (
+    ORIENTATION_ROUTES,
+    _orientation_split,
+    _sampled_mosaic_split,
+)
 from tests.montecarlo.runner.test_split_line_roulette import _policy
 from tests.montecarlo.runner.test_split_line_roulette_streamed import _assert_parity
 
@@ -85,25 +89,41 @@ def _direct_primary(case, transport, parent, tilts):
     return mass, spec
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-@pytest.mark.parametrize("hkl", [(0, 0, 2), (1, 0, 0)])
-@host_backend_only("explicit miscuts use host fp64 reductions")
-def test_frozen_primary_reconstruction(sampled, hkl):
+def _explicit_tilts(case):
     from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts
-    from tests.montecarlo.spectrum.test_line_roulette import _score
 
-    n = 12
-    case = {**_case(sampled), "Ne": n, "Ne_brem": n, "hkl_list": [hkl, tuple(-i for i in hkl)]}
-    with pytest.warns(ConeSplitLowGainWarning):
-        transport = runner._transport_case(case, transport_core="per-electron")
-    assert transport["segs"]["cone_split"]["weight"].size
-    width = case["mosaic_mc_fwhm_rad"]
-    if sampled:
+    n = case["Ne"]
+    width = case.get("mosaic_mc_fwhm_rad")
+    if not width:
+        return np.zeros((n, 1, 2))
+    if case.get("mosaic_mc_sampling") == "history":
         tilts = history_tilts(case["seed"], np.arange(n), width, 2)
     else:
         # Two-point Gaussian quadrature has equal weights at +/- one sigma.
         sigma = width / np.sqrt(8 * np.log(2))
         tilts = [sigma * np.array([[1, 1], [1, -1], [-1, 1], [-1, -1]])] * n
+    return tilts
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("hkl", [(0, 0, 2), (1, 0, 0)])
+@host_backend_only("explicit miscuts use host fp64 reductions")
+def test_frozen_primary_reconstruction(sampled, hkl, split):
+    from pyrite._line_roulette import LineRoulette
+    from tests.montecarlo.spectrum.test_line_roulette import _score
+
+    n = 12
+    case = {**_case(sampled), "Ne": n, "Ne_brem": n, "hkl_list": [hkl, tuple(-i for i in hkl)]}
+    if split:
+        with pytest.warns(ConeSplitLowGainWarning):
+            transport = runner._transport_case(case, transport_core="per-electron")
+        assert transport["segs"]["cone_split"]["weight"].size
+    else:
+        case.pop("cone_split")
+        case["line_roulette"] = LineRoulette(floor=0.5, pilot_histories=2).to_dict()
+        transport = runner._transport_case(case, transport_core="per-electron")
+    tilts = _explicit_tilts(case)
     direct = dict(case)
     for key in ("line_roulette", "cone_split", "mosaic_mc_sampling", "mosaic_mc_fwhm_rad"):
         direct.pop(key, None)
@@ -154,14 +174,11 @@ def test_mosaic_refuses_unqualified_combinations(sampled):
 
 
 @host_backend_only("copy renumbering exercises retained NumPy segments")
-@pytest.mark.parametrize("fiber", [False, True])
-def test_history_roulette_survives_copy_renumbering(fiber):
-    from tests.montecarlo.runner.test_cone_split_option import _with_history_roll
+@pytest.mark.parametrize("mode", ORIENTATION_ROUTES)
+def test_orientation_roulette_survives_copy_renumbering(mode):
     from tests.montecarlo.spectrum.test_line_roulette import _score
 
-    case = _case(True)
-    if fiber:
-        case = _with_history_roll(case)
+    case = {**_orientation_split(24, mode), "line_roulette": _policy(0.5)}
     with pytest.warns(ConeSplitLowGainWarning):
         transport = runner._transport_case(case, transport_core="per-electron")
     segments = transport["segs"]

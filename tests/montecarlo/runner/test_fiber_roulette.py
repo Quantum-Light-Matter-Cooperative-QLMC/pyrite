@@ -20,9 +20,9 @@ from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 from tests.helpers import host_backend_only
 from tests.montecarlo.runner.test_cone_split_option import (
+    ORIENTATION_ROUTES,
     POLICY,
-    _sampled_mosaic_split,
-    _with_history_roll,
+    _orientation_split,
 )
 from tests.montecarlo.runner.test_fiber_streamed_1490 import GRID, _assert_parity, _case
 from tests.montecarlo.runner.test_split_line_roulette import _policy
@@ -30,15 +30,13 @@ from tests.montecarlo.runner.test_split_line_roulette_streamed import _assert_ro
 
 
 def _arm(split, floor, mode="quadrature"):
-    if mode == "quadrature":
+    if mode in ("quadrature", "fiber-mc"):
         case = {**_case(GRID), "Ne": 16, "Ne_brem": 16}
+        if mode == "fiber-mc":
+            case.update(mosaic_mc_fwhm_rad=np.deg2rad(3.5), mosaic_mc_nodes=2)
     else:
-        case = _with_history_roll(_sampled_mosaic_split(16))
+        case = _orientation_split(16, mode)
         case.pop("cone_split")
-        if mode != "joint":
-            case.pop("mosaic_mc_sampling")
-        if mode == "roll":
-            case["mosaic_mc_fwhm_rad"] = None
     if split:
         case["cone_split"] = POLICY.to_dict()
     if floor is not None:
@@ -50,7 +48,7 @@ def _arm(split, floor, mode="quadrature"):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("split", [False, True])
-@pytest.mark.parametrize("mode", ["quadrature", "roll", "roll-mc", "joint"])
+@pytest.mark.parametrize("mode", ["quadrature", "fiber-mc", "roll", "roll-mc", "joint"])
 def test_full_fiber_roulette(split, mode):
     case = _arm(split, 0.5, mode)
     with warnings.catch_warnings(), bin_reduction_override("pairs"):
@@ -139,27 +137,26 @@ def test_screen_fold_matches_direct_rolls(split):
 
 
 @pytest.mark.parametrize("split", [False, True])
-@pytest.mark.parametrize("joint", [False, True])
+@pytest.mark.parametrize("mode", ["roll", "roll-mc", "joint", "quadrature", "fiber-mc"])
 @host_backend_only("scalar orientation reference uses host fp64 reductions")
-def test_history_screen_and_spectrum_match_explicit_orientations(split, joint):
+def test_screen_and_spectrum_match_explicit_orientations(split, mode):
     from pyrite.montecarlo.runner.line_roulette import LineScreen
     from pyrite.montecarlo.spectrum.cxr._fiber_history import HistoryRollSeed
-    from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts
     from tests.montecarlo.runner.test_split_mosaic_roulette import (
         _check_conditional_moments,
         _direct_primary,
+        _explicit_tilts,
     )
     from tests.montecarlo.spectrum.test_line_roulette import _score
 
-    case = _arm(split, 0.5, "joint" if joint else "roll")
+    case = _arm(split, 0.5, mode)
     domain = fiber_domain(case)
     n = case["Ne"]
-    angles = HistoryRollSeed(case["seed"]).for_ids(np.arange(n))
-    tilts = (
-        history_tilts(case["seed"], np.arange(n), case["mosaic_mc_fwhm_rad"], 2)
-        if joint
-        else np.zeros((n, 1, 2))
-    )
+    if mode in ("quadrature", "fiber-mc"):
+        angles = np.tile([np.pi / 12, np.pi / 4], (n, 1))
+    else:
+        angles = HistoryRollSeed(case["seed"]).for_ids(np.arange(n))[:, None]
+    tilts = _explicit_tilts(case)
     base = dict(case)
     for key in (
         "line_roulette",
@@ -181,10 +178,13 @@ def test_history_screen_and_spectrum_match_explicit_orientations(split, joint):
         for basal in (True, False):
             hkls = [h for h in domain.hkls if (h[:2] == (0, 0)) == basal]
             subtotal = np.zeros(n)
-            for i, angle in enumerate(angles):
-                part = dict(base, hkl_list=hkls, azimuth_rad=0 if basal else angle)
-                subtotal[i], value = _direct_primary(part, transport, i, tilts[i])
-                spectra[i] += value
+            for i, rolls in enumerate(angles):
+                orientations = [0.0] if basal else rolls
+                for angle in orientations:
+                    part = dict(base, hkl_list=hkls, azimuth_rad=angle)
+                    contribution, value = _direct_primary(part, transport, i, tilts[i])
+                    subtotal[i] += contribution / len(orientations)
+                    spectra[i] += value / len(orientations)
             assert subtotal.sum() > 0
             mass += subtotal
     np.testing.assert_allclose(screen.mass, mass, rtol=1e-10, atol=1e-12 * mass.max())
@@ -224,24 +224,42 @@ def test_history_reduction_refuses_grouped_flights_and_cascades():
 
 
 @host_backend_only("artifact replay compares host fp64 line reductions")
-def test_joint_roulette_replay_and_restart_boundaries(tmp_path):
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param(mode, marks=pytest.mark.slow) if mode == "quadrature" else mode
+        for mode in ORIENTATION_ROUTES
+    ],
+)
+def test_orientation_roulette_replay_and_restart_boundaries(tmp_path, mode):
     from pyrite.montecarlo.trajectories import read_trajectory_artifact, write_trajectory_artifact
 
-    case = _arm(False, 0.5, "joint")
+    case = _arm(False, 0.5, mode)
     transport = runner._transport_case(case, transport_core="per-electron")
     inputs = {k: v for k, v in transport.items() if k != "segs"}
     path = write_trajectory_artifact(
-        tmp_path / "joint.h5", transport["segs"], case=case, spectrum_inputs=inputs
+        tmp_path / f"{mode}.h5", transport["segs"], case=case, spectrum_inputs=inputs
     )
     artifact = read_trajectory_artifact(path)
-    assert artifact.case["cxr_fiber"] == case["cxr_fiber"]
+    assert artifact.case.get("cxr_fiber") == case.get("cxr_fiber")
+    assert artifact.case.get("mosaic_mc_sampling") == case.get("mosaic_mc_sampling")
     with bin_reduction_override("pairs"):
         expected = runner._spectrum_case(case, transport)
+        assert expected["line_roulette"]["added_mass_variance"] > 0
         for replay in (
             runner.spectrum_from_artifact(artifact),
             runner.stream_spectrum_from_artifact(path, max_segments=1),
         ):
-            _assert_parity(replay, expected, atol_scale=1e-12)
+            if mode in ("mc", "mc-sampled"):
+                np.testing.assert_array_equal(replay["E_grid"], expected["E_grid"])
+                assert replay["brem_lattice_share"] == expected["brem_lattice_share"]
+                for key in ("brem", "brem_wide", "spec_characteristic", "spec"):
+                    scale = np.max(np.abs(expected[key]))
+                    np.testing.assert_allclose(
+                        replay[key], expected[key], rtol=1e-12, atol=1e-12 * scale
+                    )
+            else:
+                _assert_parity(replay, expected, atol_scale=1e-12)
             _assert_roulette_parity(replay, expected)
     with pytest.raises(ValueError, match="without line-scoring roulette"):
         run_case_streamed(case, 5, transport_core="per-electron", checkpoint_dir=tmp_path)
