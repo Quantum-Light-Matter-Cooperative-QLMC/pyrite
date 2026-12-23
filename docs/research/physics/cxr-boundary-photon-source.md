@@ -761,6 +761,74 @@ For phase-sensitive measurements retain the complex field through the
 aperture and trace there. No sampled boundary source, ensemble error bound
 or scattered yield follows from this example.
 
+### Sensitivity to a displaced image
+
+How much weight in a displaced copy of this single-flight screen image
+would change a disk count by 1%? Run
+`pixi run --locked python -m checks.cxr_crossings_2078 --tails`.
+Keep the same 850.6 eV field and translate the integration disk in its
+plane. This is equivalent to shifting the intensity image the opposite
+way. Mix intensities incoherently with weights $1-f$ and $f$. For a
+shifted-to-centered count ratio $r$, the fractional change is $f(r-1)$.
+The last column uses the largest absolute change among 32 equally
+spaced shift directions starting along the polar tangent. A dash means
+even complete replacement fell short of 1% on this grid.
+
+| Disk radius | Shift (µm) | Sampled range of $r$ | Smallest $f$ for 1% |
+| --- | ---: | ---: | ---: |
+| 10 µm | 10 | 0.99773–4.1475 | 0.003177 |
+| 10 µm | 50 | 0.99140–80.416 | 0.0001259 |
+| 10 µm | 500 | 1.0252–8048 | 0.000001243 |
+| 2.922 mm | 10 | 0.99941–1.00058 | — |
+| 2.922 mm | 50 | 0.99695–1.00276 | — |
+| 2.922 mm | 500 | 0.95452–1.01633 | 0.2199 |
+
+For the 10 µm disk, evaluate the spherical field directly at each disk's
+quadrature nodes to resolve the minimum. Increase squared-radius and
+azimuth orders from 2×4 to 4×8. For the large disk increase the shared
+Chebyshev order from 40 to 56 per axis. With the simultaneous increase
+from 16 to 32 shift directions, the finite thresholds changed by less
+than 0.05% relative. One CPU FP64 run took 18.90 s and 282788 KiB peak RSS including the sightline checks below.
+
+At 500 µm, about 1.24 parts per million of displaced image weight can
+change the weak-direct count by 1% in a tested direction. The large disk
+would barely register that mixture. The 1% level is an illustrative
+sensitivity target. These sampled directions give no continuous extremum
+guarantee. The test supplies no probability of displacement, source
+support, or bound on propagation error near the minimum. Translating
+an image also leaves out changes in attenuation and formation that can
+accompany changing the electron trajectory. Do not apply these thresholds
+to the 32-primary band integral.
+
+### Does the weak center persist across energies and primaries?
+
+The same `--tails` run samples the production (002) angular spectrum
+along the center and the sightlines through polar offsets of ±0.5 mm
+at 20 mm. Entries are photons per incident electron per eV per sr.
+Only the second column is monochromatic. The last three average
+850.1–851.1 eV at 64 midpoints. The 250 and 1500 eV endpoints preserve
+the original scorer's line selection and contribute no weight to the
+average. Doubling the midpoint count from 32 changed each mean by less
+than 0.08%.
+
+| History and scoring policy | Center at 850.6 eV | Mean at −0.5 mm | Center mean | Mean at +0.5 mm |
+| --- | ---: | ---: | ---: | ---: |
+| First flight, coherent | 5.568e-13 | 1.296e-8 | 4.677e-11 | 5.861e-11 |
+| First flight, flight-incoherent | 4.158e-14 | 1.296e-8 | 4.637e-11 | 5.924e-11 |
+| Seed 411, flight-incoherent | 3.049e-12 | 1.297e-8 | 4.937e-11 | 6.249e-11 |
+| Seeds 421–436, flight-incoherent | 5.028e-9 | 1.178e-8 | 5.061e-9 | 2.633e-9 |
+| Seeds 437–452, flight-incoherent | 9.471e-9 | 8.972e-9 | 9.508e-9 | 5.474e-9 |
+
+The coherent point reproduces the Fourier witness. The two scoring
+policies differ strongly at the isolated minimum, so compare added
+flights only within the flight-incoherent rows. Energy averaging alone
+raises the coherent center by a factor of 84. In seed 411 the negative
+offset still exceeds the center mean by a factor of 263. In the two
+independent batches the ratios are 2.33 and 0.94. Neither batch has a
+center minimum among these three directions. The single-flight example
+remains a stress test. These small samples cannot establish population
+contrast, a finite-disk response or an ensemble tail tolerance.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete

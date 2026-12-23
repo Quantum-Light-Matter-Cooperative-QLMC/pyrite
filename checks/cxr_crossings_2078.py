@@ -1,8 +1,11 @@
 """Research only. Test a sharp Wigner crossing law on one escaped h-BN flight."""
 
+import argparse
+
 import numpy as np
 from numpy.polynomial import chebyshev
 
+from checks import cxr_batch_411 as batch
 from checks import cxr_flight_sampling_411 as flight
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo.geometry import sample_to_lab_R
@@ -85,33 +88,122 @@ def density(rows, x, y):
     return np.vdot(a, a).real * DISTANCE / length**3
 
 
-def disks(rows, radius, order):
-    """Interpolate screen flux once for all symmetric position/slope offsets."""
-    extent = radius + 0.021
+def shifted_disks(rows, radius, order, offsets):
+    """Integrate screen flux over disks centered at (x, y) offsets in mm."""
+    extent = radius + np.max(np.abs(offsets)) + 0.001
     nodes = chebyshev.chebpts1(order)
     values = np.array([[density(rows, x * extent, y * extent) for y in nodes] for x in nodes])
     transform = chebyshev.chebvander(nodes, order - 1).T * (2 / order)
     transform[0] /= 2
     coefficients = transform @ values @ transform.T
-    # Integrate in squared radius and azimuth, exactly for the interpolant.
+
+    def interpolated(x, y):
+        return chebyshev.chebval2d(x / extent, y / extent, coefficients)
+
+    return integrate_disks(interpolated, radius, order, offsets)
+
+
+def integrate_disks(flux, radius, order, offsets):
+    """Area quadrature in squared radius and azimuth, exact for the interpolant."""
     u, w = np.polynomial.legendre.leggauss(order)
     phi = np.arange(2 * order) * np.pi / order
     ring = radius * np.sqrt((1 + u[:, None]) / 2)
     x, y = ring * np.cos(phi), ring * np.sin(phi)
 
-    def count(offset):
-        flux = chebyshev.chebval2d((x + offset) / extent, y / extent, coefficients)
-        return np.pi * radius**2 * (w @ flux.mean(axis=1)) / 2
+    def count(dx, dy):
+        values = flux(x + dx, y + dy)
+        return np.pi * radius**2 * (w @ values.mean(axis=1)) / 2
 
-    # Independent two-point blurs. 10 um in position and 0.5 mrad in slope.
-    central = count(0)
-    single = (count(-0.01) + count(0.01)) / 2
-    both = (count(-0.02) + 2 * central + count(0.02)) / 4
-    return np.array([central, single, both])
+    return np.array([count(dx, dy) for dx, dy in offsets])
+
+
+def disks(rows, radius, order):
+    """Independent two-point blurs. 10 um in position and 0.5 mrad in slope."""
+    offsets = np.column_stack((np.arange(-2, 3) * 0.01, np.zeros(5)))
+    left, near, central, far, right = shifted_disks(rows, radius, order, offsets)
+    return np.array([central, (near + far) / 2, (left + 2 * central + right) / 4])
+
+
+def mixture_threshold(center, shifted):
+    """Smallest mixture fraction giving a 1% change over the tested offsets."""
+    shifted = np.asarray(shifted)
+    if not (np.isfinite(center) and center > 0 and np.all(np.isfinite(shifted) & (shifted >= 0))):
+        raise ValueError("require positive center and nonnegative finite shifted counts")
+    change = np.max(np.abs(shifted - center))
+    return 0.01 * center / change if change >= 0.01 * center else None
+
+
+def tail_study(rows):
+    """Sensitivity to hypothetical incoherent mixtures of translated screen images."""
+    shifts = np.array([0.01, 0.05, 0.5])
+    for radius, orders in [(0.01, (2, 4)), (2.922, (40, 56))]:
+        for order, n in zip(orders, (16, 32), strict=True):
+            phi = np.arange(n) * (2 * np.pi / n)
+            ring = np.column_stack((np.cos(phi), np.sin(phi)))
+            offsets = np.vstack([np.zeros((1, 2)), *(s * ring for s in shifts)])
+            if radius == 0.01:
+                # Resolve the minimum locally instead of interpolating across 100 disk radii.
+                flux = np.vectorize(lambda x, y: density(rows, x, y), otypes=[float])
+                counts = integrate_disks(flux, radius, order, offsets)
+            else:
+                counts = shifted_disks(rows, radius, order, offsets)
+            center = counts[0]
+            print("radius mm, order, directions, center", radius, order, n, center)
+            for shift, values in zip(shifts, counts[1:].reshape(-1, n), strict=True):
+                threshold = mixture_threshold(center, values)
+                print(
+                    "shift mm, min/max ratio, fraction for 1%",
+                    shift,
+                    values.min() / center,
+                    values.max() / center,
+                    threshold,
+                    flush=True,
+                )
+
+
+def sightlines(rows, samples, *, coherent=False):
+    """Point and 1 eV mean angular densities at three polar offsets, per electron."""
+    # Preserve the broad line selection of field(), even for near-null wing values.
+    energies = np.r_[250.0, ENERGY + np.arange(-samples, samples + 1) / (2 * samples), 1500.0]
+    result = []
+    for dx in (-0.5, 0.0, 0.5):
+        point = DISTANCE * AXIS + dx * X
+        spectrum = flight.mc_cxr_spectrum(
+            rows,
+            energies,
+            **dict(flight.PARAMS, hkl_list=[(0, 0, 2)]),
+            n_hat=(point / np.linalg.norm(point)) @ ROTATION,
+            coherent=coherent,
+            node_support_cutoff=None,
+        )[1:-1]
+        result.append([spectrum[samples], np.mean(spectrum[1::2])])
+    return np.array(result)
+
+
+def averaging_study(primary, first):
+    """Separate energy averaging from changing policy or adding flights."""
+    groups = [("first coherent", first, True), ("first", first, False), ("411", primary, False)]
+    for seed in (421, 437):
+        rows, _, _ = batch.pack([flight.prefix(None, seed=s) for s in range(seed, seed + 16)])
+        groups.append((f"{seed}-{seed + 15}", rows, False))
+    for label, rows, coherent in groups:
+        for samples in (32, 64):
+            values = sightlines(rows, samples, coherent=coherent)
+            if coherent:
+                np.testing.assert_allclose(values[1, 0], witness(first)[1], rtol=1e-8, atol=0)
+            print(label, samples, "point and mean per eV sr electron", values)
 
 
 def main():
-    rows = flight.select(flight.prefix(seed=411), slice(1))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tails", action="store_true", help="compare translated screen images")
+    args = parser.parse_args()
+    primary = flight.prefix(None, seed=411)
+    rows = flight.select(primary, slice(1))
+    if args.tails:
+        averaging_study(primary, rows)
+        tail_study(rows)
+        return
     cross, mass = witness(rows)
     print("cross, mass, ratio", cross, mass, cross / mass, flush=True)
     assert cross > mass
