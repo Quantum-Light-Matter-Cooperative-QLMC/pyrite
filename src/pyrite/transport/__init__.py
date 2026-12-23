@@ -1,6 +1,6 @@
 """Advanced transport and saved-trajectory analysis.
 
-All listed exports are advanced-stable; ``Trajectories`` is the typed
+Except for experimental dose scoring, exports are advanced-stable; ``Trajectories`` is the typed
 product ``pyrite.score_spectra`` scores (#1162). Case remains a supported lowered record;
 prefer Scene and pyrite.simulate for full-scene calculations. Segment positions
 and lengths use angstroms, electron energies keV; summary units are in column
@@ -16,6 +16,8 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pyrite.campaign.dose import DoseResult as DoseResult
+    from pyrite.campaign.dose import score_dose as score_dose
     from pyrite.campaign.trajectories import simulate_trajectories as simulate_trajectories
     from pyrite.campaign.trajectory_product import Trajectories as Trajectories
     from pyrite.montecarlo.case import Case as Case
@@ -32,6 +34,8 @@ if TYPE_CHECKING:
     from pyrite.scoring import ScoringRefusedError as ScoringRefusedError
 
 _EXPORTS = {
+    "DoseResult": ("pyrite.campaign.dose", "DoseResult"),
+    "score_dose": ("pyrite.campaign.dose", "score_dose"),
     "Case": ("pyrite.montecarlo.case", "Case"),
     "simulate_trajectories": ("pyrite.campaign.trajectories", "simulate_trajectories"),
     "Trajectories": ("pyrite.campaign.trajectory_product", "Trajectories"),
@@ -46,6 +50,8 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "DoseResult",
+    "score_dose",
     "Case",
     "simulate_trajectories",
     "Trajectories",

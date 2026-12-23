@@ -1549,3 +1549,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** Rotated copies, stale binding and rejection of unsupported shapes.
 - **Anchor:** `tests/campaign/test_cad.py`.
 - **Notes:** Independent checks passed after rejecting tilted support geometry. Recognition applies to the transferred XDE solid.
+
+## `electron-local-dose`
+
+- **Claim:** Mean local collisional energy per sampled primary divided by intersected material mass estimates voxel dose under the local electron approximation.
+- **Code:** `campaign/dose.py::score_dose`
+- **Source:** [IAEA, Radiation Oncology Physics §2.5, Eq. (2.10)](https://www-pub.iaea.org/mtcd/publications/pdf/pub1196_web.pdf#page=87), SI elementary charge, PyRITE midpoint row contract and `shell-secondary-transport`.
+- **Equation:** $D_v=1.602176634\times10^{-16}\sum_h E_{hv}/(N m_v)$ for keV and kg. Each row contributes its continuous loss times the voxel chord fraction plus any endpoint cutoff residual and unlaunched kinetic energy.
+- **Assumptions:** Uncoupled planar electron histories, uniform continuous loss per straight row, local cutoff approximation, reserved binding excluded, independent primaries including misses.
+- **Limiting cases:** A fully contained stopped electron without binding deposits its incident energy. Vacuum has no dose.
+- **Status:** anchored
+- **Checks:** Analytic chord and endpoint partitions, history closure and mass conversion.
+- **Anchor:** `tests/campaign/test_dose.py`; [derivation](beam-transport/electron-local-dose.md)
+- **Notes:** This estimator excludes coupled radiation and does not model relaxation.

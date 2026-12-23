@@ -17,6 +17,7 @@ beam-energy-spread-injection
 beam-phase-space-injection
 beam-phase-space-metrics
 trajectory-depth-loss-profile
+electron-local-dose
 photon-scene-navigation
 photon-history-queue
 photon-charged-coupling
