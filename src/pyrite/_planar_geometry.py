@@ -391,13 +391,20 @@ def solid_angle_sr(width_mm: float, height_mm: float, distance_mm: float) -> flo
 
     The source lies on the rectangle normal through its centre. The result
     tends to ``width * height / distance²`` in the far field.
+
+    Validation: planar-face-solid-angle
     """
     a, b, d = 0.5 * width_mm, 0.5 * height_mm, float(distance_mm)
     return float(4.0 * np.arctan(a * b / (d * np.sqrt(a * a + b * b + d * d))))
 
 
 def _triangle_solid_angle_sr(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
-    """Return the unsigned solid angle [sr] of a source-to-corner triangle."""
+    """Return the unsigned solid angle [sr] of a source-to-corner triangle.
+
+    Source: Van Oosterom and Strackee, IEEE Trans. Biomed. Eng. 30, 125 (1983).
+
+    Validation: planar-face-solid-angle
+    """
     denominator = (
         np.linalg.norm(a) * np.linalg.norm(b) * np.linalg.norm(c)
         + np.dot(a, b) * np.linalg.norm(c)
@@ -414,7 +421,10 @@ def _rectangle_solid_angle_sr(
     width_mm: float,
     height_mm: float,
 ) -> float:
-    """Return the exact point-source solid angle [sr] of a planar rectangle."""
+    """Return the exact point-source solid angle [sr] of a planar rectangle.
+
+    Validation: planar-face-solid-angle
+    """
     distance = float(np.linalg.norm(center_mm))
     normal = np.cross(x_axis, y_axis)
     if np.isclose(abs(np.dot(center_mm / distance, normal)), 1.0, rtol=0.0, atol=1.0e-14):
@@ -477,7 +487,7 @@ def planar_rays(
     plane of ``size_mm = (width_x, height_y)`` instead uses its exact
     finite-rectangle solid angle.
 
-    Validation: positioned-filter-attenuation
+    Validation: planar-face-solid-angle, positioned-filter-attenuation
     """
     center = np.asarray(pose.center_mm)
     x_axis = np.asarray(pose.x_axis)

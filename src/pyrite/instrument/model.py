@@ -188,6 +188,10 @@ class FilterPlate:
         -------
         numpy.ndarray
             Array with shape ``(8, 3)`` and units mm.
+
+        Notes
+        -----
+        Validation: positioned-filter-attenuation
         """
         center = np.asarray(self.pose.center_mm)
         x_axis = np.asarray(self.pose.x_axis)
@@ -417,7 +421,15 @@ class PlanarDetector:
         )
 
     def scalar_detector(self) -> Detector:
-        """Project physical geometry onto unchanged legacy source-case fields."""
+        """Project physical geometry onto unchanged legacy source-case fields.
+
+        The solid angle is the far-field ``A cos(tilt) / d**2`` and the polar span is
+        the spread of the four corner polar angles. The span is first order in
+        size/distance and collapses to about zero for a face centred on the lab z axis,
+        where all corners share one polar angle.
+
+        Validation: planar-scalar-projection
+        """
         center = np.asarray(self.pose.center_mm)
         distance = float(np.linalg.norm(center))
         direction = center / distance

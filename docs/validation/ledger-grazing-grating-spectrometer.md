@@ -15,7 +15,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `alexs-qe-absorption`
 
 - **Claim:** Beer-Lambert absorption-efficiency QE, `QE(E) = peak·(1−exp(−t/L_abs(E)))`
-- **Code:** `detectors/grating.py::qe_absorption`
+- **Code:** `detectors/grating.py::qe_absorption`; `detectors/alexs_response.py::quantum_efficiency`
 - **Source:** Beer-Lambert / Henke `f₂` convention with Chantler/FFAST tabulation (via `crystallography.absorption_length_ang`, same as `absorption-length`)
 - **Status:** rederived
 - **Checks:** units (dimensionless, [0,1]) confirmed; thin/thick limiting cases (QE→peak·t/L_abs and QE→peak) independently re-derived from exponential attenuation and numerically spot-checked (thin-limit linear approx vs exact: rel diff 2.2e-6 at E=900 eV); independent from-scratch re-derivation bitwise-matches the code across E=200-8000 eV
@@ -45,10 +45,69 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `grating-slit-image-width`
 
 - **Claim:** a slit of width $w$ at entrance arm $r$ images at fixed $\lambda$ to $\Delta\beta=w\cos\alpha/(r\cos\beta)$, i.e. width $w'=w(\cos\alpha/\cos\beta)(r'/r)$ normal to the ray and $w'/\cos(\beta-\beta_H)$ on the focal plane; each column's point-slit flux is convolved with rect(width) ⊗ rect(pixel) ⊗ optional Gaussian of FWHM $|ds/d\lambda|\,\lambda/R$, conserving flux
-- **Code:** `detectors/grating_image.py::{slit_image_width_mm, slit_image_pixels}`
+- **Code:** `detectors/grating_image.py::{slit_image_width_mm, slit_image_pixels}`; `detectors/grating_image.py::{AlongSlitSpread,detected_image_2d,alexs_spectrometer_image}`
 - **Source:** differential of the grating equation $\cos\alpha\,d\alpha+\cos\beta\,d\beta=0$ (Samson & Ederer, *Vacuum Ultraviolet Spectroscopy*, Academic 2000); focal-plane map of `flat-field-focal-plane`; closed-form CDF of a rect ⊗ rect ⊗ Gaussian kernel
 - **Status:** anchored
 - **Checks:** width equals the anamorphic formula (with the plane-tilt factor, and exactly $w'$ at normal incidence on the plane) for the flat-field and explicit-distance maps; $w=0$ returns the point-slit dispersion exactly and $w\to0$ converges to it; flux conserved to $10^{-10}$ with and without aberration; a delta line through a wide slit images to the predicted rect width. 2026-11-10 fresh-context re-derivation matches term by term (antiderivatives against quadrature to $10^{-12}$, width against a ray-level finite difference, aberration sigma against $ds/dE$, flux to $10^{-16}$, full image against brute-force convolution within the documented per-column kernel variation)
 - **Anchor:** `tests/detectors/test_grating_image.py::test_slit_image_width_matches_anamorphic_formula`, `::test_slit_image_width_explicit_distance_map`, `::test_zero_width_slit_is_the_point_slit_dispersion`, `::test_narrow_slit_converges_to_point_slit`, `::test_slit_convolution_conserves_flux_and_broadens`, `::test_rect_kernel_width_on_a_single_line`
 - **Notes:** the kernel width is evaluated at each pixel column's focal-plane position and the source pixel is taken uniform across its pitch. Along-slit capture (`AlongSlitSpread`, `detected_image_2d`) is a normalization, not a separate claim: the image's row sum equals the 1D image times the capture fraction (`::test_2d_image_row_sum_is_1d_times_capture`). First order in $w/r$ with the slit normal to the incident chief ray; under an explicit `distance_mm` a scalar `slit_image_width_mm` call takes $\beta_\mathrm{ref}=\beta$, so pass `beta_ref_rad` when comparing with an image. Finite-source and slit-plane kernels are #1076. [Derivation](detectors/grating-slit-image-width.md).
 
+## `grating-equation-dispersion`
+
+- **Claim:** $\sin\beta=m\lambda/d-\sin\alpha$ with $\lambda=hc/E$, and $d\beta/d\lambda=m/(d\cos\beta)$
+- **Code:** `detectors/grating.py::{wavelength_angstrom,groove_spacing_angstrom,Grating.diffraction_angle_rad,Grating.angular_dispersion_rad_per_angstrom}`
+- **Source:** reflection-grating equation; Samson and Ederer, *Vacuum Ultraviolet Spectroscopy* (2000)
+- **Assumptions:** plane grating with uniform groove spacing; rays in the dispersion plane
+- **Limiting cases:** $m=0$ is specular; evanescent orders return NaN
+- **Status:** filtered
+- **Checks:** independent CODATA evaluation; finite-difference dispersion; specular and evanescent cases
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_grating_equation_dispersion_and_resolving_power`; `tests/detectors/test_grating.py::test_zero_order_is_specular`; `tests/detectors/test_grating.py::test_evanescent_orders_are_nan`
+- **Notes:** Angles are measured from the grating normal.
+
+## `grating-flux-remap`
+
+- **Claim:** a spectrum maps to focal-plane density $I(x)=S(E)/|dx/dE|$ with $x=L\tan(\beta-\beta_\mathrm{ref})$, and each pixel takes the integral of $I$ over its width
+- **Code:** `detectors/grating.py::{detector_position_mm,disperse_spectrum,bin_to_pixels,detected_image}`
+- **Source:** change of variables with conserved flux; ray–plane intersection
+- **Assumptions:** one diffraction order; point slit; monotonic $x(E)$
+- **Limiting cases:** light outside the sensor is dropped; a fully contained profile keeps its integral
+- **Status:** filtered
+- **Checks:** flux conservation; line position; sensor clipping
+- **Anchor:** `tests/detectors/test_grating.py::test_disperse_spectrum_conserves_flux_and_localizes_line`; `tests/detectors/test_grating.py::test_bin_to_pixels_conserves_flux_when_fully_contained`; `tests/detectors/test_grating.py::test_bin_to_pixels_clips_light_outside_sensor`
+- **Notes:** The Jacobian is a finite difference on the supplied energy grid. The flat-field map is `flat-field-focal-plane`; finite slits are `grating-slit-image-width`.
+
+## `grating-pixel-resolving-power`
+
+- **Claim:** the one-pixel resolving power is $\lambda/\Delta\lambda=\lambda\,L\,(d\beta/d\lambda)/[p\cos^2(\beta-\beta_\mathrm{ref})]$
+- **Code:** `detectors/grating.py::resolving_power`
+- **Source:** derivative of $x=L\tan(\beta-\beta_\mathrm{ref})$ with `grating-equation-dispersion`
+- **Assumptions:** pixel pitch is the only broadening
+- **Limiting cases:** zero for $m=0$; inversely proportional to pitch
+- **Status:** filtered
+- **Checks:** finite-difference focal-plane shift
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_grating_equation_dispersion_and_resolving_power`
+- **Notes:** Slit width, aberrations and charge diffusion are excluded, so this is an upper limit on instrument resolution.
+
+## `grating-throughput`
+
+- **Claim:** grating throughput is the tabulated absolute efficiency when one is supplied, otherwise coating reflectivity times a constant groove efficiency
+- **Code:** `detectors/grating.py::{Grating.throughput,coating_number_density_per_ang3}`
+- **Source:** `grazing-reflectivity`; vendor absolute-efficiency definition; $n=\rho N_A/A$ for the coating
+- **Assumptions:** a vendor absolute efficiency already contains the coating reflectivity
+- **Limiting cases:** zero outside the tabulated band; unit groove efficiency gives the bare coating
+- **Status:** filtered
+- **Checks:** curve applied once; zero outside its band; unchanged product without a curve
+- **Anchor:** `tests/detectors/test_grating.py::test_throughput_unchanged_without_efficiency_curve`; `tests/detectors/test_grating.py::test_efficiency_curve_is_applied_once_without_fresnel`; `tests/detectors/test_grating.py::test_efficiency_curve_is_zero_outside_its_band`
+- **Notes:** The constant groove efficiency is a placeholder, not a diffraction calculation.
+
+## `grating-ccd-diffusion-blur`
+
+- **Claim:** the physical CCD image multiplies the spectrum by $\mathrm{QE}(E)$ and blurs the pixel image with one Gaussian of $\sigma(\bar E)$, where $\bar E$ is the flux-weighted mean energy
+- **Code:** `detectors/grating.py::detected_image_physical`
+- **Source:** `alexs-qe-absorption`; `alexs-charge-diffusion`; `grating-flux-remap`
+- **Assumptions:** charge spread is effectively constant over the detected band
+- **Limiting cases:** $\sigma\to0$ gives the QE-weighted image without blur
+- **Status:** filtered
+- **Checks:** agreement with the manual chain; flux redistribution between pixels
+- **Anchor:** `tests/detectors/test_grating.py::test_detected_image_physical_matches_manual_qe_dispersion_bin`; `tests/detectors/test_grating.py::test_detected_image_physical_blur_redistributes_flux_across_pixels`
+- **Notes:** One width per frame is inaccurate for a broad spectrum. Bias and entrance-window peak are placeholders.

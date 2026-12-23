@@ -18,6 +18,7 @@ detector-slit-acceptance
 detector-eaglexo
 detector-line-broadening
 detector-timepix
+eaglexo-energy-redistribution
 flat-field-focal-plane
 grating-slit-image-width
 grazing-reflectivity
@@ -25,5 +26,11 @@ optical-instrument-observable
 optical-phase-retrieval
 pixel-acquisition-counting
 pixel-angular-interpolation
+planar-face-solid-angle
 positioned-filter-attenuation
+si-counting-resolution
+si-sensor-absorption
+timepix-charge-diffusion
+timepix-charge-sharing
+timepix-event-redistribution
 ```

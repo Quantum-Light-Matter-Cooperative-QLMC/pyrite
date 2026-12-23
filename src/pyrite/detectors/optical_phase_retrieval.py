@@ -272,6 +272,8 @@ class MinimalPhaseReconstruction:
     in-band minima of ``|f|`` (heuristic, relative to the adjacent peaks):
     candidate zeros near the real axis whose half plane (and hence the
     profile) is not identified.
+
+    Validation: optical-phase-retrieval
     """
 
     energy_eV: np.ndarray

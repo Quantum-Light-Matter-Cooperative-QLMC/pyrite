@@ -143,6 +143,8 @@ def geometry(sensor=DEFAULT_SENSOR, distance_m=None):
     Fields: ``domega_sr`` (knob 1, the solid angle), ``dtheta_obs_deg`` (the
     polar angular span 2 arctan((h/2)/d), used by the line-broadening model),
     plus the descriptive ``sensor``, ``active_mm`` and ``distance_m`` echoed back.
+
+    Validation: planar-face-solid-angle
     """
     if sensor not in SENSORS:
         raise ValueError(f"unknown sensor {sensor!r} (have {list(SENSORS)})")
@@ -171,7 +173,10 @@ def sweep_geometry(sensor=DEFAULT_SENSOR, distance_m=None):
                       **eaglexo_response.sweep_geometry("4240", distance_m=0.25))
 
     Returns ``{"domega_sr": ..., "dtheta_obs_deg": ...}`` only (no extra keys, so
-    it splats without tripping the Sweep constructor)."""
+    it splats without tripping the Sweep constructor).
+
+    Validation: planar-face-solid-angle
+    """
     g = geometry(sensor, distance_m)
     return {"domega_sr": g["domega_sr"], "dtheta_obs_deg": g["dtheta_obs_deg"]}
 
@@ -185,8 +190,8 @@ def _tail_slope(Et, col, lo=4000.0):
     log-log fit to the table above ``lo`` eV. Used to continue QE past the table
     ceiling: in that clean roll-off the sensor is optically thin, QE ~ mu ~ a
     power law (~E^-2.3 for Si here), so a fit to the measured roll-off is a
-    sturdier extrapolant than a fresh Henke evaluation -- which is unavailable
-    above ~30 keV anyway (the same ceiling the SDD window-QE fix hit)."""
+    sturdier extrapolant than the absorption model, whose active thickness is a
+    placeholder."""
     m = Et >= lo
     return float(np.polyfit(np.log(Et[m]), np.log(np.clip(col[m], 1e-6, None)), 1)[0])
 
@@ -195,7 +200,10 @@ def load_qe_table(path=_QE_PATH):
     """Load the digitized datasheet QE table -> (E_eV, QE_BN, QE_BEN, slope_BN,
     slope_BEN); QE columns are fractions in [0, 1] (the file stores percent) and
     the slopes are the high-energy roll-off indices for the >29 keV tail. Cached
-    after the first read."""
+    after the first read.
+
+    Validation: eaglexo-quantum-efficiency
+    """
     global _QE_CACHE
     if _QE_CACHE is None:
         d = np.genfromtxt(path, delimiter=",", comments="#")
@@ -217,10 +225,12 @@ def qe(E_eV, coating="BN"):
         QE(E) = QE(E_max) * (E / E_max)^slope (slope ~ -2.3, see _tail_slope).
         Anchored to the last tabulated point, so it is continuous; this keeps
         detected brem finite out to a 30-60 keV beam rather than clipping it to
-        zero at the table edge. (A Henke 1/L_abs tail can't be used here -- the
-        f2 tables stop at ~30 keV, exactly where we need the extrapolation.)
+        zero at the table edge.
 
-    Accepts scalars or arrays; returns the same shape."""
+    Accepts scalars or arrays; returns the same shape.
+
+    Validation: eaglexo-quantum-efficiency
+    """
     reject_quantity(E_eV, field="E_eV", unit="eV")
     E = np.asarray(E_eV, dtype=float)
     Et, bn, ben, sl_bn, sl_ben = load_qe_table()
@@ -241,8 +251,13 @@ def qe_absorption_model(E_eV, active_um=None, peak=0.93):
     shapes the measured soft-X-ray response and the Si-K notch), but it
     reproduces the high-energy roll-off and lets you retune the sensor thickness
     or model a different back-thinning. ``peak`` caps it for entrance reflection
-    / incomplete collection. Valid where Henke f2 is tabulated (~30 eV - 30 keV);
-    outside that it returns 0 (NaN guarded), so restrict overlays to that range."""
+    / incomplete collection. Returns 0 outside the tabulated f2 range (about 1 eV
+    to 966 keV).
+
+    Limits: ``peak * t / L_abs`` for a thin layer and ``peak`` for a thick one.
+
+    Validation: si-sensor-absorption
+    """
     reject_quantity(E_eV, field="E_eV", unit="eV")
     reject_quantity(active_um, field="active_um", unit="um")
     t = ACTIVE_SI_UM if active_um is None else active_um
@@ -261,7 +276,13 @@ def energy_fwhm_eV(E_eV, n_pix=4):
         FWHM = 2.3548 * W_Si * sigma_N.
     ~60 eV at 1 keV for n_pix=4 -- Fano/read-limited, i.e. far better than the
     Timepix ToT and roughly sqrt(E)-shaped. Irrelevant in plain integrating
-    mode; used only when EagleResponse.apply(resolve_energy=True)."""
+    mode; used only when EagleResponse.apply(resolve_energy=True).
+
+    Limits: ``n_pix = 0`` leaves the Fano width; ``E -> 0`` leaves the read-noise
+    width.
+
+    Validation: si-counting-resolution
+    """
     reject_quantity(E_eV, field="E_eV", unit="eV")
     E = np.asarray(E_eV, dtype=float)
     var_e = FANO_SI * (E / W_EHP_EV) + n_pix * READ_NOISE_E**2  # [e-^2]
@@ -320,6 +341,16 @@ class EagleResponse:
             units. With ``return_outside=True``, returns
             ``(density, (below, above))`` where the latter values have units
             of the input density times eV.
+
+        Notes
+        -----
+        Known approximation: ``resolve_energy`` applies one kernel width, the grid
+        median of :func:`energy_fwhm_eV`, at every energy. The result therefore
+        depends on grid extent and node spacing, and is too broad below the median
+        energy and too narrow above it. On a graded grid whose cells exceed about
+        1.5 sigma the kernel also overcounts, so detected mass is not conserved.
+
+        Validation: eaglexo-energy-redistribution
         """
         spec = prep_spectrum(spec, self.E, "eaglexo_response")
         det = spec * self.qe
@@ -327,7 +358,7 @@ class EagleResponse:
             fwhm = float(np.median(energy_fwhm_eV(self.E, self.n_pix)))
             return convolve_detector(
                 self.E, det, fwhm, return_outside=return_outside
-            )  # ~const, sqrt(E)-weak
+            )  # one grid-median width; see the docstring
         if return_outside:
             return det, (0.0, 0.0)
         return det
@@ -357,7 +388,13 @@ class EagleResponse:
         the input flux units times charge in elementary charges e, per eV
         (e.g. e/eV/s/nA for a Phs/eV/s/nA input). The number is a charge in
         units of e (Pint ``elementary_charge``, 1 e = 1.602176634e-19 C), not a
-        dimensionless electron count."""
+        dimensionless electron count.
+
+        Limits: ``QE = 0`` gives no charge; one absorbed photon of energy ``W_Si``
+        gives one electron.
+
+        Validation: eaglexo-collected-charge
+        """
         det = self.apply(spec)  # detected photon density [Phs/eV/...]
         return det * (self.E / W_EHP_EV)  # -> charge [e] per eV
 
@@ -370,7 +407,10 @@ class EagleResponse:
         This is the scalar "brightness" the CCD reports for a spectrum -- no
         energy information survives, just collected charge. Multiply by the beam
         current [nA] and the exposure [s] to get the charge accumulated [e], and
-        compare to :data:`FULL_WELL_E` (also in e) for saturation."""
+        compare to :data:`FULL_WELL_E` (also in e) for saturation.
+
+        Validation: eaglexo-collected-charge
+        """
         return float(np.trapezoid(self.charge_density(spec), self.E))
 
 
@@ -422,7 +462,10 @@ def poisson_counts(
     Gaussian on each bin (sigma in counts = sqrt(n_pix_line) * READ_NOISE / N_eh
     per photon-equivalent, plus dark over the exposure) -- usually negligible
     next to photon Poisson for these rates, off by default.
-    Returns (counts_per_bin, expected_per_bin): the integer draw and its mean."""
+    Returns (counts_per_bin, expected_per_bin): the integer draw and its mean.
+
+    Validation: detector-poisson-counts
+    """
     reject_quantity(E_grid_eV, field="E_grid_eV", unit="eV")
     reject_quantity(time_s, field="time_s", unit="s")
     rng = np.random.default_rng() if rng is None else rng

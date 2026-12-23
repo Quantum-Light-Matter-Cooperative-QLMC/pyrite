@@ -45,6 +45,8 @@ class CalibratedJonesElement:
     ``element_id`` and ``calibration_provenance`` identify the physical part
     and its measurement; neither may be empty. ``max_half_angle_rad`` is the
     largest collected-ray angle to the element normal covered by the data.
+
+    Validation: optical-wavefront-propagation
     """
 
     element_id: str

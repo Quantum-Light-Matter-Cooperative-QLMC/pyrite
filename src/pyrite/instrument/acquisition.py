@@ -211,7 +211,10 @@ class AcquisitionBatch:
         return np.sum(self.counts, axis=-1)
 
     def window_counts(self, energy_range_eV: tuple[float, float]) -> np.ndarray:
-        """Sum complete half-open reporting bins between two configured edges."""
+        """Sum complete half-open reporting bins between two configured edges.
+
+        Validation: pixel-acquisition-counting
+        """
         low, high = map(float, energy_range_eV)
         if not math.isfinite(low) or not math.isfinite(high) or low >= high:
             raise ValueError("energy_range_eV must be a finite increasing pair")
@@ -424,7 +427,10 @@ def _finish_acquisition(
 
 
 def combine_acquisitions(batches: Sequence[AcquisitionBatch]) -> AcquisitionBatch:
-    """Add independently scored component batches without redrawing totals."""
+    """Add independently scored component batches without redrawing totals.
+
+    Validation: pixel-acquisition-counting
+    """
     resolved = tuple(batches)
     if not resolved:
         raise ValueError("combine_acquisitions requires at least one batch")

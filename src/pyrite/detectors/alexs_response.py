@@ -69,7 +69,10 @@ ALEXS_SENSORS: dict[str, AlexsSensor] = {
 
 
 def read_noise_e(readout_rate_hz: float) -> float:
-    """Datasheet read noise [e- RMS] at one of the specified readout rates."""
+    """Datasheet read noise [e- RMS] at one of the specified readout rates.
+
+    Validation: alexs-adu-conversion
+    """
     for rate, noise in READ_NOISE_E_BY_RATE_HZ.items():
         if np.isclose(float(readout_rate_hz), rate, rtol=1.0e-9, atol=0.0):
             return noise
@@ -80,7 +83,10 @@ def read_noise_e(readout_rate_hz: float) -> float:
 
 
 def gain_adu_per_e(gain_mode: str) -> float:
-    """ADC gain [ADU/e-] for a named ALEX-s gain mode."""
+    """ADC gain [ADU/e-] for a named ALEX-s gain mode.
+
+    Validation: alexs-adu-conversion
+    """
     try:
         return GAIN_ADU_PER_E[gain_mode]
     except KeyError:
@@ -97,6 +103,8 @@ def quantum_efficiency(E_eV, qe_curve: TabulatedEfficiency | None = None) -> np.
     Beer-Lambert fallback ``qe_absorption(E, active_um=EPI_THICKNESS_UM)``
     applies (the ``alexs-qe-absorption`` claim): an approximation whose
     entrance-window peak is a placeholder, not the vendor curve.
+
+    Validation: alexs-adu-conversion, alexs-qe-absorption
     """
     if qe_curve is not None:
         return qe_curve(E_eV)

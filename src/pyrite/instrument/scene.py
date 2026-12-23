@@ -53,7 +53,10 @@ def scene_payload(
 
 
 def detector_corners_mm(detector: PlanarDetector) -> np.ndarray:
-    """Return detector face corners in lab mm, counterclockwise in local axes."""
+    """Return detector face corners in lab mm, counterclockwise in local axes.
+
+    Validation: planar-face-solid-angle
+    """
     center = np.asarray(detector.pose.center_mm)
     x = np.asarray(detector.pose.x_axis)
     y = np.asarray(detector.pose.y_axis)

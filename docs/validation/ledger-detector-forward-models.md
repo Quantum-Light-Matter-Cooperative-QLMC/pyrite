@@ -35,7 +35,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `positioned-filter-attenuation`
 
 - **Claim:** primary photons reaching pixel centre `p` through finite plates have factor `T_p(E) = exp[-Σ_j μ_j(E)ℓ_pj]`, where each `ℓ_pj` is the exact source-to-pixel ray length inside plate `j`; pixel flux is `F_p(E) = I_q(p)(E) ΔΩ_p T_p(E)`
-- **Code:** `materials/attenuation.py::linear_attenuation_inv_mm`; `_planar_geometry.py::planar_rays`; `instrument/geometry.py::{ray_box_path_lengths,_round_paths,_boolean_paths}`; `instrument/attenuation.py::primary_transmission`
+- **Code:** `materials/attenuation.py::linear_attenuation_inv_mm`; `_planar_geometry.py::planar_rays`; `instrument/geometry.py::{ray_box_path_lengths,_round_paths,_boolean_paths}`; `instrument/attenuation.py::primary_transmission`; `instrument/attenuation.py::attenuation_matrix`; `instrument/geometry.py::{planar_detector_rays,filter_path_lengths}`; `instrument/model.py::FilterPlate.corners_mm`
 - **Source:** Bouguer--Beer exponential attenuation; `μ_j` is the narrow-beam total of `narrow-beam-total-attenuation`, sourced from EPDL2025 since issue #274 (Henke et al. 1993 `f₂` convention / Chantler tabulation before it)
 - **Status:** rederived
 - **Checks:** implementation-side units, positive optical depth, zero-filter identity, uncovered-ray identity, normal-incidence thickness, compound additivity, plate-order invariance; fresh-context derivation and external numerical oracle pending
@@ -45,7 +45,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `detector-eaglexo`
 
 - **Claim:** `solid_angle(Ω) × QE(E)` CCD operator
-- **Code:** `detectors/eaglexo_response.py::EagleResponse`
+- **Code:** `detectors/eaglexo_response.py::EagleResponse`; `detectors/spec.py::EagleXO`
 - **Source:** `eaglexo_qe.csv`
 - **Status:** filtered
 - **Checks:** units, zero/far-field limits, exact rectangular solid angle, QE bounds/tail continuity, and single ownership of `Ω` checked
@@ -55,7 +55,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `detector-timepix`
 
 - **Claim:** Si charge model, diffusion, ~1.9 keV counting threshold
-- **Code:** `detectors/timepix_response.py::TimepixResponse`
+- **Code:** `detectors/timepix_response.py::{TimepixResponse,TimepixResponse._input_channel_masses,TimepixResponse.apply_native}`; `detectors/spec.py::Timepix3`
 - **Source:** Henke `f₂` convention, Chantler/FFAST tabulation via xraydb (Si)
 - **Status:** unverified
 - **Checks:** native measured-bin batch application matches one-spectrum application; output bins are explicit and nonnegative; detected event mass cannot exceed incident event mass in the focused regression; source cells split by overlap onto the same fixed input channels in both scoring paths; an exactly represented line has partition-independent native mass, and Gaussian native counts on uniform and resonance-local axes agree within 1e-5
@@ -65,7 +65,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `pixel-acquisition-counting`
 
 - **Claim:** accepted event mass per incident electron scales to expected counts with $N_e=t_{exp}f_{rep}Q_{bunch}10^{-12}/e$; reporting bins plus disjoint underflow, overflow, and below-cut channels conservatively partition native measured event mass
-- **Code:** `instrument/acquisition.py::electron_count`; `instrument/acquisition.py::score_acquisition`
+- **Code:** `instrument/acquisition.py::electron_count`; `instrument/acquisition.py::score_acquisition`; `instrument/acquisition.py::{AcquisitionBatch.window_counts,combine_acquisitions}`
 - **Source:** SI definitions of coulomb, picocoulomb, hertz, and the exact elementary charge; `scipy.constants.elementary_charge`
 - **Status:** rederived
 - **Checks:** units; analytic one-electron-per-bunch normalization; exact zero-charge limit; hand-computed fractional-overlap partition; component-additive totals; fixed-seed selection/chunk invariance; 2026-11-11 fresh-context re-derivation matches: N_e equals exact-rational references (relative difference 0); 2000 random layouts agree with an independent loop reference to 8.9e-16 and conserve mass to 4e-16; [write-up](detectors/pixel-acquisition-counting.md)
@@ -75,7 +75,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `pixel-angular-interpolation`
 
 - **Claim:** under `PixelScorer(reconstruction="bilinear_tile")` pixel `p` takes intrinsic density `I_p(E) = Σ_k w_pk I_k(E)` over at most four angular tiles, with separable weights `w_pk = (1-t_y)(1-t_x), (1-t_y)t_x, t_y(1-t_x), t_y t_x`; `t_x = clip((x_p - X_j)/(X_{j+1} - X_j), 0, 1)` (and `t_y` likewise), where `x_p` is pixel `p`'s detector-local centre coordinate and knot `X_j` is the mean over tile rows of the local `x` of tile column `j`'s detector-plane intersections `t d_k`, `t = (c·n)/(d_k·n)`, of the tile representative directions `d_k`; pixel flux is then `F_p(E) = I_p(E) ΔΩ_p T_p(E)` as in `positioned-filter-attenuation`
-- **Code:** `instrument/geometry.py::angular_tile_weights`; `results/spatial.py::SpatialResult._materialize`
+- **Code:** `instrument/geometry.py::angular_tile_weights`; `results/spatial.py::SpatialResult._materialize`; `instrument/geometry.py::angular_tiles`
 - **Source:** tensor-product (bilinear) linear interpolation on a rectilinear grid, Press et al., *Numerical Recipes* 3rd ed. (2007) §3.6.1, Eq. 3.6.5; ray–plane intersection; tile representatives from `instrument/geometry.py::angular_tiles`
 - **Status:** anchored
 - **Checks:** implementation-side: weights non-negative and summing to 1 (oblique, rolled pose, uneven grids); knots strictly increasing; exact one-hot weight at a pixel on a tile centre; bit-identical to `nearest_tile` when `angular_shape` equals the pixel shape and for 1×1; one-tile axis constant; linear field in knot coordinates reproduced to 1e-13 inside the knot hull and clamped outside; store round-trip preserves the mode; default `nearest_tile` identity digests unchanged; **2026-10-05 fresh-context re-derivation matches** (verdict `rederived`): each projected representative is the $r^{-4}$-weighted convex combination of its own pixel centres, so knots are strictly increasing; weights match an independent loop/closed-form numpy reference to ≤2.2e-14 across 6 oblique/rolled/offset cases; write-up [pixel angular interpolation](detectors/pixel-angular-interpolation.md)
@@ -95,7 +95,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `alexs-adu-conversion`
 
 - **Claim:** charge-integrating CCD conversion $\mathrm{ADU}=g\,\min\!\big(\sum N\,\mathrm{QE}(E)\,E/W+I_\mathrm{dark}t,\;\mathrm{FW}\big)$ plus zero-mean Gaussian read noise of variance $(g\sigma_\mathrm{read})^2$ ADU²; optional Poisson draw of absorbed photons (fixed mean charge per photon) and dark electrons
-- **Code:** `detectors/alexs_response.py::{signal_electrons, alexs_frame}`; `detectors/spec.py::AlexS`
+- **Code:** `detectors/alexs_response.py::{signal_electrons, alexs_frame}`; `detectors/spec.py::AlexS`; `detectors/alexs_response.py::{read_noise_e,gain_adu_per_e,quantum_efficiency}`; `detectors/grating_image.py::alexs_spectrometer_image`
 - **Source:** greateyes DS-ALEXs datasheet Rev05 (May 2025), 2k512 BI UV1: $W=3.66$ eV/e⁻, FW $=100$ ke⁻, $g=1$ (standard) or $0.34$ (high capacity) ADU/e⁻, $\sigma_\mathrm{read}=3.5/6.8/10.7$ e⁻ at 50 kHz/1 MHz/3 MHz, $I_\mathrm{dark}=0.00025$ e⁻/px/s at −100 °C; photon-to-charge conversion at the mean pair-creation energy (Janesick, *Scientific Charge-Coupled Devices*, SPIE 2001)
 - **Status:** anchored
 - **Checks:** monochromatic line integrates to $N\,\mathrm{QE}\,E/3.66\cdot g$ in both gain modes; full-well clipping before gain; read-noise variance in ADU; dark charge $=I_\mathrm{dark}t$ (mean and Poisson variance); photon shot-noise variance $N(E/W)^2$; unit-photon and zero-QE limits. 2026-11-10 fresh-context re-derivation matches (verdict `rederived`): clip → read noise → gain order, $g^2\sigma^2$ read variance, Poisson dark charge with mean = variance = $I_\mathrm{dark}t$, photon-count shot noise, score integral $N\,\mathrm{QE}\,E\,g/W$; independent Monte Carlo within its error
@@ -114,3 +114,183 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** First-event partition, matched disk and energy bins, off-cone support.
 - **Anchor:** `tests/checks/test_cxr_detector_2080.py::{test_vacuum_and_disabled_are_exclusive,test_pure_absorber_no_second_direct_or_invented_line,test_ordinary_hits_match_conditional_by_channel,test_isotropic_line_yield_and_escape}`
 - **Notes:** Independent re-derivation matched the synthetic single-interaction estimator. Offline tests pin the analytic limits, daughter escape and paired ordinary-hit comparison. [Derivation](detectors/cxr-photon-detector-estimator.md).
+
+## `si-sensor-absorption`
+
+- **Claim:** a photon at normal incidence on active silicon of thickness $t$ is photoabsorbed with probability $\varepsilon(E)=1-\exp[-t/L_\mathrm{abs}(E)]$; the Eagle XO cross-check curve multiplies this by a constant peak
+- **Code:** `detectors/timepix_response.py::absorption_efficiency`; `detectors/eaglexo_response.py::qe_absorption_model`
+- **Source:** Beer–Lambert law; $L_\mathrm{abs}$ from `absorption-length` (Chantler/FFAST $f_2$, silicon density 2.329 g/cm³)
+- **Assumptions:** normal incidence; homogeneous fully active silicon; photoabsorption only, with no scattering, dead layer or fluorescence escape
+- **Limiting cases:** $\varepsilon\to t/L_\mathrm{abs}$ for a thin sensor; $\varepsilon\to1$ for a thick one
+- **Status:** anchored
+- **Checks:** units; thin and thick limits; agreement with an independent CODATA and `xraydb` evaluation at 16 and 300 µm
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_si_absorption_matches_independent_beer_lambert`; `tests/detectors/test_detector_physics_limits.py::test_si_absorption_thin_and_thick_limits`
+- **Notes:** The table is finite from 1.01 eV to 966 keV, and the reference test shares its $f_2$ values. Outside the $f_2$ table `absorption_efficiency` returns NaN and `qe_absorption_model` returns 0. The default thicknesses are placeholders. The ALEX-s form has its own row, `alexs-qe-absorption`. Fresh-context derivation matches (2026-12-23); [derivation](detectors/si-sensor-absorption.md).
+
+## `timepix-charge-diffusion`
+
+- **Claim:** a charge cloud drifting the full sensor thickness $d$ under bias $V$ reaches the pixels with per-axis transverse rms $\sigma=d\sqrt{2k_BT/(qV)}$
+- **Code:** `detectors/timepix_response.py::sigma_diffusion_um`
+- **Source:** Einstein relation $D=\mu k_BT/q$ and uniform-field drift time $d^2/(\mu V)$
+- **Assumptions:** full depletion; constant field $V/d$; field-independent mobility; generation at the back face; no charge repulsion
+- **Limiting cases:** $\sigma\to0$ for $d\to0$ or $V\to\infty$; $\sigma\propto V^{-1/2}$
+- **Status:** anchored
+- **Checks:** units; mobility cancels; CODATA evaluation; bias scaling
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_charge_diffusion_is_mobility_free_einstein_drift`
+- **Notes:** Thickness, bias and temperature defaults are placeholders. A photon absorbed at depth $z$ drifts only $d-z$, so the back-face assumption overestimates $\sigma$ for penetrating photons: in 300 µm of silicon the depth-averaged rms is 0.98, 0.82 and 0.72 of the back-face value at 4, 10 and 20 keV; `alexs-charge-diffusion` keeps that depth term. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-charge-diffusion.md).
+
+## `timepix-charge-sharing`
+
+- **Claim:** for a Gaussian cloud of rms $\sigma$ centred at $(x,y)$, pixel $(i,j)$ collects the product of one-dimensional error-function differences over its edges
+- **Code:** `detectors/timepix_response.py::_split_fractions`
+- **Source:** integral of a normalized isotropic two-dimensional Gaussian over a square pixel
+- **Assumptions:** Gaussian cloud; ideal square collection cells without gaps; charge outside the block is lost
+- **Limiting cases:** $\sigma\to0$ gives a single pixel; a corner hit gives four quarters for $\sigma$ much smaller than the pitch
+- **Status:** anchored
+- **Checks:** area quadrature for all nine pixels; corner symmetry; zero-width limit
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_charge_sharing_matches_area_quadrature_and_symmetry`
+- **Notes:** Charge lost outside the block for a corner hit is 0.6 % at $\sigma=20$ µm and 17 % at 40 µm. Exactly $\sigma=0$ is undefined for a hit on a pixel edge. Covers the NumPy path; the optional Ferrite kernel is compared in `tests/detectors/test_ferrite_timepix.py`. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-charge-sharing.md).
+
+## `timepix-event-redistribution`
+
+- **Claim:** $R_{ji}=\varepsilon(E_i)\,P(\text{recorded in bin }j\mid\text{absorbed})$, where each absorbed photon makes $N\sim\mathcal N(E/W,FE/W)$ pairs, shares them over $3\times3$ pixels, fires each pixel with $Q+\mathcal N(0,\sigma_\mathrm{thr})>Q_\mathrm{thr}$, and records $W\sum_\mathrm{fired}[Q+\mathcal N(0,\sigma_\mathrm{ToT})]$
+- **Code:** `detectors/timepix_response.py::{build_response,_build_response}`
+- **Source:** law of total probability over position, pair number and front-end noise; pair statistics from $W=3.65$ eV and Fano factor 0.115
+- **Assumptions:** normal incidence; one interaction per photon; uniform hit position; independent Gaussian noise per pixel and event; constants as configured, with $\sigma_\mathrm{thr}=\sqrt{61^2+35^2}=70.3$ e⁻ from noise charge and threshold dispersion; charge split without partition noise; back-face diffusion width for every photon
+- **Limiting cases:** without sharing, $P_\mathrm{fire}=\Phi[(E/W-Q_\mathrm{thr})/\sqrt{\sigma_\mathrm{thr}^2+FE/W}]$ and, well above threshold, the peak has the one-pixel width of `si-counting-resolution`
+- **Status:** anchored
+- **Checks:** unshared threshold curve and peak against closed forms; column sum equals detection efficiency when the output edges cover the recorded energies; sharing lowers the mean recorded energy
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_timepix_events_without_sharing_match_the_analytic_threshold_and_peak`; `tests/detectors/test_detector_physics_limits.py::test_charge_sharing_only_removes_recorded_energy`
+- **Notes:** Functional form only. Hardware accuracy stays with `detector-timepix`, which remains `unverified`. Fluorescence escape, Compton scatter, pile-up, depth-dependent drift and ToT nonlinearity are not modelled. Threshold dispersion is redrawn per event, so the model describes an average over many pixels. Pair number and recorded energy are clipped at zero. Recorded energy outside the output edges is dropped from $R$ but counted in `P_det`; `TimepixResponse` pads its edges to avoid this. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-event-redistribution.md).
+
+## `si-counting-resolution`
+
+- **Claim:** single-photon energy resolution $\mathrm{FWHM}=2\sqrt{2\ln2}\,W\sqrt{FE/W+n_\mathrm{pix}\sigma_e^2}$
+- **Code:** `detectors/timepix_response.py::energy_fwhm_eV`; `detectors/eaglexo_response.py::energy_fwhm_eV`; `detectors/grating.py::energy_fwhm_eV`
+- **Source:** Fano pair statistics plus independent per-pixel electronic noise, added in variance
+- **Assumptions:** Gaussian noise; complete charge collection; independent pixels
+- **Limiting cases:** $n_\mathrm{pix}=0$ gives the Fano width; $E\to0$ gives the electronic width
+- **Status:** anchored
+- **Checks:** quadrature and Fano-only limits in all three implementations
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_counting_resolution_quadrature_and_limits`
+- **Notes:** The code rounds $2\sqrt{2\ln2}$ to 2.3548. Noise values are detector-specific: 124 e⁻ ToT, 2.3 e⁻ Eagle XO, 3.5 e⁻ ALEX-s at 50 kHz. All three use $W=3.65$ eV; the ALEX-s ADU conversion uses 3.66 eV. For Timepix this is the full-energy peak only: with sharing, the simulated width is about twice as large at 8 keV. Fresh-context derivation matches (2026-12-23); [derivation](detectors/si-counting-resolution.md).
+
+## `eaglexo-quantum-efficiency`
+
+- **Claim:** the Eagle XO QE interpolates the digitized table linearly in $\log_{10}E$, is zero below 12 eV, and continues above 29 keV as $\mathrm{QE}(E_\mathrm{max})(E/E_\mathrm{max})^s$ with $s$ fitted above 4 keV
+- **Code:** `detectors/eaglexo_response.py::{load_qe_table,qe}`
+- **Source:** `eaglexo_qe.csv`, digitized from the manufacturer's figure; optically thin silicon limit $\mathrm{QE}\propto1/L_\mathrm{abs}$
+- **Assumptions:** the table describes the installed sensor; one power law holds above 29 keV
+- **Limiting cases:** table nodes are reproduced; the tail is continuous at 29 keV
+- **Status:** filtered
+- **Checks:** node values for both coatings; log-midpoint; power-law ratio; zero below the table
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eagle_qe_reproduces_the_table_and_continues_as_a_power_law`
+- **Notes:** The digitized values have not been compared with the source datasheet, so this row stays at `filtered` (see `detector-eaglexo`). The two coatings share the same tail because their curves coincide above 1 keV.
+
+## `eaglexo-energy-redistribution`
+
+- **Claim:** in photon-counting mode the detected density $S(E)\,\mathrm{QE}(E)$ is convolved with one Gaussian whose FWHM is the grid median of `si-counting-resolution`
+- **Code:** `detectors/eaglexo_response.py::EagleResponse.apply`
+- **Source:** linear detector response; `eaglexo-quantum-efficiency`; `detector-gaussian-blur`
+- **Assumptions:** the resolution is effectively constant over the supplied grid; one photon per cluster; $\sigma$ resolved by the grid
+- **Limiting cases:** with `resolve_energy=False` the output is exactly $S\,\mathrm{QE}$
+- **Status:** rederived
+- **Checks:** median width and conserved detected mass for a line at 4 keV
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eagle_energy_redistribution_uses_one_grid_median_width`
+- **Notes:** The constant width departs from the physical $\mathrm{FWHM}(E)$ on wide grids. On a uniform 100 eV–20 keV grid the median is 158 eV, against 62 eV at 1 keV and 219 eV at 20 keV; logarithmic nodes over the same range give 70 eV. The result therefore changes with grid extent and node spacing. On graded grids the kernel is not renormalized, so detected mass grows when cells exceed about $1.5\sigma$: a 600 eV-wide feature at 15 keV gains 13 % on 1000 logarithmic nodes and more than doubles on 500. Tracked in [#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172). Affects only the opt-in `resolve_energy=True` mode. Fresh-context derivation matches (2026-12-23); [derivation](detectors/eaglexo-energy-redistribution.md).
+
+## `eaglexo-collected-charge`
+
+- **Claim:** an integrating CCD collects $\int S(E)\,\mathrm{QE}(E)\,E/W\,dE$ elementary charges
+- **Code:** `detectors/eaglexo_response.py::{EagleResponse.charge_density,EagleResponse.integrated_charge}`
+- **Source:** mean pair-creation energy $W=3.65$ eV
+- **Assumptions:** complete collection; no saturation; Fano noise neglected
+- **Limiting cases:** zero flux gives zero charge; one absorbed photon of energy $W$ gives one electron
+- **Status:** filtered
+- **Checks:** single-line charge against a hand evaluation
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eagle_charge_is_energy_weighted_detected_photons`
+- **Notes:** Trapezoidal integration over grid nodes. With `resolve_energy=True` the energy weight acts on the blurred spectrum. ALEX-s uses $W=3.66$ eV from its datasheet (`alexs-adu-conversion`).
+
+## `detector-gaussian-blur`
+
+- **Claim:** spectral blur is convolution with a unit-area Gaussian of $\sigma=\mathrm{FWHM}/(2\sqrt{2\ln2})$, with the mass blurred beyond the grid edges reported separately
+- **Code:** `detectors/response.py::{convolve_detector,_gaussian_outside_mass}`; `detectors/spec.py::LegacyEDS`
+- **Source:** normalized Gaussian convolution; midpoint cells of the [energy-grid semantics](../physics/radiation-physics/energy-grid-semantics.md)
+- **Assumptions:** one width at all energies; zero flux outside the grid; $\sigma$ resolved by the grid
+- **Limiting cases:** a narrow line becomes a Gaussian of the requested FWHM
+- **Status:** filtered
+- **Checks:** mass inside plus outside; mean and width on uniform and graded grids
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_gaussian_blur_keeps_mass_mean_and_width`
+- **Notes:** Discrete mass balance is approximate at the edge (tested to 2e-3) because the kernel is sampled at nodes and the outside mass uses exact Gaussian tails. The uniform path truncates the kernel at four sigma. On graded grids the sampled kernel is not renormalized, so mass grows when cells exceed about $1.5\sigma$ ([#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172)).
+
+## `detector-poisson-counts`
+
+- **Claim:** recorded counts in each cell are Poisson with mean $\max(0,\dot S_i\,\Delta E_i\,t)$
+- **Code:** `detectors/_si_sensor.py::{poisson_core,_poisson_expected}`; `detectors/timepix_response.py::poisson_counts`; `detectors/eaglexo_response.py::poisson_counts`
+- **Source:** Poisson counting statistics; midpoint-cell integration
+- **Assumptions:** independent events; no dead time or pile-up
+- **Limiting cases:** zero live time gives zero counts
+- **Status:** filtered
+- **Checks:** means on a nonuniform grid; draws within six standard deviations; zero-time limit
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_poisson_counts_use_cell_widths_and_live_time`
+- **Notes:** The Eagle XO `add_read_dark` option adds a Gaussian and a mean dark term in photon equivalents. It is an order-of-magnitude aid outside this claim: the dark term covers one pixel, whereas the read term covers `n_pix_line`.
+
+## `eds-window-efficiency`
+
+- **Claim:** $\mathrm{QE}(E)=f_\mathrm{open}\exp[-\mu_\mathrm{poly}t_\mathrm{poly}-\mu_\mathrm{Al}t_\mathrm{Al}]$ for a polyimide window with an aluminium coat and support grid
+- **Code:** `detectors/response.py::detector_efficiency`; `detectors/spec.py::LegacyEDS`
+- **Source:** Beer–Lambert law with `narrow-beam-total-attenuation`; polyimide C₂₂H₁₀N₂O₅ at 1.42 g/cm³
+- **Assumptions:** normal incidence; opaque grid bars; fully absorbing silicon
+- **Limiting cases:** zero thicknesses give $f_\mathrm{open}$
+- **Status:** filtered
+- **Checks:** layer factorization; doubled thickness squares the transmission; zero-thickness limit
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eds_window_layers_multiply_and_vanish`
+- **Notes:** Default window parameters are generic, not those of a specific detector. Below the 1 eV table floor attenuation is set to zero, so the function returns $f_\mathrm{open}$ although the physical window is opaque there. Above about 20 keV it overestimates efficiency because silicon becomes transparent.
+
+## `planar-face-solid-angle`
+
+- **Claim:** a planar rectangle seen from a point source subtends the exact sum of two Van Oosterom–Strackee triangles, $4\arctan[ab/(d\sqrt{a^2+b^2+d^2})]$ for half-sides $a,b$ when centred on its normal; a pixel subtends $A\cos\theta/r^2$ at its centre; face corners are $\mathbf c\pm\tfrac w2\hat x\pm\tfrac h2\hat y$, counterclockwise about local $+z$; the centred height opening angle is $2\arctan[h/(2d)]$
+- **Code:** `_planar_geometry.py::{solid_angle_sr,_triangle_solid_angle_sr,_rectangle_solid_angle_sr,planar_rays}`; `instrument/geometry.py::planar_detector_rays`; `instrument/scene.py::detector_corners_mm`; `detectors/eaglexo_response.py::{geometry,sweep_geometry}`
+- **Source:** Van Oosterom and Strackee, *IEEE Trans. Biomed. Eng.* **30**, 125 (1983); $d\Omega=\cos\theta\,dA/r^2$
+- **Assumptions:** point source; flat face; source on the negative-normal side
+- **Limiting cases:** $\Omega\to A/d^2$ in the far field; a cube face gives $4\pi/6$; pixel sums converge to the face as pitch squared
+- **Status:** anchored
+- **Checks:** 80-point quadrature for an oblique, rolled, offset face; cube face; far field; second-order pixel convergence
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_planar_face_solid_angle_matches_projected_area_quadrature`; `tests/detectors/test_detector_physics_limits.py::test_planar_face_cube_and_far_field_limits`; `tests/detectors/test_detector_physics_limits.py::test_pixel_solid_angles_converge_second_order_to_the_face`; `tests/detectors/test_detector_physics_limits.py::test_detector_corners_span_the_face`
+- **Notes:** Same centred result as `detector-sensor-acceptance`, extended to oblique and offset poses. The pixel form is a centre-point approximation. Fresh-context derivation matches (2026-12-23); [derivation](detectors/planar-face-solid-angle.md).
+
+## `planar-scalar-projection`
+
+- **Claim:** the scalar projection of a planar detector uses $\Omega\approx A\cos\theta_t/d^2$ and the spread of its four corner polar angles as polar span
+- **Code:** `instrument/model.py::PlanarDetector.scalar_detector`
+- **Source:** first-order expansion of `planar-face-solid-angle` about the face centre
+- **Assumptions:** face small compared with its distance and away from the lab $z$ axis
+- **Limiting cases:** agrees with the exact solid angle as size/distance goes to zero
+- **Status:** filtered
+- **Checks:** small-face solid angle and polar span; on-axis collapse
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_scalar_projection_is_the_small_face_limit`; `tests/detectors/test_detector_physics_limits.py::test_scalar_projection_polar_span_collapses_on_the_lab_axis`
+- **Notes:** Legacy compatibility path. For a face centred on the lab $z$ axis all four corners share one polar angle, so the span is about zero rather than the true polar extent. Corner sampling also slightly underestimates the span elsewhere (11.41° against 11.42° for a 20 × 10 mm face at 100 mm and 90°).
+
+## `tabulated-efficiency-interpolation`
+
+- **Claim:** a tabulated efficiency is interpolated linearly in energy inside its band and is zero outside it
+- **Code:** `detectors/_tabulated.py::TabulatedEfficiency`
+- **Source:** piecewise-linear interpolation of supplied samples
+- **Assumptions:** samples resolve the curve; no response is claimed outside the band
+- **Limiting cases:** sample energies return sample values
+- **Status:** filtered
+- **Checks:** interior values; zero outside the band
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_tabulated_efficiency_is_linear_inside_and_zero_outside`
+- **Notes:** Interpolation rule only; each curve carries its own provenance.
+
+## `ideal-counter-native-mass`
+
+- **Claim:** the ideal photon counter records event mass $s\,S_i\,\Delta E_i$ in the midpoint cell of each energy node, at unit efficiency and unchanged energy
+- **Code:** `detectors/spec.py::IdealPhotonCounter`
+- **Source:** midpoint-cell integration of the [energy-grid semantics](../physics/radiation-physics/energy-grid-semantics.md)
+- **Assumptions:** density is constant inside each cell; every accepted photon is counted
+- **Limiting cases:** zero density gives zero events; unit density gives the cell widths
+- **Status:** filtered
+- **Checks:** hand-evaluated masses on a nonuniform grid; linear scale; zero density
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_ideal_counter_integrates_density_over_cells`
+- **Notes:** Mathematical reference response, not a hardware model.

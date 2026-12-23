@@ -61,12 +61,21 @@ def poisson_core(E_grid_eV, detected_per_s, time_s, rng):
     Expected counts in a bin are rate * bin_width * live_time. Shared core of
     both detectors' `poisson_counts`; `rng` must already be resolved (callers
     own the `None` -> `np.random.default_rng()` default so they can reuse the
-    same stream for any follow-on noise they add). Returns (counts, expected)."""
+    same stream for any follow-on noise they add). Returns (counts, expected).
+
+    Limits: zero live time or density gives zero counts.
+
+    Validation: detector-poisson-counts
+    """
     expected = _poisson_expected(E_grid_eV, detected_per_s, time_s)
     return rng.poisson(expected), expected
 
 
 def _poisson_expected(E_grid_eV, detected_per_s, time_s):
+    """Expected counts per midpoint cell, ``max(0, rate * width * time)``.
+
+    Validation: detector-poisson-counts
+    """
     E = np.asarray(E_grid_eV, dtype=float)
     _, widths = node_bin_edges_and_widths(E)
     if is_uniform_grid(E):
