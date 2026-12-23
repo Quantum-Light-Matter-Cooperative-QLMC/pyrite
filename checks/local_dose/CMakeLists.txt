@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(local_dose_geant4 CXX)
+find_package(Geant4 11.4.2 EXACT REQUIRED)
+add_executable(local_dose_geant4 geant4.cc)
+target_compile_features(local_dose_geant4 PRIVATE cxx_std_17)
+target_link_libraries(local_dose_geant4 PRIVATE ${Geant4_LIBRARIES})

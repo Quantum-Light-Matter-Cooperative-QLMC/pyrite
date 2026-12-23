@@ -93,3 +93,93 @@ With the per-electron core, changing only the cutoff to 2 keV gave
 17.9049 keV per primary. Keeping the original 1 keV cutoff and limiting
 fractional substep loss to 0.01 gave 17.9042 keV per primary. Neither
 check constrains other energies, materials or secondary thresholds.
+
+## Geant4 silicon benchmark
+
+The total agrees within sampling error, but the depth distribution differs.
+Beyond 3.2 µm PyRITE deposits 45% less energy than Geant4. A total-energy
+check alone would miss this difference.
+
+Both runs use a normally incident 20 keV pencil beam, a 5 mm square,
+10 µm thick silicon slab at 2.32915 g/cm³, a 1 keV electron cutoff and
+seed 488. The random streams are independent. PyRITE at `041e1876bafb`
+uses the FP64 per-electron CPU core with continuous stopping, no straggling
+and uncoupled radiation. Geant4 11.4.2 uses electromagnetic option 4 and
+a 1 µm production cut (990 eV electron threshold in silicon). It sums
+all particles' step deposits by physical slice, including descendants.
+PyRITE clips rows after transport. Geant4 steps end at slice boundaries.
+The geometry and scoring intervals match, while the scattering, stopping,
+secondary production and photon models differ.
+
+Values are mean ± one standard error in keV per primary. Total errors
+come from per-history totals and include covariance between slices.
+
+| Depth (µm) | PyRITE (4,096) | Geant4 (65,536) |
+| --- | ---: | ---: |
+| 0–0.8 | 4.709 ± 0.065 | 4.611 ± 0.018 |
+| 0.8–1.6 | 5.741 ± 0.076 | 5.818 ± 0.021 |
+| 1.6–2.4 | 4.728 ± 0.078 | 4.370 ± 0.020 |
+| 2.4–3.2 | 2.263 ± 0.061 | 2.215 ± 0.016 |
+| 3.2–10 | 0.476 ± 0.028 | 0.866 ± 0.011 |
+| Total | 17.918 ± 0.077 | 17.880 ± 0.020 |
+
+The last interval differs by about 13 combined standard errors.
+With 1,024 PyRITE primaries it received 0.461 ± 0.055 keV.
+Increasing the population reduces sampling noise without resolving
+the discrepancy. The comparison does not establish local dose accuracy.
+
+### Sensitivity
+
+- Raising only the electron cutoff to 2 keV gave Geant4 17.870 ± 0.020
+  keV in total and 0.866 ± 0.011 keV beyond 3.2 µm. PyRITE gave
+  17.919 ± 0.077 and 0.478 ± 0.028 keV respectively.
+- At 1 keV, reducing the Geant4 production cut to 0.0001 µm left the
+  electron and photon thresholds at 990 eV and reproduced the same event
+  file. Raising it to 100 µm changed both thresholds (121.823 and
+  2.3201 keV respectively). The total fell to 17.799 ± 0.020 keV
+  and the last bin to 0.841 ± 0.011 keV. This changes multiple channels.
+- With PyRITE shell transport and 1,024 primaries, raising the secondary
+  launch threshold from 1 to 2 keV reduced transported daughters from
+  1,056 to 364. Local energy changed from 14.193 ± 0.124 to
+  14.323 ± 0.125 keV per primary. Reserved binding fell from 3.788 to
+  3.663 keV per primary. The local score excludes this reservoir, so
+  it cannot be compared directly with the all-particle Geant4 tally.
+
+### Reproduction
+
+Run on a compute node with Geant4 11.4.2, its datasets (including
+EMLOW 8.8) and a locked PyRITE environment. The reference arguments
+are electron cutoff in keV, production range in µm and output path.
+Each row holds five deposited energies in keV for one incident electron.
+
+```bash
+cmake -S checks/local_dose -B scratch/dose-build -DCMAKE_BUILD_TYPE=Release
+cmake --build scratch/dose-build
+scratch/dose-build/local_dose_geant4 1 1 scratch/si.txt
+pixi run --locked python checks/local_dose/compare.py --reference scratch/si.txt
+```
+
+Repeat with Geant4 arguments `2 1`, `1 0.0001` and `1 100`, using separate
+files. For PyRITE use `--cutoff-keV 2` or `--histories 1024 --secondary-eV 1000`
+and `2000`. The baseline reference file from job 25545 has SHA-256
+`11ac490f4ce0eb0aca1cae392baf7a4e06338a7cd99adb2f01f54382b0d28281`.
+
+## Host scoring and storage
+
+On a shared CPU node (job 25543, locked `runtime-cpu`), the five-bin
+benchmark timed three rescoring passes after warm-up. A separate pass
+measured peak traced allocations. Streaming includes HDF5 loading and
+fingerprint verification with 65,536-row blocks. Both paths exclude
+transport and writing the trajectory file.
+
+| Primaries | Rows | Resident (s) | Streamed (s) | Resident / streamed peak (MB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 352,623 | 0.228–2.117 | 0.282–0.288 | 96.88 / 30.26 |
+| 4,096 | 1,401,446 | 7.974–12.963 | 1.017–1.022 | 385.02 / 68.14 |
+
+At 4,096 histories streaming reduced traced peak allocations by 82%.
+The shared host and wide timing spread limit speed comparisons.
+Fingerprint verification still reads a whole column. Both sizes reproduced
+resident energy, standard error, mass, dose, layer totals and per-history
+ledgers on streaming. Scaling the NPZ dose by one billion agreed with
+the charge conversion for 160.2176634 pC. These checks cover CPU tracks.
