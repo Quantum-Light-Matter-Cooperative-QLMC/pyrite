@@ -239,6 +239,22 @@ class Scene:
             return self.segs
         return {**self.select(self.ids < count), "Ne": count}
 
+    def compact(self, cohort):
+        """Cohort rows renumbered ``0..len(cohort) - 1``, so tallies hold the cohort alone.
+
+        Valid only under a shared orientation: other draws are keyed by the
+        global ID that the renumbering discards. ``cohort`` is sorted.
+        """
+        from pyrite._backend import xp
+
+        keep = np.isin(self.ids, cohort)
+        local = np.searchsorted(cohort, self.ids[keep])
+        out = {**self.select(keep), "Ne": len(cohort)}
+        for key in ("elec_id", "electron_id"):
+            if key in out:
+                out[key] = xp.asarray(local, dtype=out[key].dtype)
+        return out
+
     def _score(self, segs, seed, draws, count, *, basal=False, audit=None):
         from checks.fiber_randomized_rolls import _host, _sync
         from pyrite.montecarlo import runner
@@ -417,15 +433,16 @@ def tails(a):
         # The conditional leaders catch paths a single unlucky draw hides.
         leaders = np.sort(np.argsort(conditional[:, 0])[-a.cohort :])
         cohort = np.unique(np.concatenate((top, control, leaders)))
-        rows = scene.select(np.isin(scene.ids, cohort))
+        rows = scene.compact(cohort)
+        dense_started = perf_counter()
         dense = {}
         for size in a.dense:
             for replicate in (0, 1):
                 values = []
                 for row in panel(size, seed + 8_000_000 + 1000 * replicate + size):
                     with shared_orientation(row):
-                        full = scene.scores(rows, seed, a.draws, n, bands)
-                    values.append(full[cohort].astype(np.float32))
+                        part = scene.scores(rows, seed, a.draws, len(cohort), bands)
+                    values.append(part.astype(np.float32))
                 dense[f"dense{size}_{replicate}"] = np.asarray(values)[:, :, 0]
                 dense[f"dense{size}_{replicate}_bandmean"] = np.mean(values, axis=0)
         record = dict(
@@ -439,6 +456,7 @@ def tails(a):
             rows=int(scene.ids.size),
             transport_s=scene.transport_s,
             panel_s=panel_s,
+            dense_s=perf_counter() - dense_started,
             variance=parts,
             single=score_stats(single),
             conditional=score_stats(conditional),
@@ -455,7 +473,8 @@ def tails(a):
         )
         _write(a.out, f"tails-{a.scene}-k{a.draws}-s{seed}", record, arrays)
         share = parts["main_effect"][0] / parts["total"][0]
-        print(json.dumps(dict(seed=seed, main_share=share, panel_s=panel_s)), flush=True)
+        line = dict(seed=seed, main_share=share, panel_s=panel_s, dense_s=record["dense_s"])
+        print(json.dumps(line), flush=True)
 
 
 def parse_arm(text):
