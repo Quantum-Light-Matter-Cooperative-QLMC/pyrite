@@ -575,6 +575,37 @@ These geometric bounds quantify neither diffraction nor the actual photon
 mass in the annulus. The [carbon diagnostic](cxr-carbon-first-interaction-411.md)
 prints the limits and its tests check both tangencies and the swapped slopes.
 
+### How much escaped yield lies in the uncertain annulus?
+
+Run `pixi run --locked python -m checks.cxr_aperture_411 --support`.
+Use the same 32 complete h-BN primaries (seeds 421–452), combined
+flight-incoherent angular marginal and 250–1500 eV band as the acceptance
+study. The 119° vacuum disk has radius 2.922 mm at 20 mm. The table gives
+band photons per incident electron in units of $10^{-8}$. The annulus
+is outer minus inner, with one standard error computed from paired
+differences across primaries.
+
+| Assumed support radius (µm) | Guaranteed cone | Center cone | Possible cone | Annulus ± SE |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 4.5792 | 4.6102 | 4.6413 | 0.06205 ± 0.00423 |
+| 50 | 4.4562 | 4.6100 | 4.7664 | 0.3102 ± 0.0212 |
+| 707.107 (whole slab) | 2.6697 | 4.6102 | 7.0515 | 4.382 ± 0.299 |
+
+With only slab support, the endpoints lie 42% below and 53% above the
+center estimate. A verified 10 µm support would bring both within 0.68%
+of the center estimate for this sample. The two smaller balls are
+hypothetical. A narrow electron beam alone does not confine the outgoing
+field. These are conditional geometric bounds on the sampled angular
+integral. They neither prove a positive ray law nor bound diffraction,
+population uncertainty or individual spectral bins.
+
+Integrate three disjoint regions split at the inner, center and outer
+edges using 4×12 nodes per region in polar cosine and azimuth. Halving
+both orders changed each annular mean by less than 0.007%. Moving the
+inner split slightly changes center quadrature. All cumulative sums
+agreed with direct scoring using original primary labels to relative
+tolerance $10^{-10}$. One CPU run took 19.27 s with 469120 KiB peak RSS.
+
 The next physical input is a phase-referenced outgoing field or independently
 justified joint crossing law. Test any proposed spatial and angular smoothing
 against finite-aperture field propagation and the escaped angular bins at
