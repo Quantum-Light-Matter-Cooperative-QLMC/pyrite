@@ -4,6 +4,7 @@ Usage:
   line_roulette_selection_1295.py run MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py production MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py reducers MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
+  line_roulette_selection_1295.py replicates EDGES.npy OUT_STEM PAIR_STEM PAIR_STEM ...
   line_roulette_selection_1295.py predict OUT_STEM.npz [KEEP:FLOOR ...]
   line_roulette_selection_1295.py table OUT_DIR
 
@@ -49,6 +50,16 @@ This check-only override does not change the numerical model identity.
 pairs, pairs, auto. Speedups are auto/pairs for each paired repeat. All
 spectra must match the auto warm-up within 5e-5 peak-scaled maximum and
 width-weighted relative L1. Repeated seeds measure timing spread only.
+
+CPU postprocessing via ``replicates`` takes completed production pairs and
+predeclared energy edges (eV) inside every grid. Exact bin overlap preserves
+mass within the chosen window. JSON records excluded mass per seed and arm.
+Finer bins cannot recover unresolved peaks.
+JSON gives #879 RSE quantiles on bins >=1e-3 of the analog mean peak and
+weak-bin errors of the paired mean. NPZ stores per-bin mean density, sample
+variance across seeds, paired difference and its SE, and analog/roulette
+variance-times-mean-wall ratios (NaN for zero roulette variance). These are
+noisy estimates with few seeds. Inspect VOV before interpreting them.
 
 Yield-level prediction only: per-bin variance can concentrate differently.
 Remote GPU only. Engineering evidence for ``line-scoring-roulette``; no
@@ -299,9 +310,15 @@ def _production_pair_summary(outputs, arms):
     prefix_matches = left.get("selection_histories") == right.get("selection_histories")
     continuum_matches = analog.get("brem_lattice_share") == roulette.get("brem_lattice_share")
     before, after = analog["spec"], roulette["spec"]
+    unchanged = {
+        key: np.array_equal(analog[key], roulette[key])
+        for key in ("E_grid_brem", "brem_wide", "brem", "spec_characteristic")
+    }
+    spectrum_errors = None
     peak = float(np.max(np.abs(before)))
     errors = None
-    if grid_matches and peak > 0:
+    if grid_matches and peak > 0 and np.isfinite(before).all() and np.isfinite(after).all():
+        spectrum_errors = _spectrum_errors(analog, roulette)
         errors = np.quantile(np.abs(after - before) / peak, [0.5, 0.95]).tolist()
 
     stats = roulette["line_roulette"]
@@ -314,6 +331,8 @@ def _production_pair_summary(outputs, arms):
         and grid_matches
         and prefix_matches
         and continuum_matches
+        and all(unchanged.values())
+        and spectrum_errors is not None
         and analog_s
         and roulette_s
         and combined_rse
@@ -326,6 +345,8 @@ def _production_pair_summary(outputs, arms):
         selection_prefix_matches=prefix_matches,
         grid_matches=grid_matches,
         continuum_share_matches=continuum_matches,
+        unchanged_arrays=unchanged,
+        spectrum_errors=spectrum_errors,
         peak_scaled_absolute_bin_error_q50_q95=errors,
         whole_profile_mass_production_fom=production_fom,
         whole_profile_mass_whole_case_fom=whole_case_fom,
@@ -411,12 +432,9 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
 
 
-def _reducer_parity(reference, current):
+def _spectrum_errors(reference, current):
     from pyrite._grid_semantics import node_bin_edges_and_widths
 
-    for key, values in reference.items():
-        if key != "spec" and not np.array_equal(values, current[key]):
-            raise ValueError(f"reducer mismatch in {key}")
     magnitude = np.abs(reference["spec"])
     peak = magnitude.max()
     if not peak > 0:
@@ -425,13 +443,20 @@ def _reducer_parity(reference, current):
     delta = np.abs(reference["spec"] - current["spec"])
     weak = (magnitude >= 1e-6 * peak) & (magnitude < 1e-2 * peak)
     errors = delta[weak] / magnitude[weak]
-    metrics = dict(
+    return dict(
         peak_scaled_max=float(delta.max() / peak),
         relative_l1=float((delta @ widths) / (magnitude @ widths)),
         weak_bins=int(errors.size),
         weak_relative_q95=float(np.quantile(errors, 0.95)) if errors.size else None,
         weak_relative_max=float(errors.max()) if errors.size else None,
     )
+
+
+def _reducer_parity(reference, current):
+    for key, values in reference.items():
+        if key != "spec" and not np.array_equal(values, current[key]):
+            raise ValueError(f"reducer mismatch in {key}")
+    metrics = _spectrum_errors(reference, current)
     if not (metrics["peak_scaled_max"] <= 5e-5 and metrics["relative_l1"] <= 5e-5):
         raise ValueError(f"reducer mismatch in spectrum: {metrics}")
     return metrics
@@ -511,6 +536,137 @@ def reducers(material, e0_kev, tilt_deg, histories, seed, out_stem):
         for metric in ("wall_s", "roulette_scoring_with_screen_s")
     }
     path.write_text(json.dumps(record, indent=2, default=str) + "\n")
+
+
+def _paired_densities(stem, edges):
+    from pyrite._grid_semantics import node_bin_edges_and_widths
+    from pyrite.results.spectral_support import rebin_bin_means
+
+    with np.load(stem.with_suffix(".npz")) as data:
+        for key in ("E_grid", "E_grid_brem", "brem", "brem_wide", "spec_characteristic"):
+            if not np.array_equal(data["analog_" + key], data["roulette_" + key]):
+                raise ValueError(f"{stem}: within-pair mismatch in {key}")
+        source, _ = node_bin_edges_and_widths(data["analog_E_grid"])
+        densities, excluded = {}, {}
+        for name in ("analog", "roulette"):
+            bins = rebin_bin_means(source, data[name + "_spec"], edges, boundary="raise")
+            densities[name] = bins.mass / np.diff(edges)
+            excluded[name] = dict(below=bins.below, above=bins.above)
+        return densities, excluded
+
+
+def _pair_workload(record):
+    comparison = record.get("comparison") or {}
+    gain = comparison.get("whole_profile_mass_whole_case_fom")
+    if (
+        not gain
+        or not np.isfinite(gain)
+        or gain <= 0
+        or not all(
+            comparison.get(key)
+            for key in (
+                "selected_sets_match",
+                "selection_prefix_matches",
+                "continuum_share_matches",
+            )
+        )
+    ):
+        raise ValueError("need a completed matched production pair")
+    workload = {
+        key: record[key]
+        for key in (
+            "code_sha",
+            "profile",
+            "backend",
+            "material",
+            "E0_keV",
+            "tilt_deg",
+            "histories",
+            "warmup_histories_per_arm",
+            "policy",
+        )
+    }
+    if (
+        not workload["code_sha"]
+        or not workload["backend"]
+        or not workload["warmup_histories_per_arm"]
+    ):
+        raise ValueError("need pinned warmed runs with a named backend")
+    arms = record["arms"]
+    route = arms["analog"]["leftover_reduction"]
+    for name in ("analog", "roulette"):
+        arm = arms[name]
+        if arm["leftover_reduction"] != route or (arm["leftover_overrides"] > 0) != (
+            route == "pairs"
+        ):
+            raise ValueError("inconsistent reducer routes")
+        if not np.isfinite(arm["wall_s"]) or arm["wall_s"] <= 0:
+            raise ValueError("need positive finite whole-case wall times")
+    return dict(workload, leftover_reduction=route)
+
+
+def replicates(edges_npy, out_stem, *stems):
+    """Compare independent fixed-N pairs on prescribed bins, preserving seed pairing."""
+    analysis = runpy.run_path(str(Path(__file__).with_name("roulette879_analysis.py")))
+    edges = np.load(edges_npy)
+    paths = [Path(s) for s in stems]
+    out = Path(out_stem)
+    if any(out.with_suffix(".npz").resolve() == s.with_suffix(".npz").resolve() for s in paths):
+        raise ValueError("refusing to overwrite input pair")
+    records = [json.loads(s.with_suffix(".json").read_text()) for s in paths]
+    seeds = [int(r["seed"]) for r in records]
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds):
+        raise ValueError("need at least two distinct case seeds")
+    workload = _pair_workload(records[0])
+    if any(_pair_workload(r) != workload for r in records[1:]):
+        raise ValueError("mismatched fixed-N workload")
+    pairs, excluded = zip(*(_paired_densities(s, edges) for s in paths), strict=True)
+    reference = np.mean([p["analog"] for p in pairs], axis=0)
+    if not reference.max() > 0:
+        raise ValueError("empty analog reference")
+    wall = {name: float(np.mean([r["arms"][name]["wall_s"] for r in records])) for name in pairs[0]}
+    tails = [r["arms"]["roulette"]["whole_profile_mass_diagnostics"] for r in records]
+    report = dict(
+        workload=workload,
+        seeds=seeds,
+        independent_batches=len(seeds),
+        excluded_mass_by_seed=excluded,
+        all_vov_pass=all(t[name]["vov_gate_passes"] is True for t in tails for name in wall),
+        whole_profile_mass_diagnostics=tails,
+    )
+    arrays = dict(edges_eV=edges)
+    _, weak = analysis["spectral_masks"](reference)
+    for name in wall:
+        values = np.stack([p[name] for p in pairs])
+        report[name], _ = analysis["bin_rse_summary"](values, reference, wall[name], wall["analog"])
+        arrays[name + "_mean"] = values.mean(axis=0)
+        variance = values.var(axis=0, ddof=1)
+        arrays[name + "_variance"] = variance
+        if weak.any():
+            scaled = np.sqrt(variance[weak] * wall[name] / (len(seeds) * wall["analog"]))
+            report[name]["weak_equal_wall_rse_q50_q95"] = np.quantile(
+                scaled / reference[weak], [0.5, 0.95]
+            ).tolist()
+    # Zero sample variance can also mean every rare feature was missed.
+    # Leave the ratio undefined, and retain the paired differences separately.
+    cost = arrays["roulette_variance"] * wall["roulette"]
+    arrays["equal_wall_fom"] = np.divide(
+        arrays["analog_variance"] * wall["analog"],
+        cost,
+        out=np.full_like(cost, np.nan),
+        where=cost > 0,
+    )
+    delta = np.stack([p["roulette"] - p["analog"] for p in pairs])
+    arrays["paired_mean_delta"] = delta.mean(axis=0)
+    arrays["paired_se"] = delta.std(axis=0, ddof=1) / np.sqrt(len(seeds))
+    errors = np.abs(arrays["paired_mean_delta"][weak]) / reference[weak]
+    report.update(
+        weak_bins=int(errors.size),
+        weak_relative_max=float(errors.max()) if errors.size else None,
+        weak_relative_q95=float(np.quantile(errors, 0.95)) if errors.size else None,
+    )
+    np.savez(out.with_suffix(".npz"), **arrays)
+    out.with_suffix(".json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
 def _chunks(case, grid):
@@ -861,6 +1017,7 @@ if __name__ == "__main__":
         "run": run,
         "production": production,
         "reducers": reducers,
+        "replicates": replicates,
         "predict": predict_cli,
         "table": table,
     }.get(command, lambda *_: sys.exit(__doc__))(*rest)

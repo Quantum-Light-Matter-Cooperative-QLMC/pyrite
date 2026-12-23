@@ -144,3 +144,126 @@ def test_reducers_require_matched_weighted_runs(tmp_path, monkeypatch, fault):
         report = json.loads(stem.with_suffix(".json").read_text())
         assert report["speedup"]["wall_s"] == [1.0, 1.0]
         assert report["runs"][-1]["parity"]["weak_bins"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "brem", "brem_wide", "E_grid_brem", "spec_characteristic", "spec"]
+)
+def test_production_pair_resolves_weak_errors_and_guards_fom(fault):
+    import numpy as np
+
+    script = Path(__file__).parents[2] / "checks" / "line_roulette_selection_1295.py"
+    with patch.dict(os.environ):
+        summarize = runpy.run_path(str(script))["_production_pair_summary"]
+    analog = dict(
+        reflection_selection=dict(radiators=[dict(selected_set_sha256="abc")]),
+        brem_lattice_share=0.5,
+        E_grid=np.arange(1.0, 5.0),
+        spec=np.array([1.0, 1e-2, 1e-4, 0.0]),
+        spec_characteristic=np.zeros(4),
+        E_grid_brem=np.arange(1.0, 5.0),
+        brem=np.ones(4),
+        brem_wide=np.ones(4),
+    )
+    roulette = dict(
+        analog,
+        spec=np.array([1.0, 1e-2, 0.0, 0.0]),
+        line_roulette=dict(mass_rse_analog=0.1, mass_rse_combined=0.2),
+    )
+    if fault:
+        roulette[fault] = roulette[fault].copy()
+        roulette[fault][0] = np.nan if fault == "spec" else 2.0
+    arms = dict(
+        analog=dict(wall_s=10, analog_scoring_s=8),
+        roulette=dict(wall_s=4, roulette_scoring_with_screen_s=2),
+    )
+    result = summarize(dict(analog=analog, roulette=roulette), arms)
+    if fault:
+        assert result["whole_profile_mass_production_fom"] is None
+        assert result["whole_profile_mass_whole_case_fom"] is None
+    else:
+        assert result["whole_profile_mass_production_fom"] == 1
+        assert result["whole_profile_mass_whole_case_fom"] == 0.625
+        assert result["spectrum_errors"]["weak_bins"] == 1
+        assert result["spectrum_errors"]["weak_relative_max"] == 1
+        assert result["spectrum_errors"]["peak_scaled_max"] == 1e-4
+
+
+def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
+    import numpy as np
+
+    script = Path(__file__).parents[2] / "checks" / "line_roulette_selection_1295.py"
+    with patch.dict(os.environ):
+        compare = runpy.run_path(str(script))["replicates"]
+    edges = tmp_path / "edges.npy"
+    np.save(edges, [0, 1, 3])
+    stems = [tmp_path / "first", tmp_path / "second"]
+    for i, stem in enumerate(stems):
+        # Same physical bins, second seed has twice the resolution. The
+        # satellite vanishes in both roulette runs despite its analog signal.
+        arrays = {}
+        arms = {}
+        for name, peak, satellite, wall in (
+            ("analog", 1 + 2 * i, 2**-12, 8),
+            ("roulette", 1 + 4 * i, 0, 2),
+        ):
+            arrays[name + "_E_grid"] = (np.arange(4 * (i + 1)) + 0.5) / (i + 1)
+            arrays[name + "_spec"] = np.repeat([peak, satellite, satellite, 0.125], i + 1)
+            for key in ("brem", "brem_wide", "E_grid_brem", "spec_characteristic"):
+                arrays[name + "_" + key] = np.ones(3)
+            arms[name] = dict(wall_s=wall, leftover_reduction="pairs", leftover_overrides=1)
+        arms["roulette"]["whole_profile_mass_diagnostics"] = {
+            name: dict(vov_gate_passes=not i) for name in arms
+        }
+        record = dict(
+            seed=i + 3,
+            code_sha="abc",
+            profile="test",
+            backend="cuda",
+            material="mos2",
+            E0_keV=1000,
+            tilt_deg=15,
+            histories=256,
+            warmup_histories_per_arm=16,
+            policy={"floor": 0.25},
+            arms=arms,
+            comparison=dict(
+                selected_sets_match=True,
+                selection_prefix_matches=True,
+                continuum_share_matches=True,
+                whole_profile_mass_whole_case_fom=1.2,
+            ),
+        )
+        stem.with_suffix(".json").write_text(json.dumps(record))
+        np.savez(stem.with_suffix(".npz"), **arrays)
+
+    out = tmp_path / "report"
+    compare(edges, out, *stems)
+    report = json.loads(out.with_suffix(".json").read_text())
+    assert report["analog"]["equal_wall_rse_q95"] == pytest.approx(0.5)
+    assert report["roulette"]["equal_wall_rse_q95"] == pytest.approx(0.5)
+    assert report["weak_relative_max"] == pytest.approx(1)
+    assert not report["all_vov_pass"]
+    assert report["excluded_mass_by_seed"][1]["analog"] == {"below": 0, "above": 0.125}
+    with np.load(out.with_suffix(".npz")) as data:
+        assert data["equal_wall_fom"][0] == pytest.approx(1)
+        assert np.isnan(data["equal_wall_fom"][1])
+        np.testing.assert_allclose(data["paired_mean_delta"], [1, -(2**-12)])
+        np.testing.assert_allclose(data["paired_se"], [1, 0])
+    with pytest.raises(ValueError, match="distinct"):
+        compare(edges, out, stems[0], stems[0])
+    with pytest.raises(ValueError, match="overwrite"):
+        compare(edges, stems[0], *stems)
+    arrays["roulette_brem"][0] = 2
+    np.savez(stem.with_suffix(".npz"), **arrays)
+    with pytest.raises(ValueError, match="mismatch in brem"):
+        compare(edges, out, *stems)
+    arrays["roulette_brem"][0] = 1
+    np.savez(stem.with_suffix(".npz"), **arrays)
+    np.save(edges, [0, 5])
+    with pytest.raises(ValueError, match="support"):
+        compare(edges, out, *stems)
+    record["histories"] = 128
+    stem.with_suffix(".json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="workload"):
+        compare(edges, out, *stems)
