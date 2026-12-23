@@ -181,12 +181,52 @@ response.require_band(1.5, 3.0)  # response coverage only, energies in eV
 portable_response = response.to_record()
 ```
 
-This is a portable reference input, not a production configuration. Binding it
-to a matching amorphous transport material, explicit per-medium bands and
-calibrated full-band detector support remains required. Crystalline quartz
-cannot substitute for fused silica. Any index-only lossless reference must
-explicitly identify zero absorption as an assumption rather than a measurement.
-No new production physics claim is validated by the reference-data adapter.
+This is a portable reference input, not a production configuration.
+
+### Per-medium binding
+
+{source}`src/pyrite/materials/optical_media.py::CherenkovMedium` binds one
+response to the amorphous catalog medium that the charged transport uses for
+the same sample, plus one explicit closed photon band in eV. There is no
+default band. Construction fails closed when:
+
+- the band crosses unsupported response data or a gap;
+- the loss tangent `Im ε / Re ε` exceeds `max_loss_tangent` (default `1e-3`)
+  at either band endpoint or at any response node inside the band, or
+  `Re ε <= 0`;
+- the transport key is a crystal or catalog material, or is not a catalog
+  medium, so crystalline quartz cannot stand in for fused silica;
+- the transport composition's mass density differs from the declared sample
+  density by more than 1 %.
+
+`absorption_basis` makes absorption provenance explicit.
+`"tabulated-extinction"` uses the response's own imaginary part.
+`"assumed-lossless"` is accepted only for index-only data with `Im ε = 0`
+across the band, and records zero absorption as an assumption. Its
+`require_photon_band` and `require_detector_support` methods reject source or
+escape intervals outside the bound band, and detector calibrations that do not
+cover the whole band. A zero source in part of the band does not waive
+detector coverage. The `pyrite.cherenkov-medium-v1` record embeds the response
+record, transport composition, density provenance, band and policies. Its
+digest detects drift in any of them.
+
+{source}`src/pyrite/materials/optical_media.py::fused_silica_cherenkov_medium`
+binds the Franta response to catalog `sio2`. That is stoichiometric SiO2 at
+2.20 g/cm³, the nominal amorphous fused-silica density; Franta states no
+density. In 1.5–6 eV the tabulated loss tangent is below `1e-7`. Above about
+8 eV it exceeds `1e-3`, so the binding refuses such a band. The fitted
+extinction remains a fit, not a measured absorption bound:
+
+```python
+from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+
+medium = fused_silica_cherenkov_medium((1.5, 3.5))  # eV, explicit band
+medium.require_detector_support(detector)  # calibration must span 1.5-3.5 eV
+record = medium.to_record()
+```
+
+These are input contracts. They enable no production scorer, and the binding
+validates no new production physics claim.
 
 ## Integration owners and evidence boundary
 
@@ -205,7 +245,28 @@ existing Cherenkov support.
 | Stored/replayed runs | `checkpoints/_result_v2.py`, `checkpoints/trajectory_scoring.py`, `montecarlo/trajectories.py`, `checkpoints/recompute.py`: store all scorer inputs and reject captures missing required path/population information |
 | Campaign/remote/backend | `campaign/`, `runs/`, `cli/`, `remote/transport.py`, CPU/CUDA transport and scoring: one resolved case contract, portable data records, device-resident scoring and real-hardware evidence |
 
-Before implementing track integration, audit the stored segment schema for
+### Transported-track source (stage 2)
+
+{source}`src/pyrite/montecarlo/spectrum/cherenkov_tracks.py::cherenkov_track_source`
+integrates the Frank–Tamm law along the midpoint rows of one transport layer
+bound to a `CherenkovMedium`. Kinetic energy is taken linear in path length
+within each row, and the dispersive threshold is resolved exactly. The
+result is the internal source in photons/(eV incident primary); see
+[integration along transported tracks](../../physics/radiation-physics/cherenkov-radiation.md#integration-along-transported-tracks).
+Stored rows supply everything the source needs: start point, constant
+direction, length, continuous-loss endpoints, layer, primary history, track,
+generation, and (through `secondary_tracks.launch_kind`) the charge. Frozen,
+grooved and channeling-zone rows are refused. Rows are analog, and transport
+carries no statistical weights. The source adds no transport random draws,
+and identical rows give identical results in any order or batching. It is
+not yet wired into a case, campaign, checkpoint or replay path. Its claim,
+`cherenkov-track-integration`, is anchored: a fresh-context review
+rederived it, and the Geant4 slowing-electron comparison
+(`checks/cherenkov_geant4`, `silica_e_stop`) agrees on identical steps
+within 0.13 %. That validates the internal source only. The selector, escape
+and observations remain open.
+
+Before wiring track integration into replay, audit the stored segment schema for
 path endpoints, speed evolution, direction, material membership, particle
 species, parent IDs and statistical weights. A capture missing those inputs
 must fail explicitly; replay may not reconstruct them from a new transport

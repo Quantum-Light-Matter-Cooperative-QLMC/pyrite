@@ -7,8 +7,10 @@
 // killed at creation, so only the primary radiates.
 //
 // usage: cherenkov MATERIAL RINDEX_FILE PARTICLE KINETIC_MEV THICK_MM EVENTS
-//                  SEED EMIN_EV EMAX_EV N_EBINS OUT
+//                  SEED EMIN_EV EMAX_EV N_EBINS OUT [DENSITY_G_CM3]
 // RINDEX_FILE: two whitespace columns, photon energy [eV] and n, ascending.
+// DENSITY_G_CM3 overrides the NIST density (issue #692: fused silica 2.20).
+// Step lines: step-mean beta, step length [mm], photons, pre beta, post beta.
 
 #include <cmath>
 #include <cstdlib>
@@ -43,7 +45,7 @@ namespace {
 
 struct Config {
   std::string material, rindex, particle, out;
-  double kinetic_MeV, thick_mm, emin_eV, emax_eV;
+  double kinetic_MeV, thick_mm, emin_eV, emax_eV, density_g_cm3;
   long events, seed;
   int n_ebins;
 };
@@ -57,7 +59,9 @@ class Detector : public G4VUserDetectorConstruction {
     auto* nist = G4NistManager::Instance();
     auto* vacuum = nist->FindOrBuildMaterial("G4_Galactic");
     auto* base = nist->FindOrBuildMaterial(fC.material);
-    auto* radiator = new G4Material("Radiator", base->GetDensity(), base);
+    const double density =
+        fC.density_g_cm3 > 0 ? fC.density_g_cm3 * g / cm3 : base->GetDensity();
+    auto* radiator = new G4Material("Radiator", density, base);
     std::vector<G4double> energy, index;
     std::ifstream in(fC.rindex);
     for (double e, n; in >> e >> n;) {
@@ -138,7 +142,7 @@ class Recorder : public G4UserSteppingAction {
     }
     fPhotons += n;
     fSteps << 0.5 * (pre->GetBeta() + post->GetBeta()) << ' ' << step->GetStepLength() / mm
-           << ' ' << n << '\n';
+           << ' ' << n << ' ' << pre->GetBeta() << ' ' << post->GetBeta() << '\n';
   }
 
  private:
@@ -151,13 +155,14 @@ class Recorder : public G4UserSteppingAction {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 12) {
+  if (argc != 12 && argc != 13) {
     G4cerr << "usage: cherenkov MATERIAL RINDEX PARTICLE T_MEV THICK_MM EVENTS SEED "
-              "EMIN_EV EMAX_EV N_EBINS OUT\n";
+              "EMIN_EV EMAX_EV N_EBINS OUT [DENSITY_G_CM3]\n";
     return 2;
   }
   Config c{argv[1], argv[2], argv[3], argv[11], std::atof(argv[4]), std::atof(argv[5]),
-           std::atof(argv[8]), std::atof(argv[9]), std::atol(argv[6]), std::atol(argv[7]),
+           std::atof(argv[8]), std::atof(argv[9]),
+           argc == 13 ? std::atof(argv[12]) : 0.0, std::atol(argv[6]), std::atol(argv[7]),
            std::atoi(argv[10])};
   G4Random::setTheSeed(c.seed);
   auto* run = G4RunManagerFactory::CreateRunManager(G4RunManagerType::Serial);
