@@ -243,6 +243,13 @@ def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
     assert report["analog"]["equal_wall_rse_q95"] == pytest.approx(0.5)
     assert report["roulette"]["equal_wall_rse_q95"] == pytest.approx(0.5)
     assert report["weak_relative_max"] == pytest.approx(1)
+    native = report["native_spectrum"]
+    assert native["peak_density"]["paired_mean_delta"] == 1
+    assert native["peak_density"]["paired_se"] == 1
+    assert native["peak_density"]["equal_wall_fom"] == 1
+    assert native["yield_in_axis"]["paired_mean_delta"] == pytest.approx(1 - 2**-11)
+    assert native["peak_eV"]["paired_mean_delta"] == 0
+    assert native["fwhm_eV"] is None  # Peak at left edge, no lower crossing.
     assert not report["all_vov_pass"]
     assert report["excluded_mass_by_seed"][1]["analog"] == {"below": 0, "above": 0.125}
     with np.load(out.with_suffix(".npz")) as data:

@@ -244,6 +244,74 @@ open. In a separate uniform original-history thinning experiment, peak
 heights fluctuated by 17–59% despite small integrated-yield differences.
 Neither result supports default thinning.
 
+### Reproducing the thick-target diagnostics
+
+Use the check-owned catalog and a pinned CUDA deployment on an RTX 5080.
+Run the following inside the GPU allocation after preflight and environment
+setup. Use a separate output directory for each revision. For the table
+above, use the original revision and the recovered fixture profiles.
+The final argument before the output path is a seed offset.
+
+```bash
+export PYRITE_USER_CATALOG="$PWD/checks/fixtures/line_roulette_1295"
+export PROFILE=thick_hiE_1295_45deg PYRITE_MC_BACKEND=cuda PROBE_SHA="$CODE_SHA"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+probe=checks/line_roulette_selection_1295.py
+mkdir -p scratch/paired
+for offset in 0 1; do
+    ARM=0.25:0.1 PROBE_WARMUP_HISTORIES=16 PROBE_PILOT_HISTORIES=128 \
+        pixi run --as-is -e nvidia python "$probe" production mos2 1000 15 256 \
+        "$offset" "scratch/paired/pair-$offset"
+done
+```
+
+A separate measurement at `838df5a3b7e5` (job 25494) isolates the
+reduction of leftover bins in segmented scoring. In the same environment,
+run the weighted case with the following settings.
+
+```bash
+ARM=0.25:0.25 PROBE_PILOT_HISTORIES=2 \
+    pixi run --as-is -e nvidia python "$probe" reducers mos2 1000 15 4 14 \
+    scratch/paired/reducers
+```
+
+Offset 14 deliberately exercises both outcomes at the floor. One primary
+had weight four and another was rejected. After warming each route, the
+automatic and pairs reducers took 3055 and 317 s respectively, then 328 s
+for pairs and 4354 s for automatic in reverse order. Peak-scaled maximum
+difference was below 2.0e-11 across 119,437 bins. These ratios compare
+reducers on the same four histories. They cannot predict the gain from
+roulette.
+
+At `a49f49e56ca4` (jobs 25521, offsets 2 and 3), the production command
+above used `PROBE_LEFTOVER_REDUCTION=pairs`, `ARM=0.25:0.25` and a
+16-history pilot. Both jobs reached the 13,800 s process limit after
+warm-up during the first timed arm, analog first on offset 2 and roulette
+first on offset 3. Neither produced a paired FOM.
+
+### Frozen spectrum comparison
+
+The four-family 5 MeV h-BN check at `d902bb5640ab` (job 25301) uses a
+separate population from the selected MoS₂ runs. Run in a fresh CUDA
+allocation with the bundled catalog.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
+    checks/line_roulette_spectral_gate_879.py --out scratch/frozen \
+    --ne 512 --pilot 16 --seed 0 --core per-electron \
+    --pilot-target feature-share-v1 --keep-fraction 0.25 --floor 0.25 \
+    --capture-minutes 40
+```
+
+Primary 159 carried 99.61% of in-axis yield. Across 256 conditional draws
+(seed 879), the q95 worst-bin errors relative to the analog peak were
+3.846% for the mass screen and 3.828% for the feature predictor. Both
+exceeded the 1% limit despite integrated absolute errors below 0.05%
+at q95. Median projected supported-bin FOM ratios including screening
+were 0.985 and 0.641 respectively. The projections use separately timed
+stages on a single frozen population. Independent transport replication
+is still required.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.

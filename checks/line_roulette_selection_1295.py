@@ -55,6 +55,10 @@ CPU postprocessing via ``replicates`` takes completed production pairs and
 predeclared energy edges (eV) inside every grid. Exact bin overlap preserves
 mass within the chosen window. JSON records excluded mass per seed and arm.
 Finer bins cannot recover unresolved peaks.
+Native-grid yield, centroid, highest peak position, height and FWHM use
+full spectra before cropping. Deltas are roulette minus analog, with SE
+across paired seeds. Missing crossings leave width unavailable. The highest
+peak can switch families. Inspect its energy before comparing heights.
 JSON gives #879 RSE quantiles on bins >=1e-3 of the analog mean peak and
 weak-bin errors of the paired mean. NPZ stores per-bin mean density, sample
 variance across seeds, paired difference and its SE, and analog/roulette
@@ -547,12 +551,39 @@ def _paired_densities(stem, edges):
             if not np.array_equal(data["analog_" + key], data["roulette_" + key]):
                 raise ValueError(f"{stem}: within-pair mismatch in {key}")
         source, _ = node_bin_edges_and_widths(data["analog_E_grid"])
-        densities, excluded = {}, {}
+        densities, excluded, metrics = {}, {}, {}
         for name in ("analog", "roulette"):
-            bins = rebin_bin_means(source, data[name + "_spec"], edges, boundary="raise")
+            density = data[name + "_spec"]
+            metrics[name] = _production_spectrum_metrics(data[name + "_E_grid"], density)
+            bins = rebin_bin_means(source, density, edges, boundary="raise")
             densities[name] = bins.mass / np.diff(edges)
             excluded[name] = dict(below=bins.below, above=bins.above)
-        return densities, excluded
+        return densities, excluded, metrics
+
+
+def _native_summary(metrics, wall):
+    """Compare nonlinear observables before cropping or rebinning each seed."""
+    summary = {}
+    for key in metrics[0]["analog"]:
+        values = np.array(
+            [[pair[name][key] for pair in metrics] for name in ("analog", "roulette")],
+            dtype=float,
+        )
+        # Never select a subset of seeds based on a measurable peak or width.
+        if not np.isfinite(values).all():
+            summary[key] = None
+            continue
+        analog, roulette = values
+        delta = roulette - analog
+        cost = roulette.var(ddof=1) * wall["roulette"]
+        summary[key] = dict(
+            analog_mean=float(analog.mean()),
+            roulette_mean=float(roulette.mean()),
+            paired_mean_delta=float(delta.mean()),
+            paired_se=float(delta.std(ddof=1) / np.sqrt(delta.size)),
+            equal_wall_fom=float(analog.var(ddof=1) * wall["analog"] / cost) if cost > 0 else None,
+        )
+    return summary
 
 
 def _pair_workload(record):
@@ -620,7 +651,7 @@ def replicates(edges_npy, out_stem, *stems):
     workload = _pair_workload(records[0])
     if any(_pair_workload(r) != workload for r in records[1:]):
         raise ValueError("mismatched fixed-N workload")
-    pairs, excluded = zip(*(_paired_densities(s, edges) for s in paths), strict=True)
+    pairs, excluded, metrics = zip(*(_paired_densities(s, edges) for s in paths), strict=True)
     reference = np.mean([p["analog"] for p in pairs], axis=0)
     if not reference.max() > 0:
         raise ValueError("empty analog reference")
@@ -631,6 +662,7 @@ def replicates(edges_npy, out_stem, *stems):
         seeds=seeds,
         independent_batches=len(seeds),
         excluded_mass_by_seed=excluded,
+        native_spectrum=_native_summary(metrics, wall),
         all_vov_pass=all(t[name]["vov_gate_passes"] is True for t in tails for name in wall),
         whole_profile_mass_diagnostics=tails,
     )

@@ -89,6 +89,31 @@ def test_complete_parent_mass_and_shared_draw(monkeypatch, floor, block_size):
         np.testing.assert_allclose(result, expected.mean())
 
 
+def test_split_primary_exact_joint_moments(monkeypatch):
+    """Enumerate all floor draws, including a parent with two weighted descendants."""
+    from itertools import product
+
+    from pyrite.montecarlo.runner import line_roulette
+
+    monkeypatch.setattr(runner, "_cxr_for_segments", _mock_score)
+    monkeypatch.setattr(runner, "_segments_on_device", lambda rows: rows)
+    case, segments = _frozen(0.5)
+    batch = EmissionBatch(segments, np.array([100.0, 200.0]), case, None)
+    estimates = []
+    for draws in product((0.25, 0.75), repeat=3):
+        monkeypatch.setattr(
+            line_roulette, "roulette_uniforms", lambda seed, ids, u=draws: np.array(u)
+        )
+        screen = LineScreen(case, 6)
+        estimates.append(screen.score(batch)[0])
+        np.testing.assert_array_equal(screen.probability, [1, 1, 0.5, 0.5, 0.5, 1])
+        # Parents 2, 3, 4 each contribute zero or twice their complete
+        # mass. Parent 3 has 1 original + 0.5*2 + 0.25*4.
+        assert screen.record()["added_mass_variance"] == 2**2 + 3**2 + 2**2
+    assert np.mean(estimates) == pytest.approx(30 / 6)
+    assert np.var(estimates) == pytest.approx(17 / 6**2)
+
+
 def test_failed_copy_score_does_not_commit_audit(monkeypatch):
     case, segments = _frozen(0.25)
     grid = np.array([100.0, 200.0])
