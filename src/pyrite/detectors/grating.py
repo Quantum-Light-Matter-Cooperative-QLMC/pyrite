@@ -819,7 +819,7 @@ def energy_fwhm_eV(E_eV, n_pix=4, read_noise_e=None):
     Fano statistics on the e-h pair count plus read noise over ``n_pix``
     pixels the charge cloud covers, in quadrature on the variance -- the
     SAME formula (and role) as `eaglexo_response.energy_fwhm_eV`, restated
-    here for the ALEX-s's own W_Si/Fano/read-noise constants:
+    here with the ALEX-s read noise and the shared W_Si/Fano constants:
 
         sigma_N^2 = F (E / W_Si) + n_pix sigma_read^2   [electrons^2]
         FWHM = 2.3548 * W_Si * sigma_N

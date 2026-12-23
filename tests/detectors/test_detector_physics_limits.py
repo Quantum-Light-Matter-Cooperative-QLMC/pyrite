@@ -18,6 +18,7 @@ from pyrite.detectors import grating as gr
 from pyrite.detectors import timepix_response as tpx
 from pyrite.detectors._tabulated import TabulatedEfficiency
 from pyrite.detectors.response import convolve_detector, detector_efficiency
+from pyrite.detectors.spec import IdealPhotonCounter
 from pyrite.instrument.geometry import planar_detector_rays
 from pyrite.instrument.model import PlanarDetector
 from pyrite.instrument.scene import detector_corners_mm
@@ -193,6 +194,13 @@ def test_poisson_counts_use_cell_widths_and_live_time(model):
     np.testing.assert_allclose(expected, density * np.array([10.0, 15.0, 20.0]) * 5.0)
     assert np.all(np.abs(counts - expected) < 6.0 * np.sqrt(expected))
     assert not np.any(model(energy, density, 0.0, rng=np.random.default_rng(4))[1])
+
+
+def test_ideal_counter_integrates_density_over_cells():
+    energy = np.array([10.0, 20.0, 40.0])
+    native = IdealPhotonCounter().native_score(energy, np.array([2.0, 1.0, 3.0]), scale=0.5)
+    np.testing.assert_allclose(native.events, [10.0, 7.5, 30.0])
+    assert not np.any(IdealPhotonCounter().native_score(energy, np.zeros(3)).events)
 
 
 def test_eds_window_layers_multiply_and_vanish():

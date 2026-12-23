@@ -163,6 +163,8 @@ class IdealPhotonCounter:
 
     This is a mathematical reference response, not calibrated hardware. One
     accepted photon remains one measured event at the same energy.
+
+    Validation: ideal-counter-native-mass
     """
 
     def score(self, energy_eV, intrinsic_density, *, fwhm_eV, scale):

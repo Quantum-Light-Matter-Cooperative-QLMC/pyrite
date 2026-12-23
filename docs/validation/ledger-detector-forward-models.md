@@ -55,7 +55,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `detector-timepix`
 
 - **Claim:** Si charge model, diffusion, ~1.9 keV counting threshold
-- **Code:** `detectors/timepix_response.py::TimepixResponse`; `detectors/spec.py::Timepix3`
+- **Code:** `detectors/timepix_response.py::{TimepixResponse,TimepixResponse._input_channel_masses,TimepixResponse.apply_native}`; `detectors/spec.py::Timepix3`
 - **Source:** Henke `f₂` convention, Chantler/FFAST tabulation via xraydb (Si)
 - **Status:** unverified
 - **Checks:** native measured-bin batch application matches one-spectrum application; output bins are explicit and nonnegative; detected event mass cannot exceed incident event mass in the focused regression; source cells split by overlap onto the same fixed input channels in both scoring paths; an exactly represented line has partition-independent native mass, and Gaussian native counts on uniform and resonance-local axes agree within 1e-5
@@ -122,22 +122,22 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** Beer–Lambert law; $L_\mathrm{abs}$ from `absorption-length` (Chantler/FFAST $f_2$, silicon density 2.329 g/cm³)
 - **Assumptions:** normal incidence; homogeneous fully active silicon; photoabsorption only, with no scattering, dead layer or fluorescence escape
 - **Limiting cases:** $\varepsilon\to t/L_\mathrm{abs}$ for a thin sensor; $\varepsilon\to1$ for a thick one
-- **Status:** filtered
+- **Status:** anchored
 - **Checks:** units; thin and thick limits; agreement with an independent CODATA and `xraydb` evaluation at 16 and 300 µm
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_si_absorption_matches_independent_beer_lambert`; `tests/detectors/test_detector_physics_limits.py::test_si_absorption_thin_and_thick_limits`
-- **Notes:** Outside the $f_2$ table `absorption_efficiency` returns NaN and `qe_absorption_model` returns 0. The default thicknesses are placeholders. The ALEX-s form has its own row, `alexs-qe-absorption`. Fresh-context derivation pending.
+- **Notes:** The table is finite from 1.01 eV to 966 keV, and the reference test shares its $f_2$ values. Outside the $f_2$ table `absorption_efficiency` returns NaN and `qe_absorption_model` returns 0. The default thicknesses are placeholders. The ALEX-s form has its own row, `alexs-qe-absorption`. Fresh-context derivation matches (2026-12-23); [derivation](detectors/si-sensor-absorption.md).
 
 ## `timepix-charge-diffusion`
 
-- **Claim:** a charge cloud drifting the full sensor thickness $d$ under bias $V$ reaches the pixels with transverse rms $\sigma=d\sqrt{2k_BT/(qV)}$
+- **Claim:** a charge cloud drifting the full sensor thickness $d$ under bias $V$ reaches the pixels with per-axis transverse rms $\sigma=d\sqrt{2k_BT/(qV)}$
 - **Code:** `detectors/timepix_response.py::sigma_diffusion_um`
 - **Source:** Einstein relation $D=\mu k_BT/q$ and uniform-field drift time $d^2/(\mu V)$
 - **Assumptions:** full depletion; constant field $V/d$; field-independent mobility; generation at the back face; no charge repulsion
 - **Limiting cases:** $\sigma\to0$ for $d\to0$ or $V\to\infty$; $\sigma\propto V^{-1/2}$
-- **Status:** filtered
+- **Status:** anchored
 - **Checks:** units; mobility cancels; CODATA evaluation; bias scaling
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_charge_diffusion_is_mobility_free_einstein_drift`
-- **Notes:** Thickness, bias and temperature defaults are placeholders. A photon absorbed at depth $z$ drifts only $d-z$, so the back-face assumption overestimates $\sigma$ for penetrating photons; `alexs-charge-diffusion` keeps that depth term. Fresh-context derivation pending.
+- **Notes:** Thickness, bias and temperature defaults are placeholders. A photon absorbed at depth $z$ drifts only $d-z$, so the back-face assumption overestimates $\sigma$ for penetrating photons: in 300 µm of silicon the depth-averaged rms is 0.98, 0.82 and 0.72 of the back-face value at 4, 10 and 20 keV; `alexs-charge-diffusion` keeps that depth term. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-charge-diffusion.md).
 
 ## `timepix-charge-sharing`
 
@@ -145,23 +145,23 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Code:** `detectors/timepix_response.py::_split_fractions`
 - **Source:** integral of a normalized isotropic two-dimensional Gaussian over a square pixel
 - **Assumptions:** Gaussian cloud; ideal square collection cells without gaps; charge outside the block is lost
-- **Limiting cases:** $\sigma\to0$ gives a single pixel; a corner hit gives four quarters
-- **Status:** filtered
+- **Limiting cases:** $\sigma\to0$ gives a single pixel; a corner hit gives four quarters for $\sigma$ much smaller than the pitch
+- **Status:** anchored
 - **Checks:** area quadrature for all nine pixels; corner symmetry; zero-width limit
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_charge_sharing_matches_area_quadrature_and_symmetry`
-- **Notes:** Covers the NumPy path; the optional Ferrite kernel is compared in `tests/detectors/test_ferrite_timepix.py`. Fresh-context derivation pending.
+- **Notes:** Charge lost outside the block for a corner hit is 0.6 % at $\sigma=20$ µm and 17 % at 40 µm. Exactly $\sigma=0$ is undefined for a hit on a pixel edge. Covers the NumPy path; the optional Ferrite kernel is compared in `tests/detectors/test_ferrite_timepix.py`. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-charge-sharing.md).
 
 ## `timepix-event-redistribution`
 
 - **Claim:** $R_{ji}=\varepsilon(E_i)\,P(\text{recorded in bin }j\mid\text{absorbed})$, where each absorbed photon makes $N\sim\mathcal N(E/W,FE/W)$ pairs, shares them over $3\times3$ pixels, fires each pixel with $Q+\mathcal N(0,\sigma_\mathrm{thr})>Q_\mathrm{thr}$, and records $W\sum_\mathrm{fired}[Q+\mathcal N(0,\sigma_\mathrm{ToT})]$
 - **Code:** `detectors/timepix_response.py::{build_response,_build_response}`
 - **Source:** law of total probability over position, pair number and front-end noise; pair statistics from $W=3.65$ eV and Fano factor 0.115
-- **Assumptions:** normal incidence; one interaction per photon; uniform hit position; independent Gaussian noise per pixel and event; constants as configured
-- **Limiting cases:** without sharing, $P_\mathrm{fire}=\Phi[(E/W-Q_\mathrm{thr})/\sqrt{\sigma_\mathrm{thr}^2+FE/W}]$ and the peak has the one-pixel width of `si-counting-resolution`
-- **Status:** filtered
-- **Checks:** unshared threshold curve and peak against closed forms; column sum equals detection efficiency; sharing lowers the mean recorded energy
+- **Assumptions:** normal incidence; one interaction per photon; uniform hit position; independent Gaussian noise per pixel and event; constants as configured, with $\sigma_\mathrm{thr}=\sqrt{61^2+35^2}=70.3$ e⁻ from noise charge and threshold dispersion; charge split without partition noise; back-face diffusion width for every photon
+- **Limiting cases:** without sharing, $P_\mathrm{fire}=\Phi[(E/W-Q_\mathrm{thr})/\sqrt{\sigma_\mathrm{thr}^2+FE/W}]$ and, well above threshold, the peak has the one-pixel width of `si-counting-resolution`
+- **Status:** anchored
+- **Checks:** unshared threshold curve and peak against closed forms; column sum equals detection efficiency when the output edges cover the recorded energies; sharing lowers the mean recorded energy
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_timepix_events_without_sharing_match_the_analytic_threshold_and_peak`; `tests/detectors/test_detector_physics_limits.py::test_charge_sharing_only_removes_recorded_energy`
-- **Notes:** Functional form only. Hardware accuracy stays with `detector-timepix`, which remains `unverified`. Fluorescence escape, Compton scatter, pile-up, depth-dependent drift and ToT nonlinearity are not modelled. Recorded energy above the last output edge is dropped from $R$ but counted in `P_det`. Fresh-context derivation pending.
+- **Notes:** Functional form only. Hardware accuracy stays with `detector-timepix`, which remains `unverified`. Fluorescence escape, Compton scatter, pile-up, depth-dependent drift and ToT nonlinearity are not modelled. Threshold dispersion is redrawn per event, so the model describes an average over many pixels. Pair number and recorded energy are clipped at zero. Recorded energy outside the output edges is dropped from $R$ but counted in `P_det`; `TimepixResponse` pads its edges to avoid this. Fresh-context derivation matches (2026-12-23); [derivation](detectors/timepix-event-redistribution.md).
 
 ## `si-counting-resolution`
 
@@ -170,10 +170,10 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Source:** Fano pair statistics plus independent per-pixel electronic noise, added in variance
 - **Assumptions:** Gaussian noise; complete charge collection; independent pixels
 - **Limiting cases:** $n_\mathrm{pix}=0$ gives the Fano width; $E\to0$ gives the electronic width
-- **Status:** filtered
+- **Status:** anchored
 - **Checks:** quadrature and Fano-only limits in all three implementations
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_counting_resolution_quadrature_and_limits`
-- **Notes:** The code rounds $2\sqrt{2\ln2}$ to 2.3548. Noise values are detector-specific: 124 e⁻ ToT, 2.3 e⁻ Eagle XO, 3.5 e⁻ ALEX-s. Fresh-context derivation pending.
+- **Notes:** The code rounds $2\sqrt{2\ln2}$ to 2.3548. Noise values are detector-specific: 124 e⁻ ToT, 2.3 e⁻ Eagle XO, 3.5 e⁻ ALEX-s at 50 kHz. All three use $W=3.65$ eV; the ALEX-s ADU conversion uses 3.66 eV. For Timepix this is the full-energy peak only: with sharing, the simulated width is about twice as large at 8 keV. Fresh-context derivation matches (2026-12-23); [derivation](detectors/si-counting-resolution.md).
 
 ## `eaglexo-quantum-efficiency`
 
@@ -192,12 +192,12 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Claim:** in photon-counting mode the detected density $S(E)\,\mathrm{QE}(E)$ is convolved with one Gaussian whose FWHM is the grid median of `si-counting-resolution`
 - **Code:** `detectors/eaglexo_response.py::EagleResponse.apply`
 - **Source:** linear detector response; `eaglexo-quantum-efficiency`; `detector-gaussian-blur`
-- **Assumptions:** the resolution is effectively constant over the supplied grid; one photon per cluster
+- **Assumptions:** the resolution is effectively constant over the supplied grid; one photon per cluster; $\sigma$ resolved by the grid
 - **Limiting cases:** with `resolve_energy=False` the output is exactly $S\,\mathrm{QE}$
-- **Status:** filtered
+- **Status:** rederived
 - **Checks:** median width and conserved detected mass for a line at 4 keV
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eagle_energy_redistribution_uses_one_grid_median_width`
-- **Notes:** The constant width departs from the physical $\mathrm{FWHM}(E)$ on wide grids. On a 100 eV–20 keV grid the median is 158 eV, against 62 eV at 1 keV and 219 eV at 20 keV, and the result changes with the grid extent. Affects only the opt-in `resolve_energy=True` mode. Fresh-context derivation pending.
+- **Notes:** The constant width departs from the physical $\mathrm{FWHM}(E)$ on wide grids. On a uniform 100 eV–20 keV grid the median is 158 eV, against 62 eV at 1 keV and 219 eV at 20 keV; logarithmic nodes over the same range give 70 eV. The result therefore changes with grid extent and node spacing. On graded grids the kernel is not renormalized, so detected mass grows when cells exceed about $1.5\sigma$: a 600 eV-wide feature at 15 keV gains 13 % on 1000 logarithmic nodes and more than doubles on 500. Tracked in [#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172). Affects only the opt-in `resolve_energy=True` mode. Fresh-context derivation matches (2026-12-23); [derivation](detectors/eaglexo-energy-redistribution.md).
 
 ## `eaglexo-collected-charge`
 
@@ -221,7 +221,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** filtered
 - **Checks:** mass inside plus outside; mean and width on uniform and graded grids
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_gaussian_blur_keeps_mass_mean_and_width`
-- **Notes:** Discrete mass balance is approximate at the edge (tested to 2e-3) because the kernel is sampled at nodes and the outside mass uses exact Gaussian tails. The uniform path truncates the kernel at four sigma.
+- **Notes:** Discrete mass balance is approximate at the edge (tested to 2e-3) because the kernel is sampled at nodes and the outside mass uses exact Gaussian tails. The uniform path truncates the kernel at four sigma. On graded grids the sampled kernel is not renormalized, so mass grows when cells exceed about $1.5\sigma$ ([#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172)).
 
 ## `detector-poisson-counts`
 
@@ -249,15 +249,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `planar-face-solid-angle`
 
-- **Claim:** a planar rectangle seen from a point source subtends the exact sum of two Van Oosterom–Strackee triangles, $4\arctan[ab/(d\sqrt{a^2+b^2+d^2})]$ for half-sides $a,b$ when centred on its normal; a pixel subtends $A\cos\theta/r^2$ at its centre
+- **Claim:** a planar rectangle seen from a point source subtends the exact sum of two Van Oosterom–Strackee triangles, $4\arctan[ab/(d\sqrt{a^2+b^2+d^2})]$ for half-sides $a,b$ when centred on its normal; a pixel subtends $A\cos\theta/r^2$ at its centre; face corners are $\mathbf c\pm\tfrac w2\hat x\pm\tfrac h2\hat y$, counterclockwise about local $+z$; the centred height opening angle is $2\arctan[h/(2d)]$
 - **Code:** `_planar_geometry.py::{solid_angle_sr,_triangle_solid_angle_sr,_rectangle_solid_angle_sr,planar_rays}`; `instrument/geometry.py::planar_detector_rays`; `instrument/scene.py::detector_corners_mm`; `detectors/eaglexo_response.py::{geometry,sweep_geometry}`
 - **Source:** Van Oosterom and Strackee, *IEEE Trans. Biomed. Eng.* **30**, 125 (1983); $d\Omega=\cos\theta\,dA/r^2$
 - **Assumptions:** point source; flat face; source on the negative-normal side
 - **Limiting cases:** $\Omega\to A/d^2$ in the far field; a cube face gives $4\pi/6$; pixel sums converge to the face as pitch squared
-- **Status:** filtered
+- **Status:** anchored
 - **Checks:** 80-point quadrature for an oblique, rolled, offset face; cube face; far field; second-order pixel convergence
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_planar_face_solid_angle_matches_projected_area_quadrature`; `tests/detectors/test_detector_physics_limits.py::test_planar_face_cube_and_far_field_limits`; `tests/detectors/test_detector_physics_limits.py::test_pixel_solid_angles_converge_second_order_to_the_face`; `tests/detectors/test_detector_physics_limits.py::test_detector_corners_span_the_face`
-- **Notes:** Same centred result as `detector-sensor-acceptance`, extended to oblique and offset poses. The pixel form is a centre-point approximation. Eagle XO `dtheta_obs_deg` is the full height opening angle $2\arctan[h/(2d)]$. Fresh-context derivation pending.
+- **Notes:** Same centred result as `detector-sensor-acceptance`, extended to oblique and offset poses. The pixel form is a centre-point approximation. Fresh-context derivation matches (2026-12-23); [derivation](detectors/planar-face-solid-angle.md).
 
 ## `planar-scalar-projection`
 
@@ -282,3 +282,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** interior values; zero outside the band
 - **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_tabulated_efficiency_is_linear_inside_and_zero_outside`
 - **Notes:** Interpolation rule only; each curve carries its own provenance.
+
+## `ideal-counter-native-mass`
+
+- **Claim:** the ideal photon counter records event mass $s\,S_i\,\Delta E_i$ in the midpoint cell of each energy node, at unit efficiency and unchanged energy
+- **Code:** `detectors/spec.py::IdealPhotonCounter`
+- **Source:** midpoint-cell integration of the [energy-grid semantics](../physics/radiation-physics/energy-grid-semantics.md)
+- **Assumptions:** density is constant inside each cell; every accepted photon is counted
+- **Limiting cases:** zero density gives zero events; unit density gives the cell widths
+- **Status:** filtered
+- **Checks:** hand-evaluated masses on a nonuniform grid; linear scale; zero density
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_ideal_counter_integrates_density_over_cells`
+- **Notes:** Mathematical reference response, not a hardware model.

@@ -4,7 +4,7 @@
 
 Compact generated view of the [detailed validation ledger](physics-validation-ledger.md). Regenerate with `pyrite-dev validation-ledger --write` after editing detailed records.
 
-**Publication gate:** 0 / 432 claims signed off.
+**Publication gate:** 0 / 433 claims signed off.
 
 Formal sign-off requires human review of each claim. Independent derivations, automated checks and experimental comparisons provide evidence; none alone confers sign-off.
 
@@ -15,18 +15,18 @@ Formal sign-off requires human review of each claim. Independent derivations, au
 | `pass` | 35 |
 | `fail` | 0 |
 | `skip` | 0 |
-| `missing` | 397 |
+| `missing` | 398 |
 
 Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC timestamp; use it to assess evidence age).
 
 | Status | Claims |
 |---|---:|
 | `signed-off` | 0 |
-| `anchored` | 167 |
-| `rederived` | 155 |
-| `filtered` | 32 |
+| `anchored` | 173 |
+| `rederived` | 156 |
+| `filtered` | 26 |
 | `unverified` | 73 |
 | `discrepancy` | 5 |
-| **Total** | **432** |
+| **Total** | **433** |
 
 Status meanings and promotion rules are defined in the [validation methodology](methodology.md).

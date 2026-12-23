@@ -271,7 +271,8 @@ def build_response(
       R       : (n_out, n_in) response matrix. R[j,i] = probability that an
                 incident photon at E_in[i] is recorded in output bin j, already
                 multiplied by eps_abs. Each column is the detector's line shape
-                for that energy; the column sum is P_det(E_in[i]).
+                for that energy; the column sum is P_det(E_in[i]) when the
+                output edges cover every recorded energy.
       P_det   : (n_in,) detection efficiency = eps_abs * (fraction that fire).
       eps_abs : (n_in,) photoabsorption efficiency alone.
       E_out   : (n_out,) recorded-energy bin centres [eV].

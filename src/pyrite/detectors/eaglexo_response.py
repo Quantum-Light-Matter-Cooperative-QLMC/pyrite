@@ -190,8 +190,8 @@ def _tail_slope(Et, col, lo=4000.0):
     log-log fit to the table above ``lo`` eV. Used to continue QE past the table
     ceiling: in that clean roll-off the sensor is optically thin, QE ~ mu ~ a
     power law (~E^-2.3 for Si here), so a fit to the measured roll-off is a
-    sturdier extrapolant than a fresh Henke evaluation -- which is unavailable
-    above ~30 keV anyway (the same ceiling the SDD window-QE fix hit)."""
+    sturdier extrapolant than the absorption model, whose active thickness is a
+    placeholder."""
     m = Et >= lo
     return float(np.polyfit(np.log(Et[m]), np.log(np.clip(col[m], 1e-6, None)), 1)[0])
 
@@ -225,8 +225,7 @@ def qe(E_eV, coating="BN"):
         QE(E) = QE(E_max) * (E / E_max)^slope (slope ~ -2.3, see _tail_slope).
         Anchored to the last tabulated point, so it is continuous; this keeps
         detected brem finite out to a 30-60 keV beam rather than clipping it to
-        zero at the table edge. (A Henke 1/L_abs tail can't be used here -- the
-        f2 tables stop at ~30 keV, exactly where we need the extrapolation.)
+        zero at the table edge.
 
     Accepts scalars or arrays; returns the same shape.
 
@@ -252,8 +251,8 @@ def qe_absorption_model(E_eV, active_um=None, peak=0.93):
     shapes the measured soft-X-ray response and the Si-K notch), but it
     reproduces the high-energy roll-off and lets you retune the sensor thickness
     or model a different back-thinning. ``peak`` caps it for entrance reflection
-    / incomplete collection. Valid where Henke f2 is tabulated (~30 eV - 30 keV);
-    outside that it returns 0 (NaN guarded), so restrict overlays to that range.
+    / incomplete collection. Returns 0 outside the tabulated f2 range (about 1 eV
+    to 966 keV).
 
     Limits: ``peak * t / L_abs`` for a thin layer and ``peak`` for a thick one.
 
@@ -347,8 +346,9 @@ class EagleResponse:
         -----
         Known approximation: ``resolve_energy`` applies one kernel width, the grid
         median of :func:`energy_fwhm_eV`, at every energy. The result therefore
-        depends on the grid extent and is too broad below the median energy and too
-        narrow above it.
+        depends on grid extent and node spacing, and is too broad below the median
+        energy and too narrow above it. On a graded grid whose cells exceed about
+        1.5 sigma the kernel also overcounts, so detected mass is not conserved.
 
         Validation: eaglexo-energy-redistribution
         """
