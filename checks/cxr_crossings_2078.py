@@ -5,6 +5,7 @@ import argparse
 import numpy as np
 from numpy.polynomial import chebyshev
 
+from checks import cxr_aperture_411 as aperture
 from checks import cxr_batch_411 as batch
 from checks import cxr_flight_sampling_411 as flight
 from pyrite.materials.crystal import HBARC_EV_ANG
@@ -30,6 +31,12 @@ def lab_vector(direction, pair):
 
 def field(rows, direction, distance_ang=None):
     """One unsplit flight. Compare the plane limit with the production trace."""
+    return matched_field(rows, direction, distance_ang, (NODES, WEIGHTS))[1]
+
+
+def matched_field(rows, direction, distance_ang, rule):
+    """Return the production angular trace and the trial field at one sightline."""
+    nodes, weights = rule
     sample = direction @ ROTATION
     result = []
 
@@ -42,19 +49,19 @@ def field(rows, direction, distance_ang=None):
         phase -= decrement * sum(a[idx[0]] for a in st.escape_ends) / 2
         v = slope * (ENERGY - energy) - decrement * half_change
         # apb = 2 exp(-tau_mid/2) cosh(q). Safe for this thin flight.
-        integrand = total / (2 * np.cosh(q)) * np.exp(1j * phase + (1j * v - q) * NODES)
+        integrand = total / (2 * np.cosh(q)) * np.exp(1j * phase + (1j * v - q) * nodes)
         vector = lab_vector(direction, [c[0] for c in coefs])
-        plane = vector * (WEIGHTS @ integrand / 2)
+        plane = vector * (weights @ integrand / 2)
         if distance_ang is not None:
             # Replace the vacuum plane phase by the spherical path difference.
-            r = rows["r_mid"][0] + np.outer(NODES, rows["v_hat"][0]) * rows["L_ang"][0] / 2
+            r = rows["r_mid"][0] + np.outer(nodes, rows["v_hat"][0]) * rows["L_ang"][0] / 2
             projected = r @ sample
             transverse2 = np.sum(np.cross(r, sample) ** 2, axis=1)
             axial = distance_ang - projected
             length = np.sqrt(axial**2 + transverse2)
             residual = transverse2 / (length + axial)
             integrand *= (distance_ang / length) * np.exp(1j * K * residual)
-        result.append((plane, vector * (WEIGHTS @ integrand / 2)))
+        result.append((plane, vector * (weights @ integrand / 2)))
 
     spectrum = flight.mc_cxr_spectrum(
         rows,
@@ -67,7 +74,37 @@ def field(rows, direction, distance_ang=None):
     )
     [(plane, propagated)] = result
     np.testing.assert_allclose(np.vdot(plane, plane).real, spectrum[1], rtol=1e-8, atol=1e-23)
-    return propagated
+    return spectrum[1], propagated
+
+
+def matched_disk(rows, angle, radius, order, flight_order, distance=DISTANCE):
+    """Integrate production and spherical intensities on identical angular nodes."""
+    theta = np.deg2rad(angle)
+    axis = np.array([np.sin(theta), 0, np.cos(theta)])
+    area = 4 * np.pi * np.sin(np.arctan2(radius, distance) / 2) ** 2
+    directions, weights, _ = aperture.grid(
+        areas=[area], orders=[(order, 4 * order)], polar_deg=angle
+    )
+    rule = np.polynomial.legendre.leggauss(flight_order)
+    counts = np.zeros(2)
+    for n, w in zip(directions @ ROTATION.T, weights, strict=True):
+        length = distance * 1e7 / (n @ axis)
+        trace, amplitude = matched_field(rows, n, length, rule)
+        counts += w * np.array([trace, np.vdot(amplitude, amplitude).real])
+    return counts
+
+
+def propagation_study(rows):
+    """Compare fixed angular acceptances at the benchmark distance and ten times farther."""
+    for angle, radius in [(119, 2.922), (165, 2.922), (119, 0.01)]:
+        for order, flight_order in [(12, 64), (24, 96)]:
+            for scale in (1, 10):
+                plane, spherical = matched_disk(
+                    rows, angle, scale * radius, order, flight_order, scale * DISTANCE
+                )
+                print(
+                    angle, radius, order, scale, plane, spherical, spherical / plane - 1, flush=True
+                )
 
 
 def witness(rows):
@@ -196,10 +233,15 @@ def averaging_study(primary, first):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tails", action="store_true", help="compare translated screen images")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--propagation", action="store_true", help="match angular and screen counts")
+    modes.add_argument("--tails", action="store_true", help="compare translated screen images")
     args = parser.parse_args()
     primary = flight.prefix(None, seed=411)
     rows = flight.select(primary, slice(1))
+    if args.propagation:
+        propagation_study(rows)
+        return
     if args.tails:
         averaging_study(primary, rows)
         tail_study(rows)

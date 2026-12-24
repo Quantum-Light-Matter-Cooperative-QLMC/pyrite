@@ -761,6 +761,41 @@ For phase-sensitive measurements retain the complex field through the
 aperture and trace there. No sampled boundary source, ensemble error bound
 or scattered yield follows from this example.
 
+### Does the spherical correction survive disk integration?
+
+Run `pixi run --locked python -m checks.cxr_crossings_2078 --propagation`.
+Use the same seed-411 first flight, coherent combined (002) amplitude and
+850.6 eV point as the Fourier test. At each disk direction compare the
+production angular spectrum with the squared spherical field above.
+Integrate both with the same solid-angle weights. These already include
+the projected-area factor $D/L^3$, where $L=D/(h\cdot\hat n)$ for disk
+axis $h$. Increase both radius and distance tenfold to hold acceptance
+fixed while testing approach to the plane limit.
+
+Counts are photons per eV from this flight at 20 mm. The last columns
+give spherical divided by angular count minus one in parts per million.
+
+| Axis | Radius at 20 mm | Angular | Spherical | 20 mm (ppm) | 200 mm (ppm) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 119° | 2.922 mm | 1.03908867e-10 | 1.03908719e-10 | −1.417 | −0.142 |
+| 165° | 2.922 mm | 1.88130361e-14 | 1.88129940e-14 | −2.238 | −0.224 |
+| 119° | 10 µm | 1.27628219e-18 | 1.27686379e-18 | +455.70 | +43.67 |
+
+The small disk near the formation minimum is more sensitive to the path
+correction than either large disk. The two 119° spherical counts also
+agree with the separate screen-area calculation above to within one
+part per million. This tests numerical integration of the same trial
+field. It cannot bound changes in the directional coupling, interface
+diffraction or intensity tails. In particular, the 165° result for one
+line and flight cannot predict the broadband contrast across primaries.
+
+Increasing the polar-cosine and azimuth orders from 12×48 to 24×96
+and the flight order from 64 to 96 changed all counts by less than
+0.06 ppm. At the 165° axis the original 48-point flight rule missed
+the production trace by 0.039 ppm. Both higher orders passed the
+unchanged pointwise trace check at all integration nodes. One CPU FP64
+run took 57.46 s with 241072 KiB peak RSS.
+
 ### Sensitivity to a displaced image
 
 How much weight in a displaced copy of this single-flight screen image
