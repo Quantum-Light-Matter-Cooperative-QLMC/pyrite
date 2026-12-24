@@ -10,7 +10,12 @@ positions for the photon tracker nor an electron energy debit.
   A restricted smoothing model would need its own aperture error bound.
   The same blurs changed the large disk count by 0.0012% and multiplied
   the weak-direct count by 6.25. For phase-sensitive counts propagate the
-  field to the aperture. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
+  field to the aperture. For that flight the
+  [slab-face field](#refraction-and-diffraction-through-the-slab-face)
+  raised the large disk counts by at most 0.27% and the weak one by 0.38%.
+  Over [32 held-out primaries](#slab-face-and-distance-terms-over-held-out-primaries)
+  the same terms raised the broadband disk counts by 0.27% at 119° and 0.26%
+  at 165°. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
   supports conditional scoring of redistributed photons for one synthetic
   interaction only. At 160 nodes the redistributed band figure of merit
   rose about 1500-fold while median time rose 24%. Physical CXR counts
@@ -823,6 +828,204 @@ Each recaptured plane integral passed the angular trace check. One CPU
 FP64 run took 3.20 s with 241484 KiB peak RSS. These two points give no
 disk or ensemble error bound. Both trials assume straight propagation
 and omit interface diffraction and polarization mixing at the surface.
+The [slab-face calculation](#refraction-and-diffraction-through-the-slab-face)
+adds both for a homogeneous slab.
+
+### Refraction and diffraction through the slab face
+
+Run `pixi run --locked python -m checks.cxr_interface_411` to replace the
+straight escape path by a solution for a homogeneous absorbing slab with
+flat faces. Keep the seed-411 first flight, coherent (002) and 850.6 eV.
+The captured medium gives $k\delta=2.855\times10^{-4}$ Å$^{-1}$ and
+$\mu=8.63\times10^{-5}$ Å$^{-1}$, so $\tilde n=1-\delta+i\mu/2k$.
+
+The first version of this calculation evaluated the scorer at the refracted
+direction. The scorer already evaluates its coupling at the first-order Snell
+wavevector $\mathbf k=\omega(\hat n+\delta\nabla L)$, so that refracted the
+photon twice. The numbers below replace the earlier ones. The 10 µm disk
+changed sign, from −0.95% to +0.38%.
+
+**Far field.** By reciprocity, the amplitude along $\hat n$ is the overlap
+of the source with the field that a distant dipole at $\hat n$ produces in
+the slab. That field is one refracted plane wave with conserved tangential
+wavevector $\mathbf q=k\mathbf m_t$, plus face reflections. For vacuum
+exit cosine $c=|m_z|$ and $\kappa=\sqrt{\tilde n^2k^2-q^2}$ the inward
+transmission factors for the electric field are
+
+$$
+ t_s=\frac{2kc}{kc+\kappa},\qquad
+ t_p=\frac{2\tilde n kc}{\tilde n^2kc+\kappa}.
+$$
+
+Evaluate the scorer's coupling for the vacuum direction $\mathbf m$, remove its
+vacuum and straight-path escape factors, then apply $e^{i\kappa z}$ at depth
+$z$. The scorer projects the current on axes transverse to $\mathbf m$.
+Inside the slab the $p$ axis is transverse to the refracted ray, so restore
+the current component along $\mathbf m$ from the same line coupling before
+projecting onto $s$ and $p$. Multiply by $t$ and rebuild the vector
+with the vacuum $p$ axis. The back face adds emission for the mirrored
+direction times the internal reflection factor and $e^{i\kappa(2d-z)}$ for
+thickness $d$. Further reflections are omitted. For small $\delta$ both
+transmission factors tend to $1+\delta/2c^2$, and with no contrast the
+scorer amplitude returns exactly.
+
+**Finite distance.** Outside the slab each Cartesian component obeys the
+vacuum Helmholtz equation. Write it as
+$e^{ikL}L^{-1}(\mathbf A_0+\mathbf A_1/L+\dots)$ away from grazing exit.
+The equation fixes the next term from the angular pattern alone,
+
+$$
+ \mathbf A_1=\frac{1}{2ik}\Delta_\Omega\mathbf A_0 ,
+$$
+
+with $\Delta_\Omega$ the Laplacian on the sphere of directions. This contains
+path curvature, spreading, changing direction and leading diffraction
+together. The first-order change in intensity is a divergence on the sphere,
+so the change in the count of a disk with half-angle $\theta_0$ follows from
+its rim. With $L$ the distance from the origin to the rim,
+
+$$
+ \delta N=\frac{\sin\theta_0}{kL}\oint
+ \operatorname{Im}(\mathbf A_0^*\cdot\partial_\theta\mathbf A_0)\,d\phi .
+$$
+
+The table gives cumulative far-field changes relative to the angular scorer
+and then the change on moving to 20 mm, all in parts per million.
+
+| Observable | Internal wave | + transmission | + back face | 20 mm over far |
+| --- | ---: | ---: | ---: | ---: |
+| 119° point | +4125.3 | +5815.1 | +5865.7 | +1812.2 |
+| 165° point | +994.6 | +1696.2 | +1713.5 | −24.3 |
+| 119° disk, 2.922 mm | +860.2 | +2674.5 | +2674.6 | −2.20 |
+| 165° disk, 2.922 mm | +996.2 | +1717.5 | +1717.6 | −2.88 |
+| 119° disk, 10 µm | +2082.4 | +3769.0 | +3761.9 | +420.1 |
+
+For this flight the interface matters more than the finite distance.
+It raises the large disk counts by 0.27% and 0.17%, mostly through
+transmission. At the 119° minimum it raises the point intensity by 0.59%
+and the 10 µm disk count by 0.38%. Both exceed the 24 ppm effect of the
+[frozen sightline](#varying-the-sightline-along-one-flight). The minimum
+is sensitive because the vector sum there nearly cancels.
+
+Three comparisons test the calculation.
+
+- With the scorer pattern in place of the slab field, the Helmholtz term
+  gives +1869.4 and −23.22 ppm at the two points. The separate straight-ray
+  calculation gives +1873.1 and −23.35 ppm. At 200 mm the pairs are
+  +181.95 and +182.18, then −2.322 and −2.335 ppm.
+- On a cone of 0.02 rad half-angle at 20 mm the rim formula gives −181.01
+  and −19.13 ppm at 119° and 165°. Integrating straight-ray intensities over
+  the cap gives −180.98 and −19.25 ppm.
+- Focused tests compare the slab amplitude in both polarizations with a
+  four-equation boundary solution for a prescribed current, and
+  $\mathbf A_1$ with the exact field of a displaced dipole. A separate test
+  on the h-BN line checks that the scorer coupling uses the refracted
+  wavevector. The boundary solution cannot detect double refraction.
+
+The large-disk shifts here differ from the −1.417 and −2.238 ppm of the
+[frozen spherical trial](#does-the-spherical-correction-survive-disk-integration),
+which held the coupling direction fixed and used the origin sightline to
+project flux onto the flat screen.
+Raising the polar order from 12 to 18 for the large 119° disk and from
+8 to 12 for the others moved every direct-face entry by less than 0.01 ppm.
+The back-face entries moved by up to 1.6 ppm because that interference
+oscillates rapidly with angle. The 64 and 96 point flight rules agreed to
+0.00001 ppm in the far field at both points. One run took 55 s on four CPU
+processes with 262376 KiB peak RSS in the largest process.
+
+**Scope.** This supplies a phase-referenced vacuum field and a disk count for
+one flight, line and energy. It retains the scorer's coupling, evaluated at
+the line resonance. The mirrored emission lies about 150 rad off resonance
+along the flight, so the back-face column is an estimate of size only.
+The homogeneous index leaves out Bragg diffraction of the emitted wave,
+surface roughness and the longitudinal source component, which enters at
+order $\mu/2k$. The disk counts trace the field at the aperture and need no
+positive ray law. They neither supply one nor bound the ensemble.
+
+### Slab-face and distance terms over held-out primaries
+
+Run `pixi run --locked python -m checks.cxr_interface_411 --ensemble` to sum
+the same corrections over every flight and combined line of primaries 453–484.
+Keep the 2.922 mm disk at 20 mm, the flight-incoherent policy and the five
+250 eV bands. Each line keeps the scorer's energy, width and coupling.
+With $\cos\theta=|m_z|$ and first order in $\delta$, evaluated at the energy
+of each line, the relative changes are
+
+$$
+ \underbrace{-2\delta\tan\theta\,
+ \frac{\operatorname{Re}(a_p^*a_m)}{|a_s|^2+|a_p|^2}}_{\text{internal }p\text{ axis}},\qquad
+ \underbrace{-\delta\tan^2\theta\,\frac{\mu\bar z}{\cos\theta}}_{\text{longer absorbing path}},\qquad
+ \underbrace{\frac{\delta}{\cos^2\theta}}_{\text{transmission}} .
+$$
+
+Here $a_s,a_p$ use vacuum axes, $a_m$ is the coupling along $\mathbf m$ and
+$\bar z$ is the transmission-weighted mean depth on the flight. The
+transmission change is the same for $s$ and $p$ at this order.
+
+For the distance term, integrate the rim formula over energy. By Parseval's
+theorem the phase gradient of one line reduces to $-k\bar{\mathbf r}$, with
+$\bar{\mathbf r}$ the transmission-weighted centroid of its flight. Hence
+
+$$
+ \delta N=-\frac{\sin\theta_0}{L}\sum_\ell\oint
+ \frac{dN_\ell}{d\Omega}\,\bar{\mathbf r}_\ell\cdot\hat\theta\,d\phi .
+$$
+
+To first order in $1/L$ this equals the count from straight rays leaving the
+flight centroid. The equality holds for energy-integrated flight-incoherent
+counts only. It assigns no exit position and does not apply at fixed energy.
+Refraction corrections to the distance term are of order $\delta$ smaller
+and are omitted.
+
+The table gives changes in ppm of the angular count with one paired standard
+error over primaries.
+
+| Disk and band (eV) | Internal axis | Absorbing path | Transmission | 20 mm | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 119°, 250–500 | +7338 | −6385 | +9505 | −31 | +10426 ± 1538 |
+| 119°, 500–750 | +1761 | −2105 | +2774 | +14 | +2445 ± 282 |
+| 119°, 750–1000 | +1011 | −581 | +1870 | −31 | +2269 ± 29 |
+| 119°, 1000–1250 | +821 | −335 | +1205 | −37 | +1654 ± 116 |
+| 119°, 1250–1500 | +471 | −124 | +713 | −37 | +1023 ± 61 |
+| 119°, 250–1500 | +1459 | −1115 | +2389 | −25 | +2708 ± 432 |
+| 165°, 250–500 | +5353 | −312 | +3491 | +159 | +8692 ± 802 |
+| 165°, 500–750 | +1525 | −63 | +1088 | −39 | +2510 ± 67 |
+| 165°, 750–1000 | +1264 | −21 | +879 | −26 | +2096 ± 19 |
+| 165°, 1000–1250 | +753 | −16 | +519 | −19 | +1237 ± 161 |
+| 165°, 1250–1500 | +394 | −4 | +282 | −43 | +629 ± 34 |
+| 165°, 250–1500 | +1612 | −60 | +1118 | −20 | +2650 ± 316 |
+
+The broadband counts rise by 0.27% and 0.26%. Against the illustrative 1%
+budget used above, only the 119° count at 250–500 eV reaches the limit, at
+1.04 ± 0.15%. The 165° count in that band rises by 0.87 ± 0.08%. The finite
+distance contributes at most 0.016% in any band. For these two disks the
+angular scorer therefore needs an index correction before it needs a
+position law.
+
+Four comparisons test the sums.
+
+- The line records reproduce the band scorer to rounding, and the
+  reconstructed $|a_s|^2+|a_p|^2$ matches the scorer to $10^{-5}$ per line.
+- For the seed-411 flight with the (002) line on resonance, near 117.4°, the
+  axis and path terms agree with the full slab amplitude to within 3 ppm
+  and the transmission term to within 1%.
+- For one flight displaced by 36 µm, the distance term matches a count over
+  rays from the centroid to within 1%.
+- Doubling the angular orders moved broadband totals by less than 0.1 ppm
+  and every band total by less than 7 ppm.
+
+The second-order remainder of $|t|^2$ at 250 eV is 0.03% for $\cos\theta=0.63$
+and up to 0.07% for $\cos\theta=0.5$. It is far smaller at higher energies.
+One run took 8 s on four CPU processes with 302668 KiB peak RSS in the
+largest process.
+
+**Scope.** These are corrections to the mean, not a bound on the model error.
+The slab is homogeneous with flat faces. Bragg diffraction of the emitted
+wave, roughness, back-face interference and interference between flights are
+omitted. The single flight above puts back-face interference below 2 ppm on
+the large disks. No scorer default, source admission or validation status
+changes. The next open question is whether near-Bragg propagation of the
+(00l) lines exceeds these terms.
 
 ### Sensitivity to a displaced image
 
@@ -974,7 +1177,7 @@ cannot establish that a physical positive boundary radiance exists.
 
 | Gate | Required evidence / decision | Current state |
 | --- | --- | --- |
-| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, coarse graining open |
+| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, [slab-face field](#refraction-and-diffraction-through-the-slab-face) computed for one flight, [first-order disk corrections](#slab-face-and-distance-terms-over-held-out-primaries) for 32 primaries, coarse graining open |
 | PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | [Angular Stokes parameters](../../validation/radiation-physics/cxr-stokes-output.md) do not determine surface coherency |
 | Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), physical redistribution open |
 | `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | [Anchored for one synthetic interaction](../../validation/detectors/cxr-photon-detector-estimator.md) with [cost comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080). Physical source open. |

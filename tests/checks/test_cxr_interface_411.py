@@ -1,0 +1,231 @@
+"""Test the slab exit field against a boundary-value solve and exact displaced sources."""
+
+import numpy as np
+import pytest
+
+from checks import cxr_interface_411 as probe
+from pyrite._backend import xp
+
+K = probe.K
+RULE = np.polynomial.legendre.leggauss(64)
+
+
+def test_fresnel_conserves_flux_and_has_equal_weak_contrast_limits():
+    for cosine in (0.4, 0.97):
+        inside, t, r = probe.fresnel(1.3, cosine)
+        np.testing.assert_allclose(inside.real / (K * cosine) * t**2 + r**2, 1, rtol=1e-14)
+        delta = 1e-6
+        _, t, r = probe.fresnel(1 - delta, cosine)
+        np.testing.assert_allclose(t - 1, delta / (2 * cosine**2), rtol=1e-5)
+        assert r[0] == pytest.approx(-delta / (2 * cosine**2), rel=1e-5)
+
+
+def slab_field(index, m, polarization, points):
+    """Solve both interfaces for a unit wave arriving from vacuum direction m."""
+    s = np.array([m[1], -m[0], 0]) / np.hypot(m[0], m[1])
+    out = -K * m[2]
+    inside = np.sqrt((index * K) ** 2 - K**2 * (1 - m[2] ** 2) + 0j)
+    # Tangential E and dE/dz for s. Tangential H and (1/eps) dH/dz for p.
+    slope = inside if polarization == 0 else inside / index**2
+    a = np.exp(1j * inside * probe.THICKNESS)
+    system = np.array(
+        [
+            [-1, 1, 1, 0],
+            [out, slope, -slope, 0],
+            [0, a, 1 / a, -1],
+            [0, slope * a, -slope / a, -out],
+        ]
+    )
+    _, forward, backward, _ = np.linalg.solve(system, np.array([1, out, 0, 0], dtype=complex))
+    total = np.zeros((len(points), 3), dtype=complex)
+    for coefficient, sign in ((forward, 1), (backward, -1)):
+        k = np.array([-K * m[0], -K * m[1], sign * inside])
+        # Incident E along s x m carries H = -s.
+        vector = s if polarization == 0 else np.cross(k, s) / (K * index**2)
+        total += coefficient * np.exp(1j * points @ k)[:, None] * vector
+    return total
+
+
+def split_current(vector):
+    """Stand in for the line coupling, transverse part and component along the ray."""
+    return lambda rows, m: (vector - m * (m @ vector), m @ vector)
+
+
+@pytest.mark.parametrize("angle", [119, 165])
+@pytest.mark.parametrize("absorption", [0.0, 8.6e-5])
+def test_slab_amplitude_matches_boundary_value_solution(monkeypatch, angle, absorption):
+    n = probe.axis_at(angle)
+    m = n @ probe.ROTATION
+    s = np.array([m[1], -m[0], 0]) / np.hypot(m[0], m[1])
+    decrement = 3e-4
+    # Absorption leaves an O(beta) longitudinal field that the captured transverse source omits.
+    current = np.array([0.3, -0.7, 0.5]) if absorption == 0 else s
+    rows = dict(
+        r_mid=np.array([[60.0, -70.0, 300.0]]),
+        v_hat=np.array([[0.0, 0.6, 0.8]]),
+        L_ang=np.array([40.0]),
+    )
+
+    def points(nodes):
+        return rows["r_mid"][0] + np.outer(nodes, rows["v_hat"][0]) * 20
+
+    def samples(rows, direction, rule):
+        d = direction @ probe.ROTATION
+        r = points(rule[0])
+        escape = (r[:, 2] if d[2] < 0 else probe.THICKNESS - r[:, 2]) / abs(d[2])
+        phase = -1j * (K * (r @ d) + decrement * escape) - absorption * escape / 2
+        vector = probe.ROTATION @ (current - d * (d @ current))
+        return 0.0, np.exp(phase)[:, None] * vector
+
+    monkeypatch.setattr(probe.crossing, "plane_samples", samples)
+    monkeypatch.setattr(probe, "current", split_current(current))
+    result = probe.amplitudes(rows, n, RULE, (decrement, absorption)) @ probe.ROTATION
+    index = 1 - (decrement - 0.5j * absorption) / K
+    r = points(RULE[0])
+    expected = [RULE[1] @ (slab_field(index, m, p, r) @ current) / 2 for p in (0, 1)]
+    scale = np.linalg.norm(expected)
+    actual = result[3] @ np.array([s, np.cross(s, m)]).T
+    np.testing.assert_allclose(actual, expected, atol=1e-5 * scale, rtol=0)
+    if absorption == 0:
+        # The current along the vacuum ray enters through the internal p axis.
+        monkeypatch.setattr(probe, "current", lambda *a: (split_current(current)(*a)[0], 0))
+        lost = probe.amplitudes(rows, n, RULE, (decrement, absorption)) @ probe.ROTATION
+        assert np.linalg.norm(lost[3] - result[3]) > 3e-5 * scale
+    # Omitting the back face or transmission must be detectable at this tolerance.
+    assert np.linalg.norm(result[2] - result[3]) > 3e-5 * scale
+    assert np.linalg.norm(result[1] - result[2]) > 1e-4 * scale
+
+
+def test_no_contrast_leaves_the_scorer_amplitude(monkeypatch):
+    rows = dict(
+        r_mid=np.array([[60.0, -70.0, 300.0]]),
+        v_hat=np.array([[0.0, 0.6, 0.8]]),
+        L_ang=np.array([40.0]),
+    )
+
+    def samples(rows, direction, rule):
+        r = rows["r_mid"][0] + np.outer(rule[0], rows["v_hat"][0]) * 20
+        vector = probe.ROTATION @ split_current(source)(None, direction @ probe.ROTATION)[0]
+        return 0.0, np.exp(-1j * K * (r @ (direction @ probe.ROTATION)))[:, None] * vector
+
+    source = np.array([0.2, 0.5, 1j])
+    monkeypatch.setattr(probe.crossing, "plane_samples", samples)
+    monkeypatch.setattr(probe, "current", split_current(source))
+    result = probe.amplitudes(rows, probe.axis_at(119), RULE, (0.0, 0.0))
+    np.testing.assert_allclose(result, result[[0]].repeat(4, axis=0), atol=1e-12)
+
+
+def test_near_term_matches_exact_displaced_dipole():
+    moment = np.array([0.3, -0.8j, 0.4])
+    source = np.array([300.0, -250.0, 400.0])
+    n = probe.axis_at(119)
+    length = 2e8
+
+    def pattern(d):
+        return (moment - d * (d @ moment)) * np.exp(-1j * K * (d @ source))
+
+    center, first = probe.near_term(pattern, n)
+    ray = length * n - source
+    distance = np.linalg.norm(ray)
+    ray /= distance
+    along = ray * (ray @ moment)
+    near_zone = (3 * along - moment) * (1 / (K * distance) ** 2 - 1j / (K * distance))
+    excess = (source @ source - (n @ source) ** 2) / (distance + length - n @ source)
+    phase = np.exp(1j * K * (excess - n @ source))
+    exact = length / distance * phase * (moment - along + near_zone)
+    error = np.linalg.norm(exact - center - first / length)
+    assert error < 1e-3 * np.linalg.norm(first / length)
+
+
+def test_rim_term_is_the_solid_angle_change_of_a_displaced_source():
+    axis = probe.axis_at(165)
+    source = 200 * axis + 150 * probe.tangents(axis)[0]
+    half, length = 0.14, 2e8
+
+    def pattern(d):
+        return np.array([np.exp(-1j * K * (d @ source))])
+
+    # First order in source offset. Only the axial displacement changes the solid angle.
+    expected = 2 * np.pi * np.sin(half) ** 2 * 200 / length
+    assert probe.rim_term(pattern, axis, half, length) == pytest.approx(expected, rel=1e-5)
+
+
+def test_emission_centroid_is_the_escape_weighted_mean():
+    x, w = RULE
+    for q in (0.0, 2e-4, 0.3, -2.0):
+        weight = w * np.exp(-2 * q * x)
+        expected = weight @ x / weight.sum()
+        assert probe.emission_centroid(q) == pytest.approx(expected, rel=1e-6, abs=1e-15)
+
+
+def test_relative_change_has_no_error_for_a_common_factor():
+    count = np.random.default_rng(411).random((8, 5))
+    ratio, error = probe.relative(0.01 * count, count)
+    np.testing.assert_allclose(ratio, 0.01)
+    np.testing.assert_allclose(error, 0, atol=1e-16)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(xp is not np, reason="CPU FP64 line records")
+def test_first_order_terms_match_the_slab_amplitude_on_resonance():
+    rows, medium = probe.fixture()
+    n = probe.axis_at(117.41)
+    m = n @ probe.ROTATION
+    records = probe.line_records(rows, m, hkl_list=[(0, 0, 2)])
+    [i] = np.flatnonzero(np.isclose(records["gz"], 1.8866, rtol=1e-3))
+    line = {k: v[[i]] for k, v in records.items()}
+    energy = line["E_res_eV"][0]
+    assert energy == pytest.approx(probe.crossing.ENERGY, abs=0.02)
+    # The scorer already projects g on the refracted wavevector.
+    delta = probe.decrement(line, m)
+    assert delta[0] == pytest.approx(medium[0] / probe.K, rel=1e-3)
+    ratio = line["k_dot_g"][0] / (line["gz"][0] * energy / probe.HBARC_EV_ANG)
+    assert ratio == pytest.approx(m[2] + delta[0] / -m[2], rel=1e-10)
+    changes = probe.face_changes(line, delta, rows["r_mid"][[0]], m)
+    polarization, absorption, transmission = (1e6 * c[0] for c in changes)
+    exact = probe.intensity(probe.amplitudes(rows, n, RULE, medium, back=False))
+    exact = probe.ppm(exact, exact[0])
+    assert exact[1] == pytest.approx(polarization + absorption, abs=3)
+    assert exact[2] - exact[1] == pytest.approx(transmission, rel=0.01)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(xp is not np, reason="CPU FP64 line records")
+def test_distance_term_matches_rays_from_a_displaced_flight():
+    rows = probe.flight.select(probe.flight.prefix(None, seed=411), slice(1))
+    # Shift within the slab plane, which leaves the escape path unchanged.
+    rows["r_mid"] = rows["r_mid"] + np.array([3e5, -2e5, 0])
+    order, half = 6, np.arctan2(2.922, probe.crossing.DISTANCE)
+    length = np.hypot(2.922, probe.crossing.DISTANCE) * 1e7
+    *_, change = probe.ensemble_cone(rows, 119, order=2)
+    rays = far = 0
+    for d, w in zip(*probe.cone(119, half, order), strict=True):
+        records, _, centroid, mass = probe.line_table(rows, d)
+        far = far + w * probe.by_primary(rows, records, mass)
+        # Centroids of one flight differ by well under an Å between its lines.
+        ray = length * d - probe.ROTATION @ centroid[0]
+        distance = np.linalg.norm(ray)
+        records, _, _, mass = probe.line_table(rows, ray / distance)
+        jacobian = (ray @ d) / distance * (length / distance) ** 2
+        rays = rays + w * jacobian * probe.by_primary(rows, records, mass)
+    assert np.abs(change.sum()) > 1e-4 * far.sum()
+    assert change.sum() == pytest.approx((rays - far).sum(), rel=0.01)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(xp is not np, reason="CPU FP64 coefficient capture")
+def test_h_bn_finite_distance_term_agrees_with_straight_rays():
+    rows, medium = probe.fixture()
+    n = probe.axis_at(165)
+    length = probe.crossing.DISTANCE * 1e7
+    center, first = probe.near_term(
+        lambda d: probe.amplitudes(rows, d, RULE, medium, back=False), n
+    )
+    far = probe.intensity(center)
+    wave = probe.ppm(probe.intensity(center + first / length), far)
+    rays = probe.ppm(probe.intensity(probe.crossing.local_field(rows, n, length, RULE)), far[0])
+    assert rays == pytest.approx(wave[0], rel=0.01)
+    # Transmission changes the far intensity by 2 Re(t - 1), about delta over cos squared.
+    m = n @ probe.ROTATION
+    expected = 1e6 * medium[0] / K / m[2] ** 2
+    assert probe.ppm(far[2], far[1]) == pytest.approx(expected, rel=0.01)
