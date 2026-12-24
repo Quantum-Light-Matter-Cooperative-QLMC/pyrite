@@ -339,6 +339,9 @@ def summarize(results):
             if len(arms) == 2:
                 costs[index] += rows
         if len(arms) == 2:
+            low, high = (np.asarray(arm["screen"]) for arm in arms)
+            if not np.array_equal(low[:, 2], high[:, 2]):
+                raise ValueError(f"unmatched primary rows for {seed}")
             elapsed += wall
     winner = int(np.argmin(costs))
     avoided = sum(ref[1 - winner][2] for ref in REFERENCE.values() if len(ref) == 2)

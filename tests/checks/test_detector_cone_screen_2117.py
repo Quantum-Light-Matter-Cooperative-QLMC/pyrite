@@ -96,6 +96,20 @@ def test_historical_replay_requires_exact_roots_before_debiting_screen(tmp_path)
     assert summary["finalist"]["target_weight"] == 6.25e-5
     assert summary["retrospective_net_s"] == pytest.approx(426.356257 - 8)
 
+    # Each arm still matches its own replay and row totals, but primary rows
+    # moved between roots in just one arm. The pair cannot be ranked.
+    high = records[0]["arms"][1]
+    for rows in (high["screen"], high["replay"]):
+        rows[-1][2] += 1
+        rows[-2][2] -= 1
+    write(weights, "75354bf1bf55", records[:-1])
+    with pytest.raises(ValueError, match="primary rows for 153307"):
+        matched_replay(weights, stress)
+    for rows in (high["screen"], high["replay"]):
+        rows[-1][2] -= 1
+        rows[-2][2] += 1
+    write(weights, "75354bf1bf55", records[:-1])
+
     write(stress, "75354bf1bf55", records[-1:])
     with pytest.raises(ValueError, match="deployment"):
         matched_replay(weights, stress)
