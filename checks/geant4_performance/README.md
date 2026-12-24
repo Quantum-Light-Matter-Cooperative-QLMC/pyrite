@@ -224,6 +224,42 @@ inputs and integrated yields. The defaults are 48 PyRITE and 500,000 Geant4
 histories per scene for fresh measurements. PyRITE uses a pilot quadrature
 rule. Treat the figure as a visual pilot.
 
+### Review the six-scene D profiles
+
+The [attempt index](forward-profiles-2bs.csv) retains all 18 Geant4
+profiles (array 22843), 18 failed PyRITE startups (22850, missing CUDA
+headers) and 18 successful PyRITE retries (22886). The failed attempts
+share the retried population IDs and contribute no measured primaries.
+The archive covers Si and W at 300 keV, 1 MeV and 10 MeV, 0.10 CSDA
+range, 10 mm width, single scattering, 30° cone and 10 keV floor.
+Geant4 used 28 CPU threads on a Ryzen 9 9950X3D at `c78dcd48b26a`.
+PyRITE used an RTX 5080 at `4006a89e70e6`. The warm intervals are
+exploratory. No speed or equivalence verdict follows from these profiles.
+
+Set `archive` to the original `1666-six-c78dcd48b26a` directory. Use
+a fresh output path. The review verifies the pinned inventory, checks
+the effective Geant4 angular model and PyRITE rule, and reassembles
+each successful population before exporting the measurements.
+
+```bash
+bench=checks/geant4_performance
+out=scratch/six-scene-review
+pixi run --locked python "$bench/review_forward_profiles.py" "$archive" "$out"
+(cd "$out" && sha256sum -c SHA256SUMS)
+```
+
+`attempts.csv` reports integrated escape yield and escaped energy (keV)
+per incident electron with primary-level standard errors, diagnostics,
+seeds, peak memory in bytes and warm seconds. Read large seeds as text
+to preserve every digit. Device memory was sampled across the device.
+`spectra.csv` gives absolute bin totals per incident electron and marginal
+standard errors with edges in keV and as fractions of beam energy.
+`residuals.csv` subtracts Geant4 from PyRITE at each matching request,
+repeat label and bin. The streams are independent. Observed zeros in
+sparse bins do not establish a physical zero. Each PyRITE repeat used
+only 32, 16 or 4 primaries in ascending energy order. These escape-only
+records cannot establish source–escape covariance or survival ratios.
+
 ## Bounded spectral recording (#1663)
 
 `geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660
