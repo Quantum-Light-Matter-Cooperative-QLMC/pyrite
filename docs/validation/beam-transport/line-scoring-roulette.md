@@ -289,6 +289,22 @@ above used `PROBE_LEFTOVER_REDUCTION=pairs`, `ARM=0.25:0.25` and a
 warm-up during the first timed arm, analog first on offset 2 and roulette
 first on offset 3. Neither produced a paired FOM.
 
+At the same revision, job 25550 used 16 histories in FP64
+(`PYRITE_FP64=1`), with four histories each for the pilot and warm-up.
+The requested pairs override ran only on offset 3. Keep the two
+measurements separate. Both arms failed the variance of variance guard
+on each seed. At this count even $1/N$ exceeds the 0.01 limit.
+
+| Offset | Overrides, analog / roulette | Wall (s), analog / roulette | Production / whole-case FOM | Peak-scaled absolute error q50 / q95 | Weak-bin relative error q95 |
+|---|---:|---:|---:|---:|---:|
+| 2 | 0 / 0 | 2137 / 1303 | 1.442× / 1.395× | 0.001007 / 0.07715 | 186.1% |
+| 3 | 565 / 383 | 1086 / 787 | 1.290× / 1.256× | 0.000128 / 0.04128 | 45.1% |
+
+Weak bins contain at least $10^{-6}$ and less than $10^{-2}$ of the
+analog peak density. Their errors use each bin's own analog density as
+denominator. The small median error relative to the peak conceals large
+errors in these bins. Neither timing predicts a gain at 256 histories.
+
 ### Frozen spectrum comparison
 
 The four-family 5 MeV h-BN check at `d902bb5640ab` (job 25301) uses a
@@ -309,8 +325,88 @@ Primary 159 carried 99.61% of in-axis yield. Across 256 conditional draws
 exceeded the 1% limit despite integrated absolute errors below 0.05%
 at q95. Median projected supported-bin FOM ratios including screening
 were 0.985 and 0.641 respectively. The projections use separately timed
-stages on a single frozen population. Independent transport replication
-is still required.
+stages on a single frozen population. The independent runs below use a fixed grid.
+
+### Peak and detector bands on the frozen population
+
+Job 25580 at `60c8f7014fa1` reused the 512 primary spectra, their original
+normalization and both saved probability vectors from job 25301. To
+replay, verify the capture manifest first. Set `CAPTURE` to the directory
+containing `state.json`, `grid_eV.npy`, `per_primary.npy` and both
+`*-projected-bin-fom.npz` files.
+
+```bash
+(cd "$CAPTURE" && sha256sum --check SHA256SUMS) &&
+    pixi run --as-is -e runtime-cpu python checks/line_roulette_spectral_gate_879.py \
+        --replay-observables "$CAPTURE" --out scratch/replay
+```
+
+The table gives **conditional relative standard errors** from roulette
+alone. The peak window includes the contiguous cells at or above half the
+analog maximum. Its edges remain fixed across draws. Timepix bands use
+expected recorded event mass from CXR alone, without counting noise.
+A single response matrix used 50 eV input channels, 25 eV output channels,
+4096 trials per input channel and seed 879.
+
+| Observable | Mass screen | Feature predictor |
+|---|---:|---:|
+| In-axis yield | 1.47e-4 | 1.91e-4 |
+| Density at 3368.84 eV | 3.19e-7 | 3.38e-7 |
+| Yield from 3352.06 to 3387.53 eV | 4.05e-7 | 4.28e-7 |
+| Timepix 0–5 keV | 1.14e-4 | 1.23e-4 |
+| Timepix 5–20 keV | 1.95e-4 | 2.88e-4 |
+| Timepix 20–100 keV | 2.45e-6 | 1.20e-5 |
+| Timepix 100–298.325 keV | 4.05e-6 | 5.39e-6 |
+
+Each primary's band mass enters the variance as a unit. The replay
+subtracts the response to small negative numerical residuals from the
+response to the positive part. Their integrated magnitude was
+$7.90 \times 10^{-13}$ of the net source signal. The aggregate was
+positive in every bin. Each summed band matched the response of the
+aggregate within $10^{-10}$ relative error.
+
+Both policies kept a minimum probability of 0.25. Their projected FOM
+ratios were 0.985 and 0.641 respectively for every row to three decimals,
+for each of the four basal families and for the median of 64,941 weak bins.
+Costs include screening and any pilot fit, excluding detector postprocessing.
+The effective sample size was below 1.013 in every detector band.
+Across 256 draws, the q95 of the largest relative error among weak bins
+was 1.29% and 1.91% respectively (replay 25305). Small conditional errors
+on a broad band give little information about individual weak lines.
+
+### Independent histories on the fixed h-BN grid
+
+Job 25581 at `60c8f7014fa1` used the same 5 MeV, 1 mm h-BN geometry,
+four basal families and 167,816 bin-mean nodes from job 25301. Each
+FP64 RTX 5080 `run_case` used the per-electron core and 512 primaries for
+both lines and continuum. The grid was explicit, so wall time includes
+transport and all scoring but excludes grid construction. The mass screen
+used a 16-history pilot, keep fraction 0.25 and floor 0.25. Both arms warmed
+on seed 100. Seeds 1–8 alternated order, analog first on odd seeds.
+Within pairs the grids, continuum share, continuum, characteristic lines
+and diffracted bremsstrahlung matched. The comparisons below remove the
+common diffracted contribution.
+
+| Metric | Analog | Mass screen |
+|---|---:|---:|
+| Mean case time in s (range) | 7.22 (5.95–9.57) | 7.91 (6.83–9.56) |
+| Mean spectrum time in s including any screen | 4.91 | 5.63 |
+| Equal-wall bin RSE q50 / q95 | 0.496 / 0.980 | 0.520 / 1.025 |
+| Seeds passing the whole-profile variance of variance guard | 0 of 8 | 0 of 8 |
+
+For the 41,038 bins at or above 0.1% of the analog mean peak, divide the
+standard error over seeds by the analog mean in that bin and scale by
+the square root of the arm's mean case time relative to analog. The median
+per-bin FOM ratio was 0.913. The in-axis yield ratio of variance times
+wall time (analog over roulette) was 0.909. Peak height and FWHM gave
+0.402 and 0.480 respectively, with the peak at 3653.21 eV in every arm.
+The paired mean yield difference was $-8.93 \times 10^{-11}$ photons/sr
+per primary (SE $2.38 \times 10^{-10}$). Across 74,364 weak bins, the
+absolute difference of means relative to the analog mean reached 3.37%
+at q95 and 144% at maximum. With seven variance degrees of freedom and
+failed tail guards, these measurements support neither a performance gain
+nor a resolved-spectrum precision claim. They do not test automatic
+reflection selection.
 
 ## Independent verification
 
