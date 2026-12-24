@@ -408,6 +408,74 @@ failed tail guards, these measurements support neither a performance gain
 nor a resolved-spectrum precision claim. They do not test automatic
 reflection selection.
 
+### Adaptive stopping on frozen primary masses
+
+The 5 MeV MoS₂ screen in job 25582 at `60c8f7014fa1` used the 1 mm
+target, 15° tilt and 45° aperture in FP64. At 256 histories (seed 13),
+selection retained 26,276 reflections. The initial axis reached its
+966,200 eV ceiling with an upper tail bound of 0.000253 against a budget
+of 0.0001. This warning bounds possible truncation error. The screen
+took 439 s and retained 167 primaries carrying 68.56% of the segment
+rows. The largest primary carried 16.42% of the mass. Analog and combined
+mass RSE both rounded to 25.03%. Analog and realized weighted scores
+both gave $\mathrm{VOV}+1/N$ of 0.218 against a limit of 0.01.
+The run ended before the weighted spectral reduction.
+
+To test how often the monitor stops before sampling a rare history,
+supply a NumPy archive with one nonnegative whole-profile `mass` per
+primary. Each trial draws histories with replacement from this vector.
+Both monitors see the same order. Each uses its own stopping count, with
+a 5% RSE target, minimum 100 and cap 8192. Roulette uses a pilot of 16,
+keep fraction 0.25 and floor 0.25. The diagnostic checks the monitor's
+added variance and combined RSE against the production screen on the
+stopped prefix. Only then does it evaluate the weighted error against
+the mean of the input vector.
+
+```bash
+pixi run --locked python checks/line_roulette_stopping_1534.py population.npz
+```
+
+A two-point control isolates the failure mode. Give 511 entries mass 1
+and one entry mass 513. The mean is 2. Before seeing the rare entry,
+both monitors see constant scores and roulette keeps every primary.
+The first possible stop is at 134 histories. The probability of stopping
+there with a 50% underestimate and zero estimated error is
+$(511/512)^{134}$, or 76.95%. With `--minimum 1024`, the first stop
+moves to 1364 and that probability falls to 6.95%.
+
+Job 25586 at `eb1ae7bfdf21` ran 512 paired trials per row with seed
+1534. The light control draws 1 or 2 with equal probability. The h-BN
+input sums the four family masses for each primary in job 25301. The
+table gives analog / roulette results among trials declared converged.
+Relative root mean square error (RMSE) uses the input mean as denominator.
+The last column counts converged estimates within 1.96 estimated standard
+errors of that mean. This interval has no sequential coverage guarantee.
+
+| Input | Minimum | Converged out of 512 | Median histories | Relative RMSE | Within 1.96 SE |
+|---|---:|---:|---:|---:|---:|
+| Light control | 100 | 512 / 512 | 134 / 321 | 2.71% / 4.75% | 497 / 491 |
+| MoS₂, 5 MeV | 100 | 512 / 511 | 6872 / 6872 | 5.03% / 5.01% | 482 / 484 |
+| h-BN, 5 MeV | 100 | 1 / 1 | 3203 / 3203 | 99.60% / 99.59% | 0 / 0 |
+| h-BN, 5 MeV | 1024 | 1 / 1 | 3222 / 3222 | 99.60% / 99.60% | 0 / 0 |
+| Rare control | 100 | 403 / 403 | 134 / 134 | 50% / 50% | 0 / 0 |
+| Rare control | 1024 | 37 / 37 | 1364 / 1364 | 50% / 50% | 0 / 0 |
+
+The combined monitor ran longer in 507 light-control pairs. On 11 of
+those 512 roulette trials the realized weighted scores exceeded the 0.01
+variance-of-variance threshold including $1/N$, even though the analog
+guards passed. For MoS₂ the root mean square predicted standard error
+was 4.89% of the reference for each converged group. One roulette trial
+reached the cap without converging.
+
+For h-BN, one primary carried 99.61% of the input mass. At each minimum
+the only converged pair missed it entirely. The other 511 pairs reached
+the cap and failed the variance-of-variance test in both arms. Every
+converged rare-control pair also missed its largest primary. Increasing
+the minimum reduced the frequency of this error on the control but did
+not eliminate it. Resampling cannot expose tails absent from the input.
+These results leave adaptive precision for selected reflections and
+resolved spectra unqualified.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.
