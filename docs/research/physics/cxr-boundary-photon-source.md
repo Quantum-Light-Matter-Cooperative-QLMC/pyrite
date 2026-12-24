@@ -14,15 +14,16 @@ positions for the photon tracker nor an electron energy debit.
   [slab-face field](#refraction-and-diffraction-through-the-slab-face)
   raised the large disk counts by at most 0.49% and the weak one by 0.60%.
   Over [32 held-out primaries](#slab-face-and-distance-terms-over-held-out-primaries)
-  the index terms raised the broadband disk counts by 0.50% at 119° and 0.54%
-  at 165°. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
+  the homogeneous index terms raised the broadband disk counts by 0.50% at 119°
+  and 0.54% at 165°. Lattice terms of the same order are only roughly estimated. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
   supports conditional scoring of redistributed photons for one synthetic
   interaction only. At 160 nodes the redistributed band figure of merit
   rose about 1500-fold while median time rose 24%. Physical CXR counts
   still require a joint source and a multiple-interaction comparison.
 - **B. Inside the radiator.** The [h-BN length scales](cxr-intrinsic-event-feedback.md#length-scales-in-the-benchmark)
   support a local line-integrated number rate. Retain the complete flight
-  for spectral shape. Near Bragg directions the (002) extinction length
+  for spectral shape. Near Bragg directions, which exist only above 1861 eV
+  and so not in the 250–1500 eV band, the (002) extinction length
   is shorter than the slab thickness and absorption length. Independent-atom
   scattering cannot replace coherent lattice propagation there.
 - **C. Electron feedback.** Keep recoil disabled. In the eight-primary
@@ -937,11 +938,13 @@ Four comparisons test the calculation.
   on the h-BN line checks that the scorer coupling uses the refracted
   wavevector. The boundary solution cannot detect double refraction or a
   wrong driving field, because its current is prescribed.
-- For PXR alone, a direct integration of Maxwell's equations through a weakly
+- For PXR, a direct integration of Maxwell's equations through a weakly
   modulated half space crossed by a uniform charge gives intensity changes of
   $6.5\delta$ to $7.6\delta$ at $c=0.63$ and $5.1\delta$ to $6.2\delta$ at
   $c=0.95$. The terms here match to second order in $\delta$. Without
-  $1/\varepsilon_0$ they fall short by $4\delta$.
+  $1/\varepsilon_0$ they fall short by $4\delta$. Adding the radiation of a
+  charge deflected by a weak potential extends the test to CBS and its
+  interference with PXR, with the same level of agreement.
 
 The large-disk shifts here differ from the −1.417 and −2.238 ppm of the
 [frozen spherical trial](#does-the-spherical-correction-survive-disk-integration),
@@ -984,8 +987,8 @@ Here $a_s,a_p$ use vacuum axes, $a_m$ is the coupling along $\mathbf m$ and
 $\bar z$ is the transmission-weighted mean depth on the flight. The
 transmission change is the same for $s$ and $p$ at this order. Each term is
 integrated over the line with $\delta(E)$ at the photon energy. This matters
-because tails of lines centered below 250 eV contribute 8% of the 119° count
-at 250–500 eV.
+because tails of lines centered below 250 eV contribute 4% of the 119° disk
+count at 250–500 eV and 2% at 165°.
 
 The scorer also freezes $\delta$ at the resonance when it forms the line
 width. The dispersion column replaces the phase mismatch by the one that uses
@@ -1030,8 +1033,8 @@ The broadband counts rise by 0.50 ± 0.07% and 0.54 ± 0.04%. Against the
 illustrative 1% budget used above, both disks exceed it at 250–500 eV, with
 1.83 ± 0.19% at 119° and 1.50 ± 0.10% at 165°. No other band does. The finite
 distance contributes at most 0.016% in any band. For these two disks the
-angular scorer therefore needs an index correction before it needs a
-position law.
+angular scorer is therefore limited by its treatment of the medium before
+it needs a position law.
 
 Five comparisons test the sums.
 
@@ -1041,8 +1044,8 @@ Five comparisons test the sums.
   field, axis and path terms together agree with the full slab amplitude to
   within 0.5% of their sum and the transmission term to within 1%.
 - A separate implementation written during validation gives the same
-  broadband field and dispersion terms to within 12 ppm. It also reproduces
-  the single-flight disks to within 3 ppm.
+  broadband index terms to within 1.2 ppm. It also reproduces the direct-face
+  changes of the single flight to 0.1 ppm. Both use the scorer's line records.
 - For one flight displaced by 36 µm, the distance term matches a count over
   rays from the centroid to within 1%.
 - Doubling the angular orders moved broadband totals by less than 0.3 ppm
@@ -1059,19 +1062,41 @@ The slab is homogeneous with flat faces. Roughness, back-face interference
 and interference between flights are omitted. The single flight above puts
 back-face interference below 2 ppm on the large disks. Terms of order
 $\mu/2k$ from complex $\varepsilon_0$ are also omitted. Validation estimated
-them at −45 and −68 ppm broadband and about −510 and −590 ppm at 250–500 eV.
+them at −39 and −51 ppm broadband and about −430 ppm at 250–500 eV on both
+disks. The scorer also holds the PXR coupling at its resonance value across
+each line. A crude $\chi\propto E^{-2}$ rescaling would move the 250–500 eV
+count itself by roughly 20% to 30%, so the relative changes in that band rest
+on a much less certain baseline.
 
 Two-beam Bragg exchange cannot occur in this band. It needs a photon energy
 of at least $\hbar c|\mathbf g|/2$, which is 1861 eV for (002), the shortest
 allowed reflection. Waves scattered through other reflections without meeting
 a Bragg condition are different. They change the amplitude by terms such as
 $\chi_{\mathbf g'}\chi_{\mathbf g-\mathbf g'}/\chi_{\mathbf g}$, which are of the same
-order as the index terms kept here. They have not been calculated, so the
-total is not the complete correction at order $\chi$.
+order as the index terms kept here. A rough second-order estimate for the
+(002) line, made during validation with $f_0$ form factors, gives two results.
 
-No scorer default, source admission or validation status changes. The missing
-$1/\varepsilon_0$ belongs in the scorer. If it is added there, remove the medium
-field term here.
+- **Longitudinal PXR.** Interatomic terms reduce the $1/\varepsilon_0$
+  contribution from about +2150 to +1300 ppm at 846 eV and from +2580 to
+  +1400 ppm at 759 eV. The response of each atom to its own field is removed
+  first, on the assumption that the form factors already contain it. The
+  remaining fraction, 0.5 to 0.6, is close to the 2/3 of a Lorentz local field.
+- **Mixed terms in $\chi$ and $U$.** About −9000 ± 3000 ppm at 846 eV and
+  −2500 ± 2600 ppm at 759 eV, where the spread is over crystal azimuth. This is
+  an order of magnitude only. It depends on a cutoff for small
+  $\mathbf v\cdot\mathbf g$ and leaves out terms of second order in $U$.
+
+The totals above are therefore the homogeneous-medium part. The complete
+correction at this order could differ by a comparable or larger amount, and
+could have the opposite sign. The finite-distance term stays far smaller than each of these
+contributions, but the size and sign of the full correction are not
+established.
+
+No scorer default, source admission or validation status changes. Do not add
+$1/\varepsilon_0$ to the scorer on its own, because the interatomic terms
+probably cancel a large part of it.
+[#2185](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2185)
+tracks the combined derivation.
 
 ### Sensitivity to a displaced image
 

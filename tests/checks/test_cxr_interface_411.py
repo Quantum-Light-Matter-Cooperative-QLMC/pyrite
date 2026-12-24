@@ -238,10 +238,54 @@ def modulated_slab(polarization, omega, q, delta, chi, g, velocity, count):
     return np.sum(fade * force * np.exp(1j * (omega + q * vx) * z / vz)) * step / vz / incident
 
 
+def deflected_charge(polarization, omega, q, delta, potential, g, velocity, count):
+    """First-order radiation of a charge deflected by a weak windowed potential.
+
+    Integrate the relativistic motion and overlap it with the refracted wave of a distant
+    dipole. The potential energy is -potential W(z) exp(-igz) in electron masses.
+    """
+    v = np.array(velocity)
+    start, stop, length = 1200.0, 3800.0, 5000.0
+    mean = 1 - 2 * delta
+    z = np.linspace(0, length, count + 1)
+    time = z / v[2]
+    step = time[1]
+    inside = (z > start) & (z < stop)
+    angle = np.pi * (z - start) / (stop - start)
+    window = np.where(inside, np.sin(angle) ** 2, 0)
+    slope = np.where(inside, np.pi / (stop - start) * np.sin(2 * angle), 0)
+    force = potential * (slope - 1j * g * window) * np.exp(-1j * g * z)
+    acceleration = np.outer(force, np.array([0, 0, 1]) - v[2] * v) * np.sqrt(1 - v @ v)
+
+    def cumulative(y):
+        rate = np.gradient(y, step, axis=0)
+        parts = (y[1:] + y[:-1]) / 2 * step - (rate[1:] - rate[:-1]) * step**2 / 12
+        return np.vstack([np.zeros(3), np.cumsum(parts, axis=0)])
+
+    speed = cumulative(acceleration)
+    shift = cumulative(speed)
+    outside, kz = np.sqrt(omega**2 - q**2), np.sqrt(mean * omega**2 - q**2)
+    if polarization == 0:
+        wave = 2 * outside / (outside + kz) * np.array([0, 1, 0])
+    else:
+        wave = 2 * outside / (outside + kz / mean) * np.array([kz, 0, -q]) / (omega * mean)
+    phase = np.exp(1j * ((omega + q * v[0]) * time + kz * z))
+    fade = np.sin(np.pi / 2 * np.minimum(1, (length - z) / (length - stop))) ** 4
+    drift = speed @ wave + 1j * (shift @ np.array([q, 0, kz])) * (v @ wave)
+    return np.sum(fade * phase * drift) * step
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize(
-    ("cosine", "velocity"), [(0.63, (0.25, 0.3, 0.38)), (0.95, (-0.3, 0.2, 0.4))]
+    ("cosine", "velocity", "potential"),
+    [
+        (0.63, (0.25, 0.3, 0.38), 0),
+        (0.63, (0.25, 0.3, 0.38), 1.5),
+        (0.95, (-0.3, 0.2, 0.4), 0),
+        (0.95, (-0.3, 0.2, 0.4), -0.4 + 0.1j),
+    ],
 )
-def test_pxr_index_terms_match_full_wave_maxwell_solution(monkeypatch, cosine, velocity):
+def test_index_terms_match_full_wave_solution(monkeypatch, cosine, velocity, potential):
     monkeypatch.setattr(probe, "_recoil_compton_ang", lambda: 0.0)
     omega, delta, chi = 0.431, 1e-3, 1e-7
     sine = np.sqrt(1 - cosine**2)
@@ -256,7 +300,12 @@ def test_pxr_index_terms_match_full_wave_maxwell_solution(monkeypatch, cosine, v
                 modulated_slab(polarization, omega, -omega * sine, d, c, g, velocity, 24000)
                 for c in (chi, -chi)
             ]
-            full[j] += abs((pair[0] - pair[1]) / (2 * chi)) ** 2
+            # Susceptibility -1, so that PXR and CBS interfere with the physical sign.
+            wave = -(pair[0] - pair[1]) / (2 * chi)
+            wave += deflected_charge(
+                polarization, omega, -omega * sine, d, potential, g, velocity, 48000
+            )
+            full[j] += abs(wave) ** 2
         line = dict(
             gamma=1 / np.sqrt(1 - v @ v),
             vdg=v[2] * g,
@@ -265,15 +314,20 @@ def test_pxr_index_terms_match_full_wave_maxwell_solution(monkeypatch, cosine, v
             detuning=g**2 + 2 * k[2] * g,
             E_res_eV=omega * probe.HBARC_EV_ANG,
             **dict(zip(("vx", "vy", "vz"), velocity, strict=True)),
-            **dict(gx=0.0, gy=0.0, gz=g, chi_re=1.0, chi_im=0.0, u_re=0.0, u_im=0.0, mu=0.0),
+            **dict(u_re=np.real(potential), u_im=np.imag(potential)),
+            **dict(gx=0.0, gy=0.0, gz=g, chi_re=-1.0, chi_im=0.0, mu=0.0),
         )
         line = {name: np.array([value]) for name, value in line.items()}
         axes = (np.array([0, 1.0, 0]), np.cross([0, 1.0, 0], m))
         line["A2"] = sum(np.abs(sum(probe.couplings(line, e, k[None]))) ** 2 for e in axes)
         scored[j] = line["A2"][0]
     slopes = probe.face_slopes(line, np.array([delta]), np.zeros((1, 3)), m)[:, 0]
+    # The window integral over v_z sets the scale. Agreement with and without a potential
+    # fixes the relative size and sign of CBS.
+    assert full[0] / scored[0] == pytest.approx((1300 / velocity[2]) ** 2, rel=2e-3)
     measured = (full[1] / full[0]) / (scored[1] / scored[0]) - 1
-    assert slopes[0] == pytest.approx(4)
+    if potential == 0:
+        assert slopes[0] == pytest.approx(4)
     # The remainder is second order in delta, far below the 4 delta mean-field term.
     assert measured / delta == pytest.approx(slopes.sum(), abs=0.05)
 
@@ -292,6 +346,23 @@ def test_index_moments_reduce_to_the_scorer_for_a_constant_index(monkeypatch):
     ]
     np.testing.assert_allclose(weighted[0], 1e-3 * np.ravel(mass), rtol=1e-3)
     np.testing.assert_allclose(dispersion, 0, atol=1e-12)
+    # The weight is the index at the photon energy, not the value frozen at the line.
+    weighted, _ = probe.index_moments(records, np.array([3e-3]), m)
+    np.testing.assert_allclose(weighted[0], 1e-3 * np.ravel(mass), rtol=1e-3)
+
+
+def test_dispersion_rescales_the_line_width_by_the_jacobian(monkeypatch):
+    energies = np.arange(250.25, 1500, 0.5)
+    center, rate = 875.0, -1e-5
+    index = 1e-3 + rate * (energies - center)
+    monkeypatch.setattr(probe, "index_table", lambda step: (energies, index))
+    m = probe.axis_at(119) @ probe.ROTATION
+    records = dict(vz=0.2, denom=1.1, E_res_eV=center, width_eV=5.0, weight=2.0)
+    records = {k: np.array([v]) for k, v in records.items()}
+    _, dispersion = probe.index_moments(records, np.array([1e-3]), m)
+    # d/dE of E (D_vac - delta(E) v.grad L) replaces the frozen Doppler factor D.
+    jacobian = 1.1 - center * rate * 0.2 / -m[2]
+    assert dispersion.sum() / (2.0 * 5.0) == pytest.approx(1.1 / jacobian - 1, rel=0.03)
 
 
 @pytest.mark.slow
