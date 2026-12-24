@@ -5,8 +5,15 @@ Use --faces remotely for propagating energy on the same histories.
 Use --guided remotely for the lossless guided-mode comparison.
 Use --disk remotely for the separate centered finite-cylinder comparison.
 Use --disk-band remotely for the same physical geometry over 1.5–2.5 eV.
+Use --disk-threshold remotely to bracket the bulk threshold at fixed geometry.
+Use --disk-radius-band remotely for three radii and 33 energies near threshold.
+Use --disk-radius-fine N_BETA remotely for radius 3 and 65 energies at one speed.
 Use --offset-disk remotely for a displaced normal crossing at 2 eV.
 Use --disk-energy remotely for lossless closed-surface energy over 1.5–2.5 eV.
+Use --paired-disk remotely for displaced aperture and energy on one mesh.
+Use --half-offset-disk remotely for a half-wavelength displacement.
+Use --offset-threshold N_BETA remotely for a displaced radius-3L threshold crossing.
+Use --wide-offset-disk remotely to repeat the half-offset study at radius 3L.
 Validation: cherenkov-disk-energy
 Validation: cherenkov-offset-disk
 Validation: cherenkov-finite-disk
@@ -234,20 +241,22 @@ def _disk():
             )
 
 
-def _disk_band():
+def _disk_band(
+    *, beta=0.8, radii=(None, 1, 2, 4), energy_count=17, meshes=((64, 1), (64, 2), (128, 1))
+):
     """Compare signed photon yields on nested energy grids at fixed dimensions."""
     from pyrite.materials.crystal import HC_EV_ANG
     from tests.montecarlo.spectrum.test_cherenkov_disk import _propagating_reference, _study_flux
 
     # Every half reference wavelength spans an integer number of cells
-    # at every energy on both meshes. Only the vacuum buffers scale with lambda.
-    energies = np.linspace(1.5, 2.5, 17)
+    # at every energy on the selected meshes. Only the vacuum buffers scale with lambda.
+    energies = np.linspace(1.5, 2.5, energy_count)
     unit_mm = HC_EV_ANG * 1e-7 / 2
     print(
         json.dumps(
             dict(
                 energy_eV=energies.tolist(),
-                beta=0.8,
+                beta=beta,
                 index=1.46,
                 depth_mm=unit_mm,
                 annulus_mm=[unit_mm / 2, 2 * unit_mm],
@@ -277,17 +286,36 @@ def _disk_band():
 
     for nodes in (1024, 2048):
         report(
-            np.array([_propagating_reference(nodes, energy_eV=e) for e in energies]),
+            np.array([_propagating_reference(nodes, energy_eV=e, beta=beta) for e in energies]),
             propagating_nodes=nodes,
         )
-    for resolution, padding in ((64, 1), (64, 2), (128, 1)):
-        for radius in (None, 1, 2, 4):
+    for resolution, padding in meshes:
+        for radius in radii:
             report(
-                np.array([_study_flux(radius, resolution, padding, energy_eV=e) for e in energies]),
+                np.array(
+                    [
+                        _study_flux(radius, resolution, padding, energy_eV=e, beta=beta)
+                        for e in energies
+                    ]
+                ),
                 cells_per_wavelength=resolution,
                 padding_wavelengths=padding,
                 radius_mm=None if radius is None else radius * unit_mm,
             )
+
+
+_THRESHOLD_RATIOS = (0.98, 1.0, 1.02)
+
+
+def _disk_threshold(*, radius_band=False):
+    """Bracket the bulk threshold at fixed physical dimensions."""
+    for threshold_ratio in _THRESHOLD_RATIOS:
+        beta = threshold_ratio / 1.46
+        if radius_band:
+            # The aperture starts on a half-cell for odd energy indices at 64.
+            _disk_band(beta=beta, radii=(2.5, 3, 4), energy_count=33, meshes=((128, 1),))
+        else:
+            _disk_band(beta=beta, radii=(None, 2))
 
 
 def _offset_disk():
@@ -330,7 +358,7 @@ def _offset_disk():
             )
 
 
-def _film_energy(grid, n_cos):
+def _film_energy(grid, n_cos, *, beta=0.8):
     """Infinite lossless film reference, independent of transverse offset.
 
     Compare both propagating hemispheres and all guided branches before
@@ -345,7 +373,7 @@ def _film_energy(grid, n_cos):
     from tests.montecarlo.spectrum.test_cherenkov_slab import _medium
 
     depth = HC_EV_ANG * 1e-7 / 2
-    segments = _normal_passage(depth, 0.8)
+    segments = _normal_passage(depth, beta)
     medium = replace(_medium(1.46), band_eV=(1.5, 2.5), absorption_basis="assumed-lossless")
     faces = _joint_face_energy(
         segments, medium, grid, thickness_mm=depth, subdivisions=1, n_cos=n_cos, n_phi=1
@@ -407,6 +435,77 @@ def _disk_energy():
         )
 
 
+def _paired_disk(offset=0.25, *, radius=2, beta=0.8):
+    """Resolve energy and spatial changes separately on one physical disk."""
+    from tests.montecarlo.spectrum.test_cherenkov_disk_energy import _paired_disk_modes
+    from tests.montecarlo.spectrum.test_cherenkov_offset_disk import _translated_joint
+
+    def report(**record):
+        print(json.dumps(record, allow_nan=False), flush=True)
+
+    report(
+        reference_energy_eV=2,
+        beta=beta,
+        index=1.46,
+        depth_L=1,
+        radius_L=radius,
+        offset_L=offset,
+        annulus_L=[0.5, 2],
+        distances_L=[1, 2],
+        clearance_L=0.5,
+        energy_columns=["upstream", "downstream", "side", "work"],
+    )
+    grid = np.linspace(1.5, 2.5, 17)
+    for nodes in (1024, 2048):
+        spectrum = [_translated_joint(offset, nodes, energy_eV=e, beta=beta) for e in grid]
+        report(
+            propagating_nodes=nodes,
+            energy_eV=grid.tolist(),
+            photons_per_eV=np.asarray(spectrum).tolist(),
+            photons=np.trapezoid(spectrum, grid, axis=0).tolist(),
+        )
+
+    # The aperture and the closed surface sample the same scattered fields.
+    # Work checks the surface sum. Neither it nor the aperture adds energy.
+    if offset == 0.5:
+        # Larger displacements excite higher orders. Use both fine meshes
+        # on all 17 nodes and compare absorber widths on the coarse mesh.
+        max_mode = 10
+        meshes = ((32, 1, 2), (32, 2, 2), (64, 1, 1), (96, 1, 1))
+    else:
+        max_mode = 6
+        meshes = ((32, 1, 1), (32, 2, 2), (64, 1, 1), (96, 1, 2))
+    for cells, padding, stride in meshes:
+        settings = dict(cells_per_L=cells, padding_L=padding)
+        energies = grid[::stride]
+        spectra = []
+        for photon in energies:
+            flux, energy = _paired_disk_modes(
+                cells,
+                max_mode,
+                energy_eV=photon,
+                offset=offset,
+                padding=padding,
+                radius=radius,
+                beta=beta,
+            )
+            report(
+                **settings,
+                energy_eV=photon,
+                by_abs_m_photons_per_eV=flux.tolist(),
+                by_abs_m_eV_per_eV=energy.tolist(),
+            )
+            spectra.append([*flux.sum(axis=0), *energy.sum(axis=0)])
+        values = np.trapezoid(spectra, energies, axis=0)
+        report(
+            **settings,
+            energies=len(energies),
+            photons=values[:2].tolist(),
+            integrated_eV=values[2:].tolist(),
+            radiated_eV=values[2:5].sum(),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
@@ -415,14 +514,38 @@ def main():
     study.add_argument("--guided", action="store_true")
     study.add_argument("--disk", action="store_true")
     study.add_argument("--disk-band", action="store_true")
+    study.add_argument("--disk-threshold", action="store_true")
+    study.add_argument("--disk-radius-band", action="store_true")
+    study.add_argument("--disk-radius-fine", type=float, choices=_THRESHOLD_RATIOS)
     study.add_argument("--offset-disk", action="store_true")
     study.add_argument("--disk-energy", action="store_true")
+    study.add_argument("--paired-disk", action="store_true")
+    study.add_argument("--half-offset-disk", action="store_true")
+    study.add_argument("--wide-offset-disk", action="store_true")
+    study.add_argument("--offset-threshold", type=float, choices=_THRESHOLD_RATIOS)
     args = parser.parse_args()
+    if args.offset_threshold is not None:
+        _paired_disk(0.5, radius=3, beta=args.offset_threshold / 1.46)
+        return
+    if args.wide_offset_disk:
+        _paired_disk(0.5, radius=3)
+        return
+    if args.paired_disk or args.half_offset_disk:
+        _paired_disk(0.5 if args.half_offset_disk else 0.25)
+        return
     if args.disk_energy:
         _disk_energy()
         return
     if args.offset_disk:
         _offset_disk()
+        return
+    if args.disk_radius_fine is not None:
+        _disk_band(
+            beta=args.disk_radius_fine / 1.46, radii=(3,), energy_count=65, meshes=((256, 1),)
+        )
+        return
+    if args.disk_threshold or args.disk_radius_band:
+        _disk_threshold(radius_band=args.disk_radius_band)
         return
     if args.disk_band:
         _disk_band()

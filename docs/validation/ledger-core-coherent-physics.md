@@ -89,22 +89,22 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `cherenkov-offset-disk`
 
 - **Claim:** Summing azimuthal Maxwell modes gives the signed spectral flux of the scattered field through a concentric annulus for an off-axis normal crossing of a dielectric disk.
-- **Code:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py::_offset_modes`
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py::{_offset_modes, _translated_joint}`, `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::_paired_disk_modes`
 - **Source:** Maxwell curls (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge transform](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval and azimuthal orthogonality.
 - **Status:** rederived
 - **Assumptions:** Uniform straight axial motion, homogeneous scalar nonmagnetic disk in vacuum. Full azimuth acceptance. Subtract the vacuum field before forming flux.
-- **Checks:** Vacuum, centered limit, displaced vacuum field and translation of an extended film.
-- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py`.
+- **Checks:** Vacuum, centered limit, displaced vacuum field, translation of an extended film and fixed-geometry comparisons at both band edges.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py` and `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
 - **Notes:** [Independent derivation](radiation-physics/cherenkov-offset-disk.md). No detector, heating or general track qualification.
 
 ## `cherenkov-disk-energy`
 
 - **Claim:** For a uniform crossing of a finite lossless disk, the net scattered spectral energy flux through a closed vacuum cylinder equals the volume work driving the scattered field, order by order in azimuth.
-- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::_disk_energy_modes`
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::{_disk_energy_modes, _paired_disk_modes}`
 - **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [azimuthal modes](radiation-physics/cherenkov-offset-disk.md).
 - **Status:** rederived
 - **Assumptions:** Prescribed constant axial velocity, real positive scalar index, nonmagnetic finite disk in vacuum. Complete closed surface after vacuum subtraction.
-- **Checks:** Zero contrast, clearance invariance and equality of surface and volume integrals.
+- **Checks:** Zero contrast, clearance invariance, equality of surface and volume integrals and shared-field agreement at 2 eV.
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
 - **Notes:** [Independent derivation](radiation-physics/cherenkov-disk-energy.md). No bound on numerical error or material heating.
 

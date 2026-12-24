@@ -5,7 +5,8 @@ Validation: cherenkov-disk-energy
 ## Claim and conventions
 
 The disk energy reference compares outward scattered spectral energy with
-the source work for one prescribed electron moving along $+z$ at $\beta=0.8$.
+the source work for one prescribed electron moving along $+z$ at constant
+speed. The reference uses $\beta=0.8$ by default. The [displaced threshold study](cherenkov-offset-disk.md#displaced-crossings-across-the-bulk-threshold) varies the speed in the paired solve.
 The finite disk has real scalar index $n$, unit relative permeability and
 thickness $L$, the 2 eV vacuum wavelength. For photon energy $E_\gamma$,
 let $\lambda$ be its vacuum wavelength. Dimensions specified in $L$
@@ -115,3 +116,66 @@ Zero contrast and the centered order-one limit gave exact zeros.
 agree. The closed surface already counts the light escaping laterally.
 Adding the guided energy of an infinite film would double count part of
 the outgoing radiation.
+
+## Paired aperture and energy study
+
+Use `python -m checks.cherenkov_joint_692 --paired-disk` on a remote CPU.
+For a disk of radius $2L$ with offset $0.25L$ and clearance $0.5L$,
+use the [fixed physical mesh](cherenkov-offset-disk.md#fixed-physical-aperture-over-a-band)
+over 1.5–2.5 eV. Here $s=kL$, so the cylinder radius in the surface
+integrals is $A=2.5s$ and the end planes are $-0.5s$ and $1.5s$.
+The same positive-frequency normalization $F_m$ applies at each energy.
+The closed surface measures eV/eV. Only the annular photon spectra divide
+by photon energy. Sum signed orders and integrate the two spectra
+separately over photon energy. Check the surface sum against work before
+integrating, since positive and negative residuals can cancel.
+
+The earlier `--disk-energy` study instead fixed the cell count per
+current wavelength. At 2 eV both meshes coincide for equal resolution.
+Job 25271 at revision `91909b94da8e` used the same disk with $n=1.46$
+and $\beta=0.8$. At 64 cells per wavelength the centered 17-node and
+displaced 9-node band energies were 0.00505886 and 0.00505122 eV per
+crossing. The corresponding infinite-film sums of both faces and guided
+branches were 0.00501430 and 0.00501514 eV. On shared energy nodes,
+the 32-cell disk totals exceeded the 64-cell totals by 2.35% and 2.20%
+respectively. This mesh sensitivity exceeds the differences from the
+film. The discrete work check alone cannot justify a feedback bound.
+
+Job 25285 at revision `8d095372838d` used the
+[displaced crossing and nine shared energies](cherenkov-offset-disk.md#displaced-finite-disk-over-the-band).
+The signed sum of both caps and the wall gave 0.00517879, 0.00505492
+and 0.00503237 eV per crossing at 32, 64 and 96 cells per $L$.
+The last mesh change was 0.448% relative to 96 cells. At 64 cells the
+17-node integral was 0.00505346 eV, a 0.029% energy-grid effect.
+At 2 eV all four columns for each order matched job 25271 exactly at
+32 and 64 cells. On the nine shared nodes the summed surface and work
+agreed within $5\times10^{-14}$ relative for each of the three meshes
+with absorber width $L$. Work checks conservation and adds no energy.
+
+## Energy across the bulk threshold
+
+Add `--film-energy` to the [displaced threshold replay](cherenkov-offset-disk.md#displaced-crossings-across-the-bulk-threshold)
+for job 25552. The film calculation uses the logged speed, 128 polar
+nodes and the same energy grid as the disk. Translation parallel to an
+infinite film leaves its total energy unchanged. Sum both faces and the
+guided branches once. Compare this sum $F$ to the closed disk energy
+$D$ from both caps and the wall. Work and aperture readings contribute
+nothing extra.
+
+Energies in eV per crossing use 17 nodes over 1.5–2.5 eV. The disk has
+radius $3L$ and the straight normal crossing has offset $0.5L$. Mesh
+subscripts denote cells per $L$.
+
+| $n\beta$ | $D_{64}$ | $D_{96}$ | Guided TM | $F$ | $100(F/D_{96}-1)$ |
+|---|---|---|---|---|---|
+| 0.98 | 0.000823178 | 0.000818411 | 0.000165944 | 0.000814639 | −0.461 |
+| 1.00 | 0.001028959 | 0.001022971 | 0.000185840 | 0.001018237 | −0.463 |
+| 1.02 | 0.001280329 | 0.001272959 | 0.000212813 | 0.001267134 | −0.458 |
+
+Guided TE vanished by symmetry. Doubling the polar order changed $F$
+by less than $10^{-12}$ relative. At 256 polar nodes, refining from
+17 to 33 energies changed $F$ by less than 0.012%. The 64-cell disk
+energies exceeded the 96-cell values by 0.579–0.585%, larger than
+the film discrepancy at every speed. This comparison cannot establish
+the sign of the continuum difference or bound feedback on a slowing
+charge.

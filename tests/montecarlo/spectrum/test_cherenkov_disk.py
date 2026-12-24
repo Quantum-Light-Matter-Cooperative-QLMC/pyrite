@@ -173,13 +173,13 @@ def _disk_flux(
     return h * (density @ radii)
 
 
-def _study_flux(radius, resolution, padding=1, index=1.46, *, energy_eV=2):
+def _study_flux(radius, resolution, padding=1, index=1.46, *, energy_eV=2, beta=0.8):
     # Physical dimensions are multiples of the 2 eV wavelength. The solver
     # takes lengths in wavelengths at the current energy, including for the rim.
     scale = energy_eV / 2
     return _disk_flux(
         index=index,
-        beta=0.8,
+        beta=beta,
         energy_eV=energy_eV,
         radius=None if radius is None else scale * radius,
         depth=scale,
@@ -190,7 +190,7 @@ def _study_flux(radius, resolution, padding=1, index=1.46, *, energy_eV=2):
     )
 
 
-def _propagating_reference(nodes, *, energy_eV=2):
+def _propagating_reference(nodes, *, energy_eV=2, beta=0.8):
     wavelength = HC_EV_ANG * 1e-7 / 2
     return np.array(
         [
@@ -198,7 +198,7 @@ def _propagating_reference(nodes, *, energy_eV=2):
                 wavelength / 2,
                 2 * wavelength,
                 distance * wavelength,
-                beta=0.8,
+                beta=beta,
                 thickness_mm=wavelength,
                 nodes=nodes,
                 energy_eV=energy_eV,
@@ -231,10 +231,12 @@ def _normal_joint(p, energy_eV, depth, beta):
     )
 
 
-@pytest.mark.parametrize("energy_eV", [1.5, 2, 2.5])
-def test_propagating_reference_matches_joint(energy_eV):
+@pytest.mark.parametrize(
+    ("energy_eV", "beta"),
+    [(1.5, 0.8), (2, 0.8), (2.5, 0.8), (2, 0.98 / 1.46), (2, 1 / 1.46), (2, 1.02 / 1.46)],
+)
+def test_propagating_reference_matches_joint(energy_eV, beta):
     # Match the complex p wave on every node of the annulus propagation.
-    beta = 0.8
     depth = HC_EV_ANG * 1e-7 / 2
     p = np.sin((np.arange(2048) + 0.5) * np.pi / 4096)
     direction = np.array([0.0, 0.0, 1.0])
@@ -252,6 +254,37 @@ def test_propagating_reference_matches_joint(energy_eV):
     np.testing.assert_allclose(joint, reference, rtol=1e-9, atol=1e-12)
 
 
+def _joint_annulus(energy_eV, beta):
+    depth = HC_EV_ANG * 1e-7 / 2
+    nodes = 1024
+    theta = (np.arange(nodes) + 0.5) * np.pi / (2 * nodes)
+    p, q = np.sin(theta), np.cos(theta)
+    wave = _normal_joint(p, energy_eV, depth, beta)[:, 1:2]
+    k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
+    return np.array(
+        [
+            _annular_flux(wave, p, q, k, depth / 2, 2 * depth, distance)[0]
+            for distance in (depth, 2 * depth)
+        ]
+    )
+
+
+def test_subthreshold_joint_against_disk_and_film():
+    # At n*beta=0.98 there is no bulk yield, but the interfaces radiate.
+    # 1b146261ec9a, jobs 25500 and 25502, 256 cells per wavelength.
+    # Signed photons/eV per crossing at distances L and 2L, radius 2L.
+    disk = np.array([0.000208499707604, 0.000141145831250])
+    film = np.array([0.000214759866136, 0.000133202112468])
+    joint = _joint_annulus(2.09375, 0.98 / 1.46)
+    # Same quadrature allowance as the band regression. The 2048-node
+    # reciprocal prediction is independent of the disk radius.
+    np.testing.assert_allclose(joint, [0.000215073773480, 0.000133047196527], rtol=5e-5)
+    # The 5% study target is missed on the far plane only for the disk.
+    np.testing.assert_allclose(joint, film, rtol=0.05, atol=0)
+    assert disk[0] < joint[0] < 1.05 * disk[0]
+    assert joint[1] < 0.95 * disk[1]
+
+
 def test_joint_band_against_finite_disks():
     # checks.cherenkov_joint_692 --disk-band at 211d1ba74271, job 24753.
     # Signed scattered photons per crossing. Rows are film and radii L, 2L,
@@ -264,21 +297,8 @@ def test_joint_band_against_finite_disks():
             [0.001440703879, 0.000789858376],
         ]
     )
-    depth = HC_EV_ANG * 1e-7 / 2
     energies = np.linspace(1.5, 2.5, 17)
-    nodes = 1024
-    theta = (np.arange(nodes) + 0.5) * np.pi / (2 * nodes)
-    p, q = np.sin(theta), np.cos(theta)
-    spectra = []
-    for energy in energies:
-        wave = _normal_joint(p, energy, depth, 0.8)[:, 1:2]
-        k = 2 * np.pi * energy / (HC_EV_ANG * 1e-7)
-        spectra.append(
-            [
-                _annular_flux(wave, p, q, k, depth / 2, 2 * depth, distance)[0]
-                for distance in (depth, 2 * depth)
-            ]
-        )
+    spectra = [_joint_annulus(energy, 0.8) for energy in energies]
     photons = np.trapezoid(spectra, energies, axis=0)
     # Pin the propagating calculation separately. Doubling the angular and
     # radial resolution changed each reciprocal spectral sample by < 0.003%.
@@ -352,3 +372,93 @@ def test_disk_refinement():
     reference = _propagating_reference(1024)
     np.testing.assert_allclose(reference, _propagating_reference(2048), rtol=0.0005)
     assert np.all(np.abs(fine - middle) < np.abs(middle - coarse))
+
+
+def test_threshold_study_uses_matched_disk_and_film(monkeypatch, capsys):
+    import json
+
+    from checks import cherenkov_joint_692
+    from tests.montecarlo.spectrum import test_cherenkov_disk as reference
+
+    def propagating(nodes, *, energy_eV, beta):
+        return np.array([beta, beta]) * energy_eV
+
+    def maxwell(radius, resolution, padding, *, energy_eV, beta):
+        assert radius in (None, 2)
+        return np.array([beta, -beta]) * energy_eV
+
+    monkeypatch.setattr(reference, "_propagating_reference", propagating)
+    monkeypatch.setattr(reference, "_study_flux", maxwell)
+    cherenkov_joint_692._disk_threshold()
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(records) == 27
+    for ratio, offset in zip((0.98, 1.0, 1.02), (0, 9, 18), strict=True):
+        header, *spectra = records[offset : offset + 9]
+        assert header["beta"] * header["index"] == pytest.approx(ratio)
+        assert header["energy_eV"] == np.linspace(1.5, 2.5, 17).tolist()
+        assert [row["propagating_nodes"] for row in spectra[:2]] == [1024, 2048]
+        radius_mm = 2 * header["depth_mm"]
+        assert [
+            (
+                row["cells_per_wavelength"],
+                row["padding_wavelengths"],
+                row["radius_mm"],
+            )
+            for row in spectra[2:]
+        ] == [
+            (64, 1, None),
+            (64, 1, radius_mm),
+            (64, 2, None),
+            (64, 2, radius_mm),
+            (128, 1, None),
+            (128, 1, radius_mm),
+        ]
+        for row in spectra[2:]:
+            for value in row["integrated_photons"].values():
+                np.testing.assert_allclose(value, np.array([2, -2]) * header["beta"])
+
+
+@pytest.mark.parametrize("fine_ratio", [None, 0.98, 1.0, 1.02])
+def test_radius_band_study_preserves_geometry_and_signed_spectra(monkeypatch, capsys, fine_ratio):
+    import json
+    import sys
+
+    from checks import cherenkov_joint_692
+    from tests.montecarlo.spectrum import test_cherenkov_disk as reference
+
+    if fine_ratio is None:
+        args = ["--disk-radius-band"]
+        ratios, radii, cells, count = (0.98, 1.0, 1.02), (2.5, 3, 4), 128, 33
+    else:
+        args = ["--disk-radius-fine", str(fine_ratio)]
+        ratios, radii, cells, count = (fine_ratio,), (3,), 256, 65
+
+    def propagating(nodes, *, energy_eV, beta):
+        return np.array([energy_eV, beta])
+
+    def maxwell(radius, resolution, padding, *, energy_eV, beta):
+        assert (resolution, padding) == (cells, 1)
+        assert (resolution * energy_eV / 4).is_integer()
+        return np.array([radius * energy_eV, -beta])
+
+    monkeypatch.setattr(reference, "_propagating_reference", propagating)
+    monkeypatch.setattr(reference, "_study_flux", maxwell)
+    monkeypatch.setattr(sys, "argv", ["cherenkov_joint_692", *args])
+    cherenkov_joint_692.main()
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    size = 3 + len(radii)
+    assert len(records) == size * len(ratios)
+    energies = np.linspace(1.5, 2.5, count)
+    for i, ratio in enumerate(ratios):
+        header, coarse, fine, *disks = records[size * i : size * (i + 1)]
+        assert header["energy_eV"] == energies.tolist()
+        assert header["beta"] == ratio / 1.46
+        assert [coarse["propagating_nodes"], fine["propagating_nodes"]] == [1024, 2048]
+        for radius, disk in zip(radii, disks, strict=True):
+            assert disk["radius_mm"] == radius * header["depth_mm"]
+            np.testing.assert_allclose(np.array(disk["photons_per_eV"])[:, 0], radius * energies)
+            assert set(disk["integrated_photons"]) == {
+                str(len(energies[::step])) for step in (4, 2, 1)
+            }
+            for value in disk["integrated_photons"].values():
+                np.testing.assert_allclose(value, [2 * radius, -header["beta"]])

@@ -89,7 +89,7 @@ class _ModeFields(NamedTuple):
     drive: np.ndarray
 
 
-def _scattered(r, z, eps, m, source, h, phase):
+def _scattered(r, z, eps, m, source, b, phase):
     """Solve curl curl E - epsilon E = (epsilon - 1) E_vac for one mode.
 
     Maxwell curls in k-scaled coordinates. The weighted transpose uses
@@ -98,7 +98,6 @@ def _scattered(r, z, eps, m, source, h, phase):
 
     Validation: cherenkov-offset-disk
     """
-    b = 2 * np.sin(h / (2 * 0.8)) / h
     grad, ring, area, incident = _radial_mode(r, m, source, b)
     curl = _curl(r, z, m, grad)
     dz = np.diff(z)
@@ -130,8 +129,8 @@ def _scattered(r, z, eps, m, source, h, phase):
     return _ModeFields(radial, tangent, axial, hr, hp, hz, drive)
 
 
-def _flux(fields, h, planes, inner, outer):
-    """Positive-frequency Parseval at 2 eV, per signed Fourier order.
+def _flux(fields, h, planes, inner, outer, *, energy_eV=2):
+    """Positive-frequency Parseval in photons/eV per signed Fourier order.
 
     Forward unit plane waves have positive normal Poynting flux.
     Validation: cherenkov-offset-disk
@@ -143,7 +142,7 @@ def _flux(fields, h, planes, inner, outer):
     radial = (hr[planes, nodes] + hr[planes - 1, nodes]) / 2
     first = (er[planes - 1, cells] * magnetic.conj()).real @ (np.arange(inner, outer) + 0.5)
     second = (ep[planes - 1, nodes] * radial.conj()).real * np.arange(inner, outer + 1)
-    return ALPHA_FS / np.pi * h**2 * (first - np.trapezoid(second, axis=1))
+    return 2 * ALPHA_FS / (np.pi * energy_eV) * h**2 * (first - np.trapezoid(second, axis=1))
 
 
 def _offset_modes(radius, offset, resolution, max_mode, *, padding=1, index=1.46):
@@ -173,11 +172,15 @@ def _offset_modes(radius, offset, resolution, max_mode, *, padding=1, index=1.46
     return np.array(flux)
 
 
-def _disk_modes(radius, offset, resolution, max_mode, padding, index, *, depth):
+def _disk_modes(
+    radius, offset, resolution, max_mode, padding, index, *, depth, unit_wavelengths=1, beta=0.8
+):
     """Yield scattered fields on the staggered grid, one order at a time.
 
     Uniform axial motion in a homogeneous disk. Maxwell curls in units
-    of the current wavelength. Unit index leaves no contrast source.
+    of the current wavelength. Geometry and resolution use a common
+    length unit spanning unit_wavelengths current vacuum wavelengths.
+    Unit index leaves no contrast source.
 
     Validation: cherenkov-offset-disk
     """
@@ -196,7 +199,12 @@ def _disk_modes(radius, offset, resolution, max_mode, padding, index, *, depth):
     pad, source = mesh(padding), mesh(offset)
     if pad < 1:
         raise ValueError("missing absorber")
-    h = 2 * np.pi / resolution
+    h = 2 * np.pi * unit_wavelengths / resolution
+    if not 0 < beta < 1 or not 0 < h < np.pi * beta:
+        raise ValueError("expected a subluminal speed resolved by the axial mesh")
+    b = 2 * np.sin(h / (2 * beta)) / h
+    if b <= 1:
+        raise ValueError("mesh must resolve the evanescent vacuum charge field")
     outer = 2 * resolution
     start = pad + resolution
     end = start + mesh(depth)
@@ -206,14 +214,14 @@ def _disk_modes(radius, offset, resolution, max_mode, padding, index, *, depth):
     r = _stretch(h * np.arange(nr + 1), 0, h * (nr - pad), h * pad)
     coord = h * (np.arange(nz + 1) - start)
     z = _stretch(coord, coord[pad], coord[-1 - pad], h * pad)
-    phase = (np.exp(1j * coord[1:-1] / 0.8), np.exp(1j * (coord[:-1] + h / 2) / 0.8))
+    phase = (np.exp(1j * coord[1:-1] / beta), np.exp(1j * (coord[:-1] + h / 2) / beta))
     eps = np.ones((nz, nr))
     eps[start:end, : nr if radius is None else edge] = index**2
     for m in range(max_mode + 1):
-        yield m, _scattered(r, z, eps, m, source, h, phase), start, end, edge
+        yield m, _scattered(r, z, eps, m, source, b, phase), start, end, edge
 
 
-def _translated_flux(radii, density, offset, samples=128):
+def _translated_flux(radii, density, offset, samples=128, *, scale=1):
     """Average a translated axial flux density on the fixed annulus.
 
     Integrate in disk coordinates using the cosine rule. The profile
@@ -223,10 +231,13 @@ def _translated_flux(radii, density, offset, samples=128):
     Validation: cherenkov-offset-disk
     """
     phi = 2 * np.pi * np.arange(samples) / samples
-    r = np.linspace(np.pi, 4 * np.pi, samples + 1)
-    x = 2 * np.pi * offset
+    r = np.linspace(np.pi, 4 * np.pi, samples + 1) * scale
+    x = 2 * np.pi * offset * scale
     distance = np.sqrt((r[:, None] - x) ** 2 + 2 * x * r[:, None] * (1 - np.cos(phi)))
-    if distance.min() < radii[0] or distance.max() > radii[-1]:
+    # Check the exact outer tangency in the same units as the profile grid.
+    # The cosine-rule square root can round one ulp past the final knot.
+    outer = (2 + abs(offset)) * 2 * np.pi * scale
+    if distance.min() < radii[0] or outer > radii[-1]:
         raise ValueError("profile does not cover the translated aperture")
     return np.array(
         [np.trapezoid(r * np.interp(distance, radii, row).mean(axis=1), r) for row in density]
@@ -255,46 +266,49 @@ def _translated_film(offset, resolution):
     return _translated_flux(radii, density, offset)
 
 
-def _translated_joint(offset, nodes):
+def _translated_joint(offset, nodes, *, energy_eV=2, beta=0.8):
     """Translate the normal propagating field using the centered Hankel integral.
 
     As in _annular_flux, J1 supplies the radial E and azimuthal H transforms.
     With x=k r, the density per x dx has no remaining power of k.
-    At zero offset recover the centered joint result.
+    Hold depth, offset, annulus and distances fixed in units of the
+    2 eV vacuum wavelength. At zero offset recover the centered result.
 
     Validation: cherenkov-offset-disk
     """
     theta = (np.arange(nodes) + 0.5) * np.pi / (2 * nodes)
     p, q = np.sin(theta), np.cos(theta)
-    wave = _normal_joint(p, 2, HC_EV_ANG * 1e-7 / 2, 0.8)[:, 1]
-    amplitude = (p * wave)[:, None] * np.exp(2j * np.pi * q[:, None] * np.array([1, 2]))
-    radii = np.linspace(0, 5 * np.pi, nodes + 1)
+    scale = energy_eV / 2
+    wave = _normal_joint(p, energy_eV, HC_EV_ANG * 1e-7 / 2, beta)[:, 1]
+    amplitude = (p * wave)[:, None] * np.exp(2j * np.pi * scale * q[:, None] * np.array([1, 2]))
+    radii = np.linspace(0, 5 * np.pi, nodes + 1) * scale
     transform = j1(radii[:, None] * p) * (np.pi / (2 * nodes))
     electric = transform @ (q[:, None] * amplitude)
     magnetic = transform @ amplitude
     density = 2 * np.pi * (electric * magnetic.conj()).real.T
-    return _translated_flux(radii, density, offset, samples=nodes // 4)
+    return _translated_flux(radii, density, offset, samples=nodes // 4, scale=scale)
 
 
 @pytest.mark.parametrize("m", [0, 1, 2])
-def test_displaced_vacuum(m):
+@pytest.mark.parametrize("beta", [0.8, 0.98 / 1.46, 1 / 1.46, 1.02 / 1.46])
+def test_displaced_vacuum(m, beta):
     # Modified Bessel expansion of K0 about the disk axis, away from
     # the charge ring. Test points on both sides of the source.
     h = 2 * np.pi / 256
     r = h * np.arange(1537)
     source = 64
-    b = 2 * np.sin(h / 1.6) / h
+    b = 2 * np.sin(h / (2 * beta)) / h
     _, _, _, (er, ep, ez) = _radial_mode(r, m, source, b)
     i = np.array([32, 128])
-    a = 0.75
+    a = np.sqrt(beta**-2 - 1)
 
     def green(x):
         return iv(m, a * np.minimum(x, r[source])) * kv(m, a * np.maximum(x, r[source]))
 
     expected = green(r[i])
     np.testing.assert_allclose(ez[i - int(m != 0)], -1j * a**2 * expected, rtol=0.002)
-    np.testing.assert_allclose(ep[i - 1], 1.25 * m * expected / r[i], rtol=0.002)
-    np.testing.assert_allclose(er[i], -1.25 * (green(r[i + 1]) - expected) / h, rtol=0.002)
+    np.testing.assert_allclose(ep[i - 1], m * expected / beta / r[i], rtol=0.002)
+    np.testing.assert_allclose(er[i], -(green(r[i + 1]) - expected) / (beta * h), rtol=0.002)
 
 
 def test_centered_and_vacuum():
@@ -319,6 +333,18 @@ def test_translated_aperture():
     np.testing.assert_allclose(_translated_joint(0, 512), _propagating_reference(1024), rtol=0.0003)
 
 
+def test_translated_aperture_at_profile_boundary():
+    # At offset L/2 the farthest point lies exactly on the last radial knot.
+    for scale in np.linspace(0.75, 1.25, 17):
+        radii = np.array([0, 5 * np.pi]) * scale
+        density = np.ones((1, 2))
+        got = _translated_flux(radii, density, 0.5, scale=scale)
+        np.testing.assert_allclose(got, 7.5 * np.pi**2 * scale**2, rtol=1e-14)
+        radii[-1] = np.nextafter(radii[-1], 0)
+        with pytest.raises(ValueError, match="cover"):
+            _translated_flux(radii, density, 0.5, scale=scale)
+
+
 def test_offset_film_translation_and_rim():
     # Both independent discretizations have second-order differences.
     # Require the mismatch to at least halve on doubling resolution.
@@ -335,3 +361,29 @@ def test_offset_film_translation_and_rim():
     disk = _offset_modes(1, 0.25, 8, 4)
     assert np.all(disk[1] > 0.1 * disk[0])
     assert np.all(np.abs(disk[-1]) < 0.001 * disk.sum(axis=0))
+
+
+@pytest.mark.parametrize(
+    ("photon", "expected"),
+    [
+        (1.5, [0.0010883589748501, 0.0005943928047513]),
+        (2.5, [0.0017360421364811, 0.0009370430714972]),
+    ],
+)
+def test_displaced_joint_at_band_edges(photon, expected):
+    # Independent reciprocal wave and charge-centered circle differences,
+    # cherenkov-offset-disk, "Fixed physical aperture over a band".
+    # Allow 0.01% for midpoint propagation and radial interpolation,
+    # well below the 5% physical study target.
+    np.testing.assert_allclose(_translated_joint(0.25, 512, energy_eV=photon), expected, rtol=1e-4)
+
+
+def test_displaced_joint_against_finite_disk_band():
+    # Independent Maxwell reference, job 25285 at 8d095372838d, 96 cells/L.
+    # Sum orders 0..6 on the same nine energies and annulus as the film.
+    # Apply the 5% study target separately to each plane's photon count.
+    # This does not qualify individual energies (see cherenkov-offset-disk).
+    disk_photons = np.array([0.00140580, 0.00077994])
+    grid = np.linspace(1.5, 2.5, 9)
+    spectra = [_translated_joint(0.25, 512, energy_eV=e) for e in grid]
+    np.testing.assert_allclose(np.trapezoid(spectra, grid, axis=0), disk_photons, rtol=0.05)
