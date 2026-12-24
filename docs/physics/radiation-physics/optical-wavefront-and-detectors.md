@@ -241,10 +241,9 @@ Enter calibrations at this model's reference plane, not raw datasheet numbers:
   bounded reference, with oblique straight-charge incidence and transport
   handoff. Real materials, general finite surfaces and exact edge currents
   are not. Measured passive Jones elements and a pitch/window convergence
-  diagnostic exist (sections below). Measured element data, a measured DR
-  anchor and automatic production integration remain open (hemisphere and
-  finite-aperture spectral convergence and the published finite-disc
-  benchmark are below); bounded source/field CUDA parity is recorded below.
+  diagnostic exist. For a realized bunch, [finite-screen dispatch](#single-case-disc-observation)
+  can select and check the grid from an explicit optical setup. Measured
+  elements, experimental comparisons and lens prediction belong to #2182.
 - **#617:** supply a real measured and provenance-pinned detector calibration,
   temporal/electronic response and broader uncertainty propagation. The bounded
   field handoff, ideal polarized interferogram, conditional Gaussian fit,
@@ -340,16 +339,17 @@ solid-angle Jacobian integration. **These are synthetic numerical checks,
 not independent published finite-target evidence or experimental validation.**
 
 Constraints: circular flat PEC screens only; negative $\beta_z$ (backward
-radiation); one charge; source-grid centre sampling of the integrable $1/r$
-field; the point source cannot fall exactly on a metallic sample node;
-transverse wraparound and insufficient mesh resolution can bias the result.
+radiation). With point sampling, the charge cannot fall exactly on a metallic
+sample node. Disc dispatch integrates the singular core within pixels.
+Insufficient mesh resolution and periodic FFT wraparound can bias the result.
 Oblique beams are supported only under the straight-current ideal-PEC
 approximation detailed below. No imperfect metals, finite-conductivity edge
 currents, X-ray DTR, optical gratings or realistic apparatus are claimed.
 Bounded field-operator CUDA parity is documented below.
-The following section adds a bounded coherent-bunch reference estimator,
-not yet a production optical transport/instrument integration. Validation claim `optical-finite-boundary-field` remains
-**unanchored**, pending published finite-disc/DR benchmarks and hardware tests.
+The [finite-boundary ledger entry](../../validation/ledger-core-coherent-physics.md#optical-finite-boundary-field)
+records the Schmidt theoretical disc benchmark. That anchor covers the
+single-electron calculation. It does not cover a measured DR apparatus
+or the coherent-bunch estimator below.
 
 ```python
 import numpy as np
@@ -529,8 +529,8 @@ claiming a *detected* bunch spectrum. The response operator in #617 then
 converts such a collected spectrum to joules and an isolated-pulse signal.
 
 NumPy is the default; an explicit active CuPy backend retains source fields
-and moments on device. Automatic production transport/geometry integration
-remains separate.
+and moments on device. For transported realizations collected at finite
+distance, use [the Green band dispatcher](#single-case-disc-observation).
 For realistic bunches, memory is kept to a few FFT planes per energy, but
 computational cost scales with sampled histories × photon energies × FFT mesh.
 Numerical convergence must be established separately for the source/edge
@@ -643,13 +643,10 @@ pixi run pyrite-dev test --slow \
 ```
 
 This verifies the opt-in diagnostic handoff and population/unit contracts.
-The synthetic channel is not a measured calibration, and the common numerical
-mesh does not establish source or acceptance convergence. **Unresolved gates:**
-independent finite-boundary publication benchmark, formation-zone energy budget,
-production source/transport integration and experiment. Bounded field-operator
-CUDA parity is recorded below. `optical-finite-boundary-field` is `anchored` on
-the published theoretical finite-disc calculation of Schmidt et al. (below),
-not on a measurement.
+The common mesh in this normalization test does not establish source or
+acceptance convergence. The [dispatched band](#single-case-disc-observation)
+checks both separately. The synthetic detector calibration and the
+formation-zone energy budget remain outside the finite-disc benchmark.
 
 ## Finite-distance, polarization-resolved collection (#616 next slice)
 
@@ -990,10 +987,13 @@ scattering. It leaves the downstream target intact and omits its optical
 response. Use hole and screen radii and rim clearances much larger than
 the wavelength. Mesh convergence alone cannot establish this regime.
 
-**Remaining evidence gates:** wavelength-dependent detector measurements and
-noise, source/grid/FFT-padding/acceptance convergence studies, comparison with
-a published finite-screen near-field observable, and production integration. This slice is **not** an anchored
-`optical-instrument-observable` or `optical-finite-boundary-field` validation.
+The [explicit-grid CPU/CUDA comparison](../../validation/check-records/optical-simulate-cuda.json)
+covers a 22 µm disc and an 11–22 µm upstream annulus. Both use eight
+10 MeV primaries and a 0.2 µm square aperture 250 µm from the screen.
+It checks complex fields and collected flux over seven meshes and 17
+energies per geometry. The replay uses only launch snapshots for the
+annulus. The measured slit experiment lacks a characterized horn acceptance,
+so it cannot validate this through-hole model.
 
 ## Polarized two-port Martin–Puplett forward model (#617, new slice)
 
@@ -1762,6 +1762,6 @@ $10^{-10}$. These account for float64/complex128 Bessel and reduction ordering,
 not physical mesh or aperture convergence. The record pins the synced source
 and staged test hashes and includes the exact remote command.
 
-This is hardware parity evidence for the bounded reference operators.
-Published finite-source/instrument benchmarks, measured calibration and
-full production source/transport integration remain required by #616/#617.
+These tests check hardware parity for the bounded reference operators.
+For the simulation and batch paths, see [finite-screen dispatch](#single-case-disc-observation)
+and [through-hole collection](#through-hole-diffraction-radiation).
