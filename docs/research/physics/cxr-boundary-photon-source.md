@@ -796,6 +796,34 @@ the production trace by 0.039 ppm. Both higher orders passed the
 unchanged pointwise trace check at all integration nodes. One CPU FP64
 run took 57.46 s with 241072 KiB peak RSS.
 
+### Varying the sightline along one flight
+
+Run `pixi run --locked python -m checks.cxr_crossings_2078 --direction`
+to isolate the effect of freezing the direction in the spherical trial.
+Keep the same seed-411 flight, coherent (002) line and 850.6 eV energy.
+At each flight node recompute the combined vector coupling, escape and
+delay along the straight ray $m_u=(Lm-r(u))/\ell$ in sample coordinates.
+The captured integrand already includes $-k m_u\cdot r(u)$ in its phase.
+Add $k[\ell-L+m_u\cdot r(u)]$ and multiply by $L/\ell$ before summing
+vectors. This leaves the same vacuum path phase as the frozen calculation.
+As $L$ grows, $m_u$ tends to $m$. A constant vector envelope gives the
+same field in both calculations at any distance.
+
+The table gives the fractional change in **point intensity** relative
+to the frozen spherical field, in parts per million.
+
+| Axis | 20 mm | 200 mm |
+|---|---:|---:|
+| 119° | −23.883 | −1.982 |
+| 165° | −0.328 | −0.033 |
+
+The larger change occurs near the 119° formation minimum. Increasing the
+flight order from 64 to 96 moved each ratio by less than 0.00001 ppm.
+Each recaptured plane integral passed the angular trace check. One CPU
+FP64 run took 3.20 s with 241484 KiB peak RSS. These two points give no
+disk or ensemble error bound. Both trials assume straight propagation
+and omit interface diffraction and polarization mixing at the surface.
+
 ### Sensitivity to a displaced image
 
 How much weight in a displaced copy of this single-flight screen image

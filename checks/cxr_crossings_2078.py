@@ -34,8 +34,8 @@ def field(rows, direction, distance_ang=None):
     return matched_field(rows, direction, distance_ang, (NODES, WEIGHTS))[1]
 
 
-def matched_field(rows, direction, distance_ang, rule):
-    """Return the production angular trace and the trial field at one sightline."""
+def plane_samples(rows, direction, rule):
+    """Return the angular trace and lab vector integrand before flight averaging."""
     nodes, weights = rule
     sample = direction @ ROTATION
     result = []
@@ -51,17 +51,7 @@ def matched_field(rows, direction, distance_ang, rule):
         # apb = 2 exp(-tau_mid/2) cosh(q). Safe for this thin flight.
         integrand = total / (2 * np.cosh(q)) * np.exp(1j * phase + (1j * v - q) * nodes)
         vector = lab_vector(direction, [c[0] for c in coefs])
-        plane = vector * (weights @ integrand / 2)
-        if distance_ang is not None:
-            # Replace the vacuum plane phase by the spherical path difference.
-            r = rows["r_mid"][0] + np.outer(nodes, rows["v_hat"][0]) * rows["L_ang"][0] / 2
-            projected = r @ sample
-            transverse2 = np.sum(np.cross(r, sample) ** 2, axis=1)
-            axial = distance_ang - projected
-            length = np.sqrt(axial**2 + transverse2)
-            residual = transverse2 / (length + axial)
-            integrand *= (distance_ang / length) * np.exp(1j * K * residual)
-        result.append((plane, vector * (weights @ integrand / 2)))
+        result.append(integrand[:, None] * vector)
 
     spectrum = flight.mc_cxr_spectrum(
         rows,
@@ -72,9 +62,59 @@ def matched_field(rows, direction, distance_ang, rule):
         coefficient_capture=capture,
         node_support_cutoff=None,
     )
-    [(plane, propagated)] = result
+    [samples] = result
+    plane = weights @ samples / 2
     np.testing.assert_allclose(np.vdot(plane, plane).real, spectrum[1], rtol=1e-8, atol=1e-23)
-    return spectrum[1], propagated
+    return spectrum[1], samples
+
+
+def paths(rows, direction, distance_ang, nodes):
+    """Compute length and cancellation-safe excess over the axial path in Å."""
+    sample = direction @ ROTATION
+    r = rows["r_mid"][0] + np.outer(nodes, rows["v_hat"][0]) * rows["L_ang"][0] / 2
+    transverse2 = np.sum(np.cross(r, sample) ** 2, axis=1)
+    axial = distance_ang - r @ sample
+    length = np.sqrt(axial**2 + transverse2)
+    return r, length, transverse2 / (length + axial)
+
+
+def matched_field(rows, direction, distance_ang, rule):
+    """Freeze the directional coefficients along the flight."""
+    nodes, weights = rule
+    trace, samples = plane_samples(rows, direction, rule)
+    if distance_ang is not None:
+        _, length, residual = paths(rows, direction, distance_ang, nodes)
+        weights = weights * (distance_ang / length) * np.exp(1j * K * residual)
+    return trace, weights @ samples / 2
+
+
+def local_field(rows, direction, distance_ang, rule):
+    """Recapture each node along its own ray, replacing only its vacuum plane phase."""
+    nodes, weights = rule
+    r, length, residual = paths(rows, direction, distance_ang, nodes)
+    sample = direction @ ROTATION
+    local = (distance_ang * sample - r) / length[:, None]
+    # Each capture also checks the whole plane integral against the angular scorer.
+    samples = np.array(
+        [plane_samples(rows, m @ ROTATION.T, rule)[1][i] for i, m in enumerate(local)]
+    )
+    residual += np.sum((local - sample) * r, axis=1)
+    return (weights * (distance_ang / length) * np.exp(1j * K * residual)) @ samples / 2
+
+
+def direction_study(rows):
+    """Compare point intensities at the minimum and on the weak-direct axis."""
+    for angle in (119, 165):
+        theta = np.deg2rad(angle)
+        n = np.array([np.sin(theta), 0, np.cos(theta)])
+        for order in (64, 96):
+            rule = np.polynomial.legendre.leggauss(order)
+            for distance in (DISTANCE, 10 * DISTANCE):
+                trace, frozen = matched_field(rows, n, distance * 1e7, rule)
+                local = local_field(rows, n, distance * 1e7, rule)
+                fixed = np.vdot(frozen, frozen).real
+                varied = np.vdot(local, local).real
+                print(angle, order, distance, trace, fixed, varied, varied / fixed - 1, flush=True)
 
 
 def matched_disk(rows, angle, radius, order, flight_order, distance=DISTANCE):
@@ -235,12 +275,16 @@ def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--propagation", action="store_true", help="match angular and screen counts")
+    modes.add_argument("--direction", action="store_true", help="vary direction along the flight")
     modes.add_argument("--tails", action="store_true", help="compare translated screen images")
     args = parser.parse_args()
     primary = flight.prefix(None, seed=411)
     rows = flight.select(primary, slice(1))
     if args.propagation:
         propagation_study(rows)
+        return
+    if args.direction:
+        direction_study(rows)
         return
     if args.tails:
         averaging_study(primary, rows)

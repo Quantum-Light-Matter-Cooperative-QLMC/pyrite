@@ -92,3 +92,30 @@ def test_matched_disk_agrees_with_screen_quadrature_and_approaches_plane_limit()
     assert near[1] == pytest.approx(screen, rel=1e-6, abs=0)
     assert near[0] == pytest.approx(far[0], rel=1e-10, abs=0)
     assert abs(far[1] - far[0]) < abs(near[1] - near[0])
+
+
+def test_local_direction_replaces_plane_phase_once(monkeypatch):
+    # Constant vector envelope. Both directions must give the same spherical field.
+    rows = dict(
+        r_mid=np.array([[120.0, -30.0, 40.0]]),
+        v_hat=np.array([[0.0, 1.0, 0.0]]),
+        L_ang=np.array([80.0]),
+    )
+    rule = np.polynomial.legendre.leggauss(16)
+    r = rows["r_mid"][0] + np.outer(rule[0], [0.0, 40.0, 0.0])
+    distance = 500.0
+    point = distance * probe.AXIS @ probe.ROTATION
+    rays = point - r
+    lengths = np.linalg.norm(rays, axis=1)
+    seen = []
+
+    def samples(rows, direction, rule):
+        seen.append(direction @ probe.ROTATION)
+        phase = np.exp(-1j * probe.K * (r @ seen[-1]))
+        return 0.0, phase[:, None] * np.array([1.0, 2j, 0.0])
+
+    monkeypatch.setattr(probe, "plane_samples", samples)
+    result = probe.local_field(rows, probe.AXIS, distance, rule)
+    np.testing.assert_allclose(seen, rays / lengths[:, None], atol=1e-14)
+    expected = rule[1] @ (distance / lengths * np.exp(1j * probe.K * (lengths - distance))) / 2
+    np.testing.assert_allclose(result, expected * np.array([1.0, 2j, 0.0]), atol=1e-13)
