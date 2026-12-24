@@ -165,6 +165,14 @@ cover all four arms. At roulette floor one the result must reproduce the
 unthinned spectrum on the same transport. At floor one half the tests
 check the conditional mass moments over 2,048 draw seeds.
 
+The [joint HOPG example](../../reference/python-scene-recipes.md#check-splitting-and-roulette-together-on-hopg)
+uses the public simulation API. In the same test module,
+`test_joint_public_identity_and_provenance` checks distinct case identities
+for the four arms and identical identities for omitted and disabled policies.
+It checks the parent crystallite marker in the resolved physics, the common
+incident count in both sampling records and the reflection count in the
+continuum correction.
+
 The CPU tests cover all seven HOPG orientation routes. With splitting
 and roulette enabled, they check copy renumbering and live block retry.
 Split-only scoring can resume from a committed block. Line roulette

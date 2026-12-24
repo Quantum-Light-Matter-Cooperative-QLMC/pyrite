@@ -263,3 +263,75 @@ def test_orientation_roulette_replay_and_restart_boundaries(tmp_path, mode):
             _assert_roulette_parity(replay, expected)
     with pytest.raises(ValueError, match="without line-scoring roulette"):
         run_case_streamed(case, 5, transport_core="per-electron", checkpoint_dir=tmp_path)
+
+
+@host_backend_only("public combined recipe uses CPU cone splitting")
+def test_joint_public_identity_and_provenance():
+    from dataclasses import replace
+
+    import pyrite as pr
+    from pyrite._cone_splitting import CONE_SPLIT_MOSAIC_MODEL
+    from pyrite._line_roulette import SPLIT_ROULETTE_MODEL
+    from pyrite.beams import Beam, PointBunch, Spot
+    from pyrite.campaign.lowering import build_case
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.config import (
+        CxrReflections,
+        FiberAverage,
+        FixedSampling,
+        RadiationNumerics,
+        VarianceReduction,
+    )
+    from pyrite.detectors import EnergyBins
+    from pyrite.geometry import Slab
+
+    scene = pr.Scene(
+        Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
+        Slab("hopg", 10000.0, tilt_deg=30.0, mosaic=True, width=None, height=None),
+        pr.Detector(),
+    )
+    physics = pr.Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
+    base = pr.Numerics(
+        seed=1,
+        sampling=FixedSampling(cxr_histories=16, brem_histories=16),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                fiber=FiberAverage(cutoff_invang=4, roll_sampling="history"),
+                mosaic_route="mc-sampled",
+                mosaic_nodes=2,
+            ),
+            energy_bins=EnergyBins(cxr=np.arange(200.0, 12000.0, 10.0)),
+        ),
+    )
+
+    def key(numerics):
+        return case_content_key(build_case(scene, numerics, physics=physics))
+
+    disabled = VarianceReduction(cone_split=None, line_roulette=None)
+    analog = build_case(scene, base, physics=physics)
+    assert "line_roulette" not in analog and "cone_split" not in analog
+    assert case_content_key(analog) == key(replace(base, variance_reduction=disabled))
+    split = replace(base, variance_reduction=VarianceReduction(cone_split=POLICY))
+    roulette = replace(
+        base,
+        variance_reduction=VarianceReduction(
+            line_roulette=LineRoulette(floor=0.5, pilot_histories=2)
+        ),
+    )
+    combined = replace(
+        base,
+        variance_reduction=VarianceReduction(
+            cone_split=POLICY,
+            line_roulette=LineRoulette(model=SPLIT_ROULETTE_MODEL, floor=0.5, pilot_histories=2),
+        ),
+    )
+    assert len({key(arm) for arm in (base, split, roulette, combined)}) == 4
+    with pytest.warns(ConeSplitLowGainWarning):
+        record = pr.simulate(scene, numerics=combined, physics=physics).provenance
+    assert record["cone_split"]["primaries"] == record.line_roulette["primaries"] == 16
+    assert record["cone_split"]["copies"] > 0
+    assert record.line_roulette["primaries_at_floor"] > 0
+    assert record.line_roulette["model"] == SPLIT_ROULETTE_MODEL
+    assert record.brem_lattice_share["layers"][0]["reflections"] == len(fiber_domain(analog).hkls)
+    markers = dict(record.resolved_physics["model_markers"])
+    assert markers["cone_split_mosaic_model"] == CONE_SPLIT_MOSAIC_MODEL
