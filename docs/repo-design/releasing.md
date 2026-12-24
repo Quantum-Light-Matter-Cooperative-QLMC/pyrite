@@ -84,7 +84,7 @@ built distributions before publishing the GitHub Release and then PyPI:
 2. It builds the tagged commit's wheel and source distribution, checks them
    with Twine, audits the sdist, and installs each artifact in a separate
    clean virtual environment for a version/import/CLI smoke and `pip check`.
-   It also checks that the pinned Ferrite wheel set is available on PyPI before
+   It also checks that the pinned Linux and Windows Ferrite wheel set is available on PyPI before
    uploading the distributions as a workflow artifact.
 3. It renders notes with `python -m pyrite.devtools.release vX.Y.Z` (also
    `pyrite-dev release-notes vX.Y.Z`): the same grouping as above, from the
@@ -115,16 +115,16 @@ and the capabilities of each route so manually installed or packed wheels
 receive the same compatibility checks.
 
 1. In **Qualify and publish Ferrite wheels** (`ferrite-release.yml`), dispatch
-   a dry run from the intended revision with `publish` cleared. It builds
-   `cp313-abi3` wheels for `manylinux_2_28_x86_64`, `macosx_11_0_arm64`, and
-   `win_amd64` and checks them with Twine. Linux builds check the manylinux
+   a dry run from the intended revision with `publish` cleared. The default
+   `primary` channel builds `cp313-abi3` wheels for `manylinux_2_28_x86_64`
+   and `win_amd64` and checks them with Twine. PRs exercise this channel. Linux builds check the manylinux
    shared-library policy in the tagged build environment. The wheels include
    the project license, notices for incorporated code, and the notices shipped
    by locked Cargo dependencies. For crates missing their workspace MIT text,
    verify the copies in `native/ferrite/notices/` against the root LICENSE at
    the revision in each crate's `.cargo_vcs_info.json`. Retain faer's separate
    algorithm notices. Check the dynamic imports in each build log for new
-   runtime dependencies. Review the notices and the six clean-install
+   runtime dependencies. Review the notices and the selected clean-install
    jobs before publication. Each job uses prebuilt dependencies, verifies the
    extra and isolated CLI, and checks Philox replay, the parallel CXR gather,
    and default parallel near/far CXR bin-mean dispatch and parity.
@@ -133,14 +133,21 @@ receive the same compatibility checks.
    `pypi-ferrite`. For a first release, configure a
    [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
 3. Dispatch from `main` with `publish` selected. The publication job runs after
-   all clean-install checks succeed and uploads wheels only. Confirm all
-   expected files are visible and active on PyPI before tagging the dependent
-   PyRITE release. The tagged workflow verifies the wheel set again.
-4. If Ferrite publication is partial, compare the published filenames and SHA-256
+   all clean-install and selection checks for the channel succeed and uploads
+   wheels only. Confirm both Linux and Windows files are active on PyPI
+   before tagging PyRITE. The tagged workflow requires both, accepts the
+   optional macOS wheel and rejects yanked or unexpected files.
+4. When macOS runners are available, repeat the dry run and publication with
+   channel `macos` for `macosx_11_0_arm64`. Verify that the Ferrite source,
+   lockfile and build inputs match the primary release before adding to the
+   same version. This channel tests both Python versions on Apple silicon
+   and requires the primary files on PyPI before uploading only the Mac wheel.
+   Each channel has its own queue.
+5. If Ferrite publication is partial, compare the published filenames and SHA-256
    digests to the qualified artifacts. Correct the failure and rerun the failed
    publish job from the original workflow run. It checks the published digests
    against its staged wheels and uploads the missing files. Resume the PyRITE
-   workflow once all files are visible. If a published wheel needs replacement,
+   workflow once both primary files are visible. If a published wheel needs replacement,
    cut a new Ferrite version and update the extra pin in the next PyRITE release.
 
 The first rollout keeps Ferrite opt-in. Platform dependency markers describe
@@ -157,10 +164,10 @@ The universal wheel remains available for other targets. The private copy takes
 precedence over a separately installed extra and has distinct paths so removing
 either distribution leaves the other intact. Check `pyrite doctor` for the
 `(bundled)` version and replay results in each job. Download the
-`ferrite-smoke-*` workflow artifacts to inspect the six tested candidates
-and the universal wheel. **Check combined PyRITE wheel selection** logs
-their SHA-256 digests and checks offline pip selection with all seven wheels
-present. Confirm that free-threaded builds, musl, older glibc, Windows arm64
+`ferrite-smoke-*` workflow artifacts to inspect the four primary candidates or two macOS
+candidates alongside the universal wheel. **Check combined PyRITE wheel
+selection** logs their SHA-256 digests and checks offline pip selection.
+Targets outside the selected channel must resolve to the universal wheel. Confirm that free-threaded builds, musl, older glibc, Windows arm64
 and Intel macOS select the universal wheel. These foreign-target checks
 skip dependencies and do not execute the wheels. Review the matrix and
 upgrade results before enabling platform uploads in the PyRITE release workflow.

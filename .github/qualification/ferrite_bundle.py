@@ -75,15 +75,17 @@ def predecessor(directory, name):
     return path
 
 
-def check_matrix(directory, platforms):
+def check_matrix(directory, platforms, all_platforms):
     """Check offline pip selection against the complete staged release."""
     (universal,) = directory.glob("pyrite_mc-*-py3-none-any.whl")
     prefix = universal.name.removesuffix("-py3-none-any.whl")
     targets = {}
     for version in ("313", "314"):
         abi = f"cp{version}"
-        for platform in platforms:
-            targets[version, abi, platform] = f"{prefix}-{abi}-{abi}-{platform}.whl"
+        for platform in all_platforms:
+            targets[version, abi, platform] = (
+                f"{prefix}-{abi}-{abi}-{platform}.whl" if platform in platforms else universal.name
+            )
             targets[version, abi + "t", platform] = universal.name
         for platform in (
             "musllinux_1_2_x86_64",

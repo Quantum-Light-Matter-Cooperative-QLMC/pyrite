@@ -50,7 +50,9 @@ PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
 
 The `ferrite` extra installs a prebuilt native CPU extension for supported
 workloads. The wheel targets are standard CPython 3.13 and 3.14 on glibc
-Linux x86-64 (glibc 2.28+), macOS arm64 (macOS 11+), and Windows x86-64.
+Linux x86-64 (glibc 2.28+) and Windows x86-64. macOS arm64 wheels ship
+separately. On Apple silicon, use plain `pyrite-mc` with Python and Numba
+until the pinned release includes a `macosx_11_0_arm64` wheel.
 
 In a Python environment, install or upgrade with:
 

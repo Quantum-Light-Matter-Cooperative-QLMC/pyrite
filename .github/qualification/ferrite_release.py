@@ -17,7 +17,31 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / "native/ferrite"
 DEPENDENCY_NOTICES = "LICENSE-DEPENDENCIES"
-PLATFORMS = ("manylinux_2_28_x86_64", "macosx_11_0_arm64", "win_amd64")
+PRIMARY = ("manylinux_2_28_x86_64", "win_amd64")
+MACOS = ("macosx_11_0_arm64",)
+PLATFORMS = PRIMARY + MACOS
+BUILDS = {
+    "manylinux_2_28_x86_64": (
+        "ubuntu-latest",
+        "x86_64-unknown-linux-gnu",
+        "/opt/python/cp313-cp313/bin/python",
+    ),
+    "win_amd64": ("windows-latest", "x86_64-pc-windows-msvc", "python"),
+    "macosx_11_0_arm64": ("macos-15", "aarch64-apple-darwin", "python"),
+}
+
+
+def selected_platforms():
+    return {"primary": PRIMARY, "macos": MACOS}[os.environ.get("FERRITE_CHANNEL", "primary")]
+
+
+def targets():
+    builds = []
+    for platform in selected_platforms():
+        runner, target, interpreter = BUILDS[platform]
+        builds.append(dict(os=runner, target=target, platform=platform, interpreter=interpreter))
+    print("builds=" + json.dumps(builds))
+    print("runners=" + json.dumps([build["os"] for build in builds]))
 
 
 def wheel_name(platform):
@@ -134,33 +158,40 @@ def _release_files():
         return {}
 
 
-def check_published():
-    expected = {wheel_name(platform) for platform in PLATFORMS}
-    files = {name for name, file in _release_files().items() if not file["yanked"]}
-    if files != expected:
+def validate_files(files, required):
+    allowed = {wheel_name(platform) for platform in PLATFORMS}
+    missing = {wheel_name(platform) for platform in required} - files.keys()
+    unexpected = files.keys() - allowed
+    yanked = {name for name, file in files.items() if file["yanked"]}
+    if missing or unexpected or yanked:
         raise SystemExit(
-            f"Publish the pinned Ferrite wheels before releasing PyRITE. "
-            f"Missing {expected - files}; extra {files - expected}."
+            f"Invalid Ferrite release: missing {missing}, unexpected {unexpected}, yanked {yanked}"
         )
-    print("All three pinned Ferrite release wheels are available on PyPI.")
+
+
+def check_published():
+    validate_files(_release_files(), PRIMARY)
+    print("Pinned Linux and Windows Ferrite wheels are available on PyPI.")
 
 
 def prepare_upload(directory):
-    """Retain the missing wheels when retrying an interrupted publication."""
-    expected = {wheel_name(platform) for platform in PLATFORMS}
+    """Retain only missing wheels for this channel after checking existing files."""
+    platforms = selected_platforms()
+    expected = {wheel_name(platform) for platform in platforms}
     staged = {path.name: path for path in directory.glob("*.whl")}
     if staged.keys() != expected:
         raise SystemExit(f"Incorrect staged Ferrite wheel set: {staged.keys()}")
     files = _release_files()
-    if files.keys() - expected:
-        raise SystemExit(f"Unexpected existing Ferrite artifacts: {files.keys() - expected}")
-    for name, file in files.items():
+    validate_files(files, PRIMARY if platforms == MACOS else ())
+    existing = staged.keys() & files.keys()
+    for name in existing:
+        file = files[name]
         digest = hashlib.sha256(staged[name].read_bytes()).hexdigest()
-        if file["yanked"] or file["digests"]["sha256"] != digest:
+        if file["digests"]["sha256"] != digest:
             raise SystemExit(
                 f"Published Ferrite artifact is yanked or differs from the staged wheel: {name}"
             )
-    for name in files:
+    for name in existing:
         staged[name].unlink()
     print(f"upload={str(bool(staged.keys() - files.keys())).lower()}")
 
@@ -371,6 +402,8 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["wheel", directory, platform]:
             audit(Path(directory), platform)
+        case ["targets"]:
+            targets()
         case ["notices"]:
             write_notices()
         case ["prepare-upload", directory]:
@@ -382,8 +415,8 @@ if __name__ == "__main__":
         case ["matrix", directory]:
             from ferrite_bundle import check_matrix
 
-            check_matrix(Path(directory).resolve(), PLATFORMS)
+            check_matrix(Path(directory).resolve(), selected_platforms(), PLATFORMS)
         case _:
             raise SystemExit(
-                "Usage: ferrite_release.py wheel DIRECTORY PLATFORM | notices | published | prepare-upload DIRECTORY | smoke DIRECTORY | matrix DIRECTORY"
+                "Usage: ferrite_release.py wheel DIRECTORY PLATFORM | targets | notices | published | prepare-upload DIRECTORY | smoke DIRECTORY | matrix DIRECTORY"
             )
