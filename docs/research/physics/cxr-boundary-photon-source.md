@@ -1,11 +1,37 @@
 # PXR/CBS boundary photon source: flight sampling and boundary limits (#411)
 
-**Status:** Research contract and escaped-yield pilot, not a physical CXR
-sampler, photon-transport handoff, or physics validation. The first slice used
-`main` at `e7a9c84f` (2026-11-09). No production defaults, spectral outputs,
-validation statuses, or photon-tracker admissions change. This is the
-reference-surface branch of [#411](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/411),
-not a restart of [#341](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/341).
+**Research decision for [#411](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/411).**
+Keep continuous angular scoring for the small vacuum apertures studied here.
+Weighted flight samples estimate escaped means. They supply neither exit
+positions for the photon tracker nor an electron energy debit.
+
+- **A. Downstream transport.** The [single-flight counterexample](#one-h-bn-flight-rules-out-sharp-wigner-crossings-2078)
+  excludes sharp positive crossings under the stated coherence requirement.
+  A restricted smoothing model would need its own aperture error bound.
+  The same blurs changed the large disk count by 0.0012% and multiplied
+  the weak-direct count by 6.25. For phase-sensitive counts propagate the
+  field to the aperture. For that flight the
+  [slab-face field](#refraction-and-diffraction-through-the-slab-face)
+  raised the large disk counts by at most 0.49% and the weak one by 0.60%.
+  Over [32 held-out primaries](#slab-face-and-distance-terms-over-held-out-primaries)
+  the homogeneous index terms raised the broadband disk counts by 0.50% at 119°
+  and 0.54% at 165°. Lattice terms of the same order are only roughly estimated. The [carbon comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080)
+  supports conditional scoring of redistributed photons for one synthetic
+  interaction only. At 160 nodes the redistributed band figure of merit
+  rose about 1500-fold while median time rose 24%. Physical CXR counts
+  still require a joint source and a multiple-interaction comparison.
+- **B. Inside the radiator.** The [h-BN length scales](cxr-intrinsic-event-feedback.md#length-scales-in-the-benchmark)
+  support a local line-integrated number rate. Retain the complete flight
+  for spectral shape. Near Bragg directions, which exist only above 1861 eV
+  and so not in the 250–1500 eV band, the (002) extinction length
+  is shorter than the slab thickness and absorption length. Independent-atom
+  scattering cannot replace coherent lattice propagation there.
+- **C. Electron feedback.** Keep recoil disabled. In the eight-primary
+  [energy budget](cxr-intrinsic-event-feedback.md), intrinsic (00l) radiation
+  carried about 0.014 eV per primary against 2785 eV of collision loss.
+  Coupled stopping already includes orientation-averaged CBS. A correlated
+  event needs a final-state law, a treatment of reabsorption and a stopping
+  partition that avoids duplicate debits.
 
 ## Decision for the first slice
 
@@ -319,8 +345,8 @@ coefficients of variation of 30.5% and 12.1% respectively.
 Peak RSS was 275068 KiB for the entire command. With lower primary variance
 in B, sampling noise consumed more of the variance budget. The 12-draw
 result crossed below parity. The 48-draw setting beat direct scoring in
-both batches and keeps fewer records than the 192-draw setting. Carry
-both into the next memory comparison. Two small batches cannot establish
+both batches and keeps fewer records than the 192-draw setting. The
+[streaming comparison](#streaming-constraint-for-2073) used both budgets. Two small batches cannot establish
 an optimal budget. The calculation assumes the same fixed angular grid
 and says nothing about per-bin or detector FOM, GPU throughput or physical
 photon multiplicities. All rows and proposal arrays remain resident.
@@ -399,31 +425,35 @@ disjoint accounting of the direct term.
 
 ### Streaming constraint for #2073
 
-The joint proposal above needs all flights for its normalization. Its
-indices can repeat and the output count is a numerical budget. It cannot
-be applied directly to the sparse hard-photon records. A streaming
-alternative to test is weighted reservoir sampling of completed flights
-with separate uniform and pilot components. Retain the selected flight
-states and running totals across yields, then sample directions and
-energies after the primary terminates. Account for the cost of evaluating
-the pilot before discarding each flight and for the retained state per lane.
-Compare with full rows across independent primaries before selecting a
-driver design. This still estimates escaped means only.
+Sparse hard-photon records cannot recover discarded flights.
+The [bounded reservoir experiment](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2077)
+evaluated the pilot before discard and retained selected completed flights
+across continuation yields. The archived prototype (tag
+`archive/issue-2077-cxr-streaming`) reproduced seeded draws across flush
+schedules. At 16 rows per block the lane arrays occupied 10,736 and
+35,504 bytes for 48 and 192 draws respectively. Across CPU batches
+421–452 and 1421–1452 the mean errors stayed within 0.72 conditional
+standard errors. Partial coherent formation and NVIDIA parity remain untested.
+
+On Radeon 8060S (ROCm, revision `34be9c184`), 1,024 primaries produced
+51,221 rows. Times are median seconds for transport, selection and scoring
+over five warm rotated repeats. Memory is the device pool total after each
+arm. Streaming here uses 16-row device pilot blocks.
+
+| Draws per primary | Retained (s) | Streaming (s) | Retained (MiB) | Streaming (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 48 | 1.369 | 4.610 | 111.5 | 83.2 |
+| 192 | 1.686 | 5.107 | 113.1 | 102.2 |
 
 ### Driver decision
 
-Keep the direct bremsstrahlung path unchanged. The initial uniform estimator
-would key a separate stream by run seed, global primary and physical flight,
-carry the sampled direction and unfinished formation across yields, then
-commit at most one weighted record per flight. Reserve
-capacity for coincident terminal and hard-photon records or resume with a
-pending record exactly once. Test forced yields against full rows. Current
-sparse records alone cannot recover discarded flights. The pilot rejects
-substeps and uses one primary only. Before CUDA integration, compare the
-resonance-aware proposal across independent primaries at matched uncertainty. Physical
-events additionally require an intrinsic emission law, a propagation model
-and a validated stopping partition. The reference-surface analysis
-remains relevant for finite-distance observables.
+Keep the direct bremsstrahlung path unchanged. Streaming saved up to
+28 MiB at 3.0–3.4 times the request time here. Increasing the block to
+128 rows cut pilot calls from 15–16 to two and pilot time from
+0.79–1.03 s to 0.11–0.28 s across the measured requests. It lost the
+memory advantage and still trailed retained rows. Reconsider only if
+retained rows limit device memory and selection can run across lanes
+within a bounded staging budget.
 
 ## Fixed benchmark for the next derived source
 
@@ -550,6 +580,37 @@ clearance unless straight vacuum rays can be traced back to that support.
 These geometric bounds quantify neither diffraction nor the actual photon
 mass in the annulus. The [carbon diagnostic](cxr-carbon-first-interaction-411.md)
 prints the limits and its tests check both tangencies and the swapped slopes.
+
+### How much escaped yield lies in the uncertain annulus?
+
+Run `pixi run --locked python -m checks.cxr_aperture_411 --support`.
+Use the same 32 complete h-BN primaries (seeds 421–452), combined
+flight-incoherent angular marginal and 250–1500 eV band as the acceptance
+study. The 119° vacuum disk has radius 2.922 mm at 20 mm. The table gives
+band photons per incident electron in units of $10^{-8}$. The annulus
+is outer minus inner, with one standard error computed from paired
+differences across primaries.
+
+| Assumed support radius (µm) | Guaranteed cone | Center cone | Possible cone | Annulus ± SE |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 4.5792 | 4.6102 | 4.6413 | 0.06205 ± 0.00423 |
+| 50 | 4.4562 | 4.6100 | 4.7664 | 0.3102 ± 0.0212 |
+| 707.107 (whole slab) | 2.6697 | 4.6102 | 7.0515 | 4.382 ± 0.299 |
+
+With only slab support, the endpoints lie 42% below and 53% above the
+center estimate. A verified 10 µm support would bring both within 0.68%
+of the center estimate for this sample. The two smaller balls are
+hypothetical. A narrow electron beam alone does not confine the outgoing
+field. These are conditional geometric bounds on the sampled angular
+integral. They neither prove a positive ray law nor bound diffraction,
+population uncertainty or individual spectral bins.
+
+Integrate three disjoint regions split at the inner, center and outer
+edges using 4×12 nodes per region in polar cosine and azimuth. Halving
+both orders changed each annular mean by less than 0.007%. Moving the
+inner split slightly changes center quadrature. All cumulative sums
+agreed with direct scoring using original primary labels to relative
+tolerance $10^{-10}$. One CPU run took 19.27 s with 469120 KiB peak RSS.
 
 The next physical input is a phase-referenced outgoing field or independently
 justified joint crossing law. Test any proposed spatial and angular smoothing
@@ -706,6 +767,471 @@ For phase-sensitive measurements retain the complex field through the
 aperture and trace there. No sampled boundary source, ensemble error bound
 or scattered yield follows from this example.
 
+### Does the spherical correction survive disk integration?
+
+Run `pixi run --locked python -m checks.cxr_crossings_2078 --propagation`.
+Use the same seed-411 first flight, coherent combined (002) amplitude and
+850.6 eV point as the Fourier test. At each disk direction compare the
+production angular spectrum with the squared spherical field above.
+Integrate both with the same solid-angle weights. These already include
+the projected-area factor $D/L^3$, where $L=D/(h\cdot\hat n)$ for disk
+axis $h$. Increase both radius and distance tenfold to hold acceptance
+fixed while testing approach to the plane limit.
+
+Counts are photons per eV from this flight at 20 mm. The last columns
+give spherical divided by angular count minus one in parts per million.
+
+| Axis | Radius at 20 mm | Angular | Spherical | 20 mm (ppm) | 200 mm (ppm) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 119° | 2.922 mm | 1.03908867e-10 | 1.03908719e-10 | −1.417 | −0.142 |
+| 165° | 2.922 mm | 1.88130361e-14 | 1.88129940e-14 | −2.238 | −0.224 |
+| 119° | 10 µm | 1.27628219e-18 | 1.27686379e-18 | +455.70 | +43.67 |
+
+The small disk near the formation minimum is more sensitive to the path
+correction than either large disk. The two 119° spherical counts also
+agree with the separate screen-area calculation above to within one
+part per million. This tests numerical integration of the same trial
+field. It cannot bound changes in the directional coupling, interface
+diffraction or intensity tails. In particular, the 165° result for one
+line and flight cannot predict the broadband contrast across primaries.
+
+Increasing the polar-cosine and azimuth orders from 12×48 to 24×96
+and the flight order from 64 to 96 changed all counts by less than
+0.06 ppm. At the 165° axis the original 48-point flight rule missed
+the production trace by 0.039 ppm. Both higher orders passed the
+unchanged pointwise trace check at all integration nodes. One CPU FP64
+run took 57.46 s with 241072 KiB peak RSS.
+
+### Varying the sightline along one flight
+
+Run `pixi run --locked python -m checks.cxr_crossings_2078 --direction`
+to isolate the effect of freezing the direction in the spherical trial.
+Keep the same seed-411 flight, coherent (002) line and 850.6 eV energy.
+At each flight node recompute the combined vector coupling, escape and
+delay along the straight ray $m_u=(Lm-r(u))/\ell$ in sample coordinates.
+The captured integrand already includes $-k m_u\cdot r(u)$ in its phase.
+Add $k[\ell-L+m_u\cdot r(u)]$ and multiply by $L/\ell$ before summing
+vectors. This leaves the same vacuum path phase as the frozen calculation.
+As $L$ grows, $m_u$ tends to $m$. A constant vector envelope gives the
+same field in both calculations at any distance.
+
+The table gives the fractional change in **point intensity** relative
+to the frozen spherical field, in parts per million.
+
+| Axis | 20 mm | 200 mm |
+|---|---:|---:|
+| 119° | −23.883 | −1.982 |
+| 165° | −0.328 | −0.033 |
+
+The larger change occurs near the 119° formation minimum. Increasing the
+flight order from 64 to 96 moved each ratio by less than 0.00001 ppm.
+Each recaptured plane integral passed the angular trace check. One CPU
+FP64 run took 3.20 s with 241484 KiB peak RSS. These two points give no
+disk or ensemble error bound. Both trials assume straight propagation
+and omit interface diffraction and polarization mixing at the surface.
+The [slab-face calculation](#refraction-and-diffraction-through-the-slab-face)
+adds both for a homogeneous slab.
+
+### Refraction and diffraction through the slab face
+
+Run `pixi run --locked python -m checks.cxr_interface_411` to replace the
+straight escape path by a solution for a homogeneous absorbing slab with
+flat faces. Keep the seed-411 first flight, coherent (002) and 850.6 eV.
+The captured medium gives $k\delta=2.855\times10^{-4}$ Å$^{-1}$ and
+$\mu=8.63\times10^{-5}$ Å$^{-1}$, so $\tilde n=1-\delta+i\mu/2k$.
+
+Two earlier versions were wrong. The first evaluated the scorer at the
+refracted direction. The scorer already evaluates its coupling at the
+first-order Snell wavevector $\mathbf k=\omega(\hat n+\delta\nabla L)$, so that
+refracted the photon twice. The second omitted the factor $1/\varepsilon_0$
+on the PXR amplitude described below. Independent validation found it.
+
+**Far field.** By reciprocity, the amplitude along $\hat n$ is the overlap
+of the source with the field that a distant dipole at $\hat n$ produces in
+the slab. That field is one refracted plane wave with conserved tangential
+wavevector $\mathbf q=k\mathbf m_t$, plus face reflections. For vacuum
+exit cosine $c=|m_z|$ and $\kappa=\sqrt{\tilde n^2k^2-q^2}$ the inward
+transmission factors for the electric field are
+
+$$
+ t_s=\frac{2kc}{kc+\kappa},\qquad
+ t_p=\frac{2\tilde n kc}{\tilde n^2kc+\kappa}.
+$$
+
+Evaluate the scorer's coupling for the vacuum direction $\mathbf m$, remove its
+vacuum and straight-path escape factors, then apply $e^{i\kappa z}$ at depth
+$z$. The scorer projects the current on axes transverse to $\mathbf m$.
+Inside the slab the $p$ axis is transverse to the refracted ray, so restore
+the current component along $\mathbf m$ from the same line coupling before
+projecting onto $s$ and $p$. The electron field that drives PXR in the mean
+medium is, with $\mathbf q=\mathbf k+\mathbf g$ and $\mathbf q\cdot\mathbf v=\omega$,
+
+$$
+ \mathbf E_{\mathbf q}\propto
+ \frac{\omega\mathbf v-\mathbf q/\varepsilon_0}{q^2-\varepsilon_0\omega^2}
+ =\frac{1}{\varepsilon_0\omega}\,
+ \frac{\varepsilon_0\omega^2\mathbf v-\omega\mathbf q}{q^2-\varepsilon_0\omega^2}.
+$$
+
+The scorer has the last fraction but not the prefactor
+([noted earlier](../../validation/radiation-physics/cbs-amplitude.md) as an
+open detail), so multiply its PXR current by $1/\varepsilon_0\approx1+2\delta$ at
+the photon energy. CBS is a direct electron current and gets no such factor.
+Multiply by $t$ and rebuild the vector
+with the vacuum $p$ axis. The back face adds emission for the mirrored
+direction times the internal reflection factor and $e^{i\kappa(2d-z)}$ for
+thickness $d$. Further reflections are omitted. For small $\delta$ both
+transmission factors tend to $1+\delta/2c^2$, and with no contrast the
+scorer amplitude returns exactly.
+
+**Finite distance.** Outside the slab each Cartesian component obeys the
+vacuum Helmholtz equation. Write it as
+$e^{ikL}L^{-1}(\mathbf A_0+\mathbf A_1/L+\dots)$ away from grazing exit.
+The equation fixes the next term from the angular pattern alone,
+
+$$
+ \mathbf A_1=\frac{1}{2ik}\Delta_\Omega\mathbf A_0 ,
+$$
+
+with $\Delta_\Omega$ the Laplacian on the sphere of directions. This contains
+path curvature, spreading, changing direction and leading diffraction
+together. The first-order change in intensity is a divergence on the sphere,
+so the change in the count of a disk with half-angle $\theta_0$ follows from
+its rim. With $L$ the distance from the origin to the rim,
+
+$$
+ \delta N=\frac{\sin\theta_0}{kL}\oint
+ \operatorname{Im}(\mathbf A_0^*\cdot\partial_\theta\mathbf A_0)\,d\phi .
+$$
+
+The table gives cumulative far-field changes relative to the angular scorer
+and then the change on moving to 20 mm, all in parts per million.
+
+| Observable | Medium field and internal wave | + transmission | + back face | 20 mm over far |
+| --- | ---: | ---: | ---: | ---: |
+| 119° point | +6392.7 | +8086.3 | +8137.0 | +1812.2 |
+| 165° point | +3301.0 | +4004.2 | +4021.6 | −24.3 |
+| 119° disk, 2.922 mm | +3112.0 | +4930.4 | +4930.4 | −2.20 |
+| 165° disk, 2.922 mm | +3306.5 | +4029.5 | +4029.6 | −2.88 |
+| 119° disk, 10 µm | +4345.1 | +6035.5 | +6028.4 | +420.1 |
+
+For this flight the index terms matter more than the finite distance. They
+raise the large disk counts by 0.49% and 0.40%. The $1/\varepsilon_0$ factor
+contributes most, about 0.23% on each. At the 119° minimum they raise the
+point intensity by 0.81% and the 10 µm disk count by 0.60%. Both exceed the
+24 ppm effect of the
+[frozen sightline](#varying-the-sightline-along-one-flight). The minimum
+is sensitive because the vector sum there nearly cancels.
+
+Four comparisons test the calculation.
+
+- With the scorer pattern in place of the slab field, the Helmholtz term
+  gives +1869.4 and −23.22 ppm at the two points. The separate straight-ray
+  calculation gives +1873.1 and −23.35 ppm. At 200 mm the pairs are
+  +181.95 and +182.18, then −2.322 and −2.335 ppm.
+- On a cone of 0.02 rad half-angle at 20 mm the rim formula gives −181.01
+  and −19.13 ppm at 119° and 165°. Integrating straight-ray intensities over
+  the cap gives −180.98 and −19.25 ppm.
+- Focused tests compare the slab amplitude in both polarizations with a
+  four-equation boundary solution for a prescribed current, and
+  $\mathbf A_1$ with the exact field of a displaced dipole. A separate test
+  on the h-BN line checks that the scorer coupling uses the refracted
+  wavevector. The boundary solution cannot detect double refraction or a
+  wrong driving field, because its current is prescribed.
+- For PXR, a direct integration of Maxwell's equations through a weakly
+  modulated half space crossed by a uniform charge gives intensity changes of
+  $6.5\delta$ to $7.6\delta$ at $c=0.63$ and $5.1\delta$ to $6.2\delta$ at
+  $c=0.95$. The terms here match to second order in $\delta$. Without
+  $1/\varepsilon_0$ they fall short by $4\delta$. Adding the radiation of a
+  charge deflected by a weak potential extends the test to CBS and its
+  interference with PXR, with the same level of agreement.
+
+The large-disk shifts here differ from the −1.417 and −2.238 ppm of the
+[frozen spherical trial](#does-the-spherical-correction-survive-disk-integration),
+which held the coupling direction fixed and used the origin sightline to
+project flux onto the flat screen.
+Raising the polar order from 12 to 18 for the large 119° disk and from
+8 to 12 for the others moved every direct-face entry by less than 0.01 ppm.
+The back-face entries moved by up to 1.6 ppm because that interference
+oscillates rapidly with angle. The 64 and 96 point flight rules agreed to
+0.00001 ppm in the far field at both points. One run took 44 s on four CPU
+processes with 261528 KiB peak RSS in the largest process.
+
+**Scope.** This supplies a phase-referenced vacuum field and a disk count for
+one flight, line and energy. It retains the scorer's coupling, evaluated at
+the line resonance. The mirrored emission lies about 150 rad off resonance
+along the flight, so the back-face column is an estimate of size only.
+The homogeneous index leaves out Bragg diffraction of the emitted wave,
+surface roughness and the longitudinal source component, which enters at
+order $\mu/2k$. The disk counts trace the field at the aperture and need no
+positive ray law. They neither supply one nor bound the ensemble.
+
+### Slab-face and distance terms over held-out primaries
+
+Run `pixi run --locked python -m checks.cxr_interface_411 --ensemble` to sum
+the same corrections over every flight and combined line of primaries 453–484.
+Keep the 2.922 mm disk at 20 mm, the flight-incoherent policy and the five
+250 eV bands. Each line keeps the scorer's resonance energy and coupling.
+With $\cos\theta=|m_z|$, the relative changes to first order in $\delta$ are
+
+$$
+ \underbrace{4\delta\,\frac{\operatorname{Re}\sum_{s,p}a^*a_{\rm PXR}}
+ {|a_s|^2+|a_p|^2}}_{\text{medium field}},\qquad
+ \underbrace{-2\delta\tan\theta\,
+ \frac{\operatorname{Re}(a_p^*a_m)}{|a_s|^2+|a_p|^2}}_{\text{internal }p\text{ axis}},\qquad
+ \underbrace{-\delta\tan^2\theta\,\frac{\mu\bar z}{\cos\theta}}_{\text{longer absorbing path}},\qquad
+ \underbrace{\frac{\delta}{\cos^2\theta}}_{\text{transmission}} .
+$$
+
+Here $a_s,a_p$ use vacuum axes, $a_m$ is the coupling along $\mathbf m$ and
+$\bar z$ is the transmission-weighted mean depth on the flight. The
+transmission change is the same for $s$ and $p$ at this order. Each term is
+integrated over the line with $\delta(E)$ at the photon energy. This matters
+because tails of lines centered below 250 eV contribute 4% of the 119° disk
+count at 250–500 eV and 2% at 165°.
+
+The scorer also freezes $\delta$ at the resonance when it forms the line
+width. The dispersion column replaces the phase mismatch by the one that uses
+$\delta(E)$ and integrates both line shapes on a 0.5 eV grid. For slowly
+varying dispersion this is the ratio $D/J$ of the
+[resonance derivation](../../validation/radiation-physics/xray-in-medium-resonance.md).
+
+For the distance term, integrate the rim formula over energy. By Parseval's
+theorem the phase gradient of one line reduces to $-k\bar{\mathbf r}$, with
+$\bar{\mathbf r}$ the transmission-weighted centroid of its flight. Hence
+
+$$
+ \delta N=-\frac{\sin\theta_0}{L}\sum_\ell\oint
+ \frac{dN_\ell}{d\Omega}\,\bar{\mathbf r}_\ell\cdot\hat\theta\,d\phi .
+$$
+
+To first order in $1/L$ this equals the count from straight rays leaving the
+flight centroid. The equality holds for energy-integrated flight-incoherent
+counts only. It assigns no exit position and does not apply at fixed energy.
+Refraction corrections to the distance term are of order $\delta$ smaller
+and are omitted.
+
+The table gives changes in ppm of the angular count with one paired standard
+error over primaries.
+
+| Disk and band (eV) | Medium field | Internal axis | Absorbing path | Transmission | Dispersion | 20 mm | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 119°, 250–500 | +8494 | +6930 | −6112 | +9003 | −2 | −31 | +18282 ± 1914 |
+| 119°, 500–750 | +3335 | +1737 | −2086 | +2753 | −430 | +14 | +5323 ± 298 |
+| 119°, 750–1000 | +2355 | +1006 | −577 | +1862 | −475 | −31 | +4141 ± 33 |
+| 119°, 1000–1250 | +842 | +690 | −245 | +1014 | −210 | −37 | +2053 ± 53 |
+| 119°, 1250–1500 | +546 | +420 | −88 | +642 | −130 | −37 | +1353 ± 26 |
+| 119°, 250–1500 | +2769 | +1425 | −1091 | +2346 | −427 | −25 | +4996 ± 671 |
+| 165°, 250–500 | +6923 | +5024 | −294 | +3277 | −100 | +159 | +14988 ± 970 |
+| 165°, 500–750 | +3318 | +1518 | −63 | +1084 | −348 | −39 | +5469 ± 90 |
+| 165°, 750–1000 | +2723 | +1248 | −21 | +868 | −303 | −26 | +4488 ± 43 |
+| 165°, 1000–1250 | +815 | +611 | −9 | +424 | −81 | −19 | +1740 ± 134 |
+| 165°, 1250–1500 | +589 | +367 | −2 | +264 | −95 | −43 | +1079 ± 14 |
+| 165°, 250–1500 | +3135 | +1575 | −58 | +1094 | −294 | −20 | +5432 ± 440 |
+
+The broadband counts rise by 0.50 ± 0.07% and 0.54 ± 0.04%. Against the
+illustrative 1% budget used above, both disks exceed it at 250–500 eV, with
+1.83 ± 0.19% at 119° and 1.50 ± 0.10% at 165°. No other band does. The finite
+distance contributes at most 0.016% in any band. For these two disks the
+angular scorer is therefore limited by its treatment of the medium before
+it needs a position law.
+
+Five comparisons test the sums.
+
+- The line records reproduce the band scorer to rounding, and the
+  reconstructed $|a_s|^2+|a_p|^2$ matches the scorer to $10^{-5}$ per line.
+- For the seed-411 flight with the (002) line on resonance, near 117.4°, the
+  field, axis and path terms together agree with the full slab amplitude to
+  within 0.5% of their sum and the transmission term to within 1%.
+- A separate implementation written during validation gives the same
+  broadband index terms to within 1.2 ppm. It also reproduces the direct-face
+  changes of the single flight to 0.1 ppm. Both use the scorer's line records.
+- For one flight displaced by 36 µm, the distance term matches a count over
+  rays from the centroid to within 1%.
+- Doubling the angular orders moved broadband totals by less than 0.3 ppm
+  and every band total by less than 7 ppm. Halving the energy step moved
+  broadband sums by less than 1 ppm on the disk axes.
+
+The second-order remainder of $|t|^2$ at 250 eV is 0.03% for $\cos\theta=0.63$
+and up to 0.07% for $\cos\theta=0.5$. It is far smaller at higher energies.
+One run took 29 s on four CPU processes with 421964 KiB peak RSS in the
+largest process.
+
+**Scope.** These are corrections to the mean, not a bound on the model error.
+The slab is homogeneous with flat faces. Roughness, back-face interference
+and interference between flights are omitted. The single flight above puts
+back-face interference below 2 ppm on the large disks. Terms of order
+$\mu/2k$ from complex $\varepsilon_0$ are also omitted. Validation estimated
+them at −39 and −51 ppm broadband and about −430 ppm at 250–500 eV on both
+disks. The scorer also holds the PXR coupling at its resonance value across
+each line. A crude $\chi\propto E^{-2}$ rescaling would move the 250–500 eV
+count itself by roughly 20% to 30%, so the relative changes in that band rest
+on a much less certain baseline.
+
+Two-beam Bragg exchange cannot occur in this band. It needs a photon energy
+of at least $\hbar c|\mathbf g|/2$, which is 1861 eV for (002), the shortest
+allowed reflection. Waves scattered through other reflections without meeting
+a Bragg condition are different. They change the amplitude by terms such as
+$\chi_{\mathbf g'}\chi_{\mathbf g-\mathbf g'}/\chi_{\mathbf g}$, which are of the same
+order as the index terms kept here. A rough second-order estimate for the
+(002) line, made during validation with $f_0$ form factors, gives two results.
+
+- **Longitudinal PXR.** Interatomic terms reduce the $1/\varepsilon_0$
+  contribution from about +2150 to +1300 ppm at 846 eV and from +2580 to
+  +1400 ppm at 759 eV. The response of each atom to its own field is removed
+  first, on the assumption that the form factors already contain it. The
+  remaining fraction, 0.5 to 0.6, is close to the 2/3 of a Lorentz local field.
+- **Mixed terms in $\chi$ and $U$.** About −9000 ± 3000 ppm at 846 eV and
+  −2500 ± 2600 ppm at 759 eV, where the spread is over crystal azimuth. This is
+  an order of magnitude only. It depends on a cutoff for small
+  $\mathbf v\cdot\mathbf g$ and leaves out terms of second order in $U$.
+
+The totals above are therefore the homogeneous-medium part. The complete
+correction at this order could differ by a comparable or larger amount, and
+could have the opposite sign. The finite-distance term stays far smaller than each of these
+contributions, but the size and sign of the full correction are not
+established.
+
+No scorer default, source admission or validation status changes. Do not add
+$1/\varepsilon_0$ to the scorer on its own, because the interatomic terms
+probably cancel a large part of it.
+[#2185](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2185)
+tracks the combined derivation.
+
+### Sensitivity to a displaced image
+
+How much weight in a displaced copy of this single-flight screen image
+would change a disk count by 1%? Run
+`pixi run --locked python -m checks.cxr_crossings_2078 --tails`.
+Keep the same 850.6 eV field and translate the integration disk in its
+plane. This is equivalent to shifting the intensity image the opposite
+way. Mix intensities incoherently with weights $1-f$ and $f$. For a
+shifted-to-centered count ratio $r$, the fractional change is $f(r-1)$.
+The last column uses the largest absolute change among 32 equally
+spaced shift directions starting along the polar tangent. A dash means
+even complete replacement fell short of 1% on this grid.
+
+| Disk radius | Shift (µm) | Sampled range of $r$ | Smallest $f$ for 1% |
+| --- | ---: | ---: | ---: |
+| 10 µm | 10 | 0.99773–4.1475 | 0.003177 |
+| 10 µm | 50 | 0.99140–80.416 | 0.0001259 |
+| 10 µm | 500 | 1.0252–8048 | 0.000001243 |
+| 2.922 mm | 10 | 0.99941–1.00058 | — |
+| 2.922 mm | 50 | 0.99695–1.00276 | — |
+| 2.922 mm | 500 | 0.95452–1.01633 | 0.2199 |
+
+For the 10 µm disk, evaluate the spherical field directly at each disk's
+quadrature nodes to resolve the minimum. Increase squared-radius and
+azimuth orders from 2×4 to 4×8. For the large disk increase the shared
+Chebyshev order from 40 to 56 per axis. With the simultaneous increase
+from 16 to 32 shift directions, the finite thresholds changed by less
+than 0.05% relative. One CPU FP64 run took 18.90 s and 282788 KiB peak RSS including the sightline checks below.
+
+At 500 µm, about 1.24 parts per million of displaced image weight can
+change the weak-direct count by 1% in a tested direction. The large disk
+would barely register that mixture. The 1% level is an illustrative
+sensitivity target. These sampled directions give no continuous extremum
+guarantee. The test supplies no probability of displacement, source
+support, or bound on propagation error near the minimum. Translating
+an image also leaves out changes in attenuation and formation that can
+accompany changing the electron trajectory. Do not apply these thresholds
+to the 32-primary band integral.
+
+### Does the weak center persist across energies and primaries?
+
+The same `--tails` run samples the production (002) angular spectrum
+along the center and the sightlines through polar offsets of ±0.5 mm
+at 20 mm. Entries are photons per incident electron per eV per sr.
+Only the second column is monochromatic. The last three average
+850.1–851.1 eV at 64 midpoints. The 250 and 1500 eV endpoints preserve
+the original scorer's line selection and contribute no weight to the
+average. Doubling the midpoint count from 32 changed each mean by less
+than 0.08%.
+
+| History and scoring policy | Center at 850.6 eV | Mean at −0.5 mm | Center mean | Mean at +0.5 mm |
+| --- | ---: | ---: | ---: | ---: |
+| First flight, coherent | 5.568e-13 | 1.296e-8 | 4.677e-11 | 5.861e-11 |
+| First flight, flight-incoherent | 4.158e-14 | 1.296e-8 | 4.637e-11 | 5.924e-11 |
+| Seed 411, flight-incoherent | 3.049e-12 | 1.297e-8 | 4.937e-11 | 6.249e-11 |
+| Seeds 421–436, flight-incoherent | 5.028e-9 | 1.178e-8 | 5.061e-9 | 2.633e-9 |
+| Seeds 437–452, flight-incoherent | 9.471e-9 | 8.972e-9 | 9.508e-9 | 5.474e-9 |
+
+The coherent point reproduces the Fourier witness. The two scoring
+policies differ strongly at the isolated minimum, so compare added
+flights only within the flight-incoherent rows. Energy averaging alone
+raises the coherent center by a factor of 84. In seed 411 the negative
+offset still exceeds the center mean by a factor of 263. In the two
+independent batches the ratios are 2.33 and 0.94. Neither batch has a
+center minimum among these three directions. The single-flight example
+remains a stress test. These small samples cannot establish population
+contrast, a finite-disk response or an ensemble tail tolerance.
+
+### A broadband weak-direct control on independent primaries
+
+Use **165° at lab azimuth zero** as a low-yield angular control against
+119° for the combined flight-incoherent h-BN benchmark. Run
+`pixi run --locked python -m checks.cxr_aperture_411 --weak-direct`.
+On seeds 421–436, scan polar angles from 15° through 165° in 15° steps
+at fixed 0.066 sr. Select the lowest mean over 250–1500 eV before
+evaluating either held-out batch. The winner is an endpoint of this
+grid. No continuous optimum is implied.
+
+The first two yield columns use identical angular acceptance. The next
+two use the [slab support bounds](#even-ray-marginals-do-not-fix-the-disk-count)
+for a 2.922 mm disk at 20 mm facing each axis. All yields are in units
+of $10^{-9}$ photons per incident electron. The final column subtracts
+the inner 119° cone from the outer 165° cone within each primary and
+reports the mean and one standard error.
+
+| Held-out seeds | 165° | 119° | Outer 165° | Inner 119° | Outer minus inner ± SE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 453–468 | 7.084 | 41.41 | 11.61 | 23.97 | −12.37 ± 0.48 |
+| 469–484 | 7.739 | 44.33 | 12.60 | 25.67 | −13.08 ± 1.85 |
+
+The 165° cone received 17.1% and 17.5% of the 119° yield. Even the
+outer-to-inner ratios stayed below 0.50 in these samples, conditional
+on positive straight rays from the slab. The contrast comes mainly from
+750–1000 eV. In 500–750 eV the outer-minus-inner differences were
+positive (+2.95 and +0.66 in the same units), so the geometric argument
+cannot establish suppression in every band. This comparison establishes
+neither a shadow nor a scattered yield.
+
+Use 2×6 nodes in polar cosine and azimuth for selection. Increasing to
+4×12 on held-out primaries changed each of the four full-band means by
+less than 0.02%. The five adjacent 250 eV integrals summed over primaries
+matched the full-band integral at each node within relative tolerance
+$10^{-10}$. One CPU run took 7.69 s with 283792 KiB peak RSS.
+
+### How tightly would the rays need to be confined?
+
+Run `pixi run --locked python -m checks.cxr_aperture_411 --tolerance`.
+Pool the same 32 held-out primaries (453–484) and fix both disk axes.
+Use 1% of the centered disk count as an illustrative geometric error
+budget. Under the [positive straight-ray assumption](#even-ray-marginals-do-not-fix-the-disk-count),
+a centered 10 µm ball suffices for both sample means in each of the five
+250 eV bands. At 15 µm the bounds cannot certify 1% in any of them.
+A wider bound alone does not imply a larger actual error.
+
+Loss and gain divide the mean inner shortfall and outer excess by the
+mean center count, respectively, over 250–1500 eV. The last column gives
+the mean and one paired standard error of outer minus 1.01 times center,
+in $10^{-12}$ photons per incident electron. Negative values indicate
+room left in the upper budget.
+
+| Axis | Radius (µm) | Loss | Gain | Upper budget excess ± SE |
+| ---: | ---: | ---: | ---: | ---: |
+| 119° | 10 | 0.672% | 0.674% | −139.66 ± 8.62 |
+| 119° | 15 | 1.007% | 1.012% | +5.20 ± 0.38 |
+| 165° | 10 | 0.756% | 0.760% | −17.79 ± 1.06 |
+| 165° | 15 | 1.133% | 1.141% | +10.47 ± 0.45 |
+
+The largest 10 µm gain was 0.782% at 165° in 750–1000 eV.
+Refining each disjoint angular region from 2×6 to 4×12 nodes changed
+each band’s loss and gain by less than 0.013 percentage points.
+One CPU run took 19.78 s with 289552 KiB peak RSS. Neither radius is a
+measured source extent. A field calculation would still need to account
+for tails outside the ball and diffraction before using this budget.
+
 ## Executable bookkeeping probe
 
 `checks/cxr_boundary_contract_411.py` supplies an **analysis-only** discrete
@@ -722,12 +1248,12 @@ cannot establish that a physical positive boundary radiance exists.
 
 | Gate | Required evidence / decision | Current state |
 | --- | --- | --- |
-| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, coarse graining open |
-| PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | **Not implemented** |
+| `cxr-boundary-photon-source` | Derive actual outgoing surface intensity/coherency for a physical flight; prove positivity in the admitted coarse-grained regime; reproduce all-face angular marginal in vacuum and single-flight limits | **Proposed, unverified**; sharp Wigner law excluded for the trial field, [slab-face field](#refraction-and-diffraction-through-the-slab-face) computed for one flight, [first-order disk corrections](#slab-face-and-distance-terms-over-held-out-primaries) for 32 primaries, coarse graining open |
+| PXR/CBS polarization | Retain the combined per-polarization amplitude before reduction; basis-rotation and trace-to-scalar checks | [Angular Stokes parameters](../../validation/radiation-physics/cxr-stokes-output.md) do not determine surface coherency |
 | Downstream-scatter increment | Fixed foil optical depths, ordinary-hit direct/redistributed/fluorescence tallies, off-cone injection and aperture-normalization comparison | [Axial optical depths measured](cxr-carbon-first-interaction-411.md), physical redistribution open |
 | `cxr-photon-detector-estimator` | Derive conditional estimator with proven no-overlap zero-collision partition; compare matched confidence intervals and wall time against ordinary hits | [Anchored for one synthetic interaction](../../validation/detectors/cxr-photon-detector-estimator.md) with [cost comparison](cxr-carbon-first-interaction-411.md#synthetic-disk-comparison-2080). Physical source open. |
-| `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | **Deferred** |
-| Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | **Deferred**, coordinate with #527 |
+| `cxr-internal-source-coarse-graining` | Compare formation length, attenuation and interaction lengths; demonstrate local/nonlocal wave-to-ray boundary, or explicitly decline | [Local number rate rederived](../../validation/radiation-physics/cxr-internal-source-coarse-graining.md). No local spectral birth law admitted. |
+| Recoil/energy feedback | Integrate full-angle $\int E\,dN$ and compare with trajectory-sensitive observables, without duplicate weighted energy debits | [Conditional energy balance rederived](../../validation/radiation-physics/cxr-intrinsic-event-feedback.md). [Feedback disabled](cxr-intrinsic-event-feedback.md#missing-inputs). |
 
 No physical boundary source can be promoted until a model and
 independent derivation exist; future claim promotion follows the

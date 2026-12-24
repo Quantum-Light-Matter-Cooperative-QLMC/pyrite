@@ -42,6 +42,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/cxr_crossings_2078.py": (),  # #2078 counterexample only
     "checks/cxr_detector_2080.py": ("cxr-photon-detector-estimator",),
     "checks/cxr_flight_sampling_411.py": (),  # #411 escaped sampling diagnostic
+    "checks/cxr_interface_411.py": (),  # #411 one-flight exit field, no physics claim
     "checks/cxr_intrinsic_feedback_2079.py": (
         "cxr-internal-source-coarse-graining",
         "cxr-intrinsic-event-feedback",
