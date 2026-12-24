@@ -599,9 +599,11 @@ def live(a):
         # Alternate the order so drift cannot favour one arm.
         for scheme in a.schemes if index % 2 == 0 else a.schemes[::-1]:
             output, seconds, seen = run(scheme, seed, a.histories)
-            grid, line = _host(output["E_grid"]), _host(output["spec_characteristic"])
+            grid, line = _host(output["E_grid"]), _host(output["spec"])
             if not np.isfinite(line).all():
                 raise RuntimeError("nonfinite spectrum")
+            if any(np.array_equal(line, v) for k, v in arrays.items() if k.endswith("-line")):
+                raise RuntimeError("two schemes gave one spectrum: the draws were not injected")
             arrays |= {f"{scheme}-grid": grid, f"{scheme}-line": line}
             stats = output["adaptive_sampling"]
             record["arms"][scheme] = dict(
