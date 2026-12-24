@@ -180,3 +180,44 @@ def test_process_pipeline_warns_on_lazy_device_import_failure(tmp_path, monkeypa
     with pytest.warns(RuntimeWarning, match="broken optional import"):
         out = runner.run_cases(CASES, progress=False)
     assert len(out) == len(CASES)
+
+
+def test_screen_batch_keeps_requests_aligned_after_failure(monkeypatch):
+    _branch(monkeypatch, "pipeline-spectrum")
+    received = []
+
+    def score(case, *args, **kwargs):
+        received.append(kwargs.get("finite_screen"))
+        return _compute(case)
+
+    monkeypatch.setattr(scheduling, "run_case", score)
+    screens = [None, {"outer_radius_m": 1e-6}, {"inner_radius_m": 1e-6}]
+    delivered = []
+    out = runner.run_cases(
+        CASES,
+        finite_screens=screens,
+        progress=False,
+        callback=lambda i, case, output: delivered.append(i),
+        on_case_error=lambda i, case, exc: i == 1 and str(exc) == "bandwidth refused",
+    )
+    assert received == screens
+    assert delivered == [0, 2]
+    assert out == [CASES[0], None, CASES[2]]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"transport_only": True},
+        {"gpu_transport_executor": "thread"},
+        {"max_workers": 2},
+    ],
+)
+def test_screen_batch_refuses_incompatible_routes(options):
+    with pytest.raises(ValueError, match="finite_screens"):
+        runner.run_cases(CASES, finite_screens=[{}, None, None], **options)
+
+
+def test_screen_batch_requires_alignment():
+    with pytest.raises(ValueError, match="align"):
+        runner.run_cases(CASES, finite_screens=[{}])

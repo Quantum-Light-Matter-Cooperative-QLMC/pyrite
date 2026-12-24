@@ -912,6 +912,14 @@ The output is transient. The runner never adds it to a directional spectrum
 or saves it in a checkpoint. It refuses planar TR, shard sums, adaptive
 sampling, channeling, grooved entrances, cone splitting and temporal profiles.
 
+For a batch, pass one request per case to `run_cases`, for example
+`run_cases([case, other_case], finite_screens=[options, None])`. Only the
+first output has a `finite_screen` report. The whole batch runs serially
+on the admitted backend so joined histories and optical arrays stay in
+one process. Omit `max_workers` or set it to zero. Explicit threads and
+transport-only runs are incompatible. To release each band after its
+callback, set `keep_results=False`.
+
 ### Through-hole diffraction radiation
 
 To place a separate annular PEC screen in vacuum before the target, supply
@@ -1620,7 +1628,7 @@ laws, weights and crossing extraction remain host control. `collect_cone`
 returns a host float by default; `to_host=False` retains its scalar on device.
 Band arrays can feed `predict_batch` without downloading the spectrum.
 
-The single-case disc observation dispatches these kernels without adding
+Disc and through-hole observations dispatch these kernels without adding
 self-consistent screen scattering or material response. Plane aperture masks and quadrature nodes
 are built on the host and uploaded. Large complex field arrays stay on the
 device during propagation and collection; validation checks and final scalar

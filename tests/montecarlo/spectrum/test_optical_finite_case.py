@@ -314,7 +314,7 @@ def test_run_case_collects_separate_converged_pec_band(transported):
         runner.run_case(case, finite_screen=options)
     plain = dict(case)
     del plain["transition_radiation"]
-    out = runner.run_case(plain, finite_screen=options)
+    (out,) = runner.run_cases([plain], finite_screens=[options], progress=False)
     check = out["finite_screen"]
     assert check.converged
     assert "spec_transition" not in out
@@ -357,7 +357,8 @@ def test_run_case_through_hole_from_launch_snapshots(transported):
         energy_rtol=0.001,
         **grid,
     )
-    check = runner.run_case(plain, finite_screen=options)["finite_screen"]
+    (out,) = runner.run_cases([plain], finite_screens=[options], progress=False)
+    check = out["finite_screen"]
     assert check.converged
     assert check.band.configuration["screen"]["upstream_gap_ang"] == 1e5
     photons = check.band.collected_photons_per_eV_per_pulse

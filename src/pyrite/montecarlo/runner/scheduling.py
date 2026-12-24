@@ -367,6 +367,17 @@ def _validate_thread_run_options(
         raise ValueError("thread pipeline requires abort-on-error; omit on_case_error")
 
 
+def _screen_workers(cases, screens, max_workers, executor, transport_only):
+    """Keep joined histories and backend-owned fields in the scoring process."""
+    if screens is None:
+        return max_workers
+    if len(screens) != len(cases):
+        raise ValueError("finite_screens must align with cases")
+    if transport_only or _thread_requested(executor) or max_workers not in (None, 0):
+        raise ValueError("finite_screens requires serial scoring with max_workers=None or 0")
+    return 0
+
+
 @guard_runner_entry
 def run_cases(
     cases,
@@ -384,6 +395,7 @@ def run_cases(
     on_case_error=None,
     *,
     gpu_transport_executor="auto",
+    finite_screens=None,
     on_runtime=None,
     _dispatch_record=None,
 ):
@@ -448,6 +460,12 @@ def run_cases(
         ``(N, 3)`` array of sample-frame physical-detector directions. A case
         with directions also returns ``out["directional"]`` evaluated on the
         same transport as its scalar arrays, on every scheduling branch.
+    finite_screens
+        Experimental sequence aligned with cases. Each entry is a
+        :func:`run_case` finite_screen mapping or None. Supplying the sequence
+        selects in-process serial scoring on the admitted backend. Omit
+        max_workers or set it to zero. Thread and transport-only runs are
+        unsupported. Observations are transient and available to callbacks.
     on_case_error
         Optional ``on_case_error(index, case, exc)`` called in the driver
         process when one case's transport or spectrum raises an
@@ -534,6 +552,9 @@ def run_cases(
     numba thread (_worker_init) -- N workers x M threads is the classic
     oversubscription freeze.
     """
+    max_workers = _screen_workers(
+        cases, finite_screens, max_workers, gpu_transport_executor, transport_only
+    )
     thread_options = {
         "keep_results": keep_results,
         "transport_only": transport_only,
@@ -614,6 +635,7 @@ def run_cases(
         transport_only=transport_only,
         trajectory_capture=trajectory_capture,
         observation_directions=observation_directions,
+        finite_screens=finite_screens,
         fallback_reason=fallback_reason,
         on_case_error=on_case_error,
         dispatch_record=_dispatch_record,
@@ -763,6 +785,7 @@ class _CaseRun:
         trajectory_capture,
         observation_directions,
         fallback_reason,
+        finite_screens=None,
         on_case_error=None,
         dispatch_record=None,
     ):
@@ -780,6 +803,7 @@ class _CaseRun:
         self.on_activity = on_activity
         self.transport_only = transport_only
         self.observation_directions = observation_directions
+        self.finite_screens = finite_screens
         self.fallback_reason = fallback_reason
         self.on_case_error = on_case_error
         self.dispatch = dispatch_record
@@ -986,15 +1010,14 @@ class _CaseRun:
         if self.transport_only:
             tp = _transport_case(case, record_timing=self.record_timing, **self.capture_kw)
             return tp if self.timing is not None else None
+        options = self.direction_kwargs(i)
+        if self.finite_screens is not None and self.finite_screens[i] is not None:
+            options["finite_screen"] = self.finite_screens[i]
         if keep_segments_on_device:
             return run_case(
-                case,
-                self.record_timing,
-                keep_segments_on_device=True,
-                **self.capture_kw,
-                **self.direction_kwargs(i),
+                case, self.record_timing, keep_segments_on_device=True, **self.capture_kw, **options
             )
-        return run_case(case, *self.timing_args, **self.capture_kw, **self.direction_kwargs(i))
+        return run_case(case, *self.timing_args, **self.capture_kw, **options)
 
     # ---- GPU pipeline: pooled CPU transport behind the serial GPU spectrum ---
 
