@@ -14,7 +14,7 @@ def _is_lazy(module: object) -> bool:
 
 
 def _complete_lazy_device_imports(*, strict: bool = True) -> None:
-    """Finish lazily registered device modules before any payload exists.
+    """Finish lazy device imports without retaining caller frames.
 
     The first attribute access on CuPy's lazy ``cupyx`` imports optional
     dependencies (``cupyx.optimizing`` -> Optuna), and Optuna's ``try_import``
@@ -25,8 +25,8 @@ def _complete_lazy_device_imports(*, strict: bool = True) -> None:
     traceback to that thread's own frames, not coordinator or caller state.
 
     The thread route refuses to start if a load fails (``strict``). The
-    default process-fed pipeline only warns: a run whose scoring never touches
-    the module must not fail on it.
+    default process-fed pipeline and direct scoring only warn. A run that
+    never touches the module must not fail on it.
     """
     pending = [name for name in _LAZY_DEVICE_MODULES if _is_lazy(sys.modules.get(name))]
     if not pending:
