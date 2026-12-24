@@ -110,6 +110,36 @@ scrambles at 65,536 primaries covered the whole yield in 8 of 8 panels of 16
 and 4 of 4 panels of 32, and the bands at 95.6 % and 96.3 %. The mean Sobol
 yield differs from the reference by 0.002 ± 0.006 %.
 
+### Automatic grids end to end
+
+`live` runs the streamed production path at a fixed count of 65,536 primaries,
+in blocks of 8,192, with the 20 band guards. Each arm transports, sizes its own
+line grid without the cache, and scores. Seeds 4001–4008 ran on CUDA, and
+4001–4004 also on ROCm.
+
+| | `iid` | `sobol` |
+|---|---:|---:|
+| Median wall time, CUDA | 63.7 s | 64.8 s |
+| Median wall time, ROCm | 32.5 s | 28.4 s |
+| Grid points | 97,216–101,754 | 97,216–101,405 |
+| Runs stopped at the count limit, CUDA | 8 of 8 | 8 of 8 |
+| Whole-mass variance guard passed, CUDA | 3 of 8 | 3 of 8 |
+| Largest band relative standard error, CUDA | 1.04 % | 1.08 % |
+
+- Every run resolved a grid with no fallback transport. The arms chose the same
+  grid for five of the eight CUDA seeds and differed by one 349-point step for
+  the other three.
+- The median paired wall-time ratio `sobol`/`iid` is 0.97 on CUDA and 1.06 on
+  ROCm. The arm that runs second within a seed is often faster, so neither
+  ratio is a resolved difference.
+- Mean yields agree to 0.019 ± 0.017 %, and FWHM to −0.1 ± 0.4 %. Yield and
+  centroid match the fixed-grid means within 0.04 %. Eight seeds do not resolve
+  a variance ratio.
+- CUDA and ROCm spectra agree to a relative L1 of $6\times10^{-11}$. On CPU, 64
+  primaries scored in blocks of 16 and of 32 agree to $2\times10^{-8}$ in both
+  arms.
+- No run hit its time limit.
+
 ## 30 keV orientation cost
 
 Scene: 30 keV HOPG, 2 µm, 45°/180°, 0.8° mosaic, 16 transport seeds. The
@@ -159,11 +189,15 @@ $K=16$ unresolved, so it does not change the $K=64$ guidance.
 - An earlier tail job was cancelled after 30 minutes, and the first
   1,048,576-primary run failed on the 128 MiB band-tally limit before the
   bands were grouped.
+- The first live jobs (25555 and 25556) saved atomic fluorescence in place of the
+  crystal lines. Their spectra are void, and corrected jobs replaced them.
+- Checkpoint replay was not run with coordinated draws. Retained-population
+  rescoring and block splitting were.
 
 ## Evidence
 
-Jobs on qlmc: 25531, 25532, 25536–25538 and 25540 (ROCm, Radeon 8060S); 25533,
-25534 and 25547 (CUDA, RTX 5080), at revisions `5bdd1b95c`, `989020d79` and
-`cb7df45f5` of the pilot branch. Raw spectra, per-primary scores, job scripts
+Jobs on qlmc: 25531, 25532, 25536–25538, 25540 and 25559 (ROCm, Radeon 8060S);
+25533, 25534, 25547 and 25558 (CUDA, RTX 5080), at revisions `5bdd1b95c`,
+`989020d79`, `cb7df45f5` and `dfca08253` of the pilot branch. Raw spectra, per-primary scores, job scripts
 and the reduction scripts are in the bench archive under
 `pyrite-benches/issue-1899/` with `SHA256SUMS.all`.
