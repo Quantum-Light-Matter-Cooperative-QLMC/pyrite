@@ -538,3 +538,34 @@ $1.46,1.48,0.76$ in the same units for $\beta_x=0.033$, $\beta_y=0$.
 The first pitch puts the hit on a node. **Rederived** for smooth
 kernels. These errors need not decrease at every step and do not
 establish accuracy for arbitrary propagation distances.
+
+## Upstream aperture drift
+
+A fresh review of `_pec_screens` at `f88dcb717` rederived the launch
+handoff from straight vacuum motion. For a launch at $z=0$ with unit
+direction $\mathbf u$, $u_z>0$, the upstream plane at $-g$ is a distance
+$L=g/u_z$ back along the trajectory. For kinetic energy $K$ use
+$\gamma=1+K/(m_ec^2)$ and $\beta=\sqrt{1-\gamma^{-2}}$. In launch
+coordinates (Å), subtract $L\mathbf u$ from position and $L/\beta$
+from the clock $ct$. After subtracting the screen centre and clock origin,
+rotate position and velocity by $\mathrm{diag}(1,-1,-1)$. For transverse
+position and time this gives
+
+$$
+(x',y')=10^{-10}(x_0-Lu_x-x_c,-y_0+Lu_y+y_c),\qquad
+t'=\frac{10^{-10}}{c}(ct_0-ct_{\rm ref}-L/\beta).
+$$
+
+Here $c$ is in m/s, the result in m and s. Normal incidence shifts
+only the clock during drift. As $g\to0^+$ the launch state is recovered
+in screen coordinates. Every scored primary must pass strictly inside
+the hole, including primaries that miss the downstream target.
+
+`test_upstream_vacuum_drift_preserves_phase_and_checks_clearance`
+checks a 3–4–5 trajectory at $\gamma=2$. The path is 500 Å,
+the local offset is $(40,-15)$ Å and the relative clock in Å is
+$100-500/\beta$. `test_run_case_through_hole_from_launch_snapshots`
+replays eight primaries without material rows. A common time shift
+cancels and the flux is 64 times the single-electron flux. Both tests
+passed. The handoff is rederived independently of the published disc
+anchor. Neither test validates the physical-optics aperture approximation.

@@ -354,6 +354,10 @@ def case_finite_screen_plane_band(
         configuration["sampling"]["detector_pitch_m"] = float(pitch)
         configuration["sampling"]["fft_boundary"] = "none; direct free-space Green sum"
         configuration["source_delay_spread_s"] = _delay_spread_s(screens)
+        configuration["green_delay_spread_s"] = max(
+            configuration["source_delay_spread_s"],
+            _green_delay_spread_s(screens, plane_z_m, aperture, pitch),
+        )
         return FinitePlaneBunchBand(
             energy_eV=xp.asarray(energies).copy(),
             collected_photons_per_eV_per_pulse=xp.asarray(photons),
@@ -394,6 +398,51 @@ def _delay_spread_s(screens):
         for name in ("electron_x_m", "electron_y_m", "arrival_time_s")
     )
     return float(t + np.hypot(x, y) / _C_M_S)
+
+
+def _green_delay_spread_s(screens, z, aperture, pitch):
+    """Bound relative source and propagation delays at a common detector point.
+
+    The uniform-motion Fourier phase at transverse position s has delay
+    t + beta_xy dot (s - intercept) / (c |beta|²). Bound that linear
+    term on the outer disc separately from the outgoing Maxwell Green path.
+    At normal incidence with a fixed aperture, only the arrival spread
+    remains as z tends to infinity.
+    This also covers polar samples deposited onto different metal nodes.
+
+    Validation: optical-wavefront-propagation
+    """
+    from ..spectrum.optical_finite_screen import _C_M_S
+
+    radius = screens[0].outer_radius_m
+    inner = screens[0].inner_radius_m
+    origin = screens[0].arrival_time_s
+    low, high = np.inf, -np.inf
+    for screen in screens:
+        beta = screen.beta_xyz
+        slope = beta[:2] / (_C_M_S * (beta @ beta))
+        center = (screen.arrival_time_s - origin) - slope @ [
+            screen.electron_x_m,
+            screen.electron_y_m,
+        ]
+        half = radius * np.linalg.norm(slope)
+        low = min(low, center - half)
+        high = max(high, center + half)
+
+    # A partially covered pixel contributes at its centre. Include half
+    # a pixel per axis, also enclosing every finer detector quadrature.
+    x, y = abs(aperture.center_x_m) + pitch / 2, abs(aperture.center_y_m) + pitch / 2
+    if aperture.shape == "circle":
+        rho = np.hypot(x, y) + aperture.radius_m
+    else:
+        rho = np.hypot(x + aperture.width_m / 2, y + aperture.height_m / 2)
+    # The path range increases with rho. Rationalize the difference of
+    # distances to retain the far-zone limit even when z dominates both.
+    near = max(inner - rho, 0.0, rho - radius)
+    far = rho + radius
+    width = 2 * radius if rho >= radius else far - near
+    span = width * (far + near) / (np.hypot(z, far) + np.hypot(z, near))
+    return float((high - low) + span / _C_M_S)
 
 
 def _green_flux(energies, screens, source, plane_z_m, aperture, grid, pitch):
@@ -455,8 +504,8 @@ class TransportedPlaneConvergence:
     pitch fixed at its base value. All three use every returned energy.
     ``energy_relative_change`` is the largest change of the integrated pulse
     energy between consecutive node counts. ``energy_phase_step_rad`` is the
-    upper bound on the arrival and vacuum intercept-path phase difference
-    per finest energy step. It does not bound extended-field propagation.
+    upper bound on relative phase advance per finest energy step from
+    arrival, oblique illumination and extended-screen Green paths.
     The axes are not combined into a total error, and
     ``band`` can differ from the finest pitch by the sum of the pitch steps.
     """
@@ -603,7 +652,7 @@ def case_finite_screen_plane_convergence(
             _relative_change(energy_rows[: level + 1]) for level in range(1, refinements + 1)
         ),
         energy_phase_step_rad=float(np.max(np.diff(finest)))
-        * band.configuration["source_delay_spread_s"]
+        * band.configuration["green_delay_spread_s"]
         / _HBAR_EV_S,
         pitch_rtol=float(pitch_rtol),
         energy_rtol=float(energy_rtol),

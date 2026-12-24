@@ -957,3 +957,53 @@ the largest gap on the finest grid and rejects this case even if both
 refinement tests pass. **Rederived** for arrival and intercept-path
 delays. The estimate can exceed the actual pairwise maximum and does
 not include every path through an extended screen.
+
+## Extended Green delays
+
+A fresh review rederived the geometric phase bound in
+`_green_delay_spread_s`. For history $j$, intercept $\mathbf x_j$ and
+transverse source coordinate $\mathbf s$, the uniform-motion Fourier
+field and outgoing Maxwell Green function contribute phase $E\tau/\hbar$
+at detector coordinate $\mathbf q$, where
+
+$$
+c\tau=ct_j+\mathbf b_j\cdot(\mathbf s-\mathbf x_j)
++\sqrt{z^2+|\mathbf q-\mathbf s|^2},\qquad
+\mathbf b_j=\boldsymbol\beta_{j,\perp}/|\boldsymbol\beta_j|^2 .
+$$
+
+The magnetic field is conjugated in the local flux. Only differences
+of delays at the same detector point enter. For outer radius $R$, write
+$m_j=c(t_j-t_0)-\mathbf b_j\cdot\mathbf x_j$ relative to a common clock.
+The source contribution in metres spans at most
+$\max_j(m_j+R|\mathbf b_j|)-\min_j(m_j-R|\mathbf b_j|)$.
+For inner radius $a$ and $\rho=|\mathbf q|$, add the path range
+
+$$
+\sqrt{z^2+(\rho+R)^2}-\sqrt{z^2+\max(a-\rho,0,\rho-R)^2}.
+$$
+
+This increases with $\rho$ because $d/\sqrt{z^2+d^2}$ increases
+for $d\ge0$. Expand the aperture by half a detector pixel on each
+axis to include partially covered pixel centres at every refinement.
+The separate bounds also cover subpixel source integration. Its polar
+samples lie within five pitches of the intercept and the interpolation
+nodes within $6\sqrt2$ pitches, inside the nine-pitch clearance.
+At normal incidence and fixed aperture the sum tends to the arrival
+span in metres as $z\to\infty$.
+
+Divide by $c$ for seconds. The runner retains the larger of this and
+the earlier intercept bound. Multiplying by the largest finest-grid
+gap in eV and dividing by $\hbar$ in eV s gives radians. The $\pi/4$
+limit provides eight intervals per fastest geometric fringe. It cannot
+certify amplitude sampling or total integration error.
+
+In `test_one_annulus_can_alias_without_any_arrival_spread` a single
+electron illuminates a 1.7–2 µm annulus. A 100 nm square aperture
+centred 6 µm off axis lies 4 µm downstream. The padded radius is
+6.10082 µm, giving 3.30597 µm of path spread, 11.02754 fs of delay
+and 6.53397 rad per 0.39 eV. The 3, 5 and 9 node integrals over
+0.98–4.10 eV change by less than 2%, yet the last gives only 29% of
+the 129-node energy at the same pitch. The 65 and 129 node results
+agree within 1%. This synthetic aliasing check lies outside the
+published propagation anchor.

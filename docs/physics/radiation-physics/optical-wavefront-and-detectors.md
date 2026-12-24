@@ -835,11 +835,17 @@ scaled by the peak of the finer spectrum. The joint `pitch_rows` still
 report pulse energies on the original energy nodes.
 
 The runner also requires
-`result.energy_phase_step_rad` to be at most $\pi/4$. This bounds the
-phase increment from arrival times and vacuum paths between intercepts on the finest energy
-grid. Extended screens can add further delays. Without that condition, two
-electrons 82.7 fs apart passed a 1% energy tolerance with twice the true pulse
-energy. `result.band` is the finest energy grid at the base pitch and can go to
+`result.energy_phase_step_rad` to be at most $\pi/4$. The runner bounds the phase
+advance on the finest grid from arrival times, oblique illumination
+and the range of Green paths across the whole screen. It retains the
+larger of this bound and the intercept estimate. Even one electron can
+produce unresolved fringes. In an offset-aperture example, the last
+two energy refinements changed the integral by less than 2%, yet nine
+nodes captured only 29% of the 129-node result. If the phase check
+fails, reduce the largest spacing in `energy_eV`. The bound includes
+weakly illuminated edges and can be conservative. See the
+[delay derivation](../../validation/radiation-physics/optical-wavefront-propagation.md#extended-green-delays).
+`result.band` is the finest energy grid at the base pitch and can go to
 `detect`. It can differ from the finest pitch by the sum of the pitch steps.
 
 **Pixel size matters most for off-centre electrons.** The source field varies

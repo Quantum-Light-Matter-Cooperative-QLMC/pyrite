@@ -332,7 +332,7 @@ def test_plane_convergence_separates_axes_and_keeps_largest_step(monkeypatch):
         # photons * E = E^2 has an exact integral and quarter-step errors.
         return SimpleNamespace(
             collected_photons_per_eV_per_pulse=np.asarray(energies) * factor[kwargs["nx"]],
-            configuration={"source_delay_spread_s": 0.0},
+            configuration={"green_delay_spread_s": 0.0},
         )
 
     monkeypatch.setattr(runner, "case_finite_screen_plane_band", fake_band)
@@ -461,7 +461,7 @@ def test_convergence_refuses_aliased_interference_between_electrons(monkeypatch)
     # The refinement looks settled but the pulse energy is twice too large.
     assert result.energy_relative_change < 0.01
     assert result.energy_rows[-1][1] == pytest.approx(2 * resolved, rel=0.02)
-    assert result.energy_phase_step_rad == pytest.approx(2 * np.pi)
+    assert result.energy_phase_step_rad > 2 * np.pi
     assert not result.converged
     assert replace(result, energy_phase_step_rad=np.pi / 4).converged
 
@@ -498,7 +498,7 @@ def test_pitch_errors_cannot_cancel_at_inserted_energy(monkeypatch):
         values[energies == 1.25] *= source / detector
         return SimpleNamespace(
             collected_photons_per_eV_per_pulse=values,
-            configuration={"source_delay_spread_s": 0.0},
+            configuration={"green_delay_spread_s": 0.0},
         )
 
     monkeypatch.setattr(runner, "case_finite_screen_plane_band", fake_band)
@@ -519,3 +519,65 @@ def test_green_flux_can_stay_on_field_backend():
         assert isinstance(scalar, BACKEND.array_type) and scalar.shape == ()
         assert isinstance(getattr(host, name), float)
         np.testing.assert_allclose(BACKEND.to_cpu(scalar), getattr(host, name), rtol=1e-12)
+
+
+def test_one_annulus_can_alias_without_any_arrival_spread(monkeypatch):
+    """Opposite rims interfere at an offset aperture even for one electron."""
+    screen = _screen(inner_radius_m=1.7e-6, beta_z=-0.99999)
+    monkeypatch.setattr(runner, "_case_screens", lambda *args, **kwargs: (screen,))
+    options = dict(
+        source=_Source("realization", 1),
+        outer_radius_m=screen.outer_radius_m,
+        inner_radius_m=screen.inner_radius_m,
+        plane_z_m=4e-6,
+        aperture=PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=6e-6),
+        nx=48,
+        ny=48,
+        dx_m=1e-7,
+        dy_m=1e-7,
+    )
+    # Deliberately loose spatial tolerance isolates the energy check on one mesh.
+    result = runner.case_finite_screen_plane_convergence(
+        {}, {}, [0.98, 2.54, 4.10], xp=None, pitch_rtol=0.15, energy_rtol=0.02, **options
+    )
+    energies = np.linspace(0.98, 4.10, 129)
+    dense = runner.case_finite_screen_plane_band({}, {}, energies, method="green", **options)
+    density = dense.collected_photons_per_eV_per_pulse * energies * _E_CHARGE_C
+    reference = np.trapezoid(density, energies)
+    # The active backend must reproduce the same aliased CPU integral.
+    np.testing.assert_allclose(
+        result.energy_rows[-1][1], np.trapezoid(density[::16], energies[::16]), rtol=1e-10, atol=0
+    )
+    assert abs(np.trapezoid(density[::2], energies[::2]) / reference - 1) < 0.01
+    assert result.energy_rows[-1][1] / reference < 0.35
+    assert result.energy_relative_change < 0.02
+    assert replace(result, energy_phase_step_rad=0).converged
+    assert not result.converged
+    assert result.energy_phase_step_rad > 2 * np.pi
+
+
+def test_green_delay_oblique_illumination_and_common_clock():
+    # At large z the geometric delay vanishes. With beta=(0.3, 0, -0.4)
+    # the projected phase length is 1.2 times the x displacement.
+    aperture = PlaneAcceptance("circle", radius_m=1e-7)
+    normal = _screen()
+    tilted = _screen(beta_x=0.3, beta_z=-0.4, electron_x_m=1e-6)
+    c = 299792458.0
+    # The normal history arrives after the tilted history's latest sample.
+    late = replace(normal, arrival_time_s=5e-6 / c)
+    for offset in (0.0, 1e-12):
+        screens = tuple(
+            replace(s, arrival_time_s=s.arrival_time_s + offset) for s in (tilted, late)
+        )
+        spread = runner._green_delay_spread_s(screens, 1e6, aperture, 1e-7)
+        assert spread * c == pytest.approx(5e-6 + 1.2 * 3e-6, rel=1e-10, abs=0)
+
+
+def test_green_delay_inside_hole_includes_partial_detector_pixels():
+    screen = _screen(inner_radius_m=1e-6)
+    aperture = PlaneAcceptance("circle", radius_m=2e-7, center_x_m=-2e-7, center_y_m=3e-7)
+    # With 200 nm pixels, the padded center is (−3,4) in units of 100 nm.
+    # Adding the aperture radius gives 700 nm. Nearest metal is 300 nm away.
+    spread = runner._green_delay_spread_s((screen,), 1e-6, aperture, 2e-7)
+    path = np.hypot(1e-6, 2.7e-6) - np.hypot(1e-6, 3e-7)
+    assert spread * 299792458.0 == pytest.approx(path, rel=1e-13, abs=0)
