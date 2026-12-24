@@ -127,3 +127,118 @@ def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, min
         assert [r["seed"] for r in result["rows"]] == list(
             range(145, 145 + minimum + (energy == 30))
         )
+
+
+def test_disjoint_confirmation_and_holdout():
+    from checks.orientation_observables_1535 import stopping_audit
+
+    # First two seeds agree, then a rare event breaks the apparent precision.
+    rows = [dict(x=value, y=i % 2) for i, value in enumerate([1, 2, 1, 20, 8, 9])]
+    targets = dict(x=1.0, y=0.5)
+    report = stopping_audit(rows, targets, 2)
+    assert report["first_crossing"] == 2
+    assert report["first_loss"] == 4
+    assert report["confirmed"] is False
+    assert report["holdout"]["x"]["mean"] == 8.5
+    assert report["first_drift"]["x"] == pytest.approx(7)
+    assert report["confirmed_drift"] is None
+    assert report["full"]["x"]["se"] > 1
+
+    # Two individually quiet blocks can disagree when combined.
+    rows[2:4] = [dict(x=10, y=0), dict(x=11, y=1)]
+    assert not stopping_audit(rows, targets, 2)["confirmed"]
+    # A late outlier in the independent holdout cannot change the decision.
+    rows[2:4] = rows[:2]
+    rows[-1]["x"] = 100
+    report = stopping_audit(rows, targets, 2)
+    assert report["confirmed"] is True
+    assert report["confirmed_drift"]["x"] == pytest.approx(52.5)
+    assert report["first_loss"] == 5
+    assert report["holdout"]["x"]["se"] == pytest.approx(46)
+
+
+def test_no_crossing_is_distinct_from_no_confirmation():
+    from checks.orientation_observables_1535 import stopping_audit
+
+    rows = [dict(x=1)] * 4 + [dict(x=2), dict(x=3)]
+    report = stopping_audit(rows, {"x": 1}, 2)
+    assert report["first_crossing"] is report["first_drift"] is report["first_loss"] is None
+    assert not report["confirmed"]
+    with pytest.raises(ValueError, match="holdout"):
+        stopping_audit(rows[:-1], {"x": 1}, 2)
+    with pytest.raises(ValueError, match="finite"):
+        stopping_audit([*rows, dict(x=np.nan)], {"x": 1}, 2)
+
+
+@pytest.mark.parametrize("energy,minimum", [(30, 16), (5000, 64)])
+def test_replay_frozen_targets_on_paired_fixed_pilot(
+    energy, minimum, tmp_path, monkeypatch, capsys
+):
+    import json
+    import sys
+
+    from checks import orientation_observables_1535 as obs
+
+    hopg = energy == 30
+    route = "joint" if hopg else "control"
+    scene = dict(energy_keV=energy, route=route, histories=128)
+    keys = ["centroid_eV", "rms_width_eV"]
+    for label in ("basal", "nonbasal", "002", "004", "100", "101", "102"):
+        keys.extend(f"{label}_{metric}" for metric in ("yield", "centroid_eV", "rms_eV"))
+
+    # Small alternating changes in both intensity and shape. Reverse the
+    # records so that a rare event at the last seed must stay in the holdout.
+    def row(arm, seed):
+        scale = 1 + 0.001 * (-1) ** seed
+        spectrum = np.full_like(GRID, 1e-10)
+        spectrum[GRID == 900] *= scale
+        spectrum[GRID == 1800] *= scale
+        if not hopg:
+            # Only the band integral is targeted. The control window can be empty.
+            spectrum[(GRID >= 3300) & (GRID < 4000)] = 0
+        if seed == 1000 + 3 * minimum:
+            spectrum *= 100
+        return dict(
+            arm=arm,
+            seed=seed,
+            seconds=1,
+            spectrum=spectrum.tolist(),
+            yield_band=float(10 * spectrum.sum()),
+            **(dict.fromkeys(keys, scale) if hopg else {}),
+        )
+
+    calibration = []
+    if hopg:
+        for seed in range(81, 89):
+            sample = row("analog", seed)
+            sample.update(observables(sample["spectrum"], energy))
+            calibration.append(sample)
+    reference = dict(
+        **scene, minimum=minimum, calibration=calibration, targets=obs._targets(calibration)
+    )
+    pilot = dict(
+        config=dict(**scene, first_seed=1001, seeds=3 * minimum, lines=hopg),
+        warmup_seed=0,
+        rows=[row(a, s) for s in range(1000 + 3 * minimum, 1000, -1) for a in obs.ARMS],
+    )
+    stop = tmp_path / "stop.json"
+    fixed = tmp_path / "fixed.json"
+    stop.write_text(json.dumps(reference))
+    fixed.write_text(json.dumps(pilot))
+    monkeypatch.setattr(sys, "argv", ["test", "--stopping-targets", str(stop), str(fixed)])
+    obs.main()
+    result = json.loads(capsys.readouterr().out)["stopping"]
+    assert len(result["targets"]) == (31 if hopg else 1)
+    assert set(result["arms"]) == set(obs.ARMS)
+    for audit in result["arms"].values():
+        assert audit["first_crossing"] == minimum
+        assert audit["confirmed"]
+        assert audit["confirmed_loss"] == 3 * minimum
+        assert audit["confirmed_drift"]["yield_band"] > 1
+    pilot["config"]["first_seed"] = 81
+    with pytest.raises(ValueError, match="fresh seeds"):
+        obs.audit_pilot(pilot, reference)
+    pilot["config"]["first_seed"] = 1001
+    reference["targets"]["yield_band"] *= 2
+    with pytest.raises(ValueError, match="calibration"):
+        obs.audit_pilot(pilot, reference)
