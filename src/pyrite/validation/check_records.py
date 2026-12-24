@@ -120,6 +120,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/line_roulette_blocks_879.py": (),
     "checks/line_roulette_mass_jitter_879.py": (),
     "checks/line_roulette_tail_879.py": (),
+    "checks/line_roulette_screen_1534.py": (),
     "checks/line_roulette_stopping_1534.py": (),
     # #875 launch-shape timing diagnostic: bitwise-identity and timing, no physics claim.
     "checks/launch_retune_875.py": (),
