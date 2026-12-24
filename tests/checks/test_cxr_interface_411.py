@@ -47,8 +47,8 @@ def slab_field(index, m, polarization, points):
 
 
 def split_current(vector):
-    """Stand in for the line coupling, transverse part and component along the ray."""
-    return lambda rows, m: (vector - m * (m @ vector), m @ vector)
+    """Stand in for the line coupling, transverse part and full vector."""
+    return lambda rows, m, delta: (vector - m * (m @ vector), vector)
 
 
 @pytest.mark.parametrize("angle", [119, 165])
@@ -88,7 +88,7 @@ def test_slab_amplitude_matches_boundary_value_solution(monkeypatch, angle, abso
     np.testing.assert_allclose(actual, expected, atol=1e-5 * scale, rtol=0)
     if absorption == 0:
         # The current along the vacuum ray enters through the internal p axis.
-        monkeypatch.setattr(probe, "current", lambda *a: (split_current(current)(*a)[0], 0))
+        monkeypatch.setattr(probe, "current", lambda *a: split_current(current)(*a)[:1] * 2)
         lost = probe.amplitudes(rows, n, RULE, (decrement, absorption)) @ probe.ROTATION
         assert np.linalg.norm(lost[3] - result[3]) > 3e-5 * scale
     # Omitting the back face or transmission must be detectable at this tolerance.
@@ -105,7 +105,7 @@ def test_no_contrast_leaves_the_scorer_amplitude(monkeypatch):
 
     def samples(rows, direction, rule):
         r = rows["r_mid"][0] + np.outer(rule[0], rows["v_hat"][0]) * 20
-        vector = probe.ROTATION @ split_current(source)(None, direction @ probe.ROTATION)[0]
+        vector = probe.ROTATION @ split_current(source)(None, direction @ probe.ROTATION, 0)[0]
         return 0.0, np.exp(-1j * K * (r @ (direction @ probe.ROTATION)))[:, None] * vector
 
     source = np.array([0.2, 0.5, 1j])
@@ -181,12 +181,117 @@ def test_first_order_terms_match_the_slab_amplitude_on_resonance():
     assert delta[0] == pytest.approx(medium[0] / probe.K, rel=1e-3)
     ratio = line["k_dot_g"][0] / (line["gz"][0] * energy / probe.HBARC_EV_ANG)
     assert ratio == pytest.approx(m[2] + delta[0] / -m[2], rel=1e-10)
-    changes = probe.face_changes(line, delta, rows["r_mid"][[0]], m)
-    polarization, absorption, transmission = (1e6 * c[0] for c in changes)
+    slopes = probe.face_slopes(line, delta, rows["r_mid"][[0]], m)[:, 0]
+    field, axis, absorption, transmission = 1e6 * delta[0] * slopes
     exact = probe.intensity(probe.amplitudes(rows, n, RULE, medium, back=False))
     exact = probe.ppm(exact, exact[0])
-    assert exact[1] == pytest.approx(polarization + absorption, abs=3)
+    assert field > 1000
+    assert exact[1] == pytest.approx(field + axis + absorption, rel=0.005)
     assert exact[2] - exact[1] == pytest.approx(transmission, rel=0.01)
+
+
+def modulated_slab(polarization, omega, q, delta, chi, g, velocity, count):
+    """Radiation of a uniform charge crossing a weak grating, from Maxwell's equations.
+
+    Reciprocity turns it into v.E exp(iwt) dt with E the wave sent in by a distant dipole.
+    Integrate that wave through epsilon(z) with RK4, back from the transmitted side. No
+    coupled-wave or emission formula enters. Returns the overlap per unit incident field.
+    """
+    vx, vy, vz = velocity
+    start, stop, length = 1200.0, 3800.0, 5000.0
+    mean = 1 - 2 * delta
+    step = length / count
+    z = np.arange(2 * count + 1) * step / 2
+    inside = (z > start) & (z < stop)
+    window = np.where(inside, np.sin(np.pi * (z - start) / (stop - start)) ** 2, 0)
+    eps = mean + chi * window * np.exp(-1j * g * z)
+    # State (Ey, dEy) for s and (Hy, Ex) for p, obeying a' = up b and b' = down a.
+    if polarization == 0:
+        up, down = np.ones_like(eps), q**2 - eps * omega**2
+    else:
+        up, down = 1j * omega * eps, 1j * (omega - q**2 / (omega * eps))
+    kz = np.sqrt(mean * omega**2 - q**2)
+    state = np.array([1, 1j * kz if polarization == 0 else kz / (omega * mean)], dtype=complex)
+
+    def slope(i, y):
+        return np.array([up[i] * y[1], down[i] * y[0]])
+
+    path = np.empty((count + 1, 2), dtype=complex)
+    path[count] = state
+    for i in range(2 * count, 0, -2):
+        k1 = slope(i, state)
+        k2 = slope(i - 1, state - step / 2 * k1)
+        k3 = slope(i - 1, state - step / 2 * k2)
+        k4 = slope(i - 2, state - step * k3)
+        state = state - step / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+        path[i // 2 - 1] = state
+    a, b = path.T
+    z, eps = z[::2], eps[::2]
+    outside = np.sqrt(omega**2 - q**2)
+    if polarization == 0:
+        force, incident = vy * a, (a[0] + b[0] / (1j * outside)) / 2
+    else:
+        force, incident = vx * b - vz * q * a / (omega * eps), (a[0] + b[0] * omega / outside) / 2
+    # Fade the current in and out where the medium is uniform.
+    edge = np.clip(np.minimum(z / start, (length - z) / (length - stop)), 0, 1)
+    fade = np.sin(np.pi * edge / 2) ** 4
+    return np.sum(fade * force * np.exp(1j * (omega + q * vx) * z / vz)) * step / vz / incident
+
+
+@pytest.mark.parametrize(
+    ("cosine", "velocity"), [(0.63, (0.25, 0.3, 0.38)), (0.95, (-0.3, 0.2, 0.4))]
+)
+def test_pxr_index_terms_match_full_wave_maxwell_solution(monkeypatch, cosine, velocity):
+    monkeypatch.setattr(probe, "_recoil_compton_ang", lambda: 0.0)
+    omega, delta, chi = 0.431, 1e-3, 1e-7
+    sine = np.sqrt(1 - cosine**2)
+    m = np.array([sine, 0, -cosine])
+    v = np.array(velocity)
+    full, scored = np.zeros(2), np.zeros(2)
+    for j, d in enumerate((0.0, delta)):
+        k = np.array([omega * sine, 0, -np.sqrt((1 - 2 * d) * omega**2 - (omega * sine) ** 2)])
+        g = (omega - k @ v) / v[2]
+        for polarization in (0, 1):
+            pair = [
+                modulated_slab(polarization, omega, -omega * sine, d, c, g, velocity, 24000)
+                for c in (chi, -chi)
+            ]
+            full[j] += abs((pair[0] - pair[1]) / (2 * chi)) ** 2
+        line = dict(
+            gamma=1 / np.sqrt(1 - v @ v),
+            vdg=v[2] * g,
+            k_dot_g=k[2] * g,
+            k_mag=np.linalg.norm(k),
+            detuning=g**2 + 2 * k[2] * g,
+            E_res_eV=omega * probe.HBARC_EV_ANG,
+            **dict(zip(("vx", "vy", "vz"), velocity, strict=True)),
+            **dict(gx=0.0, gy=0.0, gz=g, chi_re=1.0, chi_im=0.0, u_re=0.0, u_im=0.0, mu=0.0),
+        )
+        line = {name: np.array([value]) for name, value in line.items()}
+        axes = (np.array([0, 1.0, 0]), np.cross([0, 1.0, 0], m))
+        line["A2"] = sum(np.abs(sum(probe.couplings(line, e, k[None]))) ** 2 for e in axes)
+        scored[j] = line["A2"][0]
+    slopes = probe.face_slopes(line, np.array([delta]), np.zeros((1, 3)), m)[:, 0]
+    measured = (full[1] / full[0]) / (scored[1] / scored[0]) - 1
+    assert slopes[0] == pytest.approx(4)
+    # The remainder is second order in delta, far below the 4 delta mean-field term.
+    assert measured / delta == pytest.approx(slopes.sum(), abs=0.05)
+
+
+@pytest.mark.skipif(xp is not np, reason="CPU FP64 line records")
+def test_index_moments_reduce_to_the_scorer_for_a_constant_index(monkeypatch):
+    energies = np.arange(250.25, 1500, 0.5)
+    monkeypatch.setattr(probe, "index_table", lambda step: (energies, np.full(2500, 1e-3)))
+    m = probe.axis_at(119) @ probe.ROTATION
+    records = dict(vz=0.2, denom=1.1, E_res_eV=850.6, width_eV=30.0, weight=2.0)
+    records = {k: np.array([v]) for k, v in records.items()}
+    weighted, dispersion = probe.index_moments(records, np.array([1e-3]), m)
+    mass = [
+        probe.flight.line_band_masses(np.pi / 30, 850.6, 2.0, lo, lo + 250)
+        for lo in range(250, 1500, 250)
+    ]
+    np.testing.assert_allclose(weighted[0], 1e-3 * np.ravel(mass), rtol=1e-3)
+    np.testing.assert_allclose(dispersion, 0, atol=1e-12)
 
 
 @pytest.mark.slow

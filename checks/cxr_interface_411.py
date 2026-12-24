@@ -92,10 +92,10 @@ def line_records(rows, direction, **params):
     return {k: np.concatenate([b[k] for b in blocks]) for k in blocks[0]}
 
 
-def coupling(records, axes, wavevector):
-    """Combined amplitude of each line along real axes (..., 3) in the sample frame.
+def couplings(records, axes, wavevector):
+    """PXR and CBS amplitudes of each line along real axes (..., 3) in the sample frame.
 
-    The scorer already evaluates it at the refracted wavevector k, in inverse Å.
+    The scorer already evaluates them at the refracted wavevector k, in inverse Å.
     """
     v = np.column_stack([records[k] for k in ("vx", "vy", "vz")])
     g = np.column_stack([records[k] for k in ("gx", "gy", "gz")])
@@ -111,7 +111,7 @@ def coupling(records, axes, wavevector):
     )
     chi = records["chi_re"] + 1j * records["chi_im"]
     potential = records["u_re"] + 1j * records["u_im"]
-    return chi / records["detuning"] * pxr + potential * cbs
+    return chi / records["detuning"] * pxr, potential * cbs
 
 
 def decrement(records, m):
@@ -128,33 +128,35 @@ def refracted(energy, delta, m):
     return k
 
 
-def current(rows, m):
-    """Sample-frame current of the (002) line, transverse part and component along m."""
+def current(rows, m, delta):
+    """Sample-frame (002) current. Transverse part in the scorer, then the full vector.
+
+    The electron field that drives PXR carries 1/epsilon_0, which the scorer omits. Take
+    its delta at the photon energy. The scorer coupling stays at the line energy.
+    """
     records = line_records(rows, m, hkl_list=[(0, 0, 2)])
-    pick = np.flatnonzero(np.isclose(records["gz"], 2 * np.pi / 3.33, rtol=0.01))
-    [i] = pick
+    [i] = np.flatnonzero(np.isclose(records["gz"], 2 * np.pi / 3.33, rtol=0.01))
     line = {k: v[[i]] for k, v in records.items()}
     k = refracted(line["E_res_eV"], decrement(line, m), m)
-    x, y, z = (coupling(line, axis, k)[0] for axis in np.eye(3))
-    full = np.array([x, y, z])
-    along = full @ m
-    return full - along * m, along
+    pxr, cbs = np.array([couplings(line, axis, k) for axis in np.eye(3)])[..., 0].T
+    scored = pxr + cbs
+    return scored - (scored @ m) * m, pxr / (1 - delta) ** 2 + cbs
 
 
 def envelope(rows, m, rule, medium):
     """Sample-frame current with the scorer's vacuum and slab path factors removed.
 
-    The scorer keeps only the part transverse to the vacuum direction m. Restore the
-    rest from the same line coupling because the internal p axis is not transverse to m.
+    The scorer keeps only the part transverse to the vacuum direction m. Replace it by
+    the full current because the internal p axis is not transverse to m.
     """
     decrement, absorption = medium
     r = rows["r_mid"][0] + np.outer(rule[0], rows["v_hat"][0]) * rows["L_ang"][0] / 2
     escape = (r[:, 2] if m[2] < 0 else THICKNESS - r[:, 2]) / abs(m[2])
     samples = crossing.plane_samples(rows, ROTATION @ m, rule)[1] @ ROTATION
-    transverse, along = current(rows, m)
+    transverse, full = current(rows, m, decrement / K)
     scale = samples @ transverse.conj() / np.vdot(transverse, transverse).real
     path = 1j * (K * (r @ m) + decrement * escape) + absorption * escape / 2
-    return r, (samples + np.outer(scale * along, m)) * np.exp(path)[:, None]
+    return r, np.outer(scale, full) * np.exp(path)[:, None]
 
 
 @lru_cache
@@ -168,7 +170,7 @@ def amplitudes(rows, direction, rule, medium, back=True):
     By reciprocity the field at the source from a distant dipole is one refracted
     plane wave plus reflections. Only the first back-face reflection is kept.
     The scorer coupling already contains the refracted wavevector for vacuum direction m,
-    so evaluate it at m and change only the polarization axes and the path factor.
+    so evaluate it at m. Change the mean-medium field, the polarization axes and the path.
     """
     scorer = rule[1] @ crossing.plane_samples(rows, direction, rule)[1] / 2
     decrement, absorption = medium
@@ -352,37 +354,86 @@ def by_primary(rows, records, mass):
     return totals
 
 
-def face_changes(records, delta, centroid, m):
-    """First-order relative changes of each line from the internal wave and transmission.
+def face_slopes(records, delta, centroid, m):
+    """Relative change of each line per unit delta. Field, axis, absorption, transmission.
 
-    The internal p axis is turned by delta tan(theta) away from the vacuum direction. The
+    The mean medium multiplies the PXR amplitude by 1/epsilon_0 = 1 + 2 delta. The
+    internal p axis is turned by delta tan(theta) away from the vacuum direction. The
     refracted path is longer by delta tan(theta)^2. Both |t|^2 are 1 + delta / cos^2.
     """
     cosine = -m[2]
-    sine = np.hypot(m[0], m[1])
-    s = np.array([m[1], -m[0], 0]) / sine
+    tangent = np.hypot(m[0], m[1]) / cosine
+    s = np.array([m[1], -m[0], 0]) / np.hypot(m[0], m[1])
     k = refracted(records["E_res_eV"], delta, m)
-    a_s, a_p, along = (coupling(records, axis, k) for axis in (s, np.cross(s, m), m))
-    power = np.abs(a_s) ** 2 + np.abs(a_p) ** 2
+    pxr, cbs = np.array([couplings(records, axis, k) for axis in (s, np.cross(s, m), m)]).transpose(
+        1, 0, 2
+    )
+    total = pxr + cbs
+    power = np.sum(np.abs(total[:2]) ** 2, axis=0)
     np.testing.assert_allclose(power, records["A2"], rtol=1e-5)
+    field = 4 * np.sum(total[:2].conj() * pxr[:2], axis=0).real / power
     # s x inner = s x m - turn m to first order.
-    turn = delta * sine / cosine
-    polarization = -2 * turn * np.real(a_p.conj() * along) / power
-    depth = records["mu"] * centroid[:, 2] / cosine
-    absorption = -delta * (sine / cosine) ** 2 * depth
-    return polarization, absorption, delta / cosine**2
+    axis = -2 * tangent * np.real(total[1].conj() * total[2]) / power
+    absorption = -(tangent**2) * records["mu"] * centroid[:, 2] / cosine
+    return np.array([field, axis, absorption, np.full_like(power, 1 / cosine**2)])
+
+
+@lru_cache
+def index_table(step):
+    """Midpoint energies in eV over the five bands and the scorer's decrement."""
+    energies = np.arange(250 + step / 2, 1500, step)
+    found = []
+
+    def capture(st, idx, coefs, good, lines):
+        found.append(np.array(st.delta_omega_grid, dtype=float))
+
+    flight.mc_cxr_spectrum(
+        flight.prefix(None, seed=411),
+        energies,
+        **dict(flight.PARAMS, hkl_list=[(0, 0, 2)]),
+        n_hat=axis_at(119) @ ROTATION,
+        coherent=True,
+        coefficient_capture=capture,
+        node_support_cutoff=None,
+    )
+    return energies, found[0] * HBARC_EV_ANG / energies
+
+
+def index_moments(records, delta, m, step=0.5):
+    """Photons/sr by line and band weighted by delta(E), and the change from dispersion.
+
+    The scorer freezes delta at the line. The flight phase really follows
+    E (D_vac - delta(E) v.grad L), with grad L = z / cos(theta) for the entrance face.
+    """
+    energies, index = index_table(step)
+    bands = len(energies) // 5
+    slope = records["vz"] / -m[2] / records["denom"]
+    result = []
+    for part in np.array_split(np.arange(len(delta)), len(delta) // 500 + 1):
+        center, width = (records[k][part, None] for k in ("E_res_eV", "width_eV"))
+        offset = energies - center
+        frozen = np.sinc(offset / width) ** 2
+        shift = slope[part, None] * energies * (index - delta[part, None])
+        moved = np.sinc((offset - shift) / width) ** 2
+        moments = np.array([frozen * index, moved - frozen]).reshape(2, len(part), 5, bands)
+        result.append(moments.sum(axis=-1) * step * records["weight"][part, None])
+    return np.concatenate(result, axis=1)
 
 
 def ensemble_cone(rows, angle, radius=2.922, order=2, rim_order=24):
-    """Per-primary counts, then polarization, absorption, transmission and 20 mm changes."""
+    """Per-primary counts, then field, axis, absorption, transmission, dispersion, distance."""
     half = np.arctan2(radius, crossing.DISTANCE)
     stages = 0
     for direction, weight in zip(*cone(angle, half, order), strict=True):
+        m = direction @ ROTATION
         records, delta, centroid, mass = line_table(rows, direction)
-        changes = face_changes(records, delta, centroid, direction @ ROTATION)
+        slopes = face_slopes(records, delta, centroid, m)
+        weighted, dispersion = index_moments(records, delta, m)
         stages = stages + weight * np.array(
-            [by_primary(rows, records, mass)]
-            + [by_primary(rows, records, c[:, None] * mass) for c in changes]
+            [
+                by_primary(rows, records, values)
+                for values in (mass, *(c[:, None] * weighted for c in slopes), dispersion)
+            ]
         )
     axis = axis_at(angle)
     first, second = tangents(axis)
@@ -417,7 +468,7 @@ def ensemble_case(angle, order, rim_order):
         f"  over band scorer ppm {ppm(count.sum(axis=0), direct.sum(axis=0))}",
     ]
     changes.append(sum(changes))
-    labels = ("polarization", "absorption", "transmission", "20 mm", "total")
+    labels = ("field", "axis", "absorption", "transmission", "dispersion", "20 mm", "total")
     for label, change in zip(labels, changes, strict=True):
         ratio, se = relative(change, count)
         lines.append(f"  {label} ppm {np.round(1e6 * ratio, 2)} SE {np.round(1e6 * se, 2)}")
