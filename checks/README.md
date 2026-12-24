@@ -261,6 +261,8 @@ the same catalog, precision and GPU.
 | `line_roulette_fom_879.py`, `line_roulette_fom_879.sbatch` | Per-bin RSE of the resolved line spectrum at equal wall time against analog (#879), on one frozen grid, with roulette electron counts fitted from timed calibration runs and one `run_case` per seed and arm in rotated order. Remote CUDA only; measurements stay in ignored scratch. No physics-validation claim. |
 | `line_roulette_blocks_879.py` | One large roulette run against one analog run at fitted equal wall time (#879), both streamed on one frozen grid; each block's line spectrum is saved, and per-bin RSE comes from batch means over blocks. Run through `line_roulette_fom_879.sbatch` with `CHECK=checks/line_roulette_blocks_879.py` (SLURM 4098, CUDA) or on the CPU partition with `--core per-electron` (SLURM 4111). Measurements stay in ignored scratch. Its same-primary agreement results are cited as remote evidence in the `line-scoring-roulette` ledger row; the automated record maps no ledger id. |
 | `line_roulette_mass_jitter_879.py` | Repeats the #879 line-mass pass, line spectrum and raw `bincount` on identical input to count distinct bit patterns. Remote CUDA only; engineering evidence, no physics-validation claim. |
+| `line_roulette_screen_1534.py` | Resumable #1295 MoS₂ screen at 1 MeV, 15° tilt and 45° aperture. Reuses a verified selection and whole-block audits on replay. Reports analog and weighted mass tails only. No spectral reduction or performance verdict. |
+| `line_roulette_stopping_1534.py` | CPU replay of adaptive analog and roulette stopping on the same resampled whole-primary masses. Reports error against the finite-population mean, missed maxima and scored VOV failures separately for converged and capped trials. No transport, selection or spectral qualification. |
 | `line_roulette_tail_879.py`, `line_roulette_tail_879.sbatch` | Yield RSE, ESS and largest share against N for one seed (#879), from whole-electron blocks with per-primary line mass only and no spectrum. Remote CUDA only; no physics-validation claim. |
 | `roulette879_analysis.py` | Numerical helper for the #879 conditional spectral errors, positive probabilities and pilot-frozen predictor; imported by the gate and focused tests. Post-hoc ranking is a reference heuristic, not an optimized cost/error bound. No physics-validation claim. |
 | `line_roulette_gate_879.sbatch`, `line_roulette_spectral_gate_879.sbatch` | Remote wrappers for the #879 restricted-grid control and full-production CXR line gate respectively. Submit only from a pinned synced checkout in a bounded allocation; engineering evidence, with generated measurements under ignored scratch. |
@@ -542,6 +544,45 @@ Set `PYRITE_CATALOG` separately to the pinned base catalog for the run.
 Pass the desired history count to `run` or `capture`; the probe overrides
 the profile's adaptive counts for fixed-population measurements.
 
+For the #1534 population check, use the same catalog variables on a pinned
+FP64 CUDA deployment. Run each seed offset in a separate private directory.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
+  checks/line_roulette_screen_1534.py scratch/roulette1295/offset-5 5
+```
+
+After interruption, repeat the command on the same deployment. Transport runs
+again. The check accepts cached selection and block audits only for matching
+inputs, trajectories and axis. Grid extensions start separate passes. Restart
+files use trusted local pickle state. Never load them from another source.
+Use the final archive only after `screen.json` reports `complete` and the
+archive matches `population_sha256`. The production block restart refusal
+still applies.
+
+To compare seed 5 against a uniform kinematic ceiling, use a separate
+catalog and output directory. In a copy of the fixture, change only
+`bandwidth` to `"kinematic-ceiling"` and `resolution` to
+`"sinc-oversampled"` in `profiles/thick_hiE_1295_45deg.toml`. Keep
+`quadrature = "bin-mean"`. Point `PYRITE_USER_CATALOG` at that copy.
+The following budget fits the 8,372,917 coordinates measured for this
+seed on the RTX 5080. Allow 32 GiB host memory and disk space for grid
+evidence.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 PYRITE_ENERGY_GRID_MAX_POINTS=8372917 \
+  pixi run --as-is -e nvidia python checks/line_roulette_screen_1534.py \
+  scratch/roulette1295/ceiling-offset-4 4
+```
+
+For this comparison the check spills grid evidence to disk and stops if
+the uniform axis exceeds the budget. It computes diffracted bremsstrahlung
+depth weights in up to four whole-electron batches per transport block,
+each normalized by the full incident count. The line screen still uses
+128 histories per block. Compare the selection record and prefix before
+comparing masses across grids. The ceiling run cannot certify the
+measured bandwidth or provide a paired timing.
+
 For the current runner's #1439 A/B, run the #1295 wrapper on the GPU node
 with `PROBE_MODE=production ARM=0.25:0.1` and the same profile and catalog
 variables. Submit each independent seed separately. The wrapper takes
@@ -775,6 +816,8 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `characteristic_cpu_attribution_1691.py` | Remote CPU (exclusive qlmc-queen); six fixture transports, about 10 min of warm scoring per fixture, concurrent 1-16 worker headlines, two `run_case` per fixture | Pinned catalog/tables | Measurement record (no gate) |
 | `reflection_selection_subsample_1281.py` | Remote GPU; one transport plus one selection per budget arm (MoS₂ full-population arms take minutes per 10k histories) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `line_roulette_selection_1295.py` | Remote GPU; one transport, one prefix selection and three passes over the selected set (MoS₂ 30 keV analog pass ≈28 ms/history) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
+| `line_roulette_screen_1534.py` | Remote FP64 CUDA, N=2048 in 16 blocks, minutes per block plus prefix selection | Pinned #1295 fixture, private scratch directory and seed offset | `screen.json` and completed `population.npz` for stopping replay |
+| `line_roulette_stopping_1534.py` | Remote CPU for repeated trials, default 512 pairs of up to 8192 samples | NPY vector or completed NPZ with one `mass` or `primary_mass` per primary, including rejected histories. Set `--pilot`, `--keep` and `--floor` for the desired policy. | JSON on stdout, empirical calibration only |
 | `reference_pins_1302.py` | Remote GPU; one transport plus one automatic selection per case | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `streamed_adaptive_ab_1281.py` | Remote GPU; one adaptive case per arm, up to hours at `max_histories = 20M` | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `cxr_tab_grid_1201.py` | Remote GPU or CPU; two warm-ups plus two selections per pass (Si ~1 min, layered ~5 min per GPU pass) | Pinned catalog/tables; trusted private trajectory pickle | Measurement record (no gate) |

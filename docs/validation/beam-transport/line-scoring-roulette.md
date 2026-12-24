@@ -255,7 +255,10 @@ The roulette trades added variance $\sum (1/p_i - 1)\,m_i^2$ for skipped rows. L
 
 Automatic reflection selection on 30 keV TMD scenes is outside that regime (#1295). On the cleo_sub mos2 and ws2 500 nm, 15° cases (RTX 5080, N = 8192, `6b8a64e47`), the selected set's per-history masses have a coefficient of variation of about 0.7. The top 10% of histories hold about 26% of the mass, and rows track mass (correlation about 0.85). Every `keep_fraction` × `floor` arm lowered the production-pass figure of merit, to between 0.07 and 0.68 of analog. Even per-history keep probabilities $p_i \propto m_i/\sqrt{r_i}$, the optimum for variance × cost, with exact masses known for free, gain at most 1.02×. The production `cleo_sub` profile at 300 keV, 1 MeV and 30 MeV (mos2, ws2; same device and N) is further from the regime. A 500 nm film barely deflects a fast electron, so every history carries nearly the same mass: the coefficient of variation falls from 0.49 (ws2 300 keV) to 0.05 (mos2 30 MeV), and the top 10% of histories hold 11–16%. The best arm reaches 0.39 of analog, and the optimal-probability bound is 1.00. #879's motivating case was a 1 mm h-BN target at 5 MeV, where one history in 512 carried 99.75% of the mass; these 500 nm films are the opposite regime at every tested energy. The mass-only screen costs 10–12% of the analog pass on the GPU (42% on CPU). These measurements supported leaving roulette off for thin films. Evidence: `checks/line_roulette_selection_1295.py`, `checks/line_roulette_selection_1295_results.json`.
 
-A thick target viewed at 45° is the first scene in #1295 where the mass is concentrated, and on current code the roulette pays there, at least on paper. The case is a 1 mm MoS₂ target with a production `cleo_sub` beam and a 45° aperture, on the RTX 5080. In this regime rows barely track mass (correlation 0.14–0.19).
+The first concentrated-mass scene in #1295 was a 1 mm MoS₂ target with a
+production `cleo_sub` beam and a 45° aperture on the RTX 5080. Here the
+correlation between segment rows and mass was only 0.14–0.19. The
+mass-based estimates below motivated the paired timing measurements.
 
 The mass-only mode used below assumes a free screen and time proportional to rows scored, so its gains are upper bounds. Four seeds at N = 1024 were pooled to 4096 histories (code `2f74b0e65`):
 
@@ -456,6 +459,215 @@ at q95 and 144% at maximum. With seven variance degrees of freedom and
 failed tail guards, these measurements support neither a performance gain
 nor a resolved-spectrum precision claim. They do not test automatic
 reflection selection.
+
+In 12.9% of the 41,038 supported bins, one seed supplied over 90% of
+the analog signal. To check sensitivity, omit each seed pair in turn
+and recompute each arm's sample variance and mean wall time from the
+remaining seven pairs. In-axis yield FOM ranged from 0.893 to 0.924
+and peak-height FOM from 0.180 to 0.842. Each omission still favored
+analog. These ranges measure sensitivity to the eight observed seeds.
+
+### Large fixed-grid h-BN pairs
+
+At 65,536 primaries, roulette saved time in all four archived pairs.
+Each pair also failed the primary-history tail test. A gain measured
+on a spectrum dominated by a few primaries cannot establish precision.
+
+[Job 17931](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1385)
+at `beb5676f212f` and
+[job 23417](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1900)
+at `9d8c18527aef` used a 167,518-node frozen grid, 5 MeV, 1 mm h-BN,
+10° tilt and 100° azimuth on an RTX 5080. Both used FP64 transport,
+FP32 scoring, 512 continuum primaries and 16 blocks of 4096 line
+primaries. The first block was the pilot, with keep fraction 0.05 and
+floor 0.02. The 23417 comparison uses only the unsplit fine and
+standard roulette arms. Each row compares one seed within one revision.
+
+| Job / seed | Analog / roulette wall (s) | Mass FOM | Analog bin RSE q50 / q95 | Roulette bin RSE q50 / q95 | Peak height change | Analog mass ESS |
+|---|---:|---:|---:|---:|---:|---:|
+| 17931 / 138501 | 120.96 / 74.91 | 1.615× | 0.405 / 0.765 | 0.319 / 0.602 | −2.13% | 9.07 |
+| 17931 / 138502 | 119.90 / 70.10 | 1.710× | 0.859 / 1.000 | 0.657 / 0.764 | −0.70% | 1.34 |
+| 23417 / 190001 | 321.70 / 147.94 | 2.175× | 0.744 / 0.927 | 0.504 / 0.629 | −0.58% | 1.81 |
+| 23417 / 190002 | 208.63 / 101.48 | 2.056× | 0.461 / 0.896 | 0.322 / 0.625 | +0.93% | 6.48 |
+
+Mass FOM multiplies the analog-to-roulette wall ratio by the squared
+ratio of analog to combined whole-profile RSE. Wall includes streamed
+transport, screening and scoring on the supplied grid. The bin errors
+use the 16 block spectra, bins at or above 0.1% of each analog peak
+and the equal-wall scaling above. The pilot block scores every primary,
+so these block estimates have different variances. All block sums
+reproduced their stored spectra. The width-weighted yield changed by
+at most 0.045%, despite peak changes up to 2.13%.
+FP32 also limited the width measurement.
+
+Replaying both saved mass vectors and every draw from 17931 gave
+$\mathrm{VOV}+1/N$ of 0.309 and 0.982 by seed, for both analog and
+roulette to three decimals. The limit is 0.01. Job 23417 preserved
+the draws and analog mass RSE $r$ but omitted the primary masses.
+Even a lower bound suffices to reject both samples. For nonnegative
+masses with positive sum $T$ and centered sums $M_k=\sum_i(m_i-\bar m)^k$,
+$M_2=\sum_i m_i(m_i-\bar m)\le T\max_i(m_i-\bar m)$. For $M_2>0$,
+
+$$
+\mathrm{VOV}+1/N=\frac{M_4}{M_2^2}
+\ge \left(\frac{M_2}{T^2}\right)^2
+=\left(\frac{N-1}{N}r^2\right)^2 .
+$$
+
+The two analog RSEs, 0.744 and 0.393, give lower bounds of 0.306
+and 0.0238 using unrounded records. The same records give
+$\mathrm{ESS}=N/[1+(N-1)r^2]$. A small lower bound alone cannot
+establish that the tail test passed.
+
+### Adaptive stopping on frozen primary masses
+
+The 5 MeV MoS₂ screen in job 25582 at `60c8f7014fa1` used the 1 mm
+target, 15° tilt and 45° aperture in FP64. At 256 histories (seed 13),
+selection retained 26,276 reflections. The initial axis reached its
+966,200 eV ceiling with an upper tail bound of 0.000253 against a budget
+of 0.0001. This warning bounds possible truncation error. The screen
+took 439 s and retained 167 primaries carrying 68.56% of the segment
+rows. The largest primary carried 16.42% of the mass. Analog and combined
+mass RSE both rounded to 25.03%. Analog and realized weighted scores
+both gave $\mathrm{VOV}+1/N$ of 0.218 against a limit of 0.01.
+The run ended before the weighted spectral reduction.
+
+To test how often the monitor stops before sampling a rare history,
+supply one nonnegative whole-profile mass per primary. Use a raw NPY
+vector, a screen NPZ with `mass` or a timed pair NPZ with `primary_mass`.
+Include rejected primaries. Each trial draws histories with replacement
+from this vector.
+Both monitors see the same order. Each uses its own stopping count, with
+a 5% RSE target, minimum 100 and cap 8192. Roulette uses a pilot of 16,
+keep fraction 0.25 and floor 0.25. The diagnostic checks the monitor's
+added variance and combined RSE against the production screen on the
+stopped prefix. Only then does it evaluate the weighted error against
+the mean of the input vector.
+
+```bash
+pixi run --locked python checks/line_roulette_stopping_1534.py population.npz
+```
+
+For each saved 17931 vector, use its original roulette policy and
+65,536-history cap. To vary only the minimum, repeat with
+`--minimum 100`. The resampling seed defaults to 1534.
+
+```bash
+pixi run --locked python checks/line_roulette_stopping_1534.py \
+  primary-screen-mass.npy --pilot 4096 --keep 0.05 --floor 0.02 \
+  --minimum 4096 --maximum 65536
+```
+
+A two-point control isolates the failure mode. Give 511 entries mass 1
+and one entry mass 513. The mean is 2. Before seeing the rare entry,
+both monitors see constant scores and roulette keeps every primary.
+The first possible stop is at 134 histories. The probability of stopping
+there with a 50% underestimate and zero estimated error is
+$(511/512)^{134}$, or 76.95%. With `--minimum 1024`, the first stop
+moves to 1364 and that probability falls to 6.95%.
+
+Job 25586 at `eb1ae7bfdf21` ran 512 paired trials per row with seed
+1534. The light control draws 1 or 2 with equal probability. The h-BN
+input sums the four family masses for each primary in job 25301. The
+table gives analog / roulette results among trials declared converged.
+Relative root mean square error (RMSE) uses the input mean as denominator.
+The last column counts converged estimates within 1.96 estimated standard
+errors of that mean. This interval has no sequential coverage guarantee.
+
+| Input | Minimum | Converged out of 512 | Median histories | Relative RMSE | Within 1.96 SE |
+|---|---:|---:|---:|---:|---:|
+| Light control | 100 | 512 / 512 | 134 / 321 | 2.71% / 4.75% | 497 / 491 |
+| MoS₂, 5 MeV | 100 | 512 / 511 | 6872 / 6872 | 5.03% / 5.01% | 482 / 484 |
+| h-BN, 5 MeV | 100 | 1 / 1 | 3203 / 3203 | 99.60% / 99.59% | 0 / 0 |
+| h-BN, 5 MeV | 1024 | 1 / 1 | 3222 / 3222 | 99.60% / 99.60% | 0 / 0 |
+| Rare control | 100 | 403 / 403 | 134 / 134 | 50% / 50% | 0 / 0 |
+| Rare control | 1024 | 37 / 37 | 1364 / 1364 | 50% / 50% | 0 / 0 |
+
+The combined monitor ran longer in 507 light-control pairs. On 11 of
+those 512 roulette trials the realized weighted scores exceeded the 0.01
+variance-of-variance threshold including $1/N$, even though the analog
+guards passed. For MoS₂ the root mean square predicted standard error
+was 4.89% of the reference for each converged group. One roulette trial
+reached the cap without converging.
+
+For h-BN, one primary carried 99.61% of the input mass. At each minimum
+the only converged pair missed it entirely. The other 511 pairs reached
+the cap and failed the variance-of-variance test in both arms. Every
+converged rare-control pair also missed its largest primary. Increasing
+the minimum reduced the frequency of this error on the control but did
+not eliminate it. Resampling cannot expose tails absent from the input.
+These results leave adaptive precision for selected reflections and
+resolved spectra unqualified.
+
+### Whole-profile tails and bandwidth at 1 MeV
+
+Both 2048-primary MoS₂ samples passed the whole-profile tail test. Only
+seed 6 passed the measured bandwidth test. The first test asks whether a
+few histories dominate the estimated variance. The second bounds the
+fraction of yield above the grid. A stable mass estimate can still come
+from lines that extend beyond the chosen axis.
+
+Jobs 25607, 25608 and 25616–25618 at `37ded2244ea8` ran
+`checks/line_roulette_screen_1534.py` on an RTX 5080 in FP64. The
+`thick_hiE_1295_45deg` fixture used a 1 mm target, 15° tilt, 45° aperture,
+bin means and resonance-local spacing. Seed offsets 4 and 5 select case
+seeds 5 and 6. Each screen processed 16 blocks of 128 histories with a
+16-history pilot, keep fraction 0.25 and floor 0.25. The two columns of
+paired statistics below give analog / roulette values. The variance of
+variance (VOV) uses realized scores. The roulette RSE includes the
+conditional variance added by the draws.
+
+| Case seed | Prefix histories | Reflections | Grid stop (eV) | Upper bound | VOV + 1/N | Mass RSE |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 | 823 | 95,592 | 405,000 | 1.530e-4 | 0.00438 / 0.00410 | 3.14% / 3.20% |
+| 6 | 833 | 40,198 | 449,900 | 4.841e-5 | 0.00432 / 0.00345 | 3.19% / 3.38% |
+
+The VOV limit including $1/N$ was 0.01. The upper-edge budget was 1e-4.
+Seed 5 exceeded that budget, so the runner refused its explicitly
+requested measured bandwidth. The bound does not measure actual loss.
+Job 25627 recovered the diagnostic masses from the 16 verified block
+audits, checking that each block contributed only to its own primary IDs.
+The same procedure reproduced seed 6's accepted mass vector, probabilities
+and draws exactly. Seed 5 remains excluded from spectral comparisons.
+
+Jobs 25609 and 25627 applied the 5% stopping test above separately to each
+frozen vector. All 512 pairs per seed converged. The median rose from 924
+histories for analog to 1119 for roulette on each vector. Relative RMSE
+was 4.74% / 4.88% for seed 5 and 4.66% / 4.71% for seed 6. Neither screen
+performed weighted spectral reduction, so these observations cannot
+establish a wall-time gain or resolved-spectrum precision.
+
+#### Seed 5 on a wider grid
+
+The seed 5 tail result changed little when the grid extended to the
+kinematic ceiling. Jobs 25630–25634 and 25636 at `37ded2244ea8` used
+the same FP64 setup with `kinematic-ceiling` bandwidth,
+`sinc-oversampled` spacing and bin means. The uniform grid had 8,372,917
+coordinates from 50 to 966,200 eV. The full selection record matched,
+including the 823-history prefix and all 95,592 selected reflections.
+
+Job 25636 saved the last of 16 mass audits before running out of GPU
+memory during diffracted bremsstrahlung (DBR) scoring. Job 25717
+replayed the selection and all 16 audits. Computing the DBR depth
+weights in batches of four whole electrons, still normalized to 2048
+incident primaries, let the screen finish. The kinematic ceiling has
+no measured-bandwidth audit.
+
+The sum of absolute changes in primary mass was $5.25 \times 10^{-9}$
+of the original total mass. All keep probabilities and decisions
+matched, with 1212 histories kept. Analog and weighted VOV plus $1/N$
+were 0.00438 and 0.00410. At the measured mass variances, a 1.5× FOM
+gain would require roulette to take at most 64.4% of analog time,
+including the screen. The replay skipped weighted line reduction and
+cannot measure that gain.
+
+Job 25718 repeated the 5% stopping test on the completed population.
+All 512 pairs converged. Roulette stopped later in 358 pairs. The
+median counts were 924 for analog and 1119 for roulette, with relative
+RMSE of 4.74% and 4.88%. Each arm fell within 1.96 estimated standard
+errors of the empirical mean in 488 trials. Reusing seed 5 tests grid
+sensitivity only. The original upper-edge refusal stands, and these
+results give no independent evidence of bin or peak accuracy.
 
 ### HOPG orientation pilots on CPU
 
