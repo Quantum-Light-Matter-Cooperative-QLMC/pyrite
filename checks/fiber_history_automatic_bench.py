@@ -15,7 +15,6 @@ from time import perf_counter
 from unittest.mock import patch
 
 import numpy as np
-from fiber_randomized_rolls import _device_pool_mib, _host, _rss_mib, _sync
 
 from pyrite.config import RadiationNumerics
 
@@ -117,6 +116,8 @@ def json_default(value):
 
 
 def main():
+    from fiber_randomized_rolls import _device_pool_mib, _host, _rss_mib, _sync
+
     from pyrite._backend import BACKEND, REAL
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed

@@ -15,6 +15,7 @@ only from whole runs with fresh transport and a fresh scramble.
               split into orientation main effect, path effect and interaction,
               plus dense panels on the largest and on random primaries.
 ``spectra``   fresh transport per seed, all arms and population prefixes.
+``live``      whole streamed runs with their own automatic line grid and guards.
 ``summarize`` replicate variances, whole-spectrum bootstrap, guard passes.
 ``ladder``    deviation from the finest iid K on the same frozen paths.
 ``attribute`` variance-gain ceilings and path or orientation origin of tails.
@@ -548,6 +549,81 @@ def spectra(a):
         print(json.dumps(dict(seed=seed, transport_s=scene.transport_s)), flush=True)
 
 
+@contextmanager
+def recorded_ids(seen):
+    """Collect the primary IDs whose rolls the run draws, to prove injection reached it."""
+    from pyrite.montecarlo.spectrum.cxr._fiber_history import HistoryRollSeed
+
+    rolls = HistoryRollSeed.for_ids
+
+    def for_ids(self, ids):
+        seen.update(np.asarray(ids).tolist())
+        return rolls(self, ids)
+
+    with patch.object(HistoryRollSeed, "for_ids", for_ids):
+        yield
+
+
+def live(a):
+    """Fixed-count #1549 runs end to end; arms share transport, each sizes its own grid."""
+    from checks.fiber_history_automatic_bench import build_case
+    from checks.fiber_randomized_rolls import _host, _sync
+    from pyrite.montecarlo.runner import cxr_grid
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+
+    def run(scheme, seed, count):
+        settings = SimpleNamespace(
+            arm="joint", energy=300.0, thick_nm=500.0, tilt=15.0, tilt_azim=180.0, theta=45.0,
+            cutoff=8.0, batch=256, roll_nodes=128, draws=1, rse=0.01, seed=seed, min_histories=count,
+            max_histories=count, brem_rse=0.01, brem_min=min(128, count), brem_max=min(1024, count),
+            spectral_bands=band_edges(a.band_width), spectral_resolution=None,
+            spectral_range=None, vov_consecutive_checks=None, tail_primary_count=None,
+        )  # fmt: skip
+        case, seen = build_case(settings), set()
+        _sync()
+        started = perf_counter()
+        with (
+            patch.object(cxr_grid, "_cached_policy_grid", return_value=None),
+            patch.object(cxr_grid, "store_coordinates"),
+            scheme_draws(scheme, count),
+            recorded_ids(seen),
+        ):
+            output = run_case_streamed(case, a.block, transport_core="per-electron")
+        _sync()
+        return output, perf_counter() - started, seen
+
+    run("iid", a.seeds[0], a.block)  # compile outside every timed arm
+    for index, seed in enumerate(a.seeds):
+        record = dict(mode="live", seed=seed, histories=a.histories, arms={}, **_stamp())
+        arrays = {}
+        # Alternate the order so drift cannot favour one arm.
+        for scheme in a.schemes if index % 2 == 0 else a.schemes[::-1]:
+            output, seconds, seen = run(scheme, seed, a.histories)
+            grid, line = _host(output["E_grid"]), _host(output["spec_characteristic"])
+            if not np.isfinite(line).all():
+                raise RuntimeError("nonfinite spectrum")
+            arrays |= {f"{scheme}-grid": grid, f"{scheme}-line": line}
+            stats = output["adaptive_sampling"]
+            record["arms"][scheme] = dict(
+                wall_s=seconds,
+                points=int(grid.size),
+                line_yield=float(np.trapezoid(line, grid)),
+                primaries_drawn=len(seen),
+                adaptive=stats,
+                grid_pass=output.get("_streamed_line_grid_pass"),
+                grid_resolved=output.get("line_grid_resolved"),
+            )
+            line_out = dict(
+                seed=seed, scheme=scheme, wall_s=seconds, points=int(grid.size),
+                n=stats["realized_electrons"], stop=stats["stop_reason"], drawn=len(seen),
+            )  # fmt: skip
+            print(json.dumps(line_out, default=str), flush=True)
+        a.out.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(a.out / f"live-s{seed}.npz", **arrays)
+        text = json.dumps(record, default=lambda v: v.tolist() if hasattr(v, "tolist") else str(v))
+        (a.out / f"live-s{seed}.json").write_text(text + "\n")
+
+
 # --- summary ---------------------------------------------------------------
 
 
@@ -766,6 +842,14 @@ def parse_args(argv=None):
         else:
             p.add_argument("--arms", type=parse_arm, nargs="+", required=True)
             p.add_argument("--scores", action="store_true")
+    p = commands.add_parser("live")
+    p.set_defaults(run=live)
+    p.add_argument("--seeds", type=int, nargs="+", required=True)
+    p.add_argument("--histories", type=int, default=65536)
+    p.add_argument("--block", type=int, default=8192)
+    p.add_argument("--schemes", choices=SCHEMES, nargs="+", default=["iid", "sobol"])
+    p.add_argument("--band-width", type=float, default=50.0)
+    p.add_argument("--out", type=Path, required=True)
     for name, run in (("summarize", summarize), ("ladder", ladder), ("attribute", attribute)):
         p = commands.add_parser(name)
         p.set_defaults(run=run)
