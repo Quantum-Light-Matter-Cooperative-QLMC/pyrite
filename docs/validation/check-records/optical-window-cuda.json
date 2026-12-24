@@ -1,0 +1,32 @@
+{
+  "evidence_kind": "Transported FFT window comparison with direct Green flux and native source parity on CUDA",
+  "validation_ids": [
+    "optical-finite-boundary-field",
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "f7738dd2608b5ba3eda1f89d5a4fa45e7e3aadb6",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25549,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-window-cuda.txt",
+  "provenance": "Home directory replaced by /home/user. All three staged tests match the pinned revision.",
+  "test_sha256": {
+    "tests/montecarlo/spectrum/test_optical_finite_case.py": "81dc8a841e0c4e37483c6df13eb44ec24306f6dbf2682144b00dba8ac4565aa8",
+    "tests/montecarlo/spectrum/test_optical_finite_transport.py": "e739e9283cb755e1bb4987d9fb937415a42211b26f613a61615c03716ba7e3e2",
+    "tests/montecarlo/spectrum/test_optical_source_cuda.py": "b157e2f40a3198e5b1dbd8b97be8b20e6988e1f3106774a96d8cdeebedec9c68"
+  },
+  "result": {
+    "passed": 10,
+    "skipped": 0,
+    "elapsed_seconds": 31.78
+  },
+  "tolerance_basis": "FP64 CPU/CUDA band agreement within 1e-10 relative. The 3% window limit applies only at 0.8, 1.0 and 1.2 eV.",
+  "scope": "One transported window check, one backend-selection check and eight source, field and moment parity checks. A later CPU scan found that the same 51.2 um window misses the 3% limit between these nodes (8.4% at 0.9 eV), so this record does not establish window convergence of a band."
+}

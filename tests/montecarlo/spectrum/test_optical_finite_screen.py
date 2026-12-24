@@ -218,3 +218,47 @@ def test_hemisphere_quadrature_is_window_independent_and_reaches_ginzburg_frank(
     assert photons == pytest.approx(gf, rel=1e-4)
     with pytest.raises(ValueError, match="compact"):
         hemisphere_energy_per_eV(propagate_screen_field(grids[0], 1e-6))
+
+
+@pytest.mark.parametrize("offset", [(0.49, 0.51), (0.13, -0.34), (0.5, 0.5)])
+@pytest.mark.parametrize("tilt", [0.0, 0.025])
+def test_subpixel_green_matches_translated_fine_disc(offset, tilt):
+    # At 30 keV, 1 eV the transverse decay length is 69 nm. Moving the
+    # 2 um rim by < 0.1 um is negligible. Translate the observation points
+    # instead, keeping the fine reference symmetric about the trajectory.
+    h = 1e-7
+    x, y = np.multiply(offset, h)
+    points = np.array([[0, 0, 5], [3, -2, 5], [-4, 5, 6]]) * h
+    centered = PECCircularScreen(2e-6, beta_z=-0.328, beta_x=tilt)
+    fine = circular_pec_transition_field(1.0, centered, nx=512, ny=512, dx_m=h / 10, dy_m=h / 10)
+    reference = observe_screen_green(fine, points - [x, y, 0])
+    screen = PECCircularScreen(2e-6, electron_x_m=x, electron_y_m=y, beta_z=-0.328, beta_x=tilt)
+    field = circular_pec_transition_field(
+        1.0, screen, nx=64, ny=64, dx_m=h, dy_m=h, subpixel_core=True
+    )
+    observed = observe_screen_green(field, points)
+    # Budget 1% of peak complex amplitude for the mesh at z >= 5 pitches.
+    assert np.max(abs(observed - reference)) < 0.01 * np.max(abs(reference))
+
+
+@pytest.mark.parametrize(
+    ("options", "dy", "message"),
+    [
+        (dict(inner_radius_m=1e-6), 1e-7, "metal intercept"),
+        (dict(electron_x_m=1.2e-6), 1e-7, "nine pixels"),
+        (dict(beta_x=0.1), 1e-7, "transverse speed"),
+        (dict(beta_z=-0.1), 1e-7, "decay length"),
+        ({}, 1.1e-7, "square pixels"),
+    ],
+)
+def test_subpixel_refuses_unresolved_geometry(options, dy, message):
+    with pytest.raises(ValueError, match=message):
+        circular_pec_transition_field(
+            1.0,
+            PECCircularScreen(2e-6, **options),
+            nx=64,
+            ny=64,
+            dx_m=1e-7,
+            dy_m=dy,
+            subpixel_core=True,
+        )

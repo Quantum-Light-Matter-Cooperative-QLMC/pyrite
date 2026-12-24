@@ -1,15 +1,18 @@
 """Finite detector-plane polarized CTR/CDR energy/field regression (#616/#617)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
 from pyrite.montecarlo.runner import finite_screen_emission as runner
 from pyrite.montecarlo.spectrum.optical_finite_collection import (
     PlaneAcceptance,
     collect_screen_field,
+    collect_screen_green,
     finite_screen_bunch_plane_band,
 )
 from pyrite.montecarlo.spectrum.optical_finite_screen import (
@@ -244,8 +247,6 @@ def test_rejections_for_invalid_aperture_optics_and_plane():
 
 def test_signed_negative_collection_refuses_detector():
     band = _bunch([_screen()], _Source("sampled", 1))
-    from dataclasses import replace
-
     invalid = replace(
         band, collected_photons_per_eV_per_pulse=-band.collected_photons_per_eV_per_pulse
     )
@@ -290,3 +291,195 @@ def test_runner_wiring_and_explicit_formation_angle(monkeypatch):
             min_formation_lengths=3,
             **_GRID,
         )
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [({"window_rtol": bad}, "window_rtol") for bad in (0, -1, 1, np.inf, np.nan)]
+    + [
+        ({"source": _Source("sampled", 2)}, "realization"),
+        ({"jones_sp": np.eye(2)}, "Jones"),
+        ({"dy_m": 2e-7}, "square"),
+        ({"method": "green"}, "only to the FFT"),
+        ({"method": "green", "window_rtol": None, "jones_sp": np.eye(2)}, "Jones"),
+        ({"method": "ray", "window_rtol": None}, "method"),
+    ],
+)
+def test_runner_refuses_invalid_window_comparisons_before_transport(change, message):
+    options = dict(
+        source=_Source("realization", 2),
+        outer_radius_m=2e-6,
+        aperture=_aperture(),
+        plane_z_m=_Z,
+        window_rtol=0.03,
+        **_GRID,
+    )
+    with pytest.raises(ValueError, match=message):
+        runner.case_finite_screen_plane_band({}, {}, [0.9, 1.1], **(options | change))
+
+
+_TOLERANCES = dict(pitch_rtol=0.03, energy_rtol=0.03)
+
+
+def test_plane_convergence_separates_axes_and_keeps_largest_step(monkeypatch):
+    """Known quadratic spectrum with a deliberately non-monotone pitch factor."""
+    calls = []
+    # Largest pitch step comes first, so checking only the last would pass.
+    factor = {64: 1.0, 128: 1.10, 256: 1.11}
+
+    def fake_band(case, transport, energies, **kwargs):
+        calls.append((len(energies), kwargs))
+        # photons * E = E^2 has an exact integral and quarter-step errors.
+        return SimpleNamespace(
+            collected_photons_per_eV_per_pulse=np.asarray(energies) * factor[kwargs["nx"]],
+            configuration={"source_delay_spread_s": 0.0},
+        )
+
+    monkeypatch.setattr(runner, "case_finite_screen_plane_band", fake_band)
+    result = runner.case_finite_screen_plane_convergence(
+        {}, {}, [1.0, 2.0, 4.0], plane_z_m=_Z, **_GRID, **_TOLERANCES
+    )
+    exact = 21.0 * _E_CHARGE_C
+    errors = np.array([joules for _, joules in result.energy_rows]) - exact
+    np.testing.assert_allclose(errors[:-1] / errors[1:], 4.0, rtol=1e-10)
+    assert [nodes for nodes, _ in result.energy_rows] == [3, 5, 9]
+    first, second = (joules for _, joules in result.energy_rows[:2])
+    assert result.energy_relative_change == pytest.approx((first - second) / first)
+    np.testing.assert_allclose([dx for dx, _ in result.pitch_rows], [1e-7, 5e-8, 2.5e-8])
+    assert result.pitch_pointwise_change == pytest.approx(0.10 / 1.10)
+    assert not result.converged
+    assert replace(result, pitch_rtol=0.10, energy_rtol=0.10).converged
+    assert not replace(result, pitch_rtol=0.10, energy_rtol=0.01).converged
+    # A single halving cannot establish convergence on the non-monotone axis.
+    assert not replace(
+        result, pitch_rtol=0.10, energy_rtol=0.10, pitch_rows=result.pitch_rows[:2]
+    ).converged
+    # One finest-energy band at base pitch supplies every energy level.
+    assert [(n, kw["nx"]) for n, kw in calls] == [(9, 64), (3, 128), (3, 256)]
+    for _, kwargs in calls:
+        assert kwargs["method"] == "green"
+        assert kwargs["nx"] * kwargs["dx_m"] == pytest.approx(6.4e-6)
+        assert kwargs["plane_z_m"] == _Z
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [({name: bad}, name) for name in _TOLERANCES for bad in (0, 1, np.nan)]
+    + [
+        ({"refinements": 0}, "refinements"),
+        ({"refinements": True}, "refinements"),
+        ({"nx": 2048}, "4096"),
+        ({"energy_eV": [1.0]}, "two nodes"),
+    ],
+)
+def test_plane_convergence_refuses_invalid_controls_before_transport(change, message):
+    options = dict(energy_eV=[0.9, 1.1], **_GRID, **_TOLERANCES) | change
+    with pytest.raises(ValueError, match=message):
+        runner.case_finite_screen_plane_convergence({}, {}, **options)
+
+
+def _single_electron_options(monkeypatch):
+    beta = np.sqrt(1 - (1 + 30.0 / 510.99895069) ** -2)
+    screen = _screen(beta_z=-beta)
+    monkeypatch.setattr(runner, "_case_screens", lambda *args, **kwargs: (screen,))
+    return dict(
+        source=_Source("realization", 1),
+        outer_radius_m=2e-6,
+        aperture=_aperture(),
+        plane_z_m=_Z,
+        xp=None,
+    )
+
+
+def test_window_check_passing_at_some_nodes_does_not_cover_the_band(monkeypatch):
+    """A 51.2 um window passes 3% at three nodes and fails between them."""
+    options = _single_electron_options(monkeypatch)
+    grid = dict(nx=512, ny=512, dx_m=1e-7, dy_m=1e-7, window_rtol=0.03)
+    runner.case_finite_screen_plane_band({}, {}, [0.8, 1.0, 1.2], **options, **grid)
+    with pytest.raises(ValueError, match=r"FFT window error at 0\.9 eV"):
+        runner.case_finite_screen_plane_band({}, {}, [0.8, 0.9, 1.0], **options, **grid)
+    green = runner.case_finite_screen_plane_band(
+        {}, {}, np.linspace(0.8, 1.2, 9), method="green", **options, **_GRID
+    )
+    photons = BACKEND.to_cpu(green.collected_photons_per_eV_per_pulse)
+    assert green.self_photons_per_eV_per_electron is None
+    # The non-periodic spectrum is smooth and falls monotonically.
+    assert np.all(np.diff(photons) < 0)
+    assert np.max(np.abs(np.diff(photons, 2))) < 0.01 * photons.max()
+
+
+@pytest.mark.slow
+def test_green_convergence_of_resolved_disc_depends_on_requested_tolerance(monkeypatch):
+    # 200, 100 and 50 nm pixels over a fixed 6.4 um source extent.
+    result = runner.case_finite_screen_plane_convergence(
+        {},
+        {},
+        [0.8, 1.0, 1.2],
+        nx=32,
+        ny=32,
+        dx_m=2e-7,
+        dy_m=2e-7,
+        pitch_rtol=0.2,
+        energy_rtol=0.01,
+        **_single_electron_options(monkeypatch),
+    )
+    assert result.converged
+    assert 0 < result.energy_relative_change < 0.01
+    # The electron core is not resolved by 200 nm pixels at a tighter request.
+    assert not replace(result, pitch_rtol=result.pitch_pointwise_change / 2).converged
+    # Successive pitch steps shrink as the electron core is resolved.
+    steps = np.abs(np.diff([joules for _, joules in result.pitch_rows]))
+    assert steps[1] < steps[0] / 5
+
+
+def test_convergence_refuses_aliased_interference_between_electrons(monkeypatch):
+    """Two electrons 82.71 fs apart: every nested node falls on a maximum."""
+    options = _single_electron_options(monkeypatch)
+    delay = 2 * np.pi * _HBAR_EV_S / 0.05  # 0.05 eV fringes, the finest spacing
+    beta = np.sqrt(1 - (1 + 30.0 / 510.99895069) ** -2)
+    one = PECCircularScreen(outer_radius_m=5e-7, beta_z=-beta)
+    pair = (one, replace(one, arrival_time_s=delay))
+    monkeypatch.setattr(runner, "_case_screens", lambda *args, **kwargs: pair)
+    options |= dict(
+        source=_Source("realization", 2),
+        aperture=PlaneAcceptance("rectangle", width_m=6e-7, height_m=6e-7),
+        nx=16,
+        ny=16,
+        dx_m=1e-7,
+        dy_m=1e-7,
+    )
+    result = runner.case_finite_screen_plane_convergence(
+        {}, {}, [0.8, 1.0, 1.2], pitch_rtol=0.99, energy_rtol=0.01, **options
+    )
+    energies = np.linspace(0.8, 1.2, 161)
+    dense = runner.case_finite_screen_plane_band({}, {}, energies, method="green", **options)
+    photons = BACKEND.to_cpu(dense.collected_photons_per_eV_per_pulse)
+    resolved = np.trapezoid(photons * energies, energies) * _E_CHARGE_C
+    # The refinement looks settled but the pulse energy is twice too large.
+    assert result.energy_relative_change < 0.01
+    assert result.energy_rows[-1][1] == pytest.approx(2 * resolved, rel=0.02)
+    assert result.energy_phase_step_rad == pytest.approx(2 * np.pi)
+    assert not result.converged
+    assert replace(result, energy_phase_step_rad=np.pi / 4).converged
+
+
+def test_delay_spread_adds_arrival_range_and_intercept_travel_time():
+    screens = (
+        _screen(arrival_time_s=1e-15),
+        _screen(electron_x_m=3e-7, arrival_time_s=-2e-15),
+        _screen(electron_y_m=4e-7),
+    )
+    assert runner._delay_spread_s(screens) == pytest.approx(3e-15 + 5e-7 / 299792458.0)
+    assert runner._delay_spread_s(screens[:1]) == 0
+
+
+@pytest.mark.parametrize(
+    "aperture",
+    [
+        PlaneAcceptance("rectangle", width_m=2e-6, height_m=5e-8),
+        PlaneAcceptance("circle", radius_m=4e-8),
+    ],
+)
+def test_green_collection_refuses_aperture_below_one_pixel(aperture):
+    with pytest.raises(ValueError, match="narrower than one detector pixel"):
+        collect_screen_green(_field(), plane_z_m=_Z, aperture=aperture, pitch_m=1e-7)

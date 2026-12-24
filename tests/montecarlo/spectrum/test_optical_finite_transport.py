@@ -337,3 +337,27 @@ def test_runner_oblique_and_formation_scale_options(monkeypatch):
             theta_max_rad=0.9,
             **dict(options, min_formation_lengths=1e3),
         )
+
+
+def test_runner_selects_active_backend_only_when_requested(monkeypatch):
+    from pyrite._backend import BACKEND
+
+    _stub_runner_dependencies(monkeypatch, _entries())
+    transport = {"segs": {}, "Ne_brem": 2}
+    options = dict(source=_source(), outer_radius_m=3e-6, **_GRID)
+    for score, energy, extra, attribute in (
+        (case_finite_screen_realization_field, 1.0, {}, "electric_xy_v_s_m"),
+        (
+            case_finite_screen_band,
+            [0.8, 1.0],
+            {"theta_max_rad": 0.9},
+            "collected_photons_per_eV_per_pulse",
+        ),
+    ):
+        host = getattr(score({}, transport, energy, **extra, **options), attribute)
+        auto = getattr(score({}, transport, energy, xp=None, **extra, **options), attribute)
+        assert isinstance(host, np.ndarray)
+        assert isinstance(auto, BACKEND.array_type)
+        np.testing.assert_allclose(
+            BACKEND.to_cpu(auto), host, rtol=1e-10, atol=1e-12 * abs(host).max()
+        )

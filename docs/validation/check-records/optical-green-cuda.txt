@@ -1,0 +1,95 @@
+e71b5b1f7840cfe7e55becb4fb4a347a1cb3784c
+bf44075021fd353f46082d401a848cecb54059d0f21c042458f74b96105c55bc  /home/user/runs/616-e71b5b1f7840/fine_pitch.py
+4b75ca463f37c0b612cbd5d187fbdfce2b7e8d45927b22eda55eca0b42f63aed  /home/user/runs/616-e71b5b1f7840/test_optical_finite_case.py
+f6dee1ab78c514bd0dd7ac8873be0a30f6d1e921f458a9d9886aad51a9b5b699  /home/user/runs/616-e71b5b1f7840/test_optical_finite_collection.py
+b157e2f40a3198e5b1dbd8b97be8b20e6988e1f3106774a96d8cdeebedec9c68  /home/user/runs/616-e71b5b1f7840/test_optical_source_cuda.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+✔ The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/e71b5b1f7840/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 51 items
+
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py::test_real_transport_preserves_entrance_fields_and_population PASSED [  1%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py::test_real_transport_plane_collection_to_pulse_voltage PASSED [  3%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py::test_real_transport_formation_guard_refuses_short_straight_runs PASSED [  5%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py::test_transported_window_check_rejects_fft_images PASSED [  7%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py::test_transported_green_convergence_scores_the_same_histories PASSED [  9%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_full_plane_energy_is_propagation_invariant_and_has_correct_units PASSED [ 11%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_subaperture_is_finite_distance_sensitive_and_passive PASSED [ 13%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_polarization_projectors_are_power_orthogonal_over_full_cell PASSED [ 15%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_absolute_arrival_phase_does_not_change_single_electron_collection PASSED [ 17%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_detector_aperture_area_is_covered_by_fractional_pixels PASSED [ 19%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_bunch_one_electron_matches_single_complex_field_collection PASSED [ 21%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_fully_coherent_bunch_scales_as_n_squared_independent_of_samples PASSED [ 23%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_weights_are_importance_weights_not_macro_charge PASSED [ 25%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_realization_destructive_interference_is_collected_at_plane PASSED [ 27%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_analytic_temporal_only_bunch_form_factor_scales_pairs PASSED [ 29%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_calibrated_detector_handoff_after_finite_spatial_collection PASSED [ 31%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_rejections_for_invalid_aperture_optics_and_plane PASSED [ 33%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_signed_negative_collection_refuses_detector PASSED [ 35%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_wiring_and_explicit_formation_angle PASSED [ 37%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change0-window_rtol] PASSED [ 39%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change1-window_rtol] PASSED [ 41%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change2-window_rtol] PASSED [ 43%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change3-window_rtol] PASSED [ 45%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change4-window_rtol] PASSED [ 47%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change5-realization] PASSED [ 49%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change6-Jones] PASSED [ 50%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change7-square] PASSED [ 52%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change8-only to the FFT] PASSED [ 54%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change9-Jones] PASSED [ 56%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_runner_refuses_invalid_window_comparisons_before_transport[change10-method] PASSED [ 58%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_separates_axes_and_keeps_largest_step PASSED [ 60%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change0-pitch_rtol] PASSED [ 62%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change1-pitch_rtol] PASSED [ 64%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change2-pitch_rtol] PASSED [ 66%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change3-energy_rtol] PASSED [ 68%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change4-energy_rtol] PASSED [ 70%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change5-energy_rtol] PASSED [ 72%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change6-refinements] PASSED [ 74%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change7-refinements] PASSED [ 76%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change8-4096] PASSED [ 78%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_plane_convergence_refuses_invalid_controls_before_transport[change9-two nodes] PASSED [ 80%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_window_check_passing_at_some_nodes_does_not_cover_the_band PASSED [ 82%]
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_green_convergence_of_resolved_disc_depends_on_requested_tolerance PASSED [ 84%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[1.0-screen0] PASSED [ 86%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[0.2-screen1] PASSED [ 88%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[5.0-screen2] PASSED [ 90%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[sampled] PASSED [ 92%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[gaussian] PASSED [ 94%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[realization] PASSED [ 96%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_native_realization_n_squared_and_phase_cancellation PASSED [ 98%]
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_real_case_transport_to_native_device_source PASSED [100%]
+
+=============================== warnings summary ===============================
+../../../../runs/616-e71b5b1f7840/test_optical_finite_case.py:44
+  /home/user/runs/616-e71b5b1f7840/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+../../../../runs/616-e71b5b1f7840/test_optical_finite_collection.py:409
+  /home/user/runs/616-e71b5b1f7840/test_optical_finite_collection.py:409: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow
+
+../../../../runs/616-e71b5b1f7840/test_optical_source_cuda.py:160
+  /home/user/runs/616-e71b5b1f7840/test_optical_source_cuda.py:160: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 5 durations ==============================
+16.85s call     runs/616-e71b5b1f7840/test_optical_finite_case.py::test_transported_window_check_rejects_fft_images
+10.64s call     runs/616-e71b5b1f7840/test_optical_finite_case.py::test_transported_green_convergence_scores_the_same_histories
+10.10s setup    runs/616-e71b5b1f7840/test_optical_finite_case.py::test_real_transport_preserves_entrance_fields_and_population
+0.93s call     runs/616-e71b5b1f7840/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[sampled]
+0.52s call     runs/616-e71b5b1f7840/test_optical_finite_collection.py::test_green_convergence_of_resolved_disc_depends_on_requested_tolerance
+======================= 51 passed, 3 warnings in 42.68s ========================
+{"seconds": 4.213799238204956, "converged": true, "pitch_rows": [[1e-07, 9.533581294163748e-24], [5e-08, 9.695018414016753e-24], [2.5e-08, 9.705280436116049e-24]], "energy_rows": [[3, 9.533581294163748e-24], [5, 9.540057343519056e-24], [9, 9.541685034517033e-24]], "pitch_change": 0.02032831041771678, "energy_change": 0.0006788270889909661}

@@ -359,7 +359,8 @@ def collect_screen_green(
     is the caller's responsibility and is not checked. The aperture-edge
     weights are applied at detector pixel centres, so the edge term is O(pitch)
     and not monotone in pitch: converge it over more than one refinement
-    (:func:`finite_aperture_spectral_convergence`). The source must be compact
+    (:func:`finite_aperture_spectral_convergence`). Apertures narrower than one
+    pixel are refused. The source must be compact
     (zero on the window border). Cost is O(source pixels x aperture points);
     no Jones analyzer is applied.
 
@@ -381,8 +382,13 @@ def collect_screen_green(
     if half is None:
         assert aperture.width_m is not None and aperture.height_m is not None
         half = max(aperture.width_m, aperture.height_m) / 2
+        narrowest = min(aperture.width_m, aperture.height_m)
+    else:
+        narrowest = 2 * half
+    if narrowest < pitch_m:
+        raise ValueError("aperture is narrower than one detector pixel; reduce pitch_m")
     extent = max(abs(aperture.center_x_m), abs(aperture.center_y_m)) + half
-    n = 2 * int(np.ceil(extent / pitch_m)) + 2
+    n = max(16, 2 * int(np.ceil(extent / pitch_m)) + 2)  # field minimum; padding has zero weight
     grid = ScreenSpectralField(field.energy_eV, pitch_m, pitch_m, np.zeros((2, n, n), complex))
     weights = aperture._weights(grid)
     coords = (np.arange(n) - (n - 1) / 2) * pitch_m

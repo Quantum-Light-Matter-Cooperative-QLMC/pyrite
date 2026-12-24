@@ -11,6 +11,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
+from pyrite._backend import BACKEND
 from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
@@ -18,11 +19,13 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.finite_screen_emission import (
     case_finite_screen_band,
     case_finite_screen_plane_band,
+    case_finite_screen_plane_convergence,
     case_finite_screen_realization_field,
 )
 from pyrite.montecarlo.spectrum.optical_finite_collection import (
     PlaneAcceptance,
     collect_screen_field,
+    collect_screen_green,
 )
 from pyrite.montecarlo.spectrum.optical_finite_screen import (
     PECCircularScreen,
@@ -168,3 +171,127 @@ def test_real_transport_formation_guard_refuses_short_straight_runs(transported)
             min_formation_lengths=1e6,
             **_GRID,
         )
+
+
+def test_transported_window_check_rejects_fft_images(transported):
+    case, transport, source = transported
+    options = dict(
+        source=source,
+        outer_radius_m=_RADIUS_M,
+        aperture=PlaneAcceptance("rectangle", width_m=2e-6, height_m=2e-6),
+        plane_z_m=0.5e-6,
+        dx_m=1e-7,
+        dy_m=1e-7,
+        xp=None,
+        window_rtol=0.03,
+    )
+    # Same 30 keV histories and 100 nm pixels. Change only the FFT window.
+    with pytest.raises(ValueError, match=r"FFT window.*0\.8 eV"):
+        case_finite_screen_plane_band(case, transport, _ENERGY, nx=64, ny=64, **options)
+    band = case_finite_screen_plane_band(case, transport, _ENERGY, nx=512, ny=512, **options)
+    assert isinstance(band.collected_photons_per_eV_per_pulse, BACKEND.array_type)
+    if BACKEND.name != "cpu":
+        host = case_finite_screen_plane_band(
+            case, transport, _ENERGY, nx=512, ny=512, **(options | {"xp": np})
+        )
+        np.testing.assert_allclose(
+            BACKEND.to_cpu(band.collected_photons_per_eV_per_pulse),
+            host.collected_photons_per_eV_per_pulse,
+            rtol=1e-10,
+        )
+    check = band.configuration["window_check"]
+    assert check["rtol"] == 0.03
+    assert len(check["relative_errors"]) == len(_ENERGY)
+    assert 0 < max(check["relative_errors"]) <= check["rtol"]
+    # Independent one-electron Green sum with physical population squared.
+    expected = [
+        transport["Ne_brem"] ** 2
+        * collect_screen_green(
+            _single(e),
+            plane_z_m=options["plane_z_m"],
+            aperture=options["aperture"],
+            pitch_m=1e-7,
+            max_interactions=65536,
+        ).photons_per_eV
+        for e in _ENERGY
+    ]
+    actual = BACKEND.to_cpu(band.collected_photons_per_eV_per_pulse)
+    np.testing.assert_allclose(actual, expected, rtol=options["window_rtol"])
+    np.testing.assert_allclose(check["relative_errors"], abs(actual / expected - 1), atol=1e-11)
+
+
+def test_transported_green_convergence_scores_the_same_histories(transported):
+    case, transport, source = transported
+    aperture = PlaneAcceptance("rectangle", width_m=2e-6, height_m=2e-6)
+    result = case_finite_screen_plane_convergence(
+        case,
+        transport,
+        _ENERGY,
+        source=source,
+        outer_radius_m=_RADIUS_M,
+        aperture=aperture,
+        plane_z_m=0.5e-6,
+        nx=32,
+        ny=32,
+        dx_m=2e-7,
+        dy_m=2e-7,
+        xp=None,
+        pitch_rtol=0.5,
+        energy_rtol=0.01,
+        refinements=1,
+    )
+    # Independent one-electron reference at each pitch, population squared.
+    beta = np.sqrt(1 - (1 + 30.0 / 510.99895069) ** -2)
+    screen = PECCircularScreen(outer_radius_m=_RADIUS_M, beta_z=-beta)
+    for (dx_m, joules), nx in zip(result.pitch_rows, (32, 64), strict=True):
+        photons = [
+            collect_screen_green(
+                circular_pec_transition_field(e, screen, nx=nx, ny=nx, dx_m=dx_m, dy_m=dx_m),
+                plane_z_m=0.5e-6,
+                aperture=aperture,
+                pitch_m=dx_m,
+            ).photons_per_eV
+            for e in _ENERGY
+        ]
+        expected = transport["Ne_brem"] ** 2 * np.trapezoid(photons * _ENERGY, _ENERGY) * _CHARGE_C
+        assert joules == pytest.approx(expected, rel=1e-10)
+    assert isinstance(result.band.collected_photons_per_eV_per_pulse, BACKEND.array_type)
+    assert [nodes for nodes, _ in result.energy_rows] == [3, 5]
+    assert result.energy_rows[0][1] == pytest.approx(result.pitch_rows[0][1], rel=1e-12)
+    assert not result.converged  # one halving is not enough evidence
+
+
+def test_transported_subpixel_flux_matches_resolved_point_source(transported):
+    case, transport, source = transported
+    aperture = PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7)
+    options = dict(
+        source=source,
+        outer_radius_m=_RADIUS_M,
+        aperture=aperture,
+        plane_z_m=5e-7,
+        centre_xy_ang=(-500.0, 500.0),
+        subpixel_core=True,
+        **_GRID,
+    )
+    with pytest.raises(ValueError, match="requires method"):
+        case_finite_screen_plane_band(case, transport, _ENERGY, **options)
+    band = case_finite_screen_plane_band(
+        case, transport, _ENERGY, method="green", xp=None, **options
+    )
+    assert band.configuration["sampling"]["source_core"] == "polar-lagrange-v1"
+    # The 50 nm intercept hits a coarse node but lies between fine nodes.
+    # Hold detector sampling fixed to isolate source error in both E and H.
+    beta = np.sqrt(1 - (1 + 30.0 / 510.99895069) ** -2)
+    screen = PECCircularScreen(_RADIUS_M, beta_z=-beta, electron_x_m=5e-8, electron_y_m=5e-8)
+    fine = circular_pec_transition_field(1.0, screen, nx=512, ny=512, dx_m=1e-8, dy_m=1e-8)
+    expected = (
+        collect_screen_green(
+            fine, plane_z_m=5e-7, aperture=aperture, pitch_m=1e-7, max_interactions=65536
+        ).photons_per_eV
+        * transport["Ne_brem"] ** 2
+    )
+    photons = BACKEND.to_cpu(band.collected_photons_per_eV_per_pulse)
+    assert photons[1] == pytest.approx(expected, rel=0.02, abs=0)
+    if BACKEND.name != "cpu":
+        host = case_finite_screen_plane_band(case, transport, _ENERGY, method="green", **options)
+        np.testing.assert_allclose(photons, host.collected_photons_per_eV_per_pulse, rtol=1e-10)

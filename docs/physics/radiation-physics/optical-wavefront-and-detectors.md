@@ -788,6 +788,82 @@ volts remain separate from the source's photons/eV/pulse. The returned
 `configuration` records the grid, aperture, plane, ideal s/p Jones matrix and
 Fourier normalization; no optical response is inferred or re-applied.
 
+For a physical realization with square pixels and no Jones filter, pass
+`window_rtol=0.03` to require agreement within 3% at **every** energy node
+with a direct, non-periodic Green sum of the coherently summed source.
+The reference uses the same source pitch and detector pixel centres. The
+adapter rejects nonpositive reference flux or a failed comparison. It
+returns the FFT spectrum and records the tolerance and per-node relative
+errors in `configuration["window_check"]`. Omit the option to skip the
+extra source and Green calculations. Cost scales with the product of
+illuminated source pixels and aperture pixels per energy.
+
+The seeded 30 keV point-bunch test uses a 2 µm radius disc, a 2 µm square
+aperture 0.5 µm downstream and 0.1 µm pitch. A 6.4 µm periodic window
+fails at 0.8 eV. A 51.2 µm window passes at 0.8, 1.0 and 1.2 eV
+([CUDA record](../../validation/check-records/optical-window-cuda.json)).
+**Passing nodes do not cover the band between them.** The same 51.2 µm window
+misses by 8.4% at 0.9 eV. Over 17 nodes from 0.8 to 1.2 eV the largest error
+is 12%, 26% and 14% for 51.2, 102.4 and 204.8 µm windows. The FFT samples the
+integrable $1/k_z$ singularity on the light circle at positions that shift
+with energy. The error at typical energies roughly halves when the window
+doubles, but the error at one energy can still grow.
+
+For a band integral of a realization, use `method="green"`, which has no
+periodic window. `case_finite_screen_plane_convergence` scores the same
+transported histories with it and refines pixel pitch and energy nodes
+separately. Set `pitch_rtol` and `energy_rtol` explicitly:
+
+```python
+# result = case_finite_screen_plane_convergence(
+#     case, transport, [0.8, 1.0, 1.2], source=source,
+#     outer_radius_m=2e-6, aperture=aperture, plane_z_m=0.5e-6,
+#     nx=64, ny=64, dx_m=100e-9, dy_m=100e-9, xp=None,
+#     pitch_rtol=0.05, energy_rtol=0.01,
+# )
+# result.converged, result.pitch_pointwise_change, result.energy_relative_change
+```
+
+`converged` needs at least two refinements and compares the largest change
+on each axis with its own tolerance. It also requires
+`result.energy_phase_step_rad` to be at most $\pi/4$. This is the largest
+interference phase between two histories across one step of the finest energy
+grid, from their arrival times and intercepts. Without that condition, two
+electrons 82.7 fs apart passed a 1% energy tolerance with twice the true pulse
+energy. `result.band` is the finest energy grid at the base pitch and can go to
+`detect`. It can differ from the finest pitch by the sum of the pitch steps.
+
+**Pixel size matters most for off-centre electrons.** The source field varies
+over $\gamma v/\omega$, 68 nm for 30 keV electrons at 1 eV. One electron at the
+screen centre sits symmetrically between pixels, which cancels the leading
+error. Its spectrum changes by up to 19% over 200, 100 and 50 nm pixels, and by
+up to 2% over 100, 50 and 25 nm
+([CUDA record](../../validation/check-records/optical-green-cuda.json)).
+For random intercepts at 1 eV the
+[independent review](../../validation/radiation-physics/optical-wavefront-propagation.md#transported-direct-green-band-and-its-refinement-2026-12-24-issue-616)
+found median flux errors of 103%, 27% and 10% for one electron at 100, 50 and
+25 nm. For 100 simultaneous electrons in a 50 nm rms spot they were 33%, 4.8%
+and 2.1%. Use a small `pitch_rtol`. In that review a 20% tolerance accepted
+results with errors up to 63%.
+
+For a metal crossing, set `subpixel_core=True` in the transported Green
+band or its convergence check. The default remains point sampling.
+The polar area factor cancels the $1/\rho$ pole. A smooth radial weight
+selects the inner five pitches, and the Cartesian grid samples the
+complement. The solver integrates the inner field at 24 radial and 48
+azimuthal nodes and distributes it over 12 by 12 pixels using Lagrange
+interpolation of the downstream kernel. These pixel values represent
+quadrature weights. Do not interpret them as local surface fields.
+
+Use square pixels no wider than $2\gamma v/\omega$ at the highest energy,
+at least nine pitches of metal between each intercept and every rim, and
+transverse speed at most 10% of the normal speed. For a trajectory through
+a hole keep point sampling. Refine the pitch to resolve the propagation
+distance, wavelength and aperture even when using the polar rule.
+
+Each pitch step costs 16 times more. The check does not cover history count,
+electron transport or the PEC source model.
+
 **Remaining evidence gates:** wavelength-dependent detector measurements and
 noise, source/grid/FFT-padding/acceptance convergence studies, comparison with
 a published finite-screen near-field observable, and production integration. This slice is **not** an anchored
@@ -929,12 +1005,19 @@ from pyrite.montecarlo.spectrum.optical_interferometer_handoff import (
 )
 
 pupil = SpectralPhasePupil(
-    energy_eV=energies, phase_rad=phase_maps,
-    dx_m=dx, dy_m=dy, z_m=pupil_z, provenance=map_source,
+    energy_eV=energies,
+    phase_rad=phase_maps,
+    dx_m=dx,
+    dy_m=dy,
+    z_m=pupil_z,
+    provenance=map_source,
 )
 source = coherency_from_screen_fields(
-    fields, plane_z_m=detector_z, aperture=aperture,
-    phase_pupil=pupil, provenance=field_source,
+    fields,
+    plane_z_m=detector_z,
+    aperture=aperture,
+    phase_pupil=pupil,
+    provenance=field_source,
 )
 ```
 
@@ -1458,8 +1541,10 @@ self, squared-weight self subtraction and distinct-pair moments one history at
 a time with O(nx×ny) field workspace, never a history-by-pixel tensor. Angular
 and finite-plane band arrays retain the selected backend; finite-plane moments
 use the bilinear flux of both coherently summed E and H. The three existing
-`case_finite_screen_*` adapters pass `xp` through after the host entrance and
-formation checks. Screen parameters, energy-node iteration, physical-population
+`case_finite_screen_*` adapters default to NumPy even on a CUDA host.
+Pass `xp=None` to follow the active NumPy or CuPy backend after the host
+entrance and formation checks. Other active backends are unsupported.
+Screen parameters, energy-node iteration, physical-population
 laws, weights and crossing extraction remain host control. `collect_cone`
 returns a host float by default; `to_host=False` retains its scalar on device.
 Band arrays can feed `predict_batch` without downloading the spectrum.

@@ -1,0 +1,59 @@
+JobID             State ExitCode    Elapsed
+------------ ---------- -------- ----------
+25566         COMPLETED      0:0   00:00:36
+25566.batch   COMPLETED      0:0   00:00:36
+bfe2e35d3d1563fa517f538e3404c9542061fbd6
+dc55b85ffdd3fce9473c71b5ce924655ebffa5c36c661f39c69d5344f18d1e88  /home/user/runs/616-bfe2e35d3d15/test_optical_finite_case.py
+e7babd027c4d59f4150bc379af95a7700504b55a6bdf059f0dfb6abbff87c563  /home/user/runs/616-bfe2e35d3d15/test_optical_source_cuda.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+✔ The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/bfe2e35d3d15/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 10 items
+
+../../../../runs/616-bfe2e35d3d15/test_optical_finite_case.py::test_transported_subpixel_flux_matches_resolved_point_source PASSED [ 10%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[1.0-screen0] PASSED [ 20%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[0.2-screen1] PASSED [ 30%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[5.0-screen2] PASSED [ 40%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[sampled] PASSED [ 50%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[gaussian] PASSED [ 60%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[realization] PASSED [ 70%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_realization_n_squared_and_phase_cancellation PASSED [ 80%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_real_case_transport_to_native_device_source PASSED [ 90%]
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_subpixel_complex_source_matches_cpu PASSED [100%]
+
+=============================== warnings summary ===============================
+../../../../runs/616-bfe2e35d3d15/test_optical_finite_case.py:44
+  /home/user/runs/616-bfe2e35d3d15/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+../../../../runs/616-bfe2e35d3d15/test_optical_source_cuda.py:160
+  /home/user/runs/616-bfe2e35d3d15/test_optical_source_cuda.py:160: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+14.75s call     runs/616-bfe2e35d3d15/test_optical_finite_case.py::test_transported_subpixel_flux_matches_resolved_point_source
+10.15s setup    runs/616-bfe2e35d3d15/test_optical_finite_case.py::test_transported_subpixel_flux_matches_resolved_point_source
+1.11s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[sampled]
+0.65s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[1.0-screen0]
+0.11s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[gaussian]
+0.10s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_device_angular_and_plane_source_moments[realization]
+0.07s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_real_case_transport_to_native_device_source
+0.02s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[5.0-screen2]
+0.01s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_realization_n_squared_and_phase_cancellation
+0.01s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_subpixel_complex_source_matches_cpu
+0.01s call     runs/616-bfe2e35d3d15/test_optical_source_cuda.py::test_native_source_and_propagated_flux_match_cpu[0.2-screen1]
+
+(19 durations < 0.005s hidden.  Use -vv to show these durations.)
+======================= 10 passed, 2 warnings in 29.90s ========================

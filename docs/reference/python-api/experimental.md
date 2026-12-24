@@ -225,7 +225,7 @@ host-NumPy analysis helpers; see
 
 Finite PEC source entry points in `pyrite.montecarlo.spectrum.optical_finite_screen`
 and `optical_finite_bunch`, `optical_finite_collection.finite_screen_bunch_plane_band`,
-and the three `runner.finite_screen_emission.case_finite_screen_*` adapters
+and the `runner.finite_screen_emission.case_finite_screen_*` adapters
 accept an explicit `xp=np` (default) or active CuPy namespace. Meshes, Bessel
 evaluation, complex fields and streamed self/pair moments stay on that backend;
 screen objects, energy-node iteration, source-law metadata and formation guards

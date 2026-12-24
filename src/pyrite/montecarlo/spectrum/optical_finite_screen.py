@@ -177,6 +177,100 @@ def _source_bessel_functions(xp: Any) -> tuple[Any, Any]:
     return special.k0, special.k1
 
 
+def _pec_samples(energy_eV, screen, rx, ry, xp, bessel):
+    """Evaluate the tangential PEC field away from the intercept."""
+    bessel_zero, bessel_one = bessel
+    beta = screen.beta_xyz
+    beta_abs = float(np.linalg.norm(beta))
+    unit = beta / beta_abs
+    speed = beta_abs * _C_M_S
+    gamma = 1.0 / np.sqrt(1.0 - beta_abs**2)
+    omega = energy_eV / _HBAR_EV_S
+    # The virtual-photon field is Lorentz-contracted perpendicular to the
+    # *3-D* trajectory, not in the screen's x-y plane. Its extra K0 term
+    # couples the longitudinal field into Ex/Ey for oblique incidence.
+    projection = unit[0] * rx + unit[1] * ry
+    perp_x = rx - unit[0] * projection
+    perp_y = ry - unit[1] * projection
+    perp_z = -unit[2] * projection
+    a = xp.sqrt(perp_x**2 + perp_y**2 + perp_z**2) / gamma
+    if xp.any(a <= 0):
+        raise ValueError("electron trajectory intersects the sampled PEC node")
+    argument = omega * a / speed
+    phase = xp.exp(1j * omega * (screen.arrival_time_s + projection / speed))
+    coefficient = (
+        -screen.charge_c * omega / (2.0 * np.pi * _EPS0_F_M * gamma**2 * speed**2)
+    ) * phase
+    k_one = bessel_one(argument)
+    k_zero = bessel_zero(argument)
+    return xp.stack(
+        (
+            coefficient * (perp_x / a * k_one - 1j * unit[0] * k_zero),
+            coefficient * (perp_y / a * k_one - 1j * unit[1] * k_zero),
+        )
+    )
+
+
+def _core_weight(radius_pixels, xp):
+    # 1-w = O(r^6) at zero. w vanishes to order seven at five pitches.
+    s = xp.minimum((radius_pixels / 5) ** 2, 1.0)
+    return (1 - s) ** 7 * (1 + 7 * s + 28 * s * s)
+
+
+def _cardinal_weights(nodes, points, xp):
+    """Lagrange basis on consecutive pixel centres, including exact hits."""
+    delta = nodes[:, None] - nodes[None, :]
+    same = delta == 0
+    factors = (points[None, None, :] - nodes[None, :, None]) / xp.where(same, 1.0, delta)[
+        :, :, None
+    ]
+    return xp.prod(xp.where(same[:, :, None], 1.0, factors), axis=1)
+
+
+def _deposit_core(result, energy_eV, screen, h, xp, bessel):
+    """Integrate the Eq. 15 PEC source against interpolated Green kernels.
+
+    Polar area r dr dphi cancels the 1/r pole. Deposit the integral onto a
+    12x12 stencil by transposing tensor Lagrange interpolation of the smooth
+    observation kernel. Radii in pixels absorb division by pixel area,
+    keeping V s/m and preserving the constant-kernel integral.
+
+    Validation: optical-finite-boundary-field
+    """
+    _, ny, nx = result.shape
+    cx = (nx - 1) / 2 + screen.electron_x_m / h
+    cy = (ny - 1) / 2 + screen.electron_y_m / h
+    i, j = int(np.floor(cx)) - 5, int(np.floor(cy)) - 5
+    knots, weights = np.polynomial.legendre.leggauss(24)
+    r = 2.5 * (xp.asarray(knots) + 1)
+    phi = xp.arange(48) * (2 * np.pi / 48)
+    x = (r[:, None] * xp.cos(phi)).ravel()
+    y = (r[:, None] * xp.sin(phi)).ravel()
+    area = (2.5 * xp.asarray(weights) * r * _core_weight(r, xp) * (2 * np.pi / 48)).repeat(48)
+    samples = _pec_samples(energy_eV, screen, x * h, y * h, xp, bessel)
+    lx = _cardinal_weights(xp.arange(12) + i - cx, x, xp)
+    ly = _cardinal_weights(xp.arange(12) + j - cy, y, xp)
+    result[:, j : j + 12, i : i + 12] += (ly * (samples * area)[:, None, :]) @ lx.T
+
+
+def _check_core(screen, dx_m, dy_m, energy_eV):
+    radius = np.hypot(screen.electron_x_m, screen.electron_y_m)
+    beta = np.linalg.norm(screen.beta_xyz)
+    scale = _HBAR_C_EV_M * beta / (energy_eV * np.sqrt(1 - beta**2))
+    if dx_m > 2 * scale:
+        raise ValueError("subpixel core pitch must be <= twice the transverse decay length")
+    if dx_m != dy_m:
+        raise ValueError("subpixel core requires square pixels")
+    if screen.outer_radius_m - radius < 9 * dx_m or (
+        screen.inner_radius_m and radius - screen.inner_radius_m < 9 * dx_m
+    ):
+        raise ValueError(
+            "subpixel core requires a metal intercept at least nine pixels from each rim"
+        )
+    if np.hypot(screen.beta_x, screen.beta_y) > 0.1 * abs(screen.beta_z):
+        raise ValueError("subpixel core requires transverse speed <= 0.1 times normal speed")
+
+
 def circular_pec_transition_field(
     energy_eV: float,
     screen: PECCircularScreen,
@@ -185,6 +279,7 @@ def circular_pec_transition_field(
     ny: int = 256,
     dx_m: float,
     dy_m: float,
+    subpixel_core: bool = False,
     xp: Any = np,
 ) -> ScreenSpectralField:
     """Outgoing PEC tangential field driven by an oblique straight electron.
@@ -209,6 +304,12 @@ def circular_pec_transition_field(
     Even-sized centred FFT grids are required, and pixel sampling must resolve
     both the screen edge and the contracted virtual-photon transverse scale.
 
+    With subpixel_core=True the returned pixels are quadrature weights
+    for smooth downstream kernels, not pointwise surface values. Requires
+    square pixels no wider than twice gamma v/omega, a metal intercept at least nine pitches from each rim
+    and transverse speed <= 10% of normal speed. Converge the pitch against
+    the propagation distance and wavelength.
+
     ``xp`` explicitly selects NumPy (default) or the active CuPy backend.
     Bessel evaluation, masks and complex field arrays stay on that backend;
     scalar validity checks synchronize. No CPU source field is uploaded.
@@ -232,7 +333,7 @@ def circular_pec_transition_field(
         raise ValueError("dx_m and dy_m must be finite and positive")
     if 2 * screen.outer_radius_m >= min(nx * dx_m, ny * dy_m):
         raise ValueError("screen must fit strictly inside the transverse FFT window")
-    bessel_zero, bessel_one = _source_bessel_functions(xp)
+    bessel = _source_bessel_functions(xp)
     x = (xp.arange(nx) - (nx - 1) / 2) * dx_m
     y = (xp.arange(ny) - (ny - 1) / 2) * dy_m
     xx, yy = xp.meshgrid(x, y)
@@ -241,37 +342,19 @@ def circular_pec_transition_field(
     metal = (metal_r >= screen.inner_radius_m) & (metal_r <= screen.outer_radius_m)
     rx, ry = xx - screen.electron_x_m, yy - screen.electron_y_m
     r = xp.hypot(rx, ry)
-    if xp.any(metal & (r == 0)):
+    if subpixel_core:
+        _check_core(screen, dx_m, dy_m, energy_eV)
+        metal &= r > 0
+    elif xp.any(metal & (r == 0)):
         raise ValueError("electron intercept exactly at a metal grid node: shift/refine mesh")
     result = xp.zeros((2, ny, nx), complex)
     if xp.any(metal):
-        beta = screen.beta_xyz
-        beta_abs = float(np.linalg.norm(beta))
-        unit = beta / beta_abs
-        speed = beta_abs * _C_M_S
-        gamma = 1.0 / np.sqrt(1.0 - beta_abs**2)
-        omega = energy_eV / _HBAR_EV_S
-        # The virtual-photon field is Lorentz-contracted perpendicular to the
-        # *3-D* trajectory, not in the screen's x-y plane. Its extra K0 term
-        # couples the longitudinal field into Ex/Ey for oblique incidence.
-        projection = unit[0] * rx[metal] + unit[1] * ry[metal]
-        perp_x = rx[metal] - unit[0] * projection
-        perp_y = ry[metal] - unit[1] * projection
-        perp_z = -unit[2] * projection
-        a = xp.sqrt(perp_x**2 + perp_y**2 + perp_z**2) / gamma
-        if xp.any(a <= 0):
-            raise ValueError("electron trajectory intersects the sampled PEC node")
-        argument = omega * a / speed
-        phase = xp.exp(1j * omega * (screen.arrival_time_s + projection / speed))
-        coefficient = (
-            -screen.charge_c * omega / (2.0 * np.pi * _EPS0_F_M * gamma**2 * speed**2)
-        ) * phase
-        k_one = bessel_one(argument)
-        k_zero = bessel_zero(argument)
-        result[0, metal] = coefficient * (perp_x / a * k_one - 1j * unit[0] * k_zero)
-        result[1, metal] = coefficient * (perp_y / a * k_one - 1j * unit[1] * k_zero)
-        if not xp.all(xp.isfinite(result)):
-            raise ValueError("PEC source exceeded finite spectral-field range; refine input")
+        result[:, metal] = _pec_samples(energy_eV, screen, rx[metal], ry[metal], xp, bessel)
+    if subpixel_core:
+        result[:, metal] *= 1 - _core_weight(r[metal] / dx_m, xp)
+        _deposit_core(result, energy_eV, screen, dx_m, xp, bessel)
+    if not xp.all(xp.isfinite(result)):
+        raise ValueError("PEC source exceeded finite spectral-field range; refine input")
     return ScreenSpectralField(energy_eV, dx_m, dy_m, result)
 
 

@@ -717,3 +717,243 @@ The [CUDA record](../check-records/optical-phase-cuda.json) and
 positive horizontal ramp and port voltages. The synthetic phase operation
 is rederived. The published anchor does not extend to hardware calibration,
 lens aberrations or production convergence.
+
+## Transported direct-Green band and its refinement (2026-12-24, issue #616)
+
+Fresh-context verifier, frozen revision `e71b5b1f7`. Scope:
+`finite_screen_emission.py::case_finite_screen_plane_band` with
+`method="green"`, `_green_flux`, `case_finite_screen_plane_convergence`,
+`TransportedPlaneConvergence`, and the 16-pixel minimum in
+`optical_finite_collection.py::collect_screen_green`. The derivation was
+written from the ledger row, the physics page and the docstrings, before the
+bodies were read. The PEC disc source is a given input.
+
+### Independent derivation
+
+**Realization flux.** Electron $j$ crosses the screen plane at $t_j$ and
+$\mathbf r_j$. With $\widetilde{\mathbf E}=\int\mathbf E(t)e^{+i\omega t}dt$,
+its sheet field carries $e^{i\omega t_j}$. Maxwell's equations are linear, so
+the sheets add before propagation, and the fields on the collection plane are
+$\widetilde{\mathbf E}=\sum_{j=1}^{N}\widetilde{\mathbf E}_j$ and
+$\widetilde{\mathbf H}=\sum_j\widetilde{\mathbf H}_j$. The two-sided Parseval
+relation then gives, per pulse,
+
+$$
+\frac{dU}{dE}=\frac{1}{\pi\hbar}\int_{\mathcal A}
+\operatorname{Re}\Big[\sum_{j,l}\widetilde{\mathbf E}_j\times\widetilde{\mathbf H}_l^*\Big]_z dA,
+\qquad
+\frac{dN_\gamma}{dE}=\frac{1}{eE}\frac{dU}{dE},
+\qquad
+U=\int_{E_1}^{E_2}eE\,\frac{dN_\gamma}{dE}\,dE .
+$$
+
+Here $E$ is in eV, $\hbar$ in eV s and $U$ in J. No further factor of $N$
+enters, because the sum runs over the physical electrons. For coincident
+electrons ($\mathbf r_j$, $t_j$ and velocities equal) all $N^2$ terms are
+equal and the flux is $N^2$ times that of one electron. For a pair with delay
+$\tau$ and equal intercepts, the flux is $2(1+\cos\omega\tau)$ times one
+electron, with energy period $2\pi\hbar/\tau$.
+
+**Continuous reference.** For a centred normal electron the sheet field is
+$f(\rho)\hat{\boldsymbol\rho}$. With $S(k_t)=\int_0^a f(\rho)J_1(k_t\rho)\rho\,d\rho$
+and $k_z=\sqrt{k_0^2-k_t^2}$, the fields at height $z$ are
+
+$$
+\widetilde E_\rho=\int_0^\infty S J_1(k_t r)e^{ik_z z}k_t\,dk_t,
+\qquad
+Z_0\widetilde H_\phi=\int_0^\infty\frac{k_0}{k_z}S J_1(k_t r)e^{ik_z z}k_t\,dk_t .
+$$
+
+The flux density is $\operatorname{Re}[\widetilde E_\rho\widetilde H_\phi^*]$.
+The substitutions $k_t=k_0\sin\alpha$ and $k_t=k_0\cosh\eta$ remove the
+$1/k_z$ singularity, so this has no pixels, window or staircase edge.
+
+**Periodic window.** An FFT of window $L$ replaces $\int d^2k$ by
+$(2\pi/L)^2\sum_{\mathbf m}$ on the lattice $\mathbf k=2\pi\mathbf m/L$. The
+electric field is bounded on the light circle, but $\widetilde{\mathbf H}$
+contains $1/k_z$. A mode at distance $\delta=\lvert k_t-k_0\rvert$ from the
+circle contributes about $(2\pi/L)^2/\sqrt{2k_0\delta}$. The expected nearest
+distance is $\delta\sim(2\pi/L)^2/(2\pi k_0)$, so the typical error falls as
+$1/L$. Since $\delta$ depends arithmetically on $E$ and $L$, the error at one
+energy is not monotone in $L$, and it is unbounded where a mode lies exactly
+on the circle. The equivalent spatial description is a lattice of periodic
+images that add in phase near those energies.
+
+**Refinement.** For a smooth spectrum the trapezoid error is $O(h^2)$, so the
+last change on halving $h$ is about three times the remaining error. Nested
+levels cannot bound a spectrum they do not resolve. A component of period $P$
+is invisible at every level when $P$ divides the finest spacing. A pitch
+change bounds the error only in its asymptotic range. If each of $m$ changes
+is at most $\epsilon$, the base-to-finest difference is bounded only by
+$m\epsilon$, and the finest-to-continuum error is additional.
+
+### Comparison with the implementation
+
+`_green_flux` sums the complex sheet fields of all histories with
+`finite_screen_realization_field`, then calls `collect_screen_green` once per
+energy. No factor of $N$ is applied afterwards. Only `law="realization"` is
+accepted, which requires one history per physical electron. The pulse energy is
+`trapezoid(photons * E, E) * e`, as derived. Each pitch level keeps
+`nx * dx_m` fixed and passes the source pitch to the detector grid. Midpoint
+levels are nested subsets of the finest grid. `_pointwise` takes the largest
+change over consecutive levels, scaled by the peak of the finer spectrum. The
+energy axis takes the largest consecutive relative change in $U$. `converged`
+requires three rows on each axis.
+
+### Numerical checks (independent code)
+
+The reference code imports nothing from PyRITE. Unless stated otherwise it uses
+one centred normal 30 keV electron, a 2 µm radius disc and a 2 µm square
+aperture at 0.5 µm.
+
+| Check | Result |
+|---|---|
+| Implementation / own Green sum at 0.8, 0.9, 1.0, 1.2 eV | relative difference $1.1\times10^{-9}$ |
+| Implementation FFT / own explicit lattice sum, 51.2 µm | relative difference $1.1\times10^{-9}$ |
+| Three offset, delayed electrons through an off-centre rectangle | relative difference $\le1.4\times10^{-9}$ |
+| Eight coincident electrons / one | 64 |
+| 100 nm Green sum / continuous reference at 0.8, 1.0, 1.2 eV | $-0.6\%$, $-1.6\%$, $-3.2\%$ |
+| 50 nm, same nodes | $-0.03\%$, $-0.10\%$, $-0.22\%$ |
+| Band energy at 200, 100, 50 nm / continuous reference | $-19.2\%$, $-1.8\%$, $-0.14\%$ |
+
+**Smoothness.** Over 17 nodes the 100 nm spectrum falls monotonically from
+$1.868\times10^{-4}$ to $1.228\times10^{-4}$ photons/eV. Its largest second
+difference is 0.16% of the peak. The continuous reference is equally smooth.
+
+**Periodic window**, relative to the 100 nm Green sum:
+
+| Window (µm) | 0.8, 0.9, 1.0, 1.2 eV | Largest of 17 nodes | Largest with averaged $1/k_z$ | Band energy error | Median, random energies |
+|---|---|---|---|---|---|
+| 51.2 | $+1.0$, $+8.4$, $+0.9$, $+0.7\%$ | 12.5% | 0.79% | $+3.0\%$ | 5.8% |
+| 102.4 | $+4.8$, $+25.6$, $-0.5$, $+0.9\%$ | 25.6% | 0.24% | $+1.6\%$ | 2.6% |
+| 204.8 | $+0.7$, $+5.4$, $0.0$, $+2.9\%$ | 13.6% | 0.17% | $-1.0\%$ | 1.2% |
+
+The averaged column replaces $1/k_z$ by its cell average only in cells within
+three lattice spacings of the light circle. All other modes are unchanged. The
+error drops by a factor of 16 to 107, so light-circle sampling is the cause.
+The random-energy column uses 40 energies (24 for 204.8 µm). Its median roughly
+halves per doubling, and the band error also falls. The window therefore
+converges slowly in this typical sense, although the error at a given energy
+and the largest error over fixed nodes are not monotone.
+
+**Energy axis can alias.** For two coincident-intercept electrons delayed by
+82.71 fs (8.1 µm at this speed), the spectral period is 0.05 eV. With base
+nodes 0.8, 1.0, 1.2 eV and two refinements, every node falls on a maximum. The
+implementation returned `converged=True` with an energy change of 0.26%, while
+$U$ was 2.00 times the value on 161 nodes. In a random trial with two electrons
+and 100 fs rms arrival spread, 119 of 1500 cases met a 1% energy tolerance, and
+41 of those were wrong by more than 3%. For 5 fs spread there were none.
+
+**The pitch error here is the electron core, not the disc edge.** At 1 eV,
+$\gamma v/\omega=68$ nm, so the source at the 2 µm edge is negligible. A 1 µm
+disc changes the flux by $4\times10^{-7}$. The pitch error comes from sampling
+the $1/\rho$ core of $K_1(\omega\rho/\gamma v)$. A centred electron is the
+favourable case: it sits symmetrically between pixels, and the leading dipole
+error cancels. Offsetting the intercept breaks this symmetry. A node at
+distance $\epsilon$ from the electron adds a spurious dipole proportional to
+$\Delta x^2/\epsilon$. For 80 random intercepts at 1 eV, against the continuous
+reference with a shifted aperture:
+
+| Source pitch (nm) | 100 | 50 | 25 | 12.5 |
+|---|---|---|---|---|
+| Median absolute flux error, one electron | 103% | 27% | 10% | 3.1% |
+| 90th percentile | 2136% | 168% | 132% | 50% |
+| Median, 8 simultaneous electrons, 50 nm rms spot | 66% | 13% | 7.0% | not run |
+| Median, 100 simultaneous electrons, 50 nm rms spot | 33% | 4.8% | 2.1% | not run |
+
+The bunch rows use 16 and 6 realizations. The pitch axis rejects most of these
+cases. With the detector pitch held at 100 nm, base 100 nm and two halvings, a
+5% tolerance passed 7 of 80 single electrons, with base-pitch errors up to 7.8%.
+A 20% tolerance passed 23, with errors up to 63%.
+
+**16-pixel minimum.** The old size is always even, and so is 16. Pixel centres
+therefore stay at half-integer multiples of the pitch, and aperture weights
+are identical (checked bitwise for an offset circle on 16 and 40 pixels). Grids
+of at least 16 are unchanged. Smaller ones previously failed in
+`ScreenSpectralField`, so no earlier result changes. Four narrow apertures,
+two of them off centre, match the own sum to $1.2\times10^{-9}$. The change
+does newly admit apertures narrower than a pixel. A centred 50 nm aperture at
+100 nm pitch is sampled outside itself and gives 10.7 times the resolved flux.
+
+### Findings
+
+1. **Moderate.** `finite_screen_emission.py::TransportedPlaneConvergence.converged`
+   can be true for an aliased spectrum. It does not compare the node spacing
+   with the arrival-time spread. Refuse or flag it unless the finest spacing is
+   well below $2\pi\hbar/(t_{\max}-t_{\min})$, or state the requirement.
+2. **Moderate.** The quoted pitch accuracy applies to a centred electron. An
+   off-centre intercept at 100 nm pitch is typically wrong by order one. The
+   defect belongs to the point-sampled source, but the page recommends this
+   method for realizations. State the limit there.
+3. **Minor.** The disc-edge explanation in the `converged` docstring and in the
+   slow test comments does not apply to this case. The core is the cause.
+4. **Minor.** `band` is at the base pitch. Its difference from the finest
+   pitch can reach the sum of the changes, and a peak-scaled change does not
+   bound the relative error of $U$ or of weak nodes.
+5. **Minor (wording).** "Enlarging the window did not converge it" is true of
+   the largest error on those 17 nodes. It should not be read as a statement
+   that the window limit fails.
+
+### Scoped verdict
+
+- **Filters**: units pass; $N^2$ and pair-delay limits pass; signs pass.
+- **Re-derivation**: `matches` for the realization flux, normalization, pulse
+  energy and grid minimum.
+- **Verdict**: `rederived` for the direct-Green transported band. The
+  refinement arithmetic matches its docstring, but `converged` is not
+  sufficient evidence of accuracy (findings 1, 2 and 4).
+- **Ledger**: the existing `anchored` status rests on the published
+  propagation anchor, which does not cover this extension. No human sign-off
+  is implied.
+
+### Follow-up by the implementer (2026-12-24)
+
+Not part of the independent review. Finding 1: `converged` now also requires
+the inter-history phase across the finest energy step to be at most $\pi/4$,
+and the 82.71 fs pair is a regression test. Findings 2 to 5: the physics page
+and docstrings state the off-centre and base-pitch limits, name the electron
+core as the pitch error and qualify the window statement. `collect_screen_green`
+refuses apertures narrower than one pixel. The source core sampling itself is
+unchanged and remains open in #616.
+
+## Sampling the arrival phase (2026-12-24, issue #616)
+
+Fresh-context check at `bfe2e35d3` of the energy grid in
+`case_finite_screen_plane_convergence`. By time translation in the
+two-sided Maxwell transform, both fields of history $j$ acquire
+$\exp(i E t_j/\hbar)$ for an arrival delay $t_j$. In the real Poynting
+flux the conjugate magnetic field reverses the second sign, leaving
+$\exp[i E(t_j-t_k)/\hbar]$. Hence the largest possible arrival-phase
+increment on an increasing grid is
+
+$$
+\Delta\phi_{\max} =
+\max_i(E_{i+1}-E_i)\,(\max_j t_j-\min_j t_j)/\hbar .
+$$
+
+With energies in eV, times in s and $\hbar$ in eV s, the result is in
+radians. A common time shift cancels and simultaneous arrivals give
+zero. Requiring at most $\pi/4$ provides eight samples per fastest
+arrival fringe. This sampling choice cannot bound propagation phases,
+amplitude variation or relative error near destructive interference.
+
+**Comparison.** The guard introduced in `dd0958c1e` also allows for
+different light paths from the intercepts to a fixed detector point.
+By the reverse triangle inequality the absolute path difference cannot
+exceed the intercept separation, itself bounded by the diagonal of
+their bounding box. Thus `_delay_spread_s` conservatively replaces the
+time span by
+
+$$
+T=\operatorname{range}(t)+
+\frac{\sqrt{\operatorname{range}(x)^2+\operatorname{range}(y)^2}}{c}.
+$$
+
+For two intercepts separated by $(3,4)$ µm and 2 fs the implementation
+gave 18.6782 fs, as expected from the 5 µm diagonal. For coincident
+intercepts 82.7134 fs apart, a 0.05 eV step advances a full cycle, so
+nested grids can agree while sampling only maxima. The guard uses
+the largest gap on the finest grid and rejects this case even if both
+refinement tests pass. **Rederived** for arrival and intercept-path
+delays. The estimate can exceed the actual pairwise maximum and does
+not include every path through an extended screen.

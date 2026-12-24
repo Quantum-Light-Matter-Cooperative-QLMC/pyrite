@@ -202,3 +202,17 @@ def test_real_case_transport_to_native_device_source():
     )
     assert isinstance(band.collected_photons_per_eV_per_pulse, cp.ndarray)
     assert bool(cp.all(band.collected_photons_per_eV_per_pulse > 0))
+
+
+def test_subpixel_complex_source_matches_cpu():
+    screen = PECCircularScreen(
+        2e-6,
+        beta_z=-0.328,
+        beta_x=0.025,
+        electron_x_m=4.9e-8,
+        electron_y_m=5.1e-8,
+        arrival_time_s=1.2e-15,
+    )
+    host = circular_pec_transition_field(1.0, screen, subpixel_core=True, **_GRID)
+    device = circular_pec_transition_field(1.0, screen, subpixel_core=True, xp=cp, **_GRID)
+    _same(device.electric_xy_v_s_m, host.electric_xy_v_s_m)
