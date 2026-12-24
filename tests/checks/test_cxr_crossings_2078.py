@@ -62,3 +62,33 @@ def test_sightlines_keep_line_selection_and_average_only_window(monkeypatch):
     # Four midpoints at +/- 1/8 and +/- 3/8 eV.
     values = probe.sightlines(None, 4)
     np.testing.assert_allclose(values, [[1, 1 + 5 / 64]] * 3)
+
+
+@pytest.mark.parametrize("angle", [119, 165])
+def test_matched_disk_uses_lab_axis_slant_distance_and_one_solid_angle(monkeypatch, angle):
+    theta = np.deg2rad(angle)
+    axis = np.array([np.sin(theta), 0, np.cos(theta)])
+    radius, distance = 2.922, 20.0
+
+    def field_pair(rows, direction, length, rule):
+        mu = direction @ axis
+        assert length * mu == pytest.approx(distance * 1e7)
+        assert np.linalg.norm(direction) == pytest.approx(1)
+        return 1.0, np.array([1j * np.sqrt(mu), 0, 0])
+
+    monkeypatch.setattr(probe, "matched_field", field_pair)
+    result = probe.matched_disk(None, angle, radius, 3, 64)
+    edge = distance / np.hypot(distance, radius)
+    np.testing.assert_allclose(result, [2 * np.pi * (1 - edge), np.pi * (1 - edge**2)], rtol=1e-13)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(xp is not np, reason="CPU FP64 coefficient capture")
+def test_matched_disk_agrees_with_screen_quadrature_and_approaches_plane_limit():
+    rows = probe.flight.select(probe.flight.prefix(seed=411), slice(1))
+    near = probe.matched_disk(rows, 119, 0.01, 4, 64)
+    far = probe.matched_disk(rows, 119, 0.1, 4, 64, distance=200)
+    screen = probe.disks(rows, 0.01, 10)[0]
+    assert near[1] == pytest.approx(screen, rel=1e-6, abs=0)
+    assert near[0] == pytest.approx(far[0], rel=1e-10, abs=0)
+    assert abs(far[1] - far[0]) < abs(near[1] - near[0])
