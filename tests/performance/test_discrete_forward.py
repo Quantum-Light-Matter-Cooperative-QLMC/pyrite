@@ -4,6 +4,7 @@ import runpy
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from pyrite.montecarlo.transport.lineage import keyed_uniforms
 
@@ -35,6 +36,105 @@ def test_moments_square_after_grouping_photons_by_primary():
         "nonzero_primaries": [1, 1],
         "primaries": 5,
     }
+
+
+@pytest.mark.parametrize("angles", ["host", pytest.param("device", marks=pytest.mark.hardware)])
+def test_split_primary_preserves_forward_decisions_and_moments(monkeypatch, angles):
+    """#2082: completion batches may split a primary, scoring blocks may not."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from pyrite.montecarlo.transport import hard_radiative as rad
+    from pyrite.montecarlo.transport.photon_navigation import scene_first_interactions
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    if angles == "device":
+        cp = pytest.importorskip("cupy")
+        if not cp.cuda.is_available():
+            pytest.skip("CuPy device unavailable")
+
+    request = dict(
+        fine_edges_keV=[10, 25, 50],
+        score_floor_keV=10,
+        acceptance=dict(half_angle_deg=60, min_cosine=0.5),
+        geometry=dict(width_x_mm=1, z_max_mm=0.01),
+    )
+    tables = {"W": prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)}
+    # Distinct energies identify individual photons, including repeated flights.
+    index = np.arange(12)
+    rows = dict(
+        electron_id=index % 2,
+        flight_id=index // 4,
+        substep_id=index // 2 % 2,
+        hard_radiative_k_eV=11000.0 + 2701 * index,
+        hard_radiative_Z=np.full(12, 74),
+        E_end_keV=np.full(12, 200.0),
+        v_hat=np.tile([0.0, 0.0, 1.0], (12, 1)),
+        r_mid=np.zeros((12, 3)),
+        L_ang=np.ones(12),
+    )
+    scorer_type = _SCORER["DiscreteForward"]
+    namespace = scorer_type.block.__globals__
+    cuda_flight = namespace["scene_first_interactions_cuda"]
+
+    def run(batch_size, backend):
+        scorer = scorer_type(request, [], [("W", 0.063)], tables, angles=backend)
+        scorer.start(2082)
+        events = {}
+
+        def complete(selected, tables, seed, *, photon_keys, angles):
+            events["keys"] = photon_keys.copy()
+            if angles == "host":
+                # Exercise the real host chunk limit. Device completion takes
+                # a whole group per call, so submit the same slices explicitly.
+                rad.complete_hard_radiative_events(
+                    selected, tables, seed, photon_keys=photon_keys, angles=angles
+                )
+                return
+            directions = []
+            for start in range(0, photon_keys.size, batch_size):
+                batch = slice(start, start + batch_size)
+                part = {name: column[batch] for name, column in selected.items()}
+                rad.complete_hard_radiative_events(
+                    part, tables, seed, photon_keys=photon_keys[batch], angles=angles
+                )
+                directions.append(part["hard_radiative_direction"])
+            selected["hard_radiative_direction"] = np.concatenate(directions)
+
+        def flight(origins, rays, energies, draws, *args, **kwargs):
+            sample = scene_first_interactions if backend == "host" else cuda_flight
+            result = sample(origins, rays, energies, draws, *args, **kwargs)
+            events["source"] = energies
+            events["draws"] = draws
+            events["escape"] = energies[_SCORER["_host"](result["layer"]) == -1]
+            return result
+
+        monkeypatch.setattr(rad, "_COMPLETION_MAX_PHOTONS", batch_size)
+        monkeypatch.setitem(namespace, "complete_hard_radiative_events", complete)
+        monkeypatch.setitem(namespace, "scene_first_interactions_cuda", flight)
+        scorer.block(rows, 173, 3)
+        return events, scorer.record()["cones"]["60"]
+
+    expected, reference = run(12, "host")
+    assert 2 < len(expected["escape"]) < len(expected["source"]) < 12
+    # Two photons per batch means at most one per primary. A per-batch
+    # square would lose the cross terms in both source and escape.
+    for stage in reference.values():
+        integrated = stage["integrated"]
+        assert integrated["count_sumsq"][0] > integrated["count_sum"][0]
+
+    actual, result = run(2, angles)
+    for name in expected:
+        np.testing.assert_array_equal(actual[name], expected[name], err_msg=name)
+    for stage, grids in reference.items():
+        for grid, fields in grids.items():
+            for name, value in fields.items():
+                observed = result[stage][grid][name]
+                if name.startswith("energy_keV"):
+                    # At most six positive terms per primary, squared then summed.
+                    np.testing.assert_allclose(
+                        observed, value, rtol=16 * np.finfo(float).eps, atol=0
+                    )
+                else:
+                    assert observed == value
 
 
 _SPLIT = runpy.run_path(str(_HARNESS / "forward_split.py"))
@@ -96,8 +196,6 @@ def test_linear_polar_ddcs_matches_analytic_cone_probability():
 
 
 def test_diagnostics_include_empty_blocks_and_group_photons(monkeypatch):
-    import pytest
-
     from pyrite.montecarlo.transport.events import SegmentEvent as Event
 
     request = dict(
