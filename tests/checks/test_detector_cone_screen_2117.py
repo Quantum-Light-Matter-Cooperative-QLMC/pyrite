@@ -111,3 +111,42 @@ def test_historical_replay_requires_exact_roots_before_debiting_screen(tmp_path)
     write(weights, "75354bf1bf55", records[:-1])
     with pytest.raises(ValueError, match="calibration failed"):
         matched_replay(weights, stress)
+
+
+def test_weighted_holdout_veto(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from checks import detector_cone_screen_2117 as screen
+
+    weight = 6.25e-5
+    receipt = tmp_path / "split-high.json"
+    stats = dict(
+        n_electrons=512, relative_se=0.3130289739157201, max_electron_share=0.2931579566048419
+    )
+    audit = dict(cxr_yield_statistics=stats, upper_fraction_bound=5e-5, truncation_limit=1e-4)
+    data = dict(
+        seed=168902,
+        settings=dict(target_weight=weight),
+        records=dict(line_grid_resolved=dict(truncation_audit=audit)),
+    )
+
+    def pin():
+        receipt.write_text(json.dumps(data))
+        monkeypatch.setitem(screen.HOLDOUT_SHA256, weight, sha256(receipt.read_bytes()).hexdigest())
+
+    pin()
+    result = screen.weighted_veto(weight, receipt)
+    assert result["failed"] == ["rse", "ess", "max_share", "vov_lower_bound"]
+    assert result["ess"] == pytest.approx(10.025175)
+    assert result["vov_lower_bound"] == pytest.approx(0.74997138)
+    with pytest.raises(ValueError, match="receipt"):
+        screen.weighted_veto(3.125e-5, receipt)
+    data["seed"] = 153307
+    pin()
+    with pytest.raises(ValueError, match="independent"):
+        screen.weighted_veto(weight, receipt)
+    data["seed"] = 168902
+    stats.pop("relative_se")
+    pin()
+    with pytest.raises(ValueError, match="diagnostics"):
+        screen.weighted_veto(weight, receipt)

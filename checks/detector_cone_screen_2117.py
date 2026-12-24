@@ -366,6 +366,64 @@ def matched_replay(weights, stress):
     return summarize(results)
 
 
+# Full-scoring job 24104. Bind each weight to its exact independent receipt.
+HOLDOUT_SHA256 = {
+    3.125e-5: "9ffad37b4e2959af4f42306ecdedb98464a9848fd2dbef3c2fb9fbe9976acac8",
+    6.25e-5: "3d881735da33dbc7996c65b950c6518c614981659ca67a6e00872062a916a873",
+}
+
+
+def weighted_veto(weight, receipt):
+    """Replay the #1533 CXR veto. A lower bound can reject, never qualify."""
+    from hashlib import sha256
+
+    raw = receipt.read_bytes()
+    if sha256(raw).hexdigest() != HOLDOUT_SHA256.get(weight):
+        raise ValueError("wrong job 24104 receipt for finalist")
+    data = json.loads(raw)
+    seed = data["seed"]
+    if seed in REFERENCE or seed != 168902 or data["settings"]["target_weight"] != weight:
+        raise ValueError("expected independent finalist scoring")
+    audit = data["records"]["line_grid_resolved"]["truncation_audit"]
+    stats = audit.get("cxr_yield_statistics", {})
+    n = stats.get("n_electrons")
+    r = stats.get("relative_se", np.nan)
+    h = stats.get("max_electron_share", np.nan)
+    if n != 512 or not (0 < r <= 1 and 1 / n <= h <= 1):
+        raise ValueError("invalid family diagnostics")
+    # The largest family supplies fraction f of centered squared deviations.
+    # Equal division of the remainder minimizes the sum of squared fractions.
+    moment = (n - 1) * r * r / n
+    f = (h - 1 / n) ** 2 / moment
+    ess = 1 / (moment + 1 / n)
+    lower = f**2 + (1 - f) ** 2 / (n - 1) - 1 / n
+    gates = dict(
+        rse=r <= 0.1,
+        ess=ess >= 100,
+        max_share=h <= 0.05,
+        vov_lower_bound=lower <= 0.01,
+        upper_edge=audit["upper_fraction_bound"] <= audit["truncation_limit"],
+    )
+    return dict(
+        seed=seed,
+        roots=n,
+        rse=r,
+        ess=ess,
+        max_share=h,
+        vov_lower_bound=lower,
+        failed=[name for name, passed in gates.items() if not passed],
+    )
+
+
+def replay_decision(weights, stress, receipt):
+    """Rank only calibrated arms, then apply the independent, veto-only audit."""
+    result = matched_replay(weights, stress)
+    holdout = weighted_veto(result["finalist"]["target_weight"], receipt)
+    return dict(
+        **result, holdout=holdout, confirmation="rejected" if holdout["failed"] else "unresolved"
+    )
+
+
 if __name__ == "__main__":
     from pyrite._backend import BACKEND
 
