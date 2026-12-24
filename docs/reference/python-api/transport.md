@@ -95,7 +95,9 @@ engine internals. All retain their existing support level.
 The experimental keyword `pyrite.montecarlo.runner.run_case(case, finite_screen=options)`
 returns a separate `"finite_screen"` convergence report for a PEC disc or upstream annulus.
 For a batch, the experimental `run_cases(cases, finite_screens=requests)` takes
-one mapping or `None` per case and selects serial scoring. Omit both keywords
+one mapping or `None` per case and selects serial scoring. Each mapping
+can request `auto_grid=True` in place of the four spatial grid parameters.
+The optical geometry, energy range and tolerances remain explicit. Omit both keywords
 for ordinary scheduling and results. Requests stay outside case identity
 and checkpoints. See
 [finite-screen options and limits](../../physics/radiation-physics/optical-wavefront-and-detectors.md#single-case-disc-observation).

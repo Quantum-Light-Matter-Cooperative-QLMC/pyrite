@@ -340,6 +340,19 @@ def _green_fields(field: ScreenSpectralField, points, max_interactions):
     return e_out * area, curl * area / (1j * k0 * _Z0_OHM)
 
 
+def _green_aperture_size(aperture):
+    """Narrowest width and half-extent of the centred detector grid, in metres."""
+    half = aperture.radius_m if aperture.shape == "circle" else None
+    if half is None:
+        assert aperture.width_m is not None and aperture.height_m is not None
+        half = max(aperture.width_m, aperture.height_m) / 2
+        narrowest = min(aperture.width_m, aperture.height_m)
+    else:
+        narrowest = 2 * half
+    extent = max(abs(aperture.center_x_m), abs(aperture.center_y_m)) + half
+    return narrowest, extent
+
+
 def collect_screen_green(
     field: ScreenSpectralField,
     *,
@@ -380,16 +393,9 @@ def collect_screen_green(
     xp = array_namespace(e)
     if bool(xp.any(e[:, [0, -1], :] != 0)) or bool(xp.any(e[:, :, [0, -1]] != 0)):
         raise ValueError("source is not compact inside its window")
-    half = aperture.radius_m if aperture.shape == "circle" else None
-    if half is None:
-        assert aperture.width_m is not None and aperture.height_m is not None
-        half = max(aperture.width_m, aperture.height_m) / 2
-        narrowest = min(aperture.width_m, aperture.height_m)
-    else:
-        narrowest = 2 * half
+    narrowest, extent = _green_aperture_size(aperture)
     if narrowest < pitch_m:
         raise ValueError("aperture is narrower than one detector pixel; reduce pitch_m")
-    extent = max(abs(aperture.center_x_m), abs(aperture.center_y_m)) + half
     n = max(16, 2 * int(np.ceil(extent / pitch_m)) + 2)  # field minimum; padding has zero weight
     grid = ScreenSpectralField(field.energy_eV, pitch_m, pitch_m, np.zeros((2, n, n), complex))
     weights = aperture._weights(grid)

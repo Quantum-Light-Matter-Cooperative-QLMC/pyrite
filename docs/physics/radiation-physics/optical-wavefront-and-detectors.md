@@ -885,8 +885,9 @@ electron transport or the PEC source model.
 For a fixed midpoint simulation with a scalar detector, `pyrite.simulate`
 can use the same histories for optical collection and X-ray scoring.
 The experimental `finite_screen` mapping describes a separate ideal screen.
-Supply the optical geometry, initial grid and tolerances explicitly. The
-slab footprint and X-ray detector do not determine them.
+Supply the physical geometry, optical energy range and tolerances explicitly.
+The slab footprint and X-ray detector do not determine them. Choose an
+automatic grid or specify the mesh yourself.
 
 The following example assumes a normal-incidence 30 keV point bunch with
 eight scored physical electrons, a point spot and planar TR disabled.
@@ -898,15 +899,12 @@ from pyrite.montecarlo.spectrum.optical_transition import OpticalBunchSource
 
 options = dict(
     source=OpticalBunchSource.realization(8 * 1.602176634e-7, "eight physical electrons"),
-    energy_eV=[0.8, 1.0, 1.2],
+    energy_eV=[0.8, 1.2],
     outer_radius_m=2e-6,
     plane_z_m=5e-7,
     aperture=PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7),
     centre_xy_ang=(-500.0, 500.0),
-    nx=64,
-    ny=64,
-    dx_m=1e-7,
-    dy_m=1e-7,
+    auto_grid=True,
     pitch_rtol=0.05,
     energy_rtol=0.01,
 )
@@ -918,6 +916,31 @@ This uses the active backend, direct Green collection and subpixel integration.
 The same options work with `run_case(case, finite_screen=options)["finite_screen"]`.
 Use joined in-process histories. An executor, multiple CPU workers or
 streamed scoring would separate the histories needed for coherent addition.
+
+With `auto_grid=True`, pass the band endpoints or any strictly increasing
+positive `energy_eV` nodes. The runner keeps every requested node and
+bisects intervals until the **base** grid has at least four intervals
+and the largest geometric phase step is at most $\pi/4$. This uses the
+same arrival and extended-screen delay bounds as the final check.
+
+The starting square pixel spans at most the narrowest aperture width,
+a quarter of the shortest wavelength, a fifth of the detector distance and
+a sixteenth of the screen radius. For a disc, it also respects the subpixel
+core limit and leaves ten pixels between each intercept and the rim. For
+an annulus, it resolves both the minimum hole clearance and the metal width
+with at least six pixels. The source window includes an empty border.
+These fractions seed the refinement. Acceptance still requires the separate
+source, detector, joint and energy checks at the supplied tolerances.
+They cannot establish the physical accuracy of the PEC approximation.
+
+The automatic path caps each refined source and detector grid at 4096
+pixels per side and the refined band at 4097 nodes, including retries.
+Runtime also depends on the number of interacting pixel pairs. The
+`band.configuration["auto_grid"]` entry records the input energies,
+initial pitch in metres, initial pixels per side and initial node count.
+To select a mesh yourself, omit `auto_grid` and supply all four of
+`nx`, `ny`, `dx_m` and `dy_m`. For the example above, a manual alternative
+uses 64 × 64 pixels at 100 nm and starting energies of 0.8, 1.0 and 1.2 eV.
 
 By default, a failed pitch, energy or phase check raises `ValueError`.
 Set `max_retries=1` in the mapping to allow one more attempt using the

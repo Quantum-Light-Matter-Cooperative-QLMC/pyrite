@@ -253,11 +253,16 @@ def _deposit_core(result, energy_eV, screen, h, xp, bessel):
     result[:, j : j + 12, i : i + 12] += (ly * (samples * area)[:, None, :]) @ lx.T
 
 
-def _check_core(screen, dx_m, dy_m, energy_eV):
-    radius = np.hypot(screen.electron_x_m, screen.electron_y_m)
+def _core_pitch_limit(screen, energy_eV):
+    """Largest pitch admitted by the transverse decay-length guard."""
     beta = np.linalg.norm(screen.beta_xyz)
     scale = _HBAR_C_EV_M * beta / (energy_eV * np.sqrt(1 - beta**2))
-    if dx_m > 2 * scale:
+    return 2 * scale
+
+
+def _check_core(screen, dx_m, dy_m, energy_eV):
+    radius = np.hypot(screen.electron_x_m, screen.electron_y_m)
+    if dx_m > _core_pitch_limit(screen, energy_eV):
         raise ValueError("subpixel core pitch must be <= twice the transverse decay length")
     if dx_m != dy_m:
         raise ValueError("subpixel core requires square pixels")

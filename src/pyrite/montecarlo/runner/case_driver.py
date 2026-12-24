@@ -147,7 +147,9 @@ def run_case(
     finite_screen
         Experimental single-case PEC observation. Pass the keyword arguments
         of case_finite_screen_plane_convergence including energy_eV, source,
-        aperture, grid, distance and both tolerances. The runner selects the
+        aperture, distance and both tolerances. Supply a square-pixel grid
+        or set auto_grid=True to choose the pitches, window and initial
+        energy subdivision from the setup and histories. The runner selects the
         active backend and subpixel disc or point-sampled upstream aperture
         integration. Supply inner_radius_m and upstream_gap_ang together for
         an aperture in vacuum before the launch plane. The separate output

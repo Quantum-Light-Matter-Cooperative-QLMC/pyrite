@@ -46,11 +46,17 @@ pytestmark = pytest.mark.slow
 
 @pytest.fixture(scope="module")
 def scene_inputs():
+    return _scene_inputs(30.0)
+
+
+def _scene_inputs(energy_keV):
     # Ne > Ne_brem exercises selection of scored primaries from real segments.
     # No planar TR is scored; the separately specified PEC is a diagnostic.
     scene = pr.Scene(
         pr.Beam(
-            energy_keV=30.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
+            energy_keV=energy_keV,
+            transverse=pr.beams.PointSpot(),
+            longitudinal=pr.beams.PointBunch(),
         ),
         pr.geometry.Slab(
             "hopg",
@@ -343,7 +349,8 @@ def test_run_case_collects_separate_converged_pec_band(transported):
         runner.run_case(plain, finite_screen=options | {"pitch_rtol": 1e-12, "refinements": 1})
 
 
-def test_run_case_through_hole_from_launch_snapshots(transported):
+@pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
+def test_run_case_through_hole_from_launch_snapshots(transported, automatic):
     # Synthetic quadrature/parity fixture. The small hole does not qualify
     # the physical-optics approximation at these wavelengths.
     case, transport, source = transported
@@ -363,7 +370,13 @@ def test_run_case_through_hole_from_launch_snapshots(transported):
         energy_rtol=0.001,
         **grid,
     )
-    (out,) = runner.run_cases([plain], finite_screens=[options], progress=False)
+    request = options.copy()
+    if automatic:
+        request["auto_grid"] = True
+        for name in grid:
+            del request[name]
+        options["energy_eV"] = np.linspace(0.95, 1.05, 5)
+    (out,) = runner.run_cases([plain], finite_screens=[request], progress=False)
     check = out["finite_screen"]
     assert check.converged
     assert check.band.configuration["screen"]["upstream_gap_ang"] == 1e5
@@ -394,11 +407,14 @@ def test_run_case_through_hole_from_launch_snapshots(transported):
         pitch_m=grid["dx_m"],
     )
     assert single.photons_per_eV > 0
-    assert float(photons[4]) == pytest.approx(64 * single.photons_per_eV, rel=1e-10, abs=0)
+    assert float(photons[len(photons) // 2]) == pytest.approx(
+        64 * single.photons_per_eV, rel=1e-10, abs=0
+    )
 
 
 @pytest.mark.parametrize("hole", [False, True], ids=["disc", "hole"])
-def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole):
+@pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
+def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole, automatic):
     scene, numerics = scene_inputs
     _, transport, source = transported
     physics = replace(scene.physics, transition_radiation="none")
@@ -437,9 +453,12 @@ def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole):
         )
     plain = pr.simulate(scene, numerics=numerics, physics=physics)
     assert plain.finite_screen is None
-    result = pr.simulate(
-        scene, numerics=numerics, physics=physics, finite_screen=options | {"max_retries": 1}
-    )
+    request = options | {"max_retries": 1}
+    if automatic:
+        for name in _GRID:
+            del request[name]
+        request["auto_grid"] = True
+    result = pr.simulate(scene, numerics=numerics, physics=physics, finite_screen=request)
     assert result.transition is None
     assert result.provenance["identity_digest"] == plain.provenance["identity_digest"]
     np.testing.assert_array_equal(result.brem.density, plain.brem.density)
@@ -447,8 +466,14 @@ def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole):
     check = result.finite_screen
     assert check.converged
     assert check.band.configuration["screen"]["outer_radius_m"] == options["outer_radius_m"]
-    assert check.band.configuration["refinement_retries"] == int(not hole)
-    if not hole:
+    assert check.band.configuration["refinement_retries"] == int(not hole and not automatic)
+    if automatic:
+        plan = check.band.configuration["auto_grid"]
+        assert plan["requested_energy_eV"] == request["energy_eV"]
+        assert plan["initial_pitch_m"] == options["dx_m"]
+        # Manually replay on a wider source window at the same pitch.
+        options["energy_eV"] = np.linspace(0.95, 1.05, 5) if hole else np.linspace(0.8, 1.2, 9)
+    elif not hole:
         options["energy_eV"] = _ENERGY
     host = case_finite_screen_plane_convergence(
         plain.case, transport, subpixel_core=not hole, **options
@@ -463,3 +488,99 @@ def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole):
     np.testing.assert_allclose(
         BACKEND.to_cpu(photons), host.band.collected_photons_per_eV_per_pulse, rtol=1e-10
     )
+
+
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="requires CPU/CUDA field comparison")
+@pytest.mark.parametrize("hole", [True, False], ids=["annulus", "disc"])
+def test_automatic_screen_cuda_parity(monkeypatch, hole):
+    """10 MeV numerical parity at all 17 energies and seven pitch combinations."""
+    from pyrite.montecarlo.spectrum import optical_finite_collection as collection
+
+    scene, numerics = _scene_inputs(10000.0)
+    case = api.build_case(scene, numerics)
+    transport = runner._transport_case(case)
+    options = dict(
+        source=OpticalBunchSource.realization(8 * _CHARGE_C * 1e12, "eight physical electrons"),
+        outer_radius_m=22e-6,
+        plane_z_m=250e-6,
+        aperture=PlaneAcceptance("rectangle", width_m=2e-7, height_m=2e-7, center_x_m=2e-6),
+        pitch_rtol=0.02,
+        energy_rtol=0.001,
+    )
+    if hole:
+        options.update(inner_radius_m=11e-6, upstream_gap_ang=1e7)
+        snapshots = {k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
+        transport = dict(Ne_brem=8, segs=snapshots)
+
+    # Capture the CPU reference before dispatch. Retain the source only
+    # at base pitch to bound memory. Match detector points, not call order.
+    original = collection._green_fields
+    reference = {}
+    errors = []
+
+    def compare(field, points, max_interactions):
+        e, h = original(field, points, max_interactions)
+        source = field.electric_xy_v_s_m
+        key = (field.energy_eV, field.dx_m, points.tobytes())
+        if isinstance(source, np.ndarray):
+            assert key not in reference
+            reference[key] = (source if field.dx_m == 2e-7 else None, e, h)
+        else:
+            row = []
+            for actual, expected in zip((source, e, h), reference.pop(key), strict=True):
+                if expected is None:
+                    row.append(0.0)
+                    continue
+                # Peak scaling tolerates vector nulls. FP64 summation
+                # error must be negligible beside the 0.1% band tolerance.
+                scale = np.max(np.abs(expected))
+                assert scale > 0
+                error = np.max(np.abs(BACKEND.to_cpu(actual) - expected)) / scale
+                assert error < 1e-10
+                row.append(error)
+            errors.append(row)
+        return e, h
+
+    monkeypatch.setattr(collection, "_green_fields", compare)
+    plain = dict(case)
+    del plain["transition_radiation"]
+    host = case_finite_screen_plane_convergence(
+        plain,
+        transport,
+        [1.2, 1.22, 1.24, 1.26, 1.28],
+        subpixel_core=not hole,
+        nx=222,
+        ny=222,
+        dx_m=2e-7,
+        dy_m=2e-7,
+        **options,
+    )
+    assert host.converged
+    result = pr.simulate(
+        scene,
+        numerics=numerics,
+        physics=replace(scene.physics, transition_radiation="none"),
+        finite_screen=dict(auto_grid=True, energy_eV=[1.2, 1.28], **options),
+    )
+    check = result.finite_screen
+    assert check.converged
+    assert not reference and len(errors) == 119
+    photons = check.band.collected_photons_per_eV_per_pulse
+    assert isinstance(photons, BACKEND.array_type)
+    values = BACKEND.to_cpu(photons)
+    expected = host.band.collected_photons_per_eV_per_pulse
+    assert np.all(values > 0)
+    np.testing.assert_allclose(values, expected, rtol=1e-10)
+    np.testing.assert_allclose(check.pitch_rows, host.pitch_rows, rtol=1e-10)
+    np.testing.assert_allclose(check.energy_rows, host.energy_rows, rtol=1e-10)
+    print("grid", check.band.configuration["auto_grid"], "phase", check.energy_phase_step_rad)
+    print(
+        "changes",
+        check.source_pointwise_change,
+        check.detector_pointwise_change,
+        check.pitch_pointwise_change,
+        check.energy_relative_change,
+    )
+    print("J/pulse", check.pitch_rows, check.energy_rows)
+    print("max relative flux error", np.max(np.abs(values / expected - 1)))
+    print("peak-scaled source, detector E and H errors", np.max(errors, axis=0))

@@ -365,8 +365,10 @@ def simulate(
     finite_screen
         Experimental, optional Green collection options for a separate
         ideal conducting disc or upstream aperture. Supply a realized bunch,
-        energy nodes in eV, screen and detector geometry in metres, square
-        sampling grid, and relative pitch and energy tolerances. Optional
+        energy nodes in eV, screen and detector geometry, and relative
+        pitch and energy tolerances. Set ``auto_grid=True`` in the mapping
+        to select the spatial grid and resolve the band from its endpoints,
+        or supply ``nx``, ``ny``, ``dx_m`` and ``dy_m`` for square pixels. Optional
         ``max_retries`` permits further refinement (default zero). Requires
         a scalar detector and joined in-process midpoint histories without
         planar TR. Returns photons per eV per pulse and convergence checks

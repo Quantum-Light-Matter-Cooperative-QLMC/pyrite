@@ -561,6 +561,17 @@ def _with_midpoints(energies):
     return refined
 
 
+def _check_refinement_controls(refinements, pitch_rtol, energy_rtol):
+    if not isinstance(refinements, int) or isinstance(refinements, bool) or refinements < 1:
+        raise ValueError("refinements must be a positive integer")
+    for name, rtol in (
+        ("pitch_rtol", pitch_rtol),
+        ("energy_rtol", energy_rtol),
+    ):
+        if not np.isfinite(rtol) or not 0 < rtol < 1:
+            raise ValueError(f"{name} must lie in (0, 1)")
+
+
 def case_finite_screen_plane_convergence(
     case,
     transport,
@@ -597,14 +608,7 @@ def case_finite_screen_plane_convergence(
     from ..spectrum.optical_finite_convergence import _MAX_GRID, _pointwise, _relative_change
     from ..spectrum.optical_finite_screen import _E_CHARGE_C, _HBAR_EV_S
 
-    if not isinstance(refinements, int) or isinstance(refinements, bool) or refinements < 1:
-        raise ValueError("refinements must be a positive integer")
-    for name, rtol in (
-        ("pitch_rtol", pitch_rtol),
-        ("energy_rtol", energy_rtol),
-    ):
-        if not np.isfinite(rtol) or not 0 < rtol < 1:
-            raise ValueError(f"{name} must lie in (0, 1)")
+    _check_refinement_controls(refinements, pitch_rtol, energy_rtol)
     if max(nx, ny) * 2**refinements > _MAX_GRID:
         raise ValueError(f"refined grid exceeds {_MAX_GRID} pixels per side")
     base = np.asarray(energy_eV, dtype=float)
@@ -672,6 +676,120 @@ def case_finite_screen_plane_convergence(
     )
 
 
+def _check_auto_options(options):
+    if any(key in options for key in ("nx", "ny", "dx_m", "dy_m")):
+        raise ValueError("auto_grid selects nx, ny, dx_m and dy_m together")
+    required = {
+        "source",
+        "aperture",
+        "energy_eV",
+        "plane_z_m",
+        "outer_radius_m",
+        "pitch_rtol",
+        "energy_rtol",
+    }
+    missing = sorted(required.difference(options))
+    if missing:
+        raise ValueError(f"auto_grid requires {', '.join(missing)}")
+    for name in ("plane_z_m", "outer_radius_m"):
+        if not np.isfinite(options[name]) or options[name] <= 0:
+            raise ValueError(f"{name} must be positive and finite")
+    levels = options.get("refinements", 2)
+    _check_refinement_controls(levels, options["pitch_rtol"], options["energy_rtol"])
+    if not 2 <= levels <= 8:  # minimum 16 pixels, maximum 4096
+        raise ValueError("auto_grid requires 2 to 8 refinements")
+    _check_plane_options(
+        options["energy_eV"],
+        options["source"],
+        options["aperture"],
+        jones_sp=options.get("jones_sp"),
+        method="green",
+        window_rtol=options.get("window_rtol"),
+        square=True,
+    )
+
+
+def _initial_pitch(screens, energy_max, z, aperture):
+    """Seed a square mesh within the existing Green and source sampling limits.
+
+    The wavelength, distance and rim fractions are starting heuristics.
+    Only the subsequent independent refinement tests can accept a grid.
+    """
+    from ..spectrum.optical_finite_collection import _green_aperture_size
+    from ..spectrum.optical_finite_screen import _HBAR_C_EV_M, _core_pitch_limit
+
+    width, _ = _green_aperture_size(aperture)
+    outer, inner = screens[0].outer_radius_m, screens[0].inner_radius_m
+    wavelength = 2 * np.pi * _HBAR_C_EV_M / energy_max
+    pitch = min(width, wavelength / 4, z / 5, outer / 16)
+    furthest = max(np.hypot(s.electron_x_m, s.electron_y_m) for s in screens)
+    if inner:
+        return min(pitch, (inner - furthest) / 6, (outer - inner) / 6)
+    if furthest >= outer:
+        raise ValueError("auto_grid requires all disc intercepts strictly inside the metal")
+    core = min(_core_pitch_limit(s, energy_max) for s in screens)
+    return min(pitch, core, (outer - furthest) / 10)
+
+
+def _auto_grid_limits(grid):
+    """Check the finest allocation sizes before every attempt, including retries."""
+    from ..spectrum.optical_finite_collection import _green_aperture_size
+    from ..spectrum.optical_finite_convergence import _MAX_GRID
+
+    factor = 2 ** grid.get("refinements", 2)
+    _, extent = _green_aperture_size(grid["aperture"])
+    if grid["nx"] * factor > _MAX_GRID:
+        raise ValueError(f"auto_grid source exceeds {_MAX_GRID} pixels per side")
+    if 2 * np.ceil(extent / (grid["dx_m"] / factor)) + 2 > _MAX_GRID:
+        raise ValueError(f"auto_grid detector exceeds {_MAX_GRID} pixels per side")
+    if (len(grid["energy_eV"]) - 1) * factor > 4096:
+        raise ValueError("auto_grid energy sampling exceeds 4097 nodes")
+
+
+def _plan_screen_grid(case, transport, grid):
+    """Resolve the initial mesh from the same physical histories used for scoring."""
+    from ..spectrum.optical_finite_convergence import _MAX_GRID
+    from ..spectrum.optical_finite_screen import _HBAR_EV_S
+
+    requested = np.asarray(grid["energy_eV"], dtype=float)
+    screens = _case_screens(
+        case,
+        transport,
+        grid["source"],
+        outer_radius_m=grid["outer_radius_m"],
+        inner_radius_m=grid.get("inner_radius_m", 0.0),
+        centre_xy_ang=grid.get("centre_xy_ang", (0.0, 0.0)),
+        time_origin_ang=grid.get("time_origin_ang", 0.0),
+        max_angle_rad=grid.get("max_angle_rad", 1e-3),
+        min_straight_after_ang=grid.get("min_straight_after_ang"),
+        min_formation_lengths=grid.get("min_formation_lengths"),
+        formation_energy_eV=float(requested[0]),
+        formation_theta_max_rad=grid.get("formation_theta_max_rad"),
+        upstream_gap_ang=grid.get("upstream_gap_ang"),
+    )
+    z, aperture = grid["plane_z_m"], grid["aperture"]
+    pitch = float(_initial_pitch(screens, requested[-1], z, aperture))
+    # Pad by a full empty pixel on both sides, including integral radius/pitch.
+    if pitch <= 0 or grid["outer_radius_m"] > (_MAX_GRID // 2) * pitch:
+        raise ValueError(f"auto_grid source exceeds {_MAX_GRID} pixels per side")
+    n = 2 * (int(np.ceil(grid["outer_radius_m"] / pitch)) + 1)
+    grid.update(nx=n, ny=n, dx_m=pitch, dy_m=pitch)
+    delay = max(_delay_spread_s(screens), _green_delay_spread_s(screens, z, aperture, pitch))
+    # Resolve even the coarsest integral. Retain every user node and
+    # leave at least four intervals to sample smooth spectral curvature.
+    energies = requested
+    while energies.size < 5 or np.max(np.diff(energies)) * delay / _HBAR_EV_S > np.pi / 4:
+        _auto_grid_limits(grid)
+        energies = _with_midpoints(energies)
+        grid["energy_eV"] = energies
+    return dict(
+        requested_energy_eV=requested.tolist(),
+        initial_pitch_m=pitch,
+        initial_pixels=n,
+        initial_energy_nodes=int(energies.size),
+    )
+
+
 def _validate_screen_request(case, options):
     """Limit single-case scoring to joined primary histories on a slab."""
     if not isinstance(options, Mapping):
@@ -688,6 +806,10 @@ def _validate_screen_request(case, options):
             raise ValueError(f"finite_screen does not support {key}")
     if case.get("energy_model") != "midpoint":
         raise ValueError("finite_screen requires midpoint transport clocks")
+    if not isinstance(options.get("auto_grid", False), bool):
+        raise ValueError("finite_screen auto_grid must be a boolean")
+    if options.get("auto_grid"):
+        _check_auto_options(options)
     retries = options.get("max_retries", 0)
     if not isinstance(retries, int) or isinstance(retries, bool) or retries < 0:
         raise ValueError("finite_screen max_retries must be a nonnegative integer")
@@ -704,11 +826,16 @@ def _score_screen_request(case, transport, options):
     """Refine on the same joined histories before spectrum recovery can release them."""
     grid = dict(options)
     budget = grid.pop("max_retries", 0)
+    plan = _plan_screen_grid(case, transport, grid) if grid.pop("auto_grid", False) else None
     for retry in range(budget + 1):
+        if plan is not None:
+            _auto_grid_limits(grid)
         result = case_finite_screen_plane_convergence(
             case, transport, xp=None, subpixel_core=grid.get("upstream_gap_ang") is None, **grid
         )
         if result.converged:
+            if plan is not None:
+                result.band.configuration["auto_grid"] = plan
             result.band.configuration["refinement_retries"] = retry
             return result
         if retry == budget or len(result.pitch_rows) < 3:

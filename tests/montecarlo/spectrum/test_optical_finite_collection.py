@@ -612,3 +612,99 @@ def test_screen_retry_refines_only_pitch_and_preserves_window(monkeypatch):
     assert report.band.configuration["refinement_retries"] == 1
     assert report.pitch_rtol == options["pitch_rtol"]
     assert report.converged
+
+
+def _auto_options():
+    return dict(
+        auto_grid=True,
+        source=_Source("realization", 1),
+        energy_eV=[1.2, 1.28],
+        outer_radius_m=22e-6,
+        plane_z_m=250e-6,
+        aperture=PlaneAcceptance("rectangle", width_m=2e-7, height_m=2e-7, center_x_m=2e-6),
+        pitch_rtol=0.02,
+        energy_rtol=0.001,
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"auto_grid": "true"}, "auto_grid"),
+        ({"dx_m": 1e-7}, "auto_grid"),
+        ({"energy_eV": [1.2, 1.1]}, "increasing"),
+        ({"refinements": 1}, "refinements"),
+        ({"plane_z_m": 0}, "plane_z_m"),
+        ({"pitch_rtol": 0}, "pitch_rtol"),
+    ],
+)
+def test_automatic_grid_rejects_invalid_inputs_before_transport(change, reason):
+    with pytest.raises(ValueError, match=reason):
+        runner._validate_screen_request({"energy_model": "midpoint"}, _auto_options() | change)
+
+
+def test_automatic_grid_resolves_delay_and_preserves_requested_nodes(monkeypatch):
+    # Interference peaks at intervals of 0.05 eV. The initial nodes are
+    # all maxima, but the coarsest integration must resolve the fringes.
+    delay = 2 * np.pi * _HBAR_EV_S / 0.05
+    pair = (_screen(), _screen(arrival_time_s=delay))
+    monkeypatch.setattr(runner, "_case_screens", lambda *args, **kwargs: pair)
+    request = _auto_options() | dict(
+        outer_radius_m=2e-6, source=_Source("realization", 2), energy_eV=[1.0, 1.05, 1.15]
+    )
+
+    # Isolate node planning from expensive Green sums. Two equal
+    # monochromatic amplitudes give 2 + 2 cos(omega * delay).
+    def band(case, transport, energies, **kwargs):
+        return SimpleNamespace(
+            energy_eV=energies,
+            collected_photons_per_eV_per_pulse=2 + 2 * np.cos(energies * delay / _HBAR_EV_S),
+            configuration={"green_delay_spread_s": delay},
+        )
+
+    monkeypatch.setattr(runner, "case_finite_screen_plane_band", band)
+    report = runner._score_screen_request({}, {}, request)
+    energies = BACKEND.to_cpu(report.band.energy_eV)
+    assert report.converged
+    # The cosine integrates to zero over three periods, even weighted by E.
+    assert report.energy_rows[-1][1] == pytest.approx((1.15**2 - 1) * _E_CHARGE_C, rel=1e-12, abs=0)
+    assert report.energy_phase_step_rad * 4 <= np.pi / 4
+    assert np.isin(request["energy_eV"], energies[::4]).all()
+    assert report.band.configuration["auto_grid"]["requested_energy_eV"] == request["energy_eV"]
+    assert "nx" not in request
+
+
+@pytest.mark.parametrize("axis", ["source", "detector", "energy"])
+def test_automatic_grid_bounds_work_before_field_allocation(monkeypatch, axis):
+    request = _auto_options()
+    screen = PECCircularScreen(outer_radius_m=request["outer_radius_m"])
+    screens = (screen,)
+    if axis == "source":
+        request["plane_z_m"] = 1e-11
+    if axis == "detector":
+        request["aperture"] = replace(request["aperture"], center_x_m=1.0)
+    if axis == "energy":
+        screens = (screen, replace(screen, arrival_time_s=1e-6))
+        request["source"] = _Source("realization", 2)
+    monkeypatch.setattr(runner, "_case_screens", lambda *args, **kwargs: screens)
+    monkeypatch.setattr(runner, "_green_flux", lambda *args: pytest.fail("allocated field"))
+    with pytest.raises(ValueError, match=axis):
+        runner._score_screen_request({}, {}, request)
+
+
+def test_automatic_mesh_respects_intercepts_and_core_scale():
+    aperture = PlaneAcceptance("circle", radius_m=1e-6)
+    disc = _screen()
+    edge = replace(disc, electron_x_m=1.9e-6)
+    # The furthest electron leaves only 100 nm to the rim.
+    assert runner._initial_pitch((disc, edge), 1.0, 1e-3, aperture) <= 1e-7 / 9
+    annulus = replace(edge, inner_radius_m=1.96e-6)
+    assert runner._initial_pitch((annulus,), 1.0, 1e-3, aperture) <= 4e-8 / 5
+    with pytest.raises(ValueError, match="inside the metal"):
+        runner._initial_pitch((replace(disc, electron_x_m=2e-6),), 1.0, 1e-3, aperture)
+    slow = replace(disc, beta_z=-0.05)
+    pitch = runner._initial_pitch((disc, slow), 1.0, 1e-3, aperture)
+    assert pitch < 2.1e-8
+    circular_pec_transition_field(
+        1.0, slow, nx=224, ny=224, dx_m=pitch, dy_m=pitch, subpixel_core=True
+    )
