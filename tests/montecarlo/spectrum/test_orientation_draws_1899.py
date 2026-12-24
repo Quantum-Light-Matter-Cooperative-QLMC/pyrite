@@ -1,4 +1,4 @@
-"""Sampling and estimator tests for the #1899 pilot; no transport or tables."""
+"""Sampling, estimator and replay tests for the #1899 pilot."""
 
 import numpy as np
 import pytest
@@ -135,3 +135,33 @@ def test_tail_attribution_separates_paths_from_draws(origin):
     else:
         assert out["top_conditional_over_single"] < 0.6
         assert out["top_conditional_over_control"] == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("draws", [1, 3])
+def test_coordinated_orientations_survive_blocks_and_artifact_replay(tmp_path, draws):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+    from pyrite.montecarlo.trajectories import write_trajectory_artifact
+    from tests.montecarlo.runner.test_fiber_history_replay_1527 import _case, _parity
+
+    count = 8
+    case = dict(_case(count, 6, joint=True), mosaic_mc_nodes=draws)
+    tp = runner._transport_case(case, transport_core="per-electron")
+    inputs = {key: value for key, value in tp.items() if key != "segs"}
+    path = write_trajectory_artifact(
+        tmp_path / "fiber.h5", tp["segs"], case=case, spectrum_inputs=inputs
+    )
+    with scheme_draws("sobol", count):
+        retained = runner._spectrum_case(case, tp)
+        for block in (3, 5):
+            live = run_case_streamed(case, block, transport_core="per-electron")
+            _parity(retained, live, line_tol=FOURIER_RESIDUAL_TOL)
+        for rows in (1, 11):
+            replay = runner.stream_spectrum_from_artifact(path, max_segments=rows)
+            _parity(retained, replay, line_tol=FOURIER_RESIDUAL_TOL)
+    # Control: production draws on the same paths must fail the same comparison.
+    iid = runner.stream_spectrum_from_artifact(path, max_segments=11)
+    with pytest.raises(AssertionError):
+        _parity(retained, iid, line_tol=FOURIER_RESIDUAL_TOL)

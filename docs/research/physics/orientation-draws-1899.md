@@ -24,17 +24,27 @@ the three uniforms behind the roll and the two tilt shifts change:
 | `rolljit` | permuted, jittered strata | production counter |
 | `sobol` | scrambled Sobol, axis 1 | scrambled Sobol, axes 2 and 3 |
 
-Under `rolljit` and `sobol` each primary is marginally uniform, so the summed
-intensity stays unbiased. `rollmid` has a fixed stratum offset and is a
+Under `rolljit` and `sobol` each primary is jointly uniform in roll and both
+shifts, so the summed intensity stays unbiased. Peak and FWHM are not additive
+and carry no such guarantee. `rollmid` has a fixed stratum offset and is a
 diagnostic only.
 
 Write the score of a primary as
 $X = \mu + A(\text{path}) + B(o) + C(\text{path}, o)$ for orientation $o$.
-Paths are independent between primaries. Stratifying $o$ can therefore remove
-only $\operatorname{Var} B$, and the variance gain is at most
-$1/(1-\operatorname{Var}B/\operatorname{Var}X)$ at any budget. The limits are
-gain 1 when the score does not depend on the orientation alone, and an
-unbounded gain when it depends on nothing else.
+Assume that paths are independent between primaries, that the draws do not
+depend on the paths, that each primary is jointly uniform in its three draws,
+and that $N$ and $K$ are fixed with finite second moments. Every cross term then
+vanishes, even for dependent draws:
+
+$$\operatorname{Var}\bar X = \frac{\operatorname{Var}A+\operatorname{Var}C}{N}
++ \operatorname{Var}\Big(\tfrac1N\sum_i B(o_i)\Big).$$
+
+Coordination can therefore remove only $\operatorname{Var} B$, and the variance
+gain of an additive yield is at most
+$1/(1-\operatorname{Var}B/\operatorname{Var}X)$ at any budget. The gain is 1 when
+$\operatorname{Var}B=0$ and unbounded when $A=C=0$. For the centroid the bound
+holds only asymptotically, for its linearised score. It does not cover peak or
+FWHM.
 
 Primaries of one coordinated run are dependent. Uncertainty here comes only
 from whole runs with fresh transport and a fresh scramble. A per-primary
@@ -82,16 +92,29 @@ above 1 favours Sobol.
 | FWHM | not interpreted | 0.84 [0.59, 1.17] |
 | 50 eV bands, 500–1500 eV | 1.02–2.14, 14 of 20 resolved above 1 | 1.16–2.43, 13 of 20 resolved above 1 |
 
-- The fresh seeds alone confirm the yield gain at 65,536 primaries:
-  1.49 [1.16, 2.26].
+- **The measured yield ratios exceed their bound.** The frozen populations give
+  $\operatorname{Var}B = (4.61 \pm 0.09)\times10^{-3}$ of the squared mean. With
+  the per-primary variance of these ladders the bound is 1.29 at 16,384
+  primaries and 1.21 at 65,536. The bound column of the tail table scatters
+  more because its $\operatorname{Var}X$ is heavy-tailed.
+- In the same units, $N$ times the variance removed is 9.9 ± 2.6 and
+  11.1 ± 3.1, where at most 4.61 is possible. Each is about two standard errors
+  high, and the two budgets share seeds and paths, so they are not independent.
+  This looks like chance in heavy-tailed data, and the bootstrap intervals are
+  probably too narrow. **The supported yield gain is about 1.2, not 1.6 to 1.8.**
+- The fresh seeds alone give 1.49 [1.16, 2.26] at 65,536 primaries. That
+  supports a gain above 1 but not its size.
+- No bound was measured for the non-basal yield or the centroid, so their ratios
+  carry the same caution.
 - At 16,384 primaries the FWHM jumps between line maxima.
 - Roll-only strata gain a similar amount in yield on the first 64 seeds at
   65,536 primaries: 1.70 [1.15, 2.43] for midpoints and 1.30 [0.95, 1.73] with
   jitter, against 1.72 [1.14, 2.52] for Sobol. The joint draw is not resolved
-  from roll strata alone.
+  from roll strata alone. The midpoint and Sobol yield values also exceed the
+  bound.
 - Scoring time does not change (1.67 s and 1.74 s per run at 65,536 primaries).
 - At 1,048,576 primaries, 16 ROCm seeds give 1.29 [0.57, 3.29] for the yield.
-  The gain is not resolved there.
+  The gain is not resolved there. The bound is 1.20.
 - ROCm repeats the first ladder on the same seeds to a relative L1 of
   $4.7\times10^{-11}$. This is hardware parity, not further statistics.
 
@@ -124,7 +147,7 @@ line grid without the cache, and scores. Seeds 4001–4008 ran on CUDA, and
 | Grid points | 97,216–101,754 | 97,216–101,405 |
 | Runs stopped at the count limit, CUDA | 8 of 8 | 8 of 8 |
 | Whole-mass variance guard passed, CUDA | 3 of 8 | 3 of 8 |
-| Largest band relative standard error, CUDA | 1.04 % | 1.08 % |
+| Largest per-primary band relative standard error, CUDA | 1.04 % | 1.08 % |
 
 - Every run resolved a grid with no fallback transport. The arms chose the same
   grid for five of the eight CUDA seeds and differed by one 349-point step for
@@ -138,6 +161,7 @@ line grid without the cache, and scores. Seeds 4001–4008 ran on CUDA, and
 - CUDA and ROCm spectra agree to a relative L1 of $6\times10^{-11}$. On CPU, 64
   primaries scored in blocks of 16 and of 32 agree to $2\times10^{-8}$ in both
   arms.
+- The per-primary standard error does not describe the coordinated run.
 - No run hit its time limit.
 
 ## 30 keV orientation cost
@@ -173,8 +197,9 @@ $K=16$ unresolved, so it does not change the $K=64$ guidance.
 ## Conclusion
 
 - Do not promote coordinated draws at 30 keV: there is no gain.
-- At 300 keV, Sobol draws lower the yield and centroid variance by 1.6 to 2.0
-  at no scoring cost. Peak, FWHM and basal yield gain nothing resolved, and the
+- At 300 keV, Sobol draws lower the yield variance by a supported factor of
+  about 1.2 at no scoring cost. The larger measured ratios exceed the bound. The
+  centroid also improves, by an amount this pilot does not establish. Peak, FWHM and basal yield gain nothing resolved, and the
   adaptive guards pass no more often. Adoption would also need scramble-level
   uncertainty and a stop schedule validated for it, neither of which exists.
 - The remaining tails belong to the transport. Path-side variance reduction is
@@ -182,8 +207,8 @@ $K=16$ unresolved, so it does not change the $K=64$ guidance.
 
 ## Limits
 
-- Fixed budgets, opt-in check code and additive intensities only. $K>1$ was not
-  combined with a fiber roll.
+- Fixed budgets, opt-in check code and additive intensities only. $K>1$ with a
+  fiber roll has only small CPU identity checks and no variance measurement.
 - Two frozen-tail jobs each lost their fourth seed (104 to the time limit, 204
   to host memory). The table uses the three completed seeds of each.
 - An earlier tail job was cancelled after 30 minutes, and the first
@@ -191,8 +216,18 @@ $K=16$ unresolved, so it does not change the $K=64$ guidance.
   bands were grouped.
 - The first live jobs (25555 and 25556) saved atomic fluorescence in place of the
   crystal lines. Their spectra are void, and corrected jobs replaced them.
-- Checkpoint replay was not run with coordinated draws. Retained-population
-  rescoring and block splitting were.
+- Replay from a trajectory artifact was checked with coordinated draws on CPU
+  only, with eight primaries at 30 keV and $K=1$ and $3$.
+
+## Independent check
+
+A fresh-context check derived the sampling measure, the weighted sum and the
+bound before reading the code. Its own scalar reconstruction, one primary at a
+time, matches the injected path to a relative L1 of $6.6\times10^{-8}$ on whole
+spectra for both scenes, at $K=1$ and at $K=3$ or $5$. It found that the measured yield
+ratios exceed the bound, and the text above includes that correction. It did not
+cover GPU routes, line physics, or the timing and margin figures. It is not a
+sign-off.
 
 ## Evidence
 

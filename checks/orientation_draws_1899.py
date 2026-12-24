@@ -135,6 +135,9 @@ class VarianceSplit:
     ``X(path, o) = mean + A(path) + B(o) + C(path, o)``. Stratifying or
     scrambling ``o`` across independent paths can remove only ``var B``, so
     ``1 / (1 - var B / var X)`` bounds its variance gain at any budget.
+
+    Unbiased for independent panel points. The scrambled panels of ``tails``
+    inflate ``var B`` and ``var C`` by at most ``1 / (panel - 1)`` (1.6% at 64).
     """
 
     def __init__(self):
