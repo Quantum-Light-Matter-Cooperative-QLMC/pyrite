@@ -116,6 +116,16 @@ def propagate_vacuum(wavefront: OpticalWavefront, distance_m: float, *, xp=np):
     )
 
 
+def _apply_phase(out, phase_rad, xp):
+    """Multiply a private transverse field buffer by a unit-modulus pupil."""
+    phase = xp.asarray(phase_rad)
+    if phase.shape != out.shape[1:] or phase.dtype.kind == "c":
+        raise ValueError("phase_rad must be a real (ny, nx) phase")
+    if not bool(xp.all(xp.isfinite(phase)).item()):
+        raise ValueError("phase_rad must be finite")
+    out *= xp.exp(1j * phase)[None, :, :]
+
+
 def apply_pupil(
     wavefront: OpticalWavefront,
     *,
@@ -146,12 +156,7 @@ def apply_pupil(
             raise ValueError("amplitude transmission must be finite and between 0 and 1")
         out *= mask[None, :, :]
     if phase_rad is not None:
-        phase = xp.asarray(phase_rad)
-        if phase.shape != shape or phase.dtype.kind == "c":
-            raise ValueError("phase_rad must be a real (ny, nx) phase")
-        if not bool(xp.all(xp.isfinite(phase)).item()):
-            raise ValueError("phase_rad must be finite")
-        out *= xp.exp(1j * phase)[None, :, :]
+        _apply_phase(out, phase_rad, xp)
     if jones is not None:
         matrix = np.asarray(jones, dtype=complex)
         if matrix.shape != (2, 2) or not np.all(np.isfinite(matrix)):

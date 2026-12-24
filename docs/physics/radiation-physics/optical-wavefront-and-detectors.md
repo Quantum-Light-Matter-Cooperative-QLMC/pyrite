@@ -88,6 +88,33 @@ response, AC coupling, pulse trains and digitized counts are the separate
 operators below; integration gates, thermal recovery, shot noise and instrument
 polarization are not modeled.
 
+### Converting a collected spectrum
+
+Before calling `predict`, convert a photon density per unit of spectral
+coordinate $x$ to $\Phi(E)=\Phi_x(x)|dx/dE|$. This preserves the number
+of photons per pulse in corresponding intervals. Use vacuum wavelengths
+and ordinary frequency, with $h$ in eV s and $c$ in m/s.
+
+| Coordinate $x$ | Energy in eV | Multiply the density by |
+| --- | --- | --- |
+| Frequency $\nu$ in Hz | $h\nu$ | $1/h$ |
+| Wavelength $\lambda$ in m | $hc/\lambda$ | $\lambda/E$ |
+| Wavenumber $\sigma=1/\lambda$ in inverse metres | $hc\sigma$ | $1/(hc)$ |
+
+For photons per nm use $\lambda$ in nm in the multiplier and $hc$ in
+eV nm in the energy conversion. Reverse an increasing wavelength grid
+and its associated samples to obtain increasing energy. A dimensionless
+absorptance curve only needs the coordinate change and reordering.
+For bin totals, preserve each count and transform the bin edges before
+dividing by the new energy width. Check quadrature convergence separately
+when converting bin averages to nodal densities.
+
+The source already accounts for bunch charge. An exposure containing
+$M$ identical complete pulses collects $M U_{\rm absorbed}$ joules.
+Use the actual pulse count for a short gate. Repetition rate converts
+energy per pulse to average power. The temporal response below determines
+how overlapping pulses contribute to a voltage sample.
+
 Minimal *synthetic* use (these values are not a measured calibration):
 
 ```python
@@ -882,6 +909,51 @@ so a wide-angle s/p basis that rotates with observation direction is not
 silently identified with the instrument's wire-grid axes. This is an
 opt-in conservative approximation, not an arbitrary near-field polarimeter.
 
+For a known spatial phase at the input plane, pass a `SpectralPhasePupil`
+from the same module as `phase_pupil`. It applies the existing thin-pupil
+factor $\exp(+i\phi)$ to both transverse components of the realized field
+before vacuum propagation. A constant phase cancels from the coherency.
+A phase gradient changes the directions of the modes and can change the
+energy collected through an offset aperture.
+
+Supply unwrapped radians as a host array in (energy, y, x) order. Each
+map must match the corresponding photon energy, centred pixel grid and
+input plane exactly. To place the pupil downstream of the source, first
+use `propagate_screen_field` to reach that plane. The detector must lie
+farther downstream.
+
+```python
+from pyrite.montecarlo.spectrum.optical_interferometer_handoff import (
+    SpectralPhasePupil,
+    coherency_from_screen_fields,
+)
+
+pupil = SpectralPhasePupil(
+    energy_eV=energies, phase_rad=phase_maps,
+    dx_m=dx, dy_m=dy, z_m=pupil_z, provenance=map_source,
+)
+source = coherency_from_screen_fields(
+    fields, plane_z_m=detector_z, aperture=aperture,
+    phase_pupil=pupil, provenance=field_source,
+)
+```
+
+The handoff checks angular leakage before and after applying the phase
+and at the detector. It refuses adjacent phase steps of $\pi$ or more
+along either grid axis. Finer sampling and a larger window are still
+needed to check convergence. The map preserves transverse magnitude
+in the paraxial model. It cannot predict a lens response from a focal
+length or replace a high-angle vector boundary calculation. The scan
+records the map provenance and a SHA-256 digest of the grid and maps.
+
+The scan's `source_provenance` records the collecting plane in metres,
+aperture geometry (`null` for the full FFT cell), angular limit in radians,
+allowed angular leakage and relative flux tolerance. Each Jones chain
+also records its declared collection half-angle. These settings enter
+`model_configuration_sha256` even when two choices yield identical spectra.
+The caller still supplies the source description and must establish that
+the angles at the optical elements fall within their calibrated range.
+
 Important limitations: the current field handoff is for **true complex
 realizations**, not a sampled $N\gg M$ bunch's intensity-only self/pair
 expectation. Neither the interferometer nor the adapter constructs the missing
@@ -1446,6 +1518,16 @@ staging the test (tests are not included in `pyrite remote sync`):
 PYRITE_TEST_BACKEND=cuda pixi run -e nvidia pyrite-dev test \
   tests/montecarlo/spectrum/test_optical_cuda_parity.py --durations=0
 ```
+
+The [aperture refinement run](../../validation/check-records/optical-aperture-cuda.json)
+(SLURM 24110, RTX 5080) added
+`test_optical_interferometer_handoff.py::test_aperture_refinement_converges_in_calibrated_port_voltages`
+to those seven tests. Two opposite transverse modes pass through a rectangle,
+a synthetic lossy retarder and two identical calibrated channels. Doubling
+the samples per side from 32 to 64 to 128 reduces the error in the voltage
+sum by a factor of four at each step. At 128 the relative error is below
+0.00016. The CPU and CUDA checks compare each port separately at every
+resolution. This isolates spatial integration for the prescribed field.
 
 [Native-source hardware evidence](../../validation/check-records/optical-source-cuda.json)
 records 15 passing tests (SLURM 2279): eight source checks and the seven retained

@@ -1,0 +1,19 @@
+{
+  "evidence_kind": "CPU/CUDA parity and aperture refinement for synthetic calibrated port voltages",
+  "validation_ids": ["optical-wavefront-propagation", "optical-instrument-observable"],
+  "code_revision": "fc9da13a9a0c74289b7318c6d81b77aa752031b0",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {"job_id": 24110, "partition": "gpu-cuda"},
+  "log": "optical-aperture-cuda.txt",
+  "provenance": "Home directory replaced by /home/user. The scheduler record expired. Results come from the job log. Both staged tests and optical modules match the rebased branch at f56220e6b14745dc03baab23da52db9e2a6dd062.",
+  "test_sha256": {
+    "tests/montecarlo/spectrum/test_optical_cuda_parity.py": "22a46818ac65bc43d6618103ece926229ec3de89c84b1f862b5e6c928ed3a6c1",
+    "tests/montecarlo/spectrum/test_optical_interferometer_handoff.py": "ed1dee89b1b6a0d196bbd7d4eda3f3cba0ca9bb142e4de8b2e7a477877fc7e8a"
+  },
+  "result": {"passed": 8, "skipped": 0, "elapsed_seconds": 30.39},
+  "tolerance_basis": "FP64 individual port voltages at each mesh agree within 1e-11 relative plus 1e-12 times the analytic port sum in V. The midpoint port sum error decreases fourfold within 1% per doubling from 32 to 128 samples per side and is below 1.6e-4 at 128.",
+  "scope": "Opposite paraxial modes, aligned rectangular aperture, synthetic lossy retarder and two identical synthetic energy channels. No measured calibration, finite-source convergence or production tolerance is inferred."
+}

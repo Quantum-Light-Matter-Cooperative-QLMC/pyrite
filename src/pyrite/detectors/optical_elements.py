@@ -168,4 +168,7 @@ def apply_optical_elements(
         t = element.transfer(source.energy_eV)
         j = t @ j @ t.conj().transpose(0, 2, 1)
     chain = "; ".join(f"{x.element_id} sha256={x.response_sha256}" for x in elements)
-    return OpticalSpectralCoherency(source.energy_eV, j, f"{source.provenance} -> [{chain}]")
+    angle = float(collection_half_angle_rad)
+    return OpticalSpectralCoherency(
+        source.energy_eV, j, f"{source.provenance} -> [{chain}] collection_half_angle_rad={angle}"
+    )

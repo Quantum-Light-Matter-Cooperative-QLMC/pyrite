@@ -656,3 +656,64 @@ Findings 1 and 2 should be fixed before the row cites the slow-test convergence 
   serially at 1.04 GiB peak RSS.
 - Not run: the 1 THz Fig. 15 pitch halving (seven $1600^2$ sources). It needs
   more than 1 GiB and belongs on the remote box.
+
+## Spectral phase before collection (2026-12-23)
+
+Independent check of `SpectralPhasePupil` and `coherency_from_screen_fields` at `554e9d16d`.
+Start with the [vacuum transfer equation](../../research/physics/optical-ir-emission.md#propagation-detectors-and-observables)
+and a prescribed real phase delay $\phi$ at each positive frequency. With
+$e^{-i\omega t}$, delaying a component by $\tau$ gives the multiplier
+$e^{+i\omega\tau}$. Thus the thin scalar screen multiplies both transverse
+components by $e^{i\phi}$ before the spatial Fourier transform. This preserves
+V s/m and local transverse magnitude. A constant phase cancels in the Jones
+matrix, as does any scalar phase at zero propagation distance. At finite
+distance a ramp translates transverse wave numbers and changes the relative
+propagation phases. This argument assumes resolved paraxial modes and does
+not establish conservation of exact vector flux under arbitrary deflection.
+
+To isolate the polarization sign, take incident components
+$A(1,i e^{iqy}/2)$ with $q=2\pi/D$ for window height $D$ and set $\phi=-qy$.
+The outgoing transverse wave numbers are $-q$ and zero. With $k=\omega/c$
+and $\delta=k-\sqrt{k^2-q^2}$, the first component acquires the relative
+phase $-qy-\delta L$ after downstream distance $L$. For a centred rectangular
+aperture of area $S$ and height $D/2$, averaging over the illuminated rows
+gives a real factor $B$. The two-sided normalization derived above gives
+photons per eV per pulse at photon energy $E$ in joules, using $\hbar$ in eV s
+and vacuum impedance $Z_0$.
+
+$$
+J=\frac{S\lvert A\rvert^2}{\pi\hbar Z_0 E}
+\begin{pmatrix}
+1 & -i B e^{-i\delta L}/2 \\
+i B e^{i\delta L}/2 & 1/4
+\end{pmatrix},
+\qquad
+B=\frac{2}{N\sin(\pi/N)}.
+$$
+
+Here $N$ is the number of evenly spaced rows across the full window,
+divisible by four. Summing $e^{-iqy}$ at the central $N/2$ midpoints gives
+the geometric sum above, tending to $2/\pi$. Reversing the relative
+propagation phase reverses the real part of the cross term while leaving
+the trace unchanged.
+
+The implementation matches. `_apply_phase` uses the positive exponential
+on both components of a copy. `_field_coherency` propagates that field,
+conjugates the second component index in the area sum and divides by the
+photon energy converted to joules. The full-vector flux comparison uses the
+same modified input. Grid equality, neighbouring phase steps below $\pi$
+and angular support checks bound the accepted inputs. They cannot detect
+structure missing from the supplied samples. The detector must be strictly
+downstream, so zero distance here is a mathematical limit.
+
+For $D=48$ µm, $L=0.61$ mm, a square aperture of side $D/2$,
+$A=10^{-16}$ V s/m, 0.90 and 1.35 eV and $N=48,96$, the largest
+entrywise relative difference on CPU was below $6.6\times10^{-13}$.
+This comparison uses the discrete sum, so the remaining phase subtraction
+and FFT roundoff are separate from aperture discretization.
+
+The [CUDA record](../check-records/optical-phase-cuda.json) and
+[redacted log](../check-records/optical-phase-cuda.txt) cover a separate
+positive horizontal ramp and port voltages. The synthetic phase operation
+is rederived. The published anchor does not extend to hardware calibration,
+lens aberrations or production convergence.

@@ -76,7 +76,7 @@ def test_profiled_pulls_equal_marginal_covariance_chi_square():
     )
     kernel = _response_kernel(templates, shifts, instrument, detectors, 4_000_000)
     sigma = 230.0  # pulls stay inside their physical box: the identity holds
-    chi2, scale, _, predicted, pulls = _profile_at_sigma(
+    chi2, scale, _, _, pulls = _profile_at_sigma(
         sigma,
         templates,
         kernel,
@@ -105,7 +105,7 @@ def test_pulls_are_confined_to_physical_templates():
     scan = _scan(templates, instrument, detectors, shifts, 230.0)
     kernel = _response_kernel(templates, shifts, instrument, detectors, 4_000_000)
     for fit_scale in (False, True):
-        chi2, _, _, _, pulls = _profile_at_sigma(
+        _, _, _, _, pulls = _profile_at_sigma(
             200.0,
             templates,
             kernel,
