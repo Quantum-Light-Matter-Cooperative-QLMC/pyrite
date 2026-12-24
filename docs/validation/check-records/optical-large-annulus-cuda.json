@@ -1,0 +1,30 @@
+{
+  "evidence_kind": "Experimental single-case upstream PEC aperture dispatch on CUDA",
+  "validation_ids": [
+    "optical-finite-boundary-field",
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "2957671feed587da5cd1349a32336da680a7a43a",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25570,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-large-annulus-cuda.txt",
+  "provenance": "Home directory redacted. Staged script derived from test_optical_finite_case.py at the pinned revision. Use its transported fixture at 10000 keV and the configuration below. Compare run_case with planar TR disabled on CUDA to case_finite_screen_plane_convergence on CPU using the same seed and launch states.",
+  "test_sha256": {
+    "test_optical_large.py": "57f203f12c9868ab5a2182c1fabdba2059f0f929d5607c5011fc4a9808a2e067"
+  },
+  "result": {
+    "passed": 1,
+    "skipped": 0,
+    "elapsed_seconds": 20.36
+  },
+  "tolerance_basis": "FP64 device and host spectra compared to 1e-10 relative over 17 energies. Both must pass 2% pitch and 0.1% energy refinement. Prior job 25569 failed the energy criterion at 3/5/9 nodes (0.1443%). Only the energy mesh changed.",
+  "scope": "Eight 10 MeV primaries, seed 11, point bunch, 1 mm vacuum gap, concentric 11 to 22 um annulus. Detector 250 um away with 0.2 um square aperture centered at (2, 0) um. 240 pixels per side at 200 nm, refined to 100 and 50 nm. Uniform 1.20 to 1.28 eV with 5, 9 and 17 nodes. Numerical convergence and parity only."
+}

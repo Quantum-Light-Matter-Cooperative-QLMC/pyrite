@@ -339,10 +339,13 @@ class ApertureSpectralConvergence:
 
 def _pointwise(spectra):
     """Largest change over every consecutive level pair, scaled by the finer spectrum."""
+    from ..._backend import array_namespace
+
+    xp = array_namespace(*spectra)
     changes = []
     for coarse, fine in zip(spectra[:-1], spectra[1:], strict=True):
-        scale = float(np.max(np.abs(fine)))
-        changes.append(np.inf if scale == 0 else float(np.max(np.abs(fine - coarse))) / scale)
+        scale = float(xp.max(xp.abs(fine)))
+        changes.append(np.inf if scale == 0 else float(xp.max(xp.abs(fine - coarse))) / scale)
     return max(changes)
 
 

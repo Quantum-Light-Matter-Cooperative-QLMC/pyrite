@@ -1,0 +1,30 @@
+{
+  "evidence_kind": "Experimental single-case upstream PEC aperture dispatch on CUDA",
+  "validation_ids": [
+    "optical-finite-boundary-field",
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "2957671feed587da5cd1349a32336da680a7a43a",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25568,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-through-hole-cuda.txt",
+  "provenance": "Home directory redacted. The staged test ran outside the checkout. Its SHA-256 matches the pinned revision.",
+  "test_sha256": {
+    "tests/montecarlo/spectrum/test_optical_finite_case.py": "d5aee825a6ae4548bf173a0afe67813524a0188b2d2f362d292d9d8cf4b80d9b"
+  },
+  "result": {
+    "passed": 1,
+    "skipped": 0,
+    "elapsed_seconds": 43.12
+  },
+  "tolerance_basis": "FP64 device band agrees with host scoring at 1e-10 relative over nine energies. Both pass the same 2% pitch and 0.1% energy refinement thresholds. These thresholds describe the example only.",
+  "scope": "test_run_case_through_hole_from_launch_snapshots. Seed 11, eight scored 30 keV primaries, 10 um vacuum drift, 0.15 to 0.6 um annulus, offset 0.1 um square aperture 0.5 um away. Pitch 25, 12.5 and 6.25 nm. Energy 0.95 to 1.05 eV. Synthetic parity only. The hole is smaller than a wavelength."
+}

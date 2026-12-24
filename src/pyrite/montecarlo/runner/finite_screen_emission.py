@@ -2,10 +2,9 @@
 
 Unlike the planar-stack optical transition component, this adapter scores an
 *independently specified* circular ideal PEC source at the electron entrance.
-It neither modifies particle transport nor enters the production dispatcher,
-and it does not inherit the case X-ray photon-energy grid or detector model.
-The output has forward-vacuum-cone integrated photons/(eV pulse), not a
-finite-distance detector signal. Incoherent addition to planar TR on the same
+Single-case dispatch can return a separate direct Green disc or aperture observation.
+It uses its own optical grid and aperture and leaves transport unchanged.
+Incoherent addition to planar TR on the same
 physical interface would double-count the source.
 
 Each adapter accepts an explicit NumPy/CuPy ``xp`` for source generation and
@@ -16,17 +15,21 @@ remain host control; no electron transport or material model is changed.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from ..._backend import BACKEND
+from ..._backend import BACKEND, array_namespace
 from ..spectrum.optical_finite_bunch import (
     finite_screen_bunch_band,
     finite_screen_realization_field,
 )
-from ..spectrum.optical_finite_transport import entrance_pec_screens_from_crossings
+from ..spectrum.optical_finite_transport import (
+    _check_gap,
+    _pec_screens,
+)
 
 if TYPE_CHECKING:
     from ..spectrum.optical_finite_collection import FinitePlaneBunchBand
@@ -54,6 +57,7 @@ def _case_screens(
     min_formation_lengths,
     formation_energy_eV,
     formation_theta_max_rad,
+    upstream_gap_ang=None,
 ):
     from ..spectrum.transition_radiation_crossings import boundary_crossings
     from .transition_emission import case_layers
@@ -66,11 +70,12 @@ def _case_screens(
         float(case_charge), float(source.charge_pC), rtol=1e-12, atol=0.0
     ):
         raise ValueError("optical source charge disagrees with case bunch_charge_pc")
-    crossings = boundary_crossings(transport["segs"], case_layers(case))
-    # Unlike planar TR, every sampled history must have its own entrance.
-    # The adapter never mistakes absent histories for sampled zero fields.
-    return entrance_pec_screens_from_crossings(
-        crossings,
+    records = transport["segs"]
+    if upstream_gap_ang is None:
+        records = boundary_crossings(records, case_layers(case))
+    return _pec_screens(
+        records,
+        upstream_gap_ang=upstream_gap_ang,
         n_histories=count,
         outer_radius_m=outer_radius_m,
         inner_radius_m=inner_radius_m,
@@ -245,7 +250,9 @@ def case_finite_screen_plane_band(
     plane_z_m: float,
     aperture,
     jones_sp=None,
+    upstream_gap_ang: float | None = None,
     subpixel_core: bool = False,
+    detector_pitch_m: float | None = None,
     method: Literal["fft", "green"] = "fft",
     window_rtol: float | None = None,
     centre_xy_ang=(0.0, 0.0),
@@ -262,6 +269,11 @@ def case_finite_screen_plane_band(
     scorer never infers a detector from the case, or applies material Fresnel
     factors, finite source corrections, or optical QE by default.
 
+    For a separate annulus upstream of the slab, set upstream_gap_ang
+    to the positive vacuum separation in Angstroms. The direct Green
+    method uses incident launch snapshots, including slab misses. Each
+    primary must pass through the hole. Measure plane_z_m from the annulus.
+
     The angular acceptance of a finite detector cannot be inferred solely
     from its centre: an extended radiator drives a distribution of paths.
     Therefore a formation check requires a *user-supplied conservative*
@@ -269,7 +281,7 @@ def case_finite_screen_plane_band(
     aperture centre ray. Source uses #615 physical-population normalization.
 
     ``method="green"`` collects the summed realization with the non-periodic
-    Green sum at the source pitch, so ``nx, ny`` only need to enclose the
+    Green sum at detector_pitch_m (defaults to the source pitch), so ``nx, ny`` only need to enclose the
     screen. It returns ``None`` for the self, pair and form-factor moments,
     which it does not evaluate. The default ``"fft"`` has a periodic window
     whose error varies irregularly with energy and window size.
@@ -289,6 +301,10 @@ def case_finite_screen_plane_band(
         finite_screen_bunch_plane_band,
     )
 
+    if upstream_gap_ang is not None and (method != "green" or subpixel_core):
+        raise ValueError("upstream aperture requires point-sampled direct Green collection")
+    if detector_pitch_m is not None and method != "green":
+        raise ValueError("detector_pitch_m requires method='green'")
     if subpixel_core and method != "green":
         raise ValueError("subpixel core requires method='green'")
     energies = _check_plane_options(
@@ -315,17 +331,27 @@ def case_finite_screen_plane_band(
         min_formation_lengths=min_formation_lengths,
         formation_energy_eV=(float(energies[0]) if min_formation_lengths is not None else None),
         formation_theta_max_rad=formation_theta_max_rad,
+        upstream_gap_ang=upstream_gap_ang,
     )
     xp = BACKEND.xp if xp is None else xp
     grid: dict[str, Any] = dict(nx=nx, ny=ny, dx_m=dx_m, dy_m=dy_m, xp=xp)
     if method == "green":
         grid["subpixel_core"] = subpixel_core
-        photons, field = _green_flux(energies, screens, source, plane_z_m, aperture, grid)
+        pitch = dx_m if detector_pitch_m is None else detector_pitch_m
+        photons, field = _green_flux(energies, screens, source, plane_z_m, aperture, grid, pitch)
         configuration = _configuration(field, plane_z_m, aperture, None)
         configuration["model"] = "finite-pec-detector-plane-green-v1"
         if subpixel_core:
             configuration["sampling"]["source_core"] = "polar-lagrange-v1"
-        configuration["sampling"]["detector_pitch_m"] = float(dx_m)
+        if upstream_gap_ang is not None:
+            configuration["screen"] = dict(
+                upstream_gap_ang=float(upstream_gap_ang),
+                inner_radius_m=float(inner_radius_m),
+                outer_radius_m=float(outer_radius_m),
+                centre_xy_ang=list(map(float, centre_xy_ang)),
+                histories="primary launch snapshots",
+            )
+        configuration["sampling"]["detector_pitch_m"] = float(pitch)
         configuration["sampling"]["fft_boundary"] = "none; direct free-space Green sum"
         configuration["source_delay_spread_s"] = _delay_spread_s(screens)
         return FinitePlaneBunchBand(
@@ -370,7 +396,7 @@ def _delay_spread_s(screens):
     return float(t + np.hypot(x, y) / _C_M_S)
 
 
-def _green_flux(energies, screens, source, plane_z_m, aperture, grid):
+def _green_flux(energies, screens, source, plane_z_m, aperture, grid, pitch):
     """Non-periodic photons/eV of the summed realization, and its last field."""
     from ..spectrum.optical_finite_collection import collect_screen_green
 
@@ -382,18 +408,21 @@ def _green_flux(energies, screens, source, plane_z_m, aperture, grid):
                 field,
                 plane_z_m=plane_z_m,
                 aperture=aperture,
-                pitch_m=field.dx_m,
+                pitch_m=pitch,
                 max_interactions=65536,
+                to_host=False,
             ).photons_per_eV
         )
-    return np.array(photons), field
+    return grid["xp"].stack(photons), field
 
 
 def _check_window(band, energies, screens, source, aperture, rtol, grid):
     """Check the realized bunch against non-periodic propagation at each node."""
     errors = []
     for energy, estimate in zip(energies, band.collected_photons_per_eV_per_pulse, strict=True):
-        flux, _ = _green_flux([energy], screens, source, band.plane_z_m, aperture, grid)
+        flux, _ = _green_flux(
+            [energy], screens, source, band.plane_z_m, aperture, grid, grid["dx_m"]
+        )
         reference = float(flux[0])
         if not np.isfinite(reference) or reference <= 0:
             raise ValueError(f"FFT window check needs positive finite Green flux at {energy:g} eV")
@@ -421,17 +450,22 @@ class TransportedPlaneConvergence:
     pitch. Energies are trapezoidal, as in the pulse-energy detector.
 
     ``pitch_pointwise_change`` is the largest photons/eV change between any
-    two consecutive pitches, relative to the peak of the finer spectrum.
+    two consecutive joint pitches, relative to the peak of the finer spectrum.
+    The source and detector changes use the same metric with the other
+    pitch fixed at its base value. All three use every returned energy.
     ``energy_relative_change`` is the largest change of the integrated pulse
     energy between consecutive node counts. ``energy_phase_step_rad`` is the
-    largest interference phase between any two histories across one step of
-    the finest energy grid. The axes are not combined into a total error, and
+    upper bound on the arrival and vacuum intercept-path phase difference
+    per finest energy step. It does not bound extended-field propagation.
+    The axes are not combined into a total error, and
     ``band`` can differ from the finest pitch by the sum of the pitch steps.
     """
 
     band: FinitePlaneBunchBand
     pitch_rows: tuple[tuple[float, float], ...]
     energy_rows: tuple[tuple[int, float], ...]
+    source_pointwise_change: float
+    detector_pointwise_change: float
     pitch_pointwise_change: float
     energy_relative_change: float
     energy_phase_step_rad: float
@@ -440,7 +474,7 @@ class TransportedPlaneConvergence:
 
     @property
     def converged(self) -> bool:
-        """Both axes within tolerance and the bunch interference resolved.
+        """All axes within tolerance and the bunch interference resolved.
 
         Needs two refinements per axis. The point-sampled electron core makes
         the pitch axis non-monotone, so one small step can understate its
@@ -451,6 +485,8 @@ class TransportedPlaneConvergence:
         return (
             min(len(self.pitch_rows), len(self.energy_rows)) >= 3
             and self.pitch_pointwise_change <= self.pitch_rtol
+            and self.source_pointwise_change <= self.pitch_rtol
+            and self.detector_pointwise_change <= self.pitch_rtol
             and self.energy_relative_change <= self.energy_rtol
             and self.energy_phase_step_rad <= np.pi / 4
         )
@@ -479,8 +515,8 @@ def case_finite_screen_plane_convergence(
 ) -> TransportedPlaneConvergence:
     """Refine pitch and energy nodes of a transported direct Green band.
 
-    Each pitch step halves ``dx_m, dy_m`` and doubles ``nx, ny``, refining
-    source and detector pixels together. Each energy step inserts midpoints.
+    Halve source and detector pitches separately and together, keeping
+    the physical source window fixed. Each energy step inserts midpoints.
     ``options`` go unchanged to :func:`case_finite_screen_plane_band`, so the
     same histories and phases are scored at every level. The Green method is
     fixed because it has no periodic window. FFT window errors vary
@@ -516,11 +552,12 @@ def case_finite_screen_plane_convergence(
     for _ in range(refinements):
         finest = _with_midpoints(finest)
 
-    def score(energies, factor):
+    def score(factor, detector_factor):
         return case_finite_screen_plane_band(
             case,
             transport,
-            energies,
+            finest,
+            detector_pitch_m=dx_m / detector_factor,
             nx=nx * factor,
             ny=ny * factor,
             dx_m=dx_m / factor,
@@ -530,24 +567,37 @@ def case_finite_screen_plane_convergence(
         )
 
     def joules(energies, photons):
-        return float(np.trapezoid(photons * energies, energies)) * _E_CHARGE_C
+        density = photons * energies
+        return float(xp.sum((density[1:] + density[:-1]) * xp.diff(energies) / 2)) * _E_CHARGE_C
 
-    band = score(finest, 1)
-    photons = np.asarray(BACKEND.to_cpu(band.collected_photons_per_eV_per_pulse))
+    band = score(1, 1)
+    photons = band.collected_photons_per_eV_per_pulse
+    xp = array_namespace(photons)
+    grid = xp.asarray(finest)
     energy_rows = []
     for level in range(refinements + 1):
         nodes = slice(None, None, 2 ** (refinements - level))
-        energy_rows.append((finest[nodes].size, joules(finest[nodes], photons[nodes])))
-    spectra = [photons[:: 2**refinements]]
+        energy_rows.append((finest[nodes].size, joules(grid[nodes], photons[nodes])))
+
+    def spectrum(source_factor, detector_factor):
+        refined = score(source_factor, detector_factor)
+        return refined.collected_photons_per_eV_per_pulse
+
+    spectra, source_only, detector_only = [photons], [photons], [photons]
     for level in range(1, refinements + 1):
-        refined = score(base, 2**level)
-        spectra.append(np.asarray(BACKEND.to_cpu(refined.collected_photons_per_eV_per_pulse)))
+        factor = 2**level
+        source_only.append(spectrum(factor, 1))
+        detector_only.append(spectrum(1, factor))
+        spectra.append(spectrum(factor, factor))
     return TransportedPlaneConvergence(
         band=band,
         pitch_rows=tuple(
-            (float(dx_m) / 2**level, joules(base, values)) for level, values in enumerate(spectra)
+            (float(dx_m) / 2**level, joules(grid[:: 2**refinements], values[:: 2**refinements]))
+            for level, values in enumerate(spectra)
         ),
         energy_rows=tuple(energy_rows),
+        source_pointwise_change=_pointwise(source_only),
+        detector_pointwise_change=_pointwise(detector_only),
         pitch_pointwise_change=_pointwise(spectra),
         energy_relative_change=max(
             _relative_change(energy_rows[: level + 1]) for level in range(1, refinements + 1)
@@ -558,3 +608,44 @@ def case_finite_screen_plane_convergence(
         pitch_rtol=float(pitch_rtol),
         energy_rtol=float(energy_rtol),
     )
+
+
+def _validate_screen_request(case, options):
+    """Limit single-case scoring to joined primary histories on a slab."""
+    if not isinstance(options, Mapping):
+        raise TypeError("finite_screen must be a mapping of Green convergence options")
+    for key in (
+        "transition_radiation",
+        "channeling",
+        "adaptive_precision",
+        "groove_spacing_ang",
+        "cone_split",
+        "temporal_profile",
+    ):
+        if case.get(key) is not None:
+            raise ValueError(f"finite_screen does not support {key}")
+    if case.get("energy_model") != "midpoint":
+        raise ValueError("finite_screen requires midpoint transport clocks")
+    gap = options.get("upstream_gap_ang")
+    if gap is not None:
+        _check_gap(gap, options.get("inner_radius_m", 0.0), options.get("outer_radius_m", 0.0))
+    elif options.get("inner_radius_m", 0.0) != 0.0:
+        raise ValueError("aperture dispatch requires upstream_gap_ang")
+    if any(key in options for key in ("xp", "method", "subpixel_core", "detector_pitch_m")):
+        raise ValueError("finite_screen selects the active backend and Green sampling rule")
+
+
+def _score_screen_request(case, transport, options):
+    """Score once before spectrum retry can release or replace segments."""
+    result = case_finite_screen_plane_convergence(
+        case, transport, xp=None, subpixel_core=options.get("upstream_gap_ang") is None, **options
+    )
+    if not result.converged:
+        raise ValueError(
+            f"finite_screen failed refinement: source {result.source_pointwise_change:.4g}, "
+            f"detector {result.detector_pointwise_change:.4g}, joint pitch change {result.pitch_pointwise_change:.4g}, "
+            f"energy change {result.energy_relative_change:.4g}, "
+            f"phase step {result.energy_phase_step_rad:.4g} rad. "
+            "Use at least two refinements and resolve the source and energy grid."
+        )
+    return result

@@ -295,3 +295,96 @@ def test_transported_subpixel_flux_matches_resolved_point_source(transported):
     if BACKEND.name != "cpu":
         host = case_finite_screen_plane_band(case, transport, _ENERGY, method="green", **options)
         np.testing.assert_allclose(photons, host.collected_photons_per_eV_per_pulse, rtol=1e-10)
+
+
+def test_run_case_collects_separate_converged_pec_band(transported):
+    case, transport, source = transported
+    options = dict(
+        source=source,
+        energy_eV=_ENERGY,
+        outer_radius_m=_RADIUS_M,
+        plane_z_m=5e-7,
+        aperture=PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7),
+        centre_xy_ang=(-500.0, 500.0),
+        pitch_rtol=0.05,
+        energy_rtol=0.01,
+        **_GRID,
+    )
+    with pytest.raises(ValueError, match="transition_radiation"):
+        runner.run_case(case, finite_screen=options)
+    plain = dict(case)
+    del plain["transition_radiation"]
+    out = runner.run_case(plain, finite_screen=options)
+    check = out["finite_screen"]
+    assert check.converged
+    assert "spec_transition" not in out
+    assert check.band.configuration["sampling"]["source_core"] == "polar-lagrange-v1"
+    assert check.band.energy_eV.size == 9
+    assert isinstance(check.band.collected_photons_per_eV_per_pulse, BACKEND.array_type)
+    assert np.all(BACKEND.to_cpu(check.band.collected_photons_per_eV_per_pulse) > 0)
+
+    if BACKEND.name != "cpu":
+        host = case_finite_screen_plane_convergence(plain, transport, subpixel_core=True, **options)
+        assert host.converged
+        np.testing.assert_allclose(check.energy_rows, host.energy_rows, rtol=1e-10)
+        np.testing.assert_allclose(check.pitch_rows, host.pitch_rows, rtol=1e-10)
+        np.testing.assert_allclose(
+            BACKEND.to_cpu(check.band.collected_photons_per_eV_per_pulse),
+            host.band.collected_photons_per_eV_per_pulse,
+            rtol=1e-10,
+        )
+    with pytest.raises(ValueError, match="failed refinement"):
+        runner.run_case(plain, finite_screen=options | {"pitch_rtol": 1e-12, "refinements": 1})
+
+
+def test_run_case_through_hole_from_launch_snapshots(transported):
+    # Synthetic quadrature/parity fixture. The small hole does not qualify
+    # the physical-optics approximation at these wavelengths.
+    case, transport, source = transported
+    plain = dict(case)
+    del plain["transition_radiation"]
+    grid = dict(nx=64, ny=64, dx_m=2.5e-8, dy_m=2.5e-8)
+    aperture = PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=2e-7)
+    options = dict(
+        source=source,
+        energy_eV=[0.95, 1.0, 1.05],
+        outer_radius_m=6e-7,
+        inner_radius_m=1.5e-7,
+        upstream_gap_ang=1e5,
+        plane_z_m=5e-7,
+        aperture=aperture,
+        pitch_rtol=0.02,
+        energy_rtol=0.001,
+        **grid,
+    )
+    check = runner.run_case(plain, finite_screen=options)["finite_screen"]
+    assert check.converged
+    assert check.band.configuration["screen"]["upstream_gap_ang"] == 1e5
+    photons = check.band.collected_photons_per_eV_per_pulse
+    assert isinstance(photons, BACKEND.array_type)
+    # Replay with no material rows at all. This also compares CPU to the
+    # active device on every refined energy node.
+    snapshots = {k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
+    replay = dict(Ne_brem=8, segs=snapshots)
+    host = case_finite_screen_plane_convergence(plain, replay, **options)
+    assert host.converged
+    np.testing.assert_allclose(check.energy_rows, host.energy_rows, rtol=1e-10)
+    np.testing.assert_allclose(check.pitch_rows, host.pitch_rows, rtol=1e-10)
+    np.testing.assert_allclose(
+        BACKEND.to_cpu(photons), host.band.collected_photons_per_eV_per_pulse, rtol=1e-10
+    )
+    # A common vacuum flight time cancels from the flux of eight identical
+    # primaries. Compare to a single standalone annulus at the central node.
+    screen = PECCircularScreen(
+        outer_radius_m=6e-7,
+        inner_radius_m=1.5e-7,
+        beta_z=-np.sqrt(1 - (1 + 30 / 510.99895069) ** -2),
+    )
+    single = collect_screen_green(
+        circular_pec_transition_field(1.0, screen, **grid),
+        plane_z_m=5e-7,
+        aperture=aperture,
+        pitch_m=grid["dx_m"],
+    )
+    assert single.photons_per_eV > 0
+    assert float(photons[4]) == pytest.approx(64 * single.photons_per_eV, rel=1e-10, abs=0)

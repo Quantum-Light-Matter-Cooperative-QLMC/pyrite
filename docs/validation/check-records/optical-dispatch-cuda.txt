@@ -1,0 +1,36 @@
+JobID             State ExitCode    Elapsed
+------------ ---------- -------- ----------
+25567         COMPLETED      0:0   00:00:49
+25567.batch   COMPLETED      0:0   00:00:49
+66182f426b94de732537831ca8c687db5530e2e3
+a549759c0d4f19b76f492f512f1b416dba27317bce88c28ff5fa597415b80f96  /home/user/runs/616-66182f426b94/test_optical_finite_case.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+✔ The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/66182f426b94/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 1 item
+
+../../../../runs/616-66182f426b94/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band PASSED [100%]
+
+=============================== warnings summary ===============================
+../../../../runs/616-66182f426b94/test_optical_finite_case.py:44
+  /home/user/runs/616-66182f426b94/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+30.24s call     runs/616-66182f426b94/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band
+10.20s setup    runs/616-66182f426b94/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band
+
+(1 durations < 0.005s hidden.  Use -vv to show these durations.)
+======================== 1 passed, 1 warning in 43.29s =========================

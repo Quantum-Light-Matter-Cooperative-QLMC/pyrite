@@ -229,8 +229,8 @@ class FinitePlaneCollection:
 
     energy_eV: float
     z_m: float
-    spectral_energy_j_per_eV: float
-    photons_per_eV: float
+    spectral_energy_j_per_eV: Any
+    photons_per_eV: Any
     polarization: str
     configuration: dict = field(default_factory=dict)
 
@@ -347,6 +347,7 @@ def collect_screen_green(
     aperture: PlaneAcceptance,
     pitch_m: float,
     max_interactions: int = 2_000_000,
+    to_host: bool = True,
 ) -> FinitePlaneCollection:
     """Collected signed normal energy through ``aperture`` without FFT images.
 
@@ -362,7 +363,8 @@ def collect_screen_green(
     (:func:`finite_aperture_spectral_convergence`). Apertures narrower than one
     pixel are refused. The source must be compact
     (zero on the window border). Cost is O(source pixels x aperture points);
-    no Jones analyzer is applied.
+    no Jones analyzer is applied. With to_host=False both signed results
+    remain zero-dimensional arrays on the field backend for band reduction.
 
     Validation: optical-wavefront-propagation
     """
@@ -398,18 +400,18 @@ def collect_screen_green(
     )
     electric, magnetic = _green_fields(field, points, max_interactions)
     sz = xp.real(electric[:, 0] * magnetic[:, 1].conj() - electric[:, 1] * magnetic[:, 0].conj())
-    energy = float(
-        xp.sum(sz * xp.asarray(weights[rows, cols])) * pitch_m * pitch_m / (np.pi * _HBAR_EV_S)
-    )
+    flux = xp.sum(sz * xp.asarray(weights[rows, cols])) * pitch_m * pitch_m / (np.pi * _HBAR_EV_S)
+    energy = float(flux) if to_host else xp.asarray(flux)
     configuration = _configuration(field, plane_z_m, aperture, None)
     configuration["model"] = "finite-pec-detector-plane-green-v1"
     configuration["sampling"]["detector_pitch_m"] = float(pitch_m)
     configuration["sampling"]["fft_boundary"] = "none; direct free-space Green sum"
+    photons = energy / (field.energy_eV * _E_CHARGE_C)
     return FinitePlaneCollection(
         energy_eV=field.energy_eV,
         z_m=float(plane_z_m),
         spectral_energy_j_per_eV=energy,
-        photons_per_eV=energy / (field.energy_eV * _E_CHARGE_C),
+        photons_per_eV=photons if to_host else xp.asarray(photons),
         polarization="total",
         configuration=configuration,
     )

@@ -355,7 +355,10 @@ def test_plane_convergence_separates_axes_and_keeps_largest_step(monkeypatch):
         result, pitch_rtol=0.10, energy_rtol=0.10, pitch_rows=result.pitch_rows[:2]
     ).converged
     # One finest-energy band at base pitch supplies every energy level.
-    assert [(n, kw["nx"]) for n, kw in calls] == [(9, 64), (3, 128), (3, 256)]
+    assert len(calls) == 7
+    assert all(n == 9 for n, _ in calls)
+    assert result.detector_pointwise_change == 0
+    assert result.source_pointwise_change == result.pitch_pointwise_change
     for _, kwargs in calls:
         assert kwargs["method"] == "green"
         assert kwargs["nx"] * kwargs["dx_m"] == pytest.approx(6.4e-6)
@@ -483,3 +486,36 @@ def test_delay_spread_adds_arrival_range_and_intercept_travel_time():
 def test_green_collection_refuses_aperture_below_one_pixel(aperture):
     with pytest.raises(ValueError, match="narrower than one detector pixel"):
         collect_screen_green(_field(), plane_z_m=_Z, aperture=aperture, pitch_m=1e-7)
+
+
+def test_pitch_errors_cannot_cancel_at_inserted_energy(monkeypatch):
+    """Joint refinement and all original energy nodes give exact agreement."""
+
+    def fake_band(case, transport, energies, **kwargs):
+        source = kwargs["dx_m"]
+        detector = kwargs.get("detector_pitch_m", source)
+        values = np.ones_like(energies)
+        values[energies == 1.25] *= source / detector
+        return SimpleNamespace(
+            collected_photons_per_eV_per_pulse=values,
+            configuration={"source_delay_spread_s": 0.0},
+        )
+
+    monkeypatch.setattr(runner, "case_finite_screen_plane_band", fake_band)
+    result = runner.case_finite_screen_plane_convergence({}, {}, [1.0, 2.0], **_GRID, **_TOLERANCES)
+    assert not result.converged
+    assert result.pitch_pointwise_change == 0
+    assert result.source_pointwise_change == pytest.approx(0.5)
+    assert result.detector_pointwise_change == pytest.approx(0.5)
+
+
+def test_green_flux_can_stay_on_field_backend():
+    field = circular_pec_transition_field(_ENERGY, _screen(), xp=BACKEND.xp, **_GRID)
+    options = dict(plane_z_m=_Z, aperture=_aperture(), pitch_m=2e-7)
+    host = collect_screen_green(field, **options)
+    device = collect_screen_green(field, to_host=False, **options)
+    for name in ("photons_per_eV", "spectral_energy_j_per_eV"):
+        scalar = getattr(device, name)
+        assert isinstance(scalar, BACKEND.array_type) and scalar.shape == ()
+        assert isinstance(getattr(host, name), float)
+        np.testing.assert_allclose(BACKEND.to_cpu(scalar), getattr(host, name), rtol=1e-12)

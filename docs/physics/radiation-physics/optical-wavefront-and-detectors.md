@@ -825,10 +825,19 @@ separately. Set `pitch_rtol` and `energy_rtol` explicitly:
 ```
 
 `converged` needs at least two refinements and compares the largest change
-on each axis with its own tolerance. It also requires
-`result.energy_phase_step_rad` to be at most $\pi/4$. This is the largest
-interference phase between two histories across one step of the finest energy
-grid, from their arrival times and intercepts. Without that condition, two
+on each axis with its tolerance. At every returned energy, the runner
+halves the source pitch alone, the detector pitch alone and both together.
+The other pitch stays at its base value during each independent check.
+This catches errors that cancel when the pitches change together.
+Each of `source_pointwise_change`, `detector_pointwise_change` and
+`pitch_pointwise_change` (joint) must meet `pitch_rtol`. Each change is
+scaled by the peak of the finer spectrum. The joint `pitch_rows` still
+report pulse energies on the original energy nodes.
+
+The runner also requires
+`result.energy_phase_step_rad` to be at most $\pi/4$. This bounds the
+phase increment from arrival times and vacuum paths between intercepts on the finest energy
+grid. Extended screens can add further delays. Without that condition, two
 electrons 82.7 fs apart passed a 1% energy tolerance with twice the true pulse
 energy. `result.band` is the finest energy grid at the base pitch and can go to
 `detect`. It can differ from the finest pitch by the sum of the pitch steps.
@@ -861,8 +870,70 @@ transverse speed at most 10% of the normal speed. For a trajectory through
 a hole keep point sampling. Refine the pitch to resolve the propagation
 distance, wavelength and aperture even when using the polar rule.
 
-Each pitch step costs 16 times more. The check does not cover history count,
+At fixed energy count, halving one pitch multiplies the approximate
+Green interaction count by four. Halving both multiplies it by 16. The check does not cover history count,
 electron transport or the PEC source model.
+
+### Single-case disc observation
+
+For a fixed midpoint case with joined histories, `run_case` can score the
+same entrance crossings before ordinary X-ray scoring. The experimental
+`finite_screen` keyword takes a mapping. For example, given a 30 keV
+point bunch with eight scored physical electrons and planar TR disabled,
+
+```python
+from pyrite.montecarlo.runner import run_case
+from pyrite.montecarlo.spectrum.optical_finite_collection import PlaneAcceptance
+from pyrite.montecarlo.spectrum.optical_transition import OpticalBunchSource
+
+options = dict(
+    source=OpticalBunchSource.realization(8 * 1.602176634e-7, "eight physical electrons"),
+    energy_eV=[0.8, 1.0, 1.2],
+    outer_radius_m=2e-6,
+    plane_z_m=5e-7,
+    aperture=PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7),
+    centre_xy_ang=(-500.0, 500.0),
+    nx=64,
+    ny=64,
+    dx_m=1e-7,
+    dy_m=1e-7,
+    pitch_rtol=0.05,
+    energy_rtol=0.01,
+)
+report = run_case(case, finite_screen=options)["finite_screen"]
+photons_per_eV_per_pulse = report.band.collected_photons_per_eV_per_pulse
+```
+
+This uses the active backend, direct Green collection and subpixel integration.
+The runner raises `ValueError` if any refinement check or the phase
+check fail. The example tolerances apply to this mesh study only. For
+unconverged diagnostics use `case_finite_screen_plane_convergence` directly.
+The output is transient. The runner never adds it to a directional spectrum
+or saves it in a checkpoint. It refuses planar TR, shard sums, adaptive
+sampling, channeling, grooved entrances, cone splitting and temporal profiles.
+
+### Through-hole diffraction radiation
+
+To place a separate annular PEC screen in vacuum before the target, supply
+both `inner_radius_m` and `upstream_gap_ang` in the same mapping. Use a
+positive gap in ångströms and a hole radius strictly between zero and the
+outer radius. The screen lies at slab coordinate $z=-g$ for gap $g$.
+Measure the detector distance `plane_z_m` from the screen toward the
+upstream vacuum. The hole removes the singular core, so the runner uses
+point sampling on the metal. Resolve both rims and the detector aperture.
+
+The first `Ne_brem` launch snapshots include primaries that miss the
+downstream slab. No material crossing is required. For a unit flight
+direction $u$ the straight path to the launch plane is $L=g/u_z$.
+Subtract $L u$ from the launch position and $L/\beta$ from the arrival
+clock in ångströms of light travel before rotating into screen coordinates.
+Every projected intercept must lie strictly inside the hole. Any requested
+straight-path or formation-length minimum must fit within that vacuum drift.
+
+This approximation assumes uniform motion and no upstream fields or
+scattering. It leaves the downstream target intact and omits its optical
+response. Use hole and screen radii and rim clearances much larger than
+the wavelength. Mesh convergence alone cannot establish this regime.
 
 **Remaining evidence gates:** wavelength-dependent detector measurements and
 noise, source/grid/FFT-padding/acceptance convergence studies, comparison with
@@ -1549,9 +1620,8 @@ laws, weights and crossing extraction remain host control. `collect_cone`
 returns a host float by default; `to_host=False` retains its scalar on device.
 Band arrays can feed `predict_batch` without downloading the spectrum.
 
-These source kernels extend the bounded ideal-PEC operator; they do not wire
-it into the automatic production dispatcher or add self-consistent screen
-scattering/material response. Plane aperture masks and quadrature nodes
+The single-case disc observation dispatches these kernels without adding
+self-consistent screen scattering or material response. Plane aperture masks and quadrature nodes
 are built on the host and uploaded. Large complex field arrays stay on the
 device during propagation and collection; validation checks and final scalar
 fluxes synchronize with the host. The interferometer handoff now keeps its
