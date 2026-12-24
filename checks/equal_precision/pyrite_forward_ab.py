@@ -3,14 +3,14 @@
 import argparse
 import os
 import resource
-import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
-from egsnrc_adapter import TRANSMITTED_ENERGY, resolve, sha256, write_json
+from egsnrc_adapter import TRANSMITTED_ENERGY, resolve, write_json
 from pyrite_adapter import table_provenance, transport_scores
 
+from pyrite._util.hashing import file_sha256
 from pyrite.montecarlo.transport import TransportLUTConfig, _simulate_trajectories
 from pyrite.perf._spectral_primary import (
     admit_populations,
@@ -21,6 +21,7 @@ from pyrite.perf._spectral_primary import (
     reduce_block,
 )
 from pyrite.perf.comparison import spectral_bin_indices, spectral_comparison_record
+from pyrite.validation.check_records import _revision_for
 from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
 from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
 from pyrite.xsgen.sbethe.catalog import resolve_composition_table
@@ -117,8 +118,8 @@ def run(request, reference, output, histories):
             controls=controls,
             tables=tables,
             cpu_affinity=sorted(os.sched_getaffinity(0)),
-            revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-            adapter_sha256=sha256(Path(__file__)),
+            revision=_revision_for(Path(__file__).resolve().parents[2]),
+            adapter_sha256=file_sha256(Path(__file__)),
             block_primaries=500,
             timing_boundary="serial transport and scoring with no explicit warm-up",
         ),
@@ -152,7 +153,9 @@ def run(request, reference, output, histories):
     population_statistics(record)
     write_json(output / "evidence.json", record)
     files = sorted(output.iterdir())
-    (output / "SHA256SUMS").write_text("".join(f"{sha256(path)}  {path.name}\n" for path in files))
+    (output / "SHA256SUMS").write_text(
+        "".join(f"{file_sha256(path)}  {path.name}\n" for path in files)
+    )
 
 
 def main():

@@ -224,6 +224,42 @@ inputs and integrated yields. The defaults are 48 PyRITE and 500,000 Geant4
 histories per scene for fresh measurements. PyRITE uses a pilot quadrature
 rule. Treat the figure as a visual pilot.
 
+### Review the six-scene D profiles
+
+The [attempt index](forward-profiles-2bs.csv) retains all 18 Geant4
+profiles (array 22843), 18 failed PyRITE startups (22850, missing CUDA
+headers) and 18 successful PyRITE retries (22886). The failed attempts
+share the retried population IDs and contribute no measured primaries.
+The archive covers Si and W at 300 keV, 1 MeV and 10 MeV, 0.10 CSDA
+range, 10 mm width, single scattering, 30° cone and 10 keV floor.
+Geant4 used 28 CPU threads on a Ryzen 9 9950X3D at `c78dcd48b26a`.
+PyRITE used an RTX 5080 at `4006a89e70e6`. The warm intervals are
+exploratory. No speed or equivalence verdict follows from these profiles.
+
+Set `archive` to the original `1666-six-c78dcd48b26a` directory. Use
+a fresh output path. The review verifies the pinned inventory, checks
+the effective Geant4 angular model and PyRITE rule, and reassembles
+each successful population before exporting the measurements.
+
+```bash
+bench=checks/geant4_performance
+out=scratch/six-scene-review
+pixi run --locked python "$bench/review_forward_profiles.py" "$archive" "$out"
+(cd "$out" && sha256sum -c SHA256SUMS)
+```
+
+`attempts.csv` reports integrated escape yield and escaped energy (keV)
+per incident electron with primary-level standard errors, diagnostics,
+seeds, peak memory in bytes and warm seconds. Read large seeds as text
+to preserve every digit. Device memory was sampled across the device.
+`spectra.csv` gives absolute bin totals per incident electron and marginal
+standard errors with edges in keV and as fractions of beam energy.
+`residuals.csv` subtracts Geant4 from PyRITE at each matching request,
+repeat label and bin. The streams are independent. Observed zeros in
+sparse bins do not establish a physical zero. Each PyRITE repeat used
+only 32, 16 or 4 primaries in ascending energy order. These escape-only
+records cannot establish source–escape covariance or survival ratios.
+
 ## Bounded spectral recording (#1663)
 
 `geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660
@@ -1403,7 +1439,8 @@ the NIST tungsten count and photon energy totals were within 1.1 combined
 standard errors of both baselines. Silicon B was sparse.
 
 - After CPU account and offline-runtime preflight, stage EGSnrc v2026
-  and the standalone scorer using the [pinned build and commands](../equal_precision/README.md#egsnrc-arm).
+  and the standalone scorer using the [pinned build](../equal_precision/README.md#egsnrc-arm)
+  and [NIST workflow smoke](../equal_precision/README.md#nist-workflow-smoke).
   Inventory the source pin, compiler and options, scorer binary, runtime
   libraries, NIST data, catalog and lock. Run one bound CPU workflow smoke
   with 200 W primaries for A and 200 for B at ESTEPE 0.05. Verify the NIST
@@ -1542,6 +1579,15 @@ Archived profiling sets with no digest still use timing-boundary admission.
   of the profiling repeats' largest shard counts. A successful submission
   carries `evidence`, `elapsed_s` and its adapter's `timing_boundary`.
   The report retains all planned repeats, including absent and failed runs.
+  Profiles must use the pilot's exact score layout and bin edges. Each
+  sized scenario gives the rounded primary and shard totals across repeats,
+  total warm seconds, the break-even budget in seconds per primary and
+  any exceeded limits. These are per-arm estimates before scheduler charges.
+  The held-out `resources` summary sums admitted intervals and takes peak
+  host and device bytes across repeats. A missing repeat or peak leaves
+  the budget check incomplete. Any observed breach still reports
+  `over-budget`. Check this disposition separately from achieved precision
+  and physical equivalence. Failed attempts need separate site accounting.
   Set `saturation_n` to `null` for an exploratory timing ladder without an
   established saturation count. The plan keeps measured rates, memory and
   pilot precision forecasts. Timed scenarios and confirmation counts require

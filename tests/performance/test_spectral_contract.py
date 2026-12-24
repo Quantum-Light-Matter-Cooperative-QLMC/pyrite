@@ -248,3 +248,54 @@ def test_2bs_anchor_matches_pinned_base_amendment(tmp_path):
     (tmp_path / MANIFEST.name).write_text(json.dumps(base))
     with pytest.raises(ValueError, match="base contract digest"):
         load_spectral_manifest(tmp_path / amendment.name)
+
+
+def test_six_scene_profiles_retain_failed_attempts_and_2bs_populations():
+    import csv
+    from collections import Counter
+
+    design = load_spectral_manifest(MANIFEST.with_name("forward-spectral-2bs.json"))
+    with MANIFEST.with_name("forward-profiles-2bs.csv").open() as source:
+        rows = list(csv.DictReader(source))
+    completed = [row for row in rows if row["status"] == "profiling-only"]
+    failed = [row for row in rows if row["status"] == "failed-cuda-headers"]
+    assert len(rows) == 54 and len(completed) == 36 and len(failed) == 18
+    assert len({row["population_sha256"] for row in completed}) == 36
+    assert all(not row["warm_s"] and not row["n"] for row in failed)
+    assert Counter(row["population_sha256"] for row in failed) == Counter(
+        row["population_sha256"] for row in completed if row["arm"] == "pyrite"
+    )
+    expected = set()
+    for material in ("silicon", "tungsten"):
+        for energy in (300, 1000, 10000):
+            request = resolve_spectral_request(
+                design,
+                f"spectral-v1-{material}-{energy}kev-tr0.1-0deg",
+                "D",
+                "ss",
+                width_mm=10,
+                half_angle_deg=30,
+                score_floor_keV=10,
+            )
+            expected.update(
+                (request["request_sha256"], arm, repeat)
+                for arm in ("geant4", "pyrite")
+                for repeat in ("r0", "r1", "r2")
+            )
+    assert {(row["request_sha256"], row["arm"], row["repeat"]) for row in completed} == expected
+
+
+def test_profile_review_rejects_an_unpinned_archive(tmp_path):
+    (tmp_path / "SHA256SUMS.all").write_text("")
+    result = subprocess.run(
+        [
+            sys.executable,
+            MANIFEST.with_name("review_forward_profiles.py"),
+            tmp_path,
+            tmp_path / "review",
+        ],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode and "original six-scene archive" in result.stderr
+    assert not (tmp_path / "review").exists()

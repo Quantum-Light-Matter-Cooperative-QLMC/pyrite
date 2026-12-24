@@ -71,7 +71,10 @@ def _validate_profiling_repeats(repeats, pilot):
         prof = _open(run["population"])
         if (
             prof["role"] != "profiling"
-            or any(prof[key] != pilot[key] for key in ("scene", "arm"))
+            or any(
+                prof[key] != pilot[key]
+                for key in ("scene", "arm", "edges_keV", "exact", "fine", "projections")
+            )
             or run["n"] != sum(row["count"] for row in prof["shards"])
         ):
             raise ValueError("timing repeat must bind a separate, matching profiling population")
@@ -158,6 +161,11 @@ def _timing(config, pilot):
     return dict(timing, status="ok", seconds_per_primary=max(rates), capacity=min(capacities))
 
 
+def _exceeded(limits, seconds, host, device):
+    usage = dict(budget_s=seconds, max_host_bytes=host, max_device_bytes=device)
+    return [key for key, value in usage.items() if value is not None and value > limits[key]]
+
+
 def _scenario(n, timing, limits, repeats, batches, *, allow_split):
     saturation = timing["saturation_n"]
     capacity = timing["capacity"]
@@ -167,15 +175,22 @@ def _scenario(n, timing, limits, repeats, batches, *, allow_split):
     histories = per_batch * batches
     seconds = histories * timing["seconds_per_primary"]
     max_n = limits["max_n"]
-    if (
-        per_batch > shards_per_batch * capacity
-        or (max_n is not None and histories > max_n)
-        or repeats * seconds > limits["budget_s"]
-        or timing["host_bytes"] > limits["max_host_bytes"]
-        or timing["device_bytes"] > limits["max_device_bytes"]
-    ):
-        return dict(status="over-budget", n=histories, seconds_per_repeat=seconds)
-    scenario = dict(status="planned", n=histories, seconds_per_repeat=seconds, batch_n=per_batch)
+    exceeded = _exceeded(limits, repeats * seconds, timing["host_bytes"], timing["device_bytes"])
+    if per_batch > shards_per_batch * capacity:
+        exceeded.append("shard_capacity")
+    if max_n is not None and histories > max_n:
+        exceeded.append("max_n")
+    scenario = dict(
+        status="over-budget" if exceeded else "planned",
+        exceeded=exceeded,
+        n=histories,
+        seconds_per_repeat=seconds,
+        batch_n=per_batch,
+        total_n=repeats * histories,
+        total_shards=repeats * batches * shards_per_batch,
+        total_s=repeats * seconds,
+        budget_s_per_primary=limits["budget_s"] / (repeats * histories),
+    )
     if shards_per_batch > 1:
         scenario["shards_per_batch"] = shards_per_batch
     return scenario
@@ -472,8 +487,29 @@ def _held_out(row, admitted, plan):
         for pop in row["confirmation"].get(scenario, []):
             submission = admitted.get(pop["sha256"])
             repeats.append(_assess_repeat(pop, submission, core, targets))
-        result[scenario] = dict(forecast=forecast, repeats=repeats)
+        review = dict(forecast=forecast, repeats=repeats)
+        if repeats:
+            review["resources"] = _observed_resources(repeats, plan["options"]["limits"])
+        result[scenario] = review
     return result
+
+
+def _observed_resources(repeats, limits):
+    """Compare admitted warm intervals and peaks with the whole arm budget."""
+    seconds = math.fsum(row["elapsed_s"] for row in repeats if "elapsed_s" in row)
+    peaks = {
+        key: max((row[key] for row in repeats if key in row), default=None)
+        for key in ("peak_memory_bytes", "peak_device_bytes")
+    }
+    complete = all("elapsed_s" in row and peaks.keys() <= row.keys() for row in repeats)
+    exceeded = _exceeded(limits, seconds, peaks["peak_memory_bytes"], peaks["peak_device_bytes"])
+    return dict(
+        status="over-budget" if exceeded else "within-budget" if complete else "incomplete",
+        complete=complete,
+        elapsed_s=seconds,
+        exceeded=exceeded,
+        **peaks,
+    )
 
 
 def _assess_repeat(pop, submission, core, targets):
@@ -483,11 +519,17 @@ def _assess_repeat(pop, submission, core, targets):
     if evidence["status"] != "ok":
         return dict(population=pop["sha256"], status=evidence["status"], reason=evidence["reason"])
     elapsed = _positive(submission["elapsed_s"], "held-out seconds")
+    peaks = {
+        key: _integer(submission[key], key, zero=key == "peak_device_bytes")
+        for key in ("peak_memory_bytes", "peak_device_bytes")
+        if key in submission
+    }
     result = spectral_precision(evidence, core, targets, elapsed_s=elapsed)
     yield_rse = result["metrics"].get("integrated", {}).get("rse")
     return dict(
         population=pop["sha256"],
         elapsed_s=elapsed,
         yield_fom=1.0 / (elapsed * yield_rse**2) if yield_rse else None,
+        **peaks,
         **result,
     )

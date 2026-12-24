@@ -636,7 +636,7 @@ export EGS_HOME=/absolute/path/to/egsnrc-build/
 mkdir -p "${EGS_HOME}pyrite_slab" "${EGS_HOME}bin/linux"
 cp checks/equal_precision/egsnrc/{Makefile,pyrite_slab.cpp} "${EGS_HOME}pyrite_slab/"
 cp "${HEN_HOUSE}user_codes/egs_app/array_sizes.h" "${EGS_HOME}pyrite_slab/"
-make -C "${EGS_HOME}pyrite_slab"
+make -C "${EGS_HOME}pyrite_slab" > "${EGS_HOME}build.log" 2>&1
 ```
 
 Reproduce the native scoring smokes with one 200-primary batch per setting.
@@ -687,6 +687,68 @@ identity binds the parent request and EGSnrc's runtime and ESTEPE settings.
 The native timings include process initialization and raw output. Use the
 cross-engine workload, numerical-convergence, precision and timing gates
 before reporting a speed ratio.
+
+### NIST workflow smoke
+
+Use the pinned Linux build above, a fresh namespace and the staged
+`runtime-cpu` interpreter. Keep the compiler versions, complete build
+log and both configuration files with the runtime. From the clean pinned
+deployment, run the following in Bash after the offline preflight. Add
+`--reserve path/to/population.json` for each previous EGSnrc population,
+including prior pilots and reserved streams. The audit covers the supplied
+history and all 26 proposed RANMAR pairs.
+
+```bash
+set -euo pipefail
+./preflight
+runner=checks/equal_precision/egsnrc_campaign.py
+root="${SCRATCH:?}/${site_run_id:?}"
+build=(--source "$egsnrc_root" --config "$EGS_CONFIG"
+       --binary "${EGS_HOME}bin/linux/pyrite_slab" --build-log "${EGS_HOME}build.log")
+digest=$("$PYRITE_PILOT_PYTHON" "$runner" plan "$root" --namespace "1661/$site_run_id" \
+    "${build[@]}")
+printf '%s  plan.json\n' "$digest"
+```
+
+Review `plan.json` and save its printed file digest separately. The smoke
+uses one worker, one W 100 keV A and one B batch with 200 primaries each,
+NIST and ESTEPE 0.05. The 24 proposed Si/W comparison batches are listed
+for sizing only. The launcher can execute only the smoke. Confirm site
+account, limits and archive access before submission. Supply the site's
+CPU account, partition and QOS in the Bash array `site_flags`.
+
+```bash
+sbatch "${site_flags[@]}" --output="$root/slurm-%j.log" \
+    checks/equal_precision/egsnrc-smoke.sbatch "$root" --sha256 "$digest" "${build[@]}"
+```
+
+For a local rehearsal replace the submission with
+`taskset -c "$cpu" "$PYRITE_PILOT_PYTHON" "$runner" smoke "$root" --sha256 "$digest" "${build[@]}"`
+on one permitted logical CPU, using a separate namespace. On retry keep
+the plan, digest and root. Each complete directory is verified before
+skipping it. Hidden attempt directories remain available for diagnosis.
+A damaged completed shard stops the retry. Recover it from a verified
+copy before proceeding.
+
+After completion, save the Slurm log, queue and accounting records with
+the two receipts. Record allocated CPU slots, elapsed time, step MaxRSS
+and charged node-hours separately. Receipt RSS values are process and
+child high-water marks through each check. Native wall seconds include
+startup and output. Verify the archive on a compatible Linux runtime
+using the same deployment and original plan digest.
+
+```bash
+"$PYRITE_PILOT_PYTHON" "$runner" verify "$root" --sha256 "$digest" > "$root/report.json"
+mkdir "${archive:?}/$site_run_id"
+cp -a "$root/." "$archive/$site_run_id/"
+"$PYRITE_PILOT_PYTHON" "$runner" verify "$archive/$site_run_id" --sha256 "$digest" \
+    | cmp "$root/report.json" -
+```
+
+Verification replays both raw logs through the native control and terminal
+checks, reconstructs the primary scores and checks the complete shard
+inventory. Keep the site forecast and owner approval separate from this
+startup result.
 
 ### Paired A/B pilot
 

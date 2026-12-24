@@ -113,3 +113,127 @@ estar::egsEstar: Formula is W with fraction 183.85
     bh = make_population(request, {}, 0.05, 8, 1, "test/brems")
     nist = make_population(request, {"brems_cross_sections": "NIST"}, 0.05, 8, 1, "test/brems")
     assert bh["scene"] != nist["scene"]
+
+
+@pytest.fixture
+def campaign(adapter, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "egsnrc_adapter", SimpleNamespace(**adapter))
+    return runpy.run_path(str(ADAPTER.with_name("egsnrc_campaign.py")))
+
+
+def test_campaign_reserves_native_pairs_before_any_smoke(campaign, monkeypatch):
+    freeze = campaign["freeze"]
+    identity = {"brems_cross_sections": "NIST"}
+    plan = freeze("local/1661", identity, [])
+    assert plan == freeze("local/1661", identity, [])
+    assert plan["comparison_released"] is False
+    smoke = plan["smoke"]
+    assert [row["name"] for row in smoke] == ["tungsten-100-A", "tungsten-100-B"]
+    assert all(row["population"]["shards"][0]["count"] == 200 for row in smoke)
+    proposal = plan["comparison_proposal"]
+    assert len({(row["name"], row["estepe"]) for row in proposal}) == 8
+    counts = [s["count"] for row in proposal for s in row["population"]["shards"]]
+    assert counts == [10_000] * 24
+    pairs = {tuple(pair) for row in smoke + proposal for pair in row["seeds"]}
+    assert len(pairs) == 26
+    assert (
+        smoke[1]["population"]["edges_keV"]
+        == campaign["egs"].resolve("tungsten", "B")["fine_edges_keV"]
+    )
+    prior = smoke[0]["population"]
+    with pytest.raises(ValueError, match="reused primary substream"):
+        freeze("local/1661", identity, [prior])
+    original = campaign["egs"].seed_pair
+
+    def reuse(namespace, stream):
+        return (
+            smoke[0]["seeds"][0]
+            if namespace == "other/smoke/tungsten-100-B/nist/0.05"
+            else original(namespace, stream)
+        )
+
+    monkeypatch.setattr(campaign["egs"], "seed_pair", reuse)
+    with pytest.raises(ValueError, match="RANMAR pair"):
+        freeze("other", identity, [prior])
+
+
+def test_smoke_rechecks_native_records_and_resumes_only_missing_cells(
+    campaign, tmp_path, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+
+    egs = campaign["egs"]
+    identity = {"brems_cross_sections": "NIST"}
+    plan = campaign["freeze"]("local/test", identity, [])
+    args = SimpleNamespace(
+        root=tmp_path, binary=tmp_path / "scorer", source=tmp_path, config=tmp_path / "linux.conf"
+    )
+    execute = campaign["execute"]
+    monkeypatch.setitem(execute.__globals__, "runtime", lambda _: {})
+    with pytest.raises(ValueError, match="runtime differs"):
+        execute(args, plan)
+    monkeypatch.setitem(execute.__globals__, "runtime", lambda _: identity)
+    calls = []
+
+    def native(command, **kwargs):
+        request = (kwargs["cwd"] / "request.egsinp").read_text()
+        i = int("pyrite score creation = 1" in request)
+        calls.append(i)
+        if i == 1 and len(calls) == 2:
+            raise RuntimeError("interrupted")
+        seed = plan["smoke"][i]["seeds"][0]
+        assert f"initial seeds = {seed[0]} {seed[1]}" in request
+        ecut = egs.total_mev(10)
+        rho = egs.resolve("tungsten", "A")["scene"]["density_g_cm3"]
+        log = f"""PYRITE audit {egs.REST_MEV} {ecut} 0.001 {rho} 0.1 1 1 1 0
+PYRITE transport {ecut} 0.11 0.05 1000000 1 0
+initial seeds = {seed[0]} {seed[1]}
+iunrst: 3
+iaprim: 0
+Brems cross sections    NIST
+Brems angular sampling    KM
+Atomic relaxations    Off
+Number of electron CH steps: 0
+estar::egsEstar: Formula is W with fraction 183.85
+"""
+        kwargs["stdout"].write(
+            log + "".join(f"PYRITE terminal {k} stopped 0\n" for k in range(1, 201))
+        )
+
+    monkeypatch.setitem(
+        egs.run_shard.__globals__, "subprocess", SimpleNamespace(run=native, STDOUT=-2)
+    )
+    monkeypatch.setitem(campaign["collect"].__globals__, "allocation_bytes", lambda: 4096 * 1024**2)
+    system = SimpleNamespace(sched_getaffinity=lambda _: {0, 1}, environ={})
+    monkeypatch.setitem(execute.__globals__, "os", system)
+    monkeypatch.setitem(egs.run_shard.__globals__, "os", system)
+    monkeypatch.setitem(execute.__globals__, "cpu_identity", lambda cpu: {"core": cpu})
+    with pytest.raises(ValueError, match="one bound worker"):
+        execute(args, plan)
+    system.sched_getaffinity = lambda _: {0}
+    with pytest.raises(RuntimeError, match="interrupted"):
+        execute(args, plan)
+    execute(args, plan)
+    execute(args, plan)
+    assert calls == [0, 1, 1]
+    directory = tmp_path / "tungsten-100-B"
+    report = campaign["inspect"](directory, plan, plan["smoke"][1])
+    assert report["n"] == 200 and report["means"]["source_yield"] == 0
+    data = directory / "population.json"
+    data.write_text(json.dumps(plan["smoke"][0]["population"]))
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        execute(args, plan)
+    assert calls == [0, 1, 1]
+
+
+def test_paired_forward_entrypoint_imports():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, ADAPTER.with_name("pyrite_forward_ab.py"), "--help"], check=True
+    )

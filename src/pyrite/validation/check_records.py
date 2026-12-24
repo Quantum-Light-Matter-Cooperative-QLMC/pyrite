@@ -53,10 +53,12 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/geant4_performance/absorbing_plan.py": (),  # #1601 planning only
     "checks/geant4_performance/geant4_spectral.py": (),  # #1663 tally adapter, no claim
     "checks/geant4_performance/compare_forward_spectra.py": (),  # #1666 pilot figure only
+    "checks/geant4_performance/review_forward_profiles.py": (),  # #1666 archived profiles
     "checks/geant4_performance/spectral_tally.py": (),  # #1663 tally reader and merge
     "checks/beam_entry_rqmc_1898.py": (),  # #1898 fixed-budget pilot
     "checks/code_duplication.py": (),  # #1467 code-health report, no physics claim
     "checks/geant4_performance/benchmark_pilot.py": (),  # #1661 engineering smoke only
+    "checks/equal_precision/egsnrc_campaign.py": (),  # #1661 NIST workflow and retry audit
     "checks/geant4_performance/generate_convergence_table.py": (),  # #1041 retained generation only
     "checks/geant4_performance/prepare_convergence_resources.py": (),  # #1041 planning only
     "checks/geant4_performance/summarize_convergence_pilot.py": (),  # #1041 planning only
