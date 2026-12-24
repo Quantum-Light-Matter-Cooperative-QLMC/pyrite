@@ -824,13 +824,18 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 ### Candidate comparisons outside the scheduled CPU recipes
 
 - **Si frozen phonons.** Use the [Si oracle budget](../docs/validation/channeling/cr-density-matrix-split-operator-abtem.md)
-  of 0.004 absolute for bands 0–3. On the lab host run
-  `checks/abtem_channeling_oracle.py run --axis-index 11 --sampling 0.0125 --seed 504 --configs 0 16 --out si.npz`
-  with the remaining Si(110) defaults, then
-  `checks/abtem_channeling_oracle.py compare si.npz --bands 4 --dz 25 --tolerance 0.004 --out si.json`.
-  Require a single revision, 16 distinct configurations, all four bands and
-  depths through 10,000 Å. Preserve the capture command alongside the file
-  because the archive omits the configuration indices. The ledger specifies
+  of 0.004 absolute for bands 0–3. Job 25535 on `0cb4164c2436` took
+  165–170 minutes per configuration on the lab CPU partition. Save each
+  configuration separately so a timeout costs at most one capture. Set
+  `PYRITE_SOURCE_REVISION` to the pinned deployment SHA for both steps.
+  Run `pixi run --as-is -e py314 python checks/abtem_channeling_oracle.py run --axis-index 11 --sampling 0.0125 --seed 504 --configs "$i" "$((i+1))" --out "cfg-$i.npz"`
+  for each index 0–15 with the remaining Si(110) defaults, then
+  `pixi run --as-is -e py314 python checks/abtem_channeling_oracle.py compare cfg-{0..15}.npz --require-configs 16 --bands 4 --dz 25 --tolerance 0.004 --out si.json`
+  in Bash. Check the report for the pinned geometry, four separate bands
+  and depths through 10,000 Å. The strict mode requires each index once,
+  matching revisions and finite populations on the full configured grid.
+  Older archives lack indices and remain diagnostic without this option.
+  The ledger specifies
   16 configurations while the fine-grid table labels its anchor as eight.
   Keep this a separate measurement until that provenance is reconciled.
 - **Kephart occupation lengths.** The [channeling ledger](../docs/validation/ledger-channeling.md)
