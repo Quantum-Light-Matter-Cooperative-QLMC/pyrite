@@ -1,0 +1,58 @@
+{
+  "evidence_kind": "Finite-screen simulation dispatch, complex fields and collected flux on CUDA",
+  "validation_ids": [
+    "optical-finite-boundary-field",
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "cb4c111665a90f14b4e56379e010855799272022",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25577,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-simulate-cuda.txt",
+  "provenance": "Home paths redacted. The committed test_simulate_dispatches_converged_screen cases use seed 11 and check that X-ray arrays and case identity are unchanged. The staged test_optical_public_large.py uses the same point-bunch scene at 10000 keV. It compares CPU case_finite_screen_plane_convergence with CUDA simulate using the settings below. The CPU annulus replay receives only primary launch snapshots. Git range-diff identified a patch-equivalent rebase during the job. The source tree, staged test hashes, pyproject.toml and pixi.lock match the pinned deployment.",
+  "test_sha256": {
+    "test_optical_finite_case.py": "d92580e33b7884391ebc3437eea8a6fad12e952926f17becdf934313030bd302",
+    "test_optical_public_large.py": "b638b47c583e9027405e3ba16a78d2d3bf26ccee69014c879ffb501bf59359c1"
+  },
+  "result": {
+    "passed": 4,
+    "skipped": 0,
+    "elapsed_seconds": 281.27,
+    "warnings": "Both staged modules emitted an unregistered slow marker warning.",
+    "annulus": {
+      "comparisons": 119,
+      "phase_step_rad": 0.025716457416611656,
+      "joint_pitch_change": 0.0042119411280596595,
+      "energy_change": 0.0003613897816070735,
+      "max_relative_flux_difference": 8.881784197001252e-15,
+      "peak_scaled_differences": {
+        "base_source_E": 4.41383391e-16,
+        "detector_E": 6.67452603e-14,
+        "detector_H": 6.35720612e-14
+      }
+    },
+    "disc": {
+      "comparisons": 119,
+      "phase_step_rad": 0.02963161068457062,
+      "joint_pitch_change": 0.0036025808977324897,
+      "energy_change": 1.1941400733104248e-05,
+      "max_relative_flux_difference": 7.438494264988549e-15,
+      "peak_scaled_differences": {
+        "base_source_E": 2.82529419e-15,
+        "detector_E": 9.46549166e-14,
+        "detector_H": 1.10031978e-13
+      }
+    }
+  },
+  "tolerance_basis": "Extend the earlier annulus FP64 1e-10 relative flux tolerance to the pulse integrals. For each complex vector array divide the maximum absolute difference by the CPU peak to accommodate nulls. The 1e-10 threshold is far below the 2% pitch and 0.1% energy refinement limits. This checks arithmetic agreement only.",
+  "scope": "Eight 10 MeV primaries, seed 11. A 22 um radius disc with subpixel integration at the entrance and a point-sampled 11 to 22 um annulus 1 mm upstream, both concentric. A 0.2 um square aperture centered at (2, 0) um, 250 um from each screen. Source grid 240 pixels per side at 200 nm, refined to 100 and 50 nm. Uniform 1.20 to 1.28 eV with 5, 9 and 17 nodes. The two 30 keV tests cover an off-centre disc with an energy retry and a synthetic subwavelength hole. Numerical checks only. No measured comparison or general physical-optics qualification.",
+  "comparison": "Capture the inputs and outputs of _green_fields without modifying them. Match CPU and CUDA by photon energy, source pitch and detector coordinates. Compare complex source E at base source pitch and detector E and H at every combination. Seven meshes per energy comprise the base plus two halvings each of source alone, detector alone and both together. The log gives source-only and detector-only peak changes, joint pitch and energy rows in joules per pulse, then joint pitch and energy relative changes.",
+  "rebased_revision": "d8a0c5d6016334d3db5e153560d72a7deba3d886"
+}
