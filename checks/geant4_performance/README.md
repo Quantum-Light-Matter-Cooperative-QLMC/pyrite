@@ -1542,6 +1542,15 @@ Archived profiling sets with no digest still use timing-boundary admission.
   of the profiling repeats' largest shard counts. A successful submission
   carries `evidence`, `elapsed_s` and its adapter's `timing_boundary`.
   The report retains all planned repeats, including absent and failed runs.
+  Profiles must use the pilot's exact score layout and bin edges. Each
+  sized scenario gives the rounded primary and shard totals across repeats,
+  total warm seconds, the break-even budget in seconds per primary and
+  any exceeded limits. These are per-arm estimates before scheduler charges.
+  The held-out `resources` summary sums admitted intervals and takes peak
+  host and device bytes across repeats. A missing repeat or peak leaves
+  the budget check incomplete. Any observed breach still reports
+  `over-budget`. Check this disposition separately from achieved precision
+  and physical equivalence. Failed attempts need separate site accounting.
   Set `saturation_n` to `null` for an exploratory timing ladder without an
   established saturation count. The plan keeps measured rates, memory and
   pilot precision forecasts. Timed scenarios and confirmation counts require

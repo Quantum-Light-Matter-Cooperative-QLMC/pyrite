@@ -872,3 +872,73 @@ def test_pyrite_replay_shards_match_direct_reduction_and_refuse_drift():
             bin_edges_eV=eV,
             seed=pyrite_seed("pyrite-pilot", "s0"),
         )
+
+
+def test_spectral_plan_binds_profile_layout_and_audits_actual_repeat_budget():
+    pilot, _ = _evidence(_population("a", "pilot", "variance", 100))
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=2,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-limits",
+        limits=dict(budget_s=2.0, max_n=None, max_host_bytes=200, max_device_bytes=0),
+    )
+    core = _core([pilot])
+    timing = _timing("a")
+    run = timing["timing_repeats"][0]
+    pop = run["population"]
+    run["population"] = freeze_population(
+        **{
+            key: pop[key]
+            for key in (
+                "scene",
+                "arm",
+                "namespace",
+                "role",
+                "exact",
+                "fine",
+                "shards",
+                "projections",
+            )
+        },
+        edges_keV=[1, 2, 6, 10],
+    )
+    with pytest.raises(ValueError, match="matching profiling"):
+        plan_spectral_resources([pilot], core, options, {"a": timing})
+
+    plan = plan_spectral_resources([pilot], core, options, {"a": _timing("a")})
+    arm = plan["arms"]["a"]
+    forecast = arm["scenarios"]["fixed_n"]
+    assert forecast["total_n"] == 800
+    assert forecast["total_shards"] == 8
+    assert forecast["total_s"] == pytest.approx(1.6)
+    assert forecast["budget_s_per_primary"] == pytest.approx(2.0 / 800)
+    submissions = [
+        dict(
+            evidence=_evidence(pop, seed=910 + i)[0],
+            timing_boundary=timing["timing_boundary"],
+            elapsed_s=1.0,
+            peak_memory_bytes=200,
+            peak_device_bytes=0,
+        )
+        for i, pop in enumerate(arm["confirmation"]["fixed_n"])
+    ]
+
+    def result():
+        return analyze_spectral_confirmation(plan, submissions)["arms"]["a"]["fixed_n"]
+
+    assert result()["resources"]["status"] == "within-budget"
+    del submissions[0]["peak_memory_bytes"]
+    assert result()["resources"]["status"] == "incomplete"
+    submissions[0].update(elapsed_s=1.1, peak_memory_bytes=201, peak_device_bytes=1)
+    observed = result()
+    assert observed["resources"]["exceeded"] == ["budget_s", "max_host_bytes", "max_device_bytes"]
+    assert observed["resources"]["status"] == "over-budget"
+    assert observed["resources"]["elapsed_s"] == pytest.approx(2.1)
+    assert observed["repeats"][0]["peak_memory_bytes"] == 201
+    assert observed["repeats"][0]["metrics"]["integrated"]["rse"] > 0
+    submissions.pop()
+    assert result()["resources"]["exceeded"] == ["max_host_bytes", "max_device_bytes"]
+    assert result()["repeats"][1]["status"] == "missing"
