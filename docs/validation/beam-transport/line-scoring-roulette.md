@@ -317,6 +317,48 @@ and checks all targets after each seed from 16 onward. Repeated checks
 give no coverage guarantee. This outer benchmark leaves the production
 adaptive sampling restrictions in place.
 
+### How rare histories affect the basal widths
+
+The benchmark averages the RMS widths of individual 128-primary runs.
+To measure the width of the accumulated spectrum, pool the spectra first.
+Each run contributes its yield times the sum of its squared width and the
+squared distance of its centroid from the pooled centroid. Divide the sum
+by the total yield and take the square root. This retains the contribution
+of bright runs whose lines lie far from the pooled centroid.
+
+The table uses all seeds through each arm’s own stopping point in array
+25491. Each range spans four arms and three repeats. The jackknife
+recomputes the pooled width after omitting each seed in turn. The original
+thresholds apply only to the mean of the run widths.
+
+| Beam | Reflection | Mean run width (eV) | Pooled width (eV) | Pooled width jackknife SE (eV) |
+| --- | --- | ---: | ---: | ---: |
+| 30 keV | 002 | 242.9–255.1 | 244.1–256.6 | 2.5–4.1 |
+| 30 keV | 004 | 525.0–556.2 | 528.6–561.6 | 6.0–9.7 |
+| 300 keV | 002 | 142.2–165.4 | 183.0–202.7 | 12.5–29.5 |
+| 300 keV | 004 | 266.0–309.2 | 349.2–442.2 | 37.1–63.7 |
+
+At 30 keV the two widths differed by at most 1.2% within each comparison.
+At 300 keV the pooled width exceeded the mean run width by 19–34% for
+002 and 26–50% for 004. These descriptive errors cannot establish
+sequential coverage or a time advantage.
+
+Two selected 300 keV runs show how a low-energy contribution can dominate
+the squared deviations about a run’s centroid. In analog seed 524, primary
+92 supplied 14.8% of 004 yield and 84.5% of its second central moment.
+Its largest contribution to that moment was in the 560 eV bin. In split
+seed 273, copies of primary 40 alone supplied 74.8% of the 004 moment.
+The same parents dominated with roulette enabled. These examples identify
+individual contributions without estimating their frequency.
+
+Run `pixi run --locked python -m checks.orientation_widths_1535 STOP.json`
+on each saved joint benchmark file. For the two replays, add
+`--trace analog --seed 524` to the repeat starting at 401 or
+`--trace split --seed 273` to the repeat starting at 273. Use `roulette`
+and `combined` respectively to check the same seeds with thinning.
+The CPU replay checks each reflection’s yield, centroid and RMS width
+against the saved values after folding the exact bin integrals by primary.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.
