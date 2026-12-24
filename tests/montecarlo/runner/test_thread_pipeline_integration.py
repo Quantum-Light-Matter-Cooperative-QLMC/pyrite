@@ -205,6 +205,31 @@ def lazy_cupyx(tmp_path, monkeypatch, integrated):
     return module
 
 
+@pytest.mark.parametrize("backend", ["cuda", "rocm", "cpu", "sycl"])
+def test_direct_score_releases_first_payload_after_lazy_import(tmp_path, monkeypatch, backend):
+    from pyrite.montecarlo.runner import case_driver
+
+    module = _install_lazy_cupyx(tmp_path / "cupyx.py", _DEFERRED_IMPORT, monkeypatch)
+    lazy_type = type(module)
+    monkeypatch.setattr(case_driver, "BACKEND", SimpleNamespace(name=backend))
+    monkeypatch.setattr(runner, "_TIMING", False)
+
+    def score(case, payload, record_timing):
+        if backend in ("cuda", "rocm"):
+            _ = module.__doc__  # first device gather touches cupyx
+        return {"count": payload["segs"]["rows"].size}
+
+    monkeypatch.setattr(case_driver, "_spectrum_case_impl", score)
+    rows = np.arange(4)
+    watch = ref(rows)
+    result = runner._spectrum_case({}, {"segs": {"rows": rows}})
+    del rows
+    assert result["count"] == 4
+    assert watch() is None
+    if backend in ("cpu", "sycl"):
+        assert type(module) is lazy_type
+
+
 def test_lazy_import_in_scoring_pins_first_payload(integrated, lazy_cupyx, monkeypatch):
     # The mechanism itself: an import completed under scoring keeps its frames.
     for name in ("_poisoned", "_lease", "_owner"):

@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from ..._backend import BACKEND
+from ..._backend import BACKEND, CUPY_BACKENDS
 from ..._device_access import guard_runner_entry, guard_scoring_entry
 from ..._device_constants import case_constants_scope
 from ..._math_mode import with_case_math_mode
@@ -52,6 +52,7 @@ from ..transport._photon_geometry import layer_composition
 from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry, _case_slab
+from ._lazy_device_imports import _complete_lazy_device_imports
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
 from .block_transport import guard_transport_phase, transport_case_blocks
 from .case_tables import (
@@ -923,6 +924,10 @@ def _spectrum_case(case, tp, record_timing=False):
     segments ``tp`` (from _transport_case). Runs in the main process, so only one
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
+    # Direct scores bypass pipeline startup. Isolate deferred import tracebacks
+    # before the first device gather can pin this transport payload (#2177).
+    if BACKEND.name in CUPY_BACKENDS:
+        _complete_lazy_device_imports(strict=False)
     case = _adaptive.realized_case(case, tp)
     if "assembly_digest" in tp:
         if getattr(case.get("abs_layers"), "digest", None) != tp["assembly_digest"]:
