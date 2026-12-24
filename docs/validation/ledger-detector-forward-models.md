@@ -189,15 +189,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `eaglexo-energy-redistribution`
 
-- **Claim:** in photon-counting mode the detected density $S(E)\,\mathrm{QE}(E)$ is convolved with one Gaussian whose FWHM is the grid median of `si-counting-resolution`
+- **Claim:** in photon-counting mode each source node contributes its $S(E)\,\mathrm{QE}(E)$ density times its cell width, redistributed with the Gaussian FWHM of that incident energy
 - **Code:** `detectors/eaglexo_response.py::EagleResponse.apply`
-- **Source:** linear detector response; `eaglexo-quantum-efficiency`; `detector-gaussian-blur`
-- **Assumptions:** the resolution is effectively constant over the supplied grid; one photon per cluster; $\sigma$ resolved by the grid
-- **Limiting cases:** with `resolve_energy=False` the output is exactly $S\,\mathrm{QE}$
-- **Status:** rederived
-- **Checks:** median width and conserved detected mass for a line at 4 keV
-- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_eagle_energy_redistribution_uses_one_grid_median_width`
-- **Notes:** The constant width departs from the physical $\mathrm{FWHM}(E)$ on wide grids. On a uniform 100 eV–20 keV grid the median is 158 eV, against 62 eV at 1 keV and 219 eV at 20 keV; logarithmic nodes over the same range give 70 eV. The result therefore changes with grid extent and node spacing. On graded grids the kernel is not renormalized, so detected mass grows when cells exceed about $1.5\sigma$: a 600 eV-wide feature at 15 keV gains 13 % on 1000 logarithmic nodes and more than doubles on 500. Tracked in [#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172). Affects only the opt-in `resolve_energy=True` mode. Fresh-context derivation matches (2026-12-23); [derivation](detectors/eaglexo-energy-redistribution.md).
+- **Source:** [linear detector response](../physics/detectors/detector-response.md), `eaglexo-quantum-efficiency`, `si-counting-resolution` and `detector-gaussian-blur`
+- **Assumptions:** isolated single-photon clusters, Fano and read noise, midpoint cells on the incident grid
+- **Limiting cases:** disabling resolution gives exactly $S\,\mathrm{QE}$. An isolated, well-resolved line far from the edges has its own FWHM regardless of grid extent.
+- **Status:** anchored
+- **Checks:** 1 and 15 keV lines at two upper grid limits, detected mass and both tails on a 500-node logarithmic grid
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::{test_eagle_energy_redistribution_uses_source_width,test_eagle_graded_grid_keeps_detected_mass_and_source_tails}`
+- **Notes:** Only the opt-in `resolve_energy=True` mode redistributes photons. Coarse cells preserve mass but may undersample the line profile. See the [derivation](detectors/eaglexo-energy-redistribution.md).
 
 ## `eaglexo-collected-charge`
 
@@ -213,15 +213,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `detector-gaussian-blur`
 
-- **Claim:** spectral blur is convolution with a unit-area Gaussian of $\sigma=\mathrm{FWHM}/(2\sqrt{2\ln2})$, with the mass blurred beyond the grid edges reported separately
-- **Code:** `detectors/response.py::{convolve_detector,_gaussian_outside_mass}`; `detectors/spec.py::LegacyEDS`
-- **Source:** normalized Gaussian convolution; midpoint cells of the [energy-grid semantics](../physics/radiation-physics/energy-grid-semantics.md)
-- **Assumptions:** one width at all energies; zero flux outside the grid; $\sigma$ resolved by the grid
-- **Limiting cases:** a narrow line becomes a Gaussian of the requested FWHM
-- **Status:** filtered
-- **Checks:** mass inside plus outside; mean and width on uniform and graded grids
-- **Anchor:** `tests/detectors/test_detector_physics_limits.py::test_gaussian_blur_keeps_mass_mean_and_width`
-- **Notes:** Discrete mass balance is approximate at the edge (tested to 2e-3) because the kernel is sampled at nodes and the outside mass uses exact Gaussian tails. The uniform path truncates the kernel at four sigma. On graded grids the sampled kernel is not renormalized, so mass grows when cells exceed about $1.5\sigma$ ([#2172](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2172)).
+- **Claim:** Gaussian redistribution with $\sigma=\mathrm{FWHM}/(2\sqrt{2\ln2})$ conserves source mass including both tails on graded grids by normalizing each sampled column to the analytic in-window probability
+- **Code:** `detectors/response.py::{convolve_detector,_graded_response_kernel,_normalize_columns,_redistribute_gaussian,_gaussian_outside_mass}` and `detectors/spec.py::LegacyEDS`
+- **Source:** normalized Gaussian convolution and midpoint cells of the [energy-grid semantics](../physics/radiation-physics/energy-grid-semantics.md)
+- **Assumptions:** zero incident flux outside the grid, one width for EDS or per-source widths for Eagle XO. Shape estimates require a resolved line.
+- **Limiting cases:** vanishing width returns the original density. An isolated line on a fine grid approaches the requested Gaussian.
+- **Status:** anchored
+- **Checks:** separate unit sources in cells up to $4.75\sigma$ wide, analytic edge losses, mean and width on resolved uniform and graded grids
+- **Anchor:** `tests/detectors/test_detector_physics_limits.py::{test_gaussian_blur_conserves_each_coarse_source_with_tails,test_gaussian_blur_keeps_mass_mean_and_width}`
+- **Notes:** The fixed-width uniform path retains the four-sigma discrete filter. Its continuous outside probabilities give only approximate edge balance. See the [derivation](detectors/detector-gaussian-blur.md).
 
 ## `detector-poisson-counts`
 

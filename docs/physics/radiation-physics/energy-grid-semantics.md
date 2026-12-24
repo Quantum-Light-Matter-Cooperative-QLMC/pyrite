@@ -2,7 +2,7 @@
 
 Source spectra use photon-energy coordinates in eV. Correct integration depends on whether each stored value is a sampled density, a bin-averaged density, or a bin mass. These conventions are shared by [spectral observables](spectral-observables.md), the radiation kernels, and [detector response](../detectors/detector-response.md).
 
-Default grids are uniform. Continuum kernels also accept nonuniform nodes; Poisson scoring uses local cell widths, and Timepix input rebinning conserves source-bin mass. Energy-resolution convolution and final Timepix recorded-density projection require uniform grids. See [uniform-only consumers](#uniform-only-consumers).
+Automatic continuum grids are graded. Detector broadening, Poisson scoring and Timepix input rebinning accept nonuniform nodes. See [detector and result grids](#uniform-only-consumers).
 
 ## Evaluation nodes are not bin edges
 
@@ -304,11 +304,11 @@ Refinement preserves the band endpoints and concentrates nodes around the locate
 
 (uniform-only-consumers)=
 
-## Uniform-only consumers
+## Detector and result grids
 
-Consumers that still read the single spacing $E_1 - E_0$ and apply it across the whole grid call `pyrite.energy_grid.semantics.require_uniform_grid` and raise `NonuniformEnergyGridError` rather than returning a silently wrong number:
+The fixed-width EDS blur in `convolve_detector` uses a zero-padded Gaussian filter on uniform grids. It truncates the kernel at four standard deviations, so the discrete edge loss can differ slightly from the continuous tails reported by `return_outside=True`.
 
-* `detectors/response.py::convolve_detector` — a Gaussian whose $\sigma$ is expressed in samples is a fixed energy width only on a uniform grid. This is the energy-resolution path both `response.py` and `eaglexo_response.py` use.
+On graded grids the [EDS blur](../../validation/detectors/detector-gaussian-blur.md) weights each source density by its midpoint-cell width. It scales the sampled Gaussian to the probability inside the outer cell edges. [Eagle XO photon counting](../../validation/detectors/eaglexo-energy-redistribution.md) uses this rule on both uniform and graded grids, with a separate width for each incident energy. Integrating the output with the same cell widths and adding both tails recovers the detected input mass. Coarse cells can still obscure the line shape.
 
 `detectors/_si_sensor.py::poisson_core` converts density to bin mass with each node's local midpoint-cell width. `TimepixResponse` uses the same explicit source edges and overlap integrals when aggregating a nonuniform source mesh onto its independent, uniform response-input channels. Uniform grids use scalar-width arithmetic. The `sinc_cutoff` line window searches the actual energy coordinates and is also nonuniform-safe.
 
@@ -316,4 +316,4 @@ Consumers that still read the single spacing $E_1 - E_0$ and apply it across the
 
 Grid identity is a related contract: a cache key of (size, first node, last node) does not identify a grid, because a linear and a logarithmic grid over the same interval with the same node count share all three. Detector response caches key on the complete coordinates through `pyrite.energy_grid.semantics.grid_identity`.
 
-The guard tolerates the rounding jitter a grid built by `numpy.linspace` or `numpy.arange` unavoidably carries, including the case where the step is small compared with the absolute energy (a 2.5 × 10⁻⁵ eV step at 1600 eV is only ~10⁸ float64 ulp wide). It is not a physics tolerance and must not be used as one.
+The uniformity check tolerates the rounding jitter a grid built by `numpy.linspace` or `numpy.arange` unavoidably carries, including the case where the step is small compared with the absolute energy (a 2.5 × 10⁻⁵ eV step at 1600 eV is only ~10⁸ float64 ulp wide). It is not a physics tolerance and must not be used as one.

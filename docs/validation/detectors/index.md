@@ -16,6 +16,7 @@ detector-angular-acceptance
 detector-sensor-acceptance
 detector-slit-acceptance
 detector-eaglexo
+detector-gaussian-blur
 detector-line-broadening
 detector-timepix
 eaglexo-energy-redistribution

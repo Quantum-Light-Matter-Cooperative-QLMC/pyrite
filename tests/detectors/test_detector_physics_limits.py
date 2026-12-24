@@ -146,21 +146,51 @@ def test_eagle_charge_is_energy_weighted_detected_photons():
     assert response.integrated_charge(np.zeros(energy.size)) == 0.0
 
 
-def test_eagle_energy_redistribution_uses_one_grid_median_width():
-    """Pins the documented approximation; it is not the per-energy resolution."""
-    energy = np.arange(500.0, 8000.0, 5.0)
-    line = np.zeros(energy.size)
-    line[np.searchsorted(energy, 4000.0)] = 0.2
-    response = eagle.EagleResponse(energy, resolve_energy=True)
+@pytest.mark.parametrize("source", [1000.0, 15000.0])
+@pytest.mark.parametrize("stop", [16000.0, 30000.0])
+def test_eagle_energy_redistribution_uses_source_width(source, stop):
+    """A unit line has the Fano/read width even as the upper grid limit changes."""
+    energy = np.arange(100.0, stop, 2.0)
+    line = np.zeros_like(energy)
+    line[np.searchsorted(energy, source)] = 0.5
+    response = eagle.EagleResponse(energy, resolve_energy=True, n_pix=6)
     blurred = response.apply(line)
-    mass = blurred.sum() * 5.0
-    variance = np.sum(blurred * (energy - 4000.0) ** 2) * 5.0 / mass
-    assert mass == pytest.approx(float(eagle.qe(4000.0)), rel=1e-6)
-    median = float(np.median(eagle.energy_fwhm_eV(energy)))
-    assert FWHM * np.sqrt(variance) == pytest.approx(median, rel=2e-3)
+    mass = blurred.sum() * 2.0
+    assert mass == pytest.approx(float(eagle.qe(source)), rel=1e-13)
+    # A resolved Gaussian's second central moment gives its FWHM. The nearest
+    # edge is >10 sigma away, so tail loss is below float64 roundoff.
+    variance = np.sum(blurred * (energy - source) ** 2) * 2.0 / mass
+    expected = 2.3548 * 3.65 * np.sqrt(0.115 * source / 3.65 + 6 * 2.3**2)
+    assert FWHM * np.sqrt(variance) == pytest.approx(expected, rel=1e-12)
+
+
+def test_eagle_graded_grid_keeps_detected_mass_and_source_tails():
+    energy = np.geomspace(100.0, 20000.0, 500)
+    widths = np.gradient(energy)
+    spectrum = np.exp(-0.5 * ((energy - 15000.0) / 600.0) ** 2)
+    spectrum[[0, -1]] = 1.0
+    response = eagle.EagleResponse(energy, resolve_energy=True)
+    blurred, (below, above) = response.apply(spectrum, return_outside=True)
+    counts = spectrum * eagle.qe(energy) * widths
+    sigma = (2.3548 / FWHM) * 3.65 * np.sqrt(0.115 * energy / 3.65 + 4 * 2.3**2)
+    assert below == pytest.approx(counts @ ndtr((energy[0] - widths[0] / 2 - energy) / sigma))
+    assert above == pytest.approx(counts @ ndtr((energy - energy[-1] - widths[-1] / 2) / sigma))
+    assert blurred @ widths + below + above == pytest.approx(counts.sum(), rel=1e-12)
 
 
 # ---- shared operators ---------------------------------------------------------
+def test_gaussian_blur_conserves_each_coarse_source_with_tails():
+    energy = np.array([100.0, 110.0, 135.0, 190.0, 230.0])
+    widths = np.array([10.0, 17.5, 40.0, 47.5, 40.0])
+    # Unit mass per row, including cells wider than four sigma.
+    lines = np.eye(energy.size) / widths
+    blurred, (below, above) = convolve_detector(energy, lines, 10.0 * FWHM, return_outside=True)
+    np.testing.assert_allclose(below, ndtr((95.0 - energy) / 10.0), rtol=1e-13)
+    np.testing.assert_allclose(above, ndtr((energy - 250.0) / 10.0), rtol=1e-13)
+    np.testing.assert_allclose(blurred @ widths + below + above, 1.0, rtol=1e-14)
+    np.testing.assert_array_equal(convolve_detector(energy, lines, 10.0 * FWHM), blurred)
+
+
 @pytest.mark.parametrize("graded", [False, True])
 def test_gaussian_blur_keeps_mass_mean_and_width(graded):
     energy = np.geomspace(800.0, 1300.0, 1501) if graded else np.linspace(800.0, 1300.0, 1501)

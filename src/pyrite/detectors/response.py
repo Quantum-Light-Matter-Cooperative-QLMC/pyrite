@@ -76,14 +76,12 @@ def _gaussian_window_probabilities(E, edges, sigma_eV):
     return below, above
 
 
-def _gaussian_outside_mass(E, values, sigma_eV):
+def _gaussian_outside_mass(values, widths, below_probability, above_probability):
     """Gaussian-blurred source mass below and above the grid's cell edges.
 
     Validation: detector-gaussian-blur
     """
-    edges, widths = node_bin_edges_and_widths(E)
     source_mass = values * widths
-    below_probability, above_probability = _gaussian_window_probabilities(E, edges, sigma_eV)
     below = np.sum(source_mass * below_probability, axis=-1)
     above = np.sum(source_mass * above_probability, axis=-1)
     if values.ndim == 1:
@@ -91,11 +89,69 @@ def _gaussian_outside_mass(E, values, sigma_eV):
     return below, above
 
 
-def _graded_response_kernel(E, widths, sigma_eV):
-    # Each source density contributes in proportion to its own cell width.
-    kernel = np.exp(-0.5 * ((E[:, None] - E[None, :]) / sigma_eV) ** 2)
+def _graded_response_kernel(E, widths, sigma_eV, *, targets=None):
+    """Sample the Gaussian density times source-cell width before normalization.
+
+    Validation: detector-gaussian-blur
+    """
+    if targets is None:
+        targets = E
+    kernel = targets[:, None] - E[None, :]
+    kernel /= sigma_eV
+    np.square(kernel, out=kernel)
+    kernel *= -0.5
+    np.exp(kernel, out=kernel)
     kernel *= widths[None, :] / (sigma_eV * np.sqrt(2.0 * np.pi))
     return kernel
+
+
+def _normalize_columns(kernel, target_widths, inside_mass):
+    """Scale each sampled source column to its analytic in-window mass.
+
+    Validation: detector-gaussian-blur
+    """
+    sampled_mass = np.einsum("i,ij->j", target_widths, kernel)
+    kernel *= inside_mass / sampled_mass
+
+
+def _redistribute_gaussian(E, values, sigma_eV, *, return_outside):
+    """Redistribute densities using one Gaussian per source node.
+
+    For midpoint widths w, column j is proportional to exp(-z²/2) with
+    z = (E_i - E_j) / sigma_j. Its integral against w_i must equal w_j
+    times the Gaussian CDF difference across the window. As sigma tends
+    to zero only the source node survives.
+
+    Validation: detector-gaussian-blur
+    """
+    edges, widths = node_bin_edges_and_widths(E)
+    if values.ndim == 0 or values.shape[-1] != E.size:
+        raise ValueError("spectrum last axis must match the energy grid")
+    # Skip empty columns, including zero QE at E = 0 where the Fano
+    # width can vanish in the absence of read noise.
+    active = np.flatnonzero(np.any(values.reshape(-1, E.size), axis=0))
+    sigma = np.broadcast_to(sigma_eV, E.shape)[active]
+    if not np.all(np.isfinite(sigma) & (sigma > 0)):
+        raise ValueError("Gaussian sigma must be finite and positive")
+    below, above = _gaussian_window_probabilities(E[active], edges, sigma)
+    inside_mass = widths[active] * (1.0 - below - above)
+    blurred = np.zeros_like(values)
+    # Limit workspace to a block of source columns. Beyond 39 sigma even
+    # the unscaled exponential underflows in float64.
+    block_size = min(128, max(1, 2**20 // E.size))
+    for start in range(0, active.size, block_size):
+        block = slice(start, start + block_size)
+        source = active[block]
+        radius = 39 * sigma[block]
+        lo = np.searchsorted(E, np.min(E[source] - radius))
+        hi = np.searchsorted(E, np.max(E[source] + radius), side="right")
+        target = slice(lo, hi)
+        kernel = _graded_response_kernel(E[source], widths[source], sigma[block], targets=E[target])
+        _normalize_columns(kernel, widths[target], inside_mass[block])
+        blurred[..., target] += np.einsum("...j,ij->...i", values[..., source], kernel)
+    if return_outside:
+        return blurred, _gaussian_outside_mass(values[..., active], widths[active], below, above)
+    return blurred
 
 
 def _ferrite_convolve_graded(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
@@ -117,10 +173,11 @@ def _ferrite_convolve_graded(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     energy = np.require(energy, requirements=["C", "A"])
     flattened = values.reshape(-1, energy.size)
     kernel = kernel_fn(energy, widths, sigma)
+    below, above = _gaussian_window_probabilities(energy, edges, sigma)
+    _normalize_columns(kernel, widths, widths * (1.0 - below - above))
     blurred = (flattened @ kernel.T).reshape(values.shape)
     if not return_outside:
         return blurred
-    below, above = _gaussian_window_probabilities(energy, edges, sigma)
     low, high = mass_fn(np.require(flattened, requirements=["C", "A"]), widths, below, above)
     if values.ndim == 1:
         return blurred, (float(low[0]), float(high[0]))
@@ -136,12 +193,10 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     distorts the lineshape). Edges are zero-padded: counts blurred past the
     grid ends are lost, consistent with a detector band edge.
 
-    On a uniform grid this is exactly the previous sample-space
-    ``gaussian_filter1d`` path (bit-for-bit; one sigma in bins is a fixed
-    energy width there). On a graded grid, sample-space bins are not a fixed
-    energy width, so the kernel is evaluated directly in physical energy and
-    each source node is weighted by its own local width
-    (:func:`node_bin_edges_and_widths`) rather than one shared ``dE``.
+    Uniform grids retain the zero-padded, four-sigma ``gaussian_filter1d``
+    path. On graded grids each source Gaussian is sampled in eV and scaled
+    so its midpoint-cell integral equals the source mass less the two
+    analytic tails. Coarse cells conserve mass but can undersample the shape.
 
     Parameters
     ----------
@@ -168,24 +223,25 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     -----
     Source: convolution with a normalized Gaussian,
     ``sigma = FWHM / (2 sqrt(2 ln 2))``. Limits: ``FWHM -> 0`` returns the input on
-    a uniform grid; a flat spectrum stays flat away from the edges.
+    either grid. A flat spectrum stays flat away from the edges on a uniform
+    grid. There, discrete filtering and continuous tails give only approximate
+    mass balance near the edges.
 
     Validation: detector-gaussian-blur
     """
     E = np.asarray(E_grid_eV, dtype=float)
     values = np.asarray(spec, dtype=float)
     sigma_eV = fwhm_eV / _FWHM_PER_SIGMA
-    if is_uniform_grid(E):
-        from scipy.ndimage import gaussian_filter1d
+    if not is_uniform_grid(E):
+        return _redistribute_gaussian(E, values, sigma_eV, return_outside=return_outside)
 
-        dE = E[1] - E[0]
-        sigma_bins = sigma_eV / dE
-        blurred = gaussian_filter1d(values, sigma_bins, mode="constant", cval=0.0)
-    else:
-        _, widths = node_bin_edges_and_widths(E)
-        kernel = _graded_response_kernel(E, widths, sigma_eV)
-        flattened = values.reshape(-1, E.size)
-        blurred = (flattened @ kernel.T).reshape(values.shape)
+    from scipy.ndimage import gaussian_filter1d
+
+    dE = E[1] - E[0]
+    sigma_bins = sigma_eV / dE
+    blurred = gaussian_filter1d(values, sigma_bins, mode="constant", cval=0.0)
     if return_outside:
-        return blurred, _gaussian_outside_mass(E, values, sigma_eV)
+        edges, widths = node_bin_edges_and_widths(E)
+        below, above = _gaussian_window_probabilities(E, edges, sigma_eV)
+        return blurred, _gaussian_outside_mass(values, widths, below, above)
     return blurred
