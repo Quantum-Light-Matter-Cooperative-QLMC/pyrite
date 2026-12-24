@@ -1,0 +1,53 @@
+JobID             State ExitCode    Elapsed
+------------ ---------- -------- ----------
+25583         COMPLETED      0:0   00:07:16
+8b7180c277fe94f43554376feac21b4f7eb90e0e
+d557a67e276c2c99486e1d035fd314717ca1716d1965e7b0e60c21fe9790a5d1  /home/user/runs/616-8b7180c277fe/test_optical_finite_case.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/8b7180c277fe/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 15 items / 10 deselected / 5 selected
+
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py::test_run_case_through_hole_from_launch_snapshots[automatic] PASSED
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[automatic-disc] PASSED
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[automatic-hole] PASSED
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py::test_automatic_screen_cuda_parity[annulus] grid {'requested_energy_eV': [1.2, 1.28], 'initial_pitch_m': 2e-07, 'initial_pixels': 222, 'initial_energy_nodes': 5} phase 0.025716457416611656
+changes 0.0014875438284151644 0.00272098481247914 0.004211941128053689 0.0003613897816060678
+J/pulse ((2e-07, 5.57550864195663e-29), (1e-07, 5.551839375189725e-29), (5e-08, 5.554558786434895e-29)) ((5, 5.57550864195663e-29), (9, 5.57349371010617e-29), (17, 5.572989939540423e-29))
+max relative flux error 8.881784197001252e-15
+peak-scaled source, detector E and H errors [4.41383391e-16 6.67452603e-14 6.35720612e-14]
+PASSED
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py::test_automatic_screen_cuda_parity[disc] grid {'requested_energy_eV': [1.2, 1.28], 'initial_pitch_m': 2e-07, 'initial_pixels': 222, 'initial_energy_nodes': 5} phase 0.02963161068457062
+changes 1.625912796037471e-05 0.0035982334760604326 0.003602580897717512 1.1941400732573865e-05
+J/pulse ((2e-07, 2.0289854272661163e-27), (1e-07, 2.02172309230587e-27), (5e-08, 2.0222956732400215e-27)) ((5, 2.0289854272661163e-27), (9, 2.0290096564835146e-27), (17, 2.0290157110693308e-27))
+max relative flux error 7.438494264988549e-15
+peak-scaled source, detector E and H errors [2.82529419e-15 9.46549166e-14 1.10031978e-13]
+PASSED
+
+=============================== warnings summary ===============================
+../../../../runs/616-8b7180c277fe/test_optical_finite_case.py:44
+  /home/user/runs/616-8b7180c277fe/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+186.66s call     runs/616-8b7180c277fe/test_optical_finite_case.py::test_automatic_screen_cuda_parity[disc]
+114.28s call     runs/616-8b7180c277fe/test_optical_finite_case.py::test_automatic_screen_cuda_parity[annulus]
+48.12s call     runs/616-8b7180c277fe/test_optical_finite_case.py::test_run_case_through_hole_from_launch_snapshots[automatic]
+45.00s call     runs/616-8b7180c277fe/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[automatic-disc]
+23.62s call     runs/616-8b7180c277fe/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[automatic-hole]
+10.28s setup    runs/616-8b7180c277fe/test_optical_finite_case.py::test_run_case_through_hole_from_launch_snapshots[automatic]
+
+(9 durations < 0.005s hidden.  Use -vv to show these durations.)
+=========== 5 passed, 10 deselected, 1 warning in 430.79s (0:07:10) ============

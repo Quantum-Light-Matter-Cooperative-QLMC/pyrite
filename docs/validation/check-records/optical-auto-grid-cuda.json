@@ -1,0 +1,62 @@
+{
+  "evidence_kind": "Automatic grid selection and refinement for finite-screen simulation and batch dispatch",
+  "validation_ids": [
+    "optical-finite-boundary-field",
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "8b7180c277fe94f43554376feac21b4f7eb90e0e",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25583,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-auto-grid-cuda.txt",
+  "provenance": "Home paths redacted. Staged the committed test module and verified its SHA-256 before submission. Ran pyrite-dev test --slow on that file with -k automatic --durations=0 -v -s, PYRITE_TEST_BACKEND=cuda and PYRITE_MC_BACKEND=cuda in the locked nvidia environment. The simulations use seed 11. CPU replay scores the same source setup on explicit grids. The annulus replay needs only initial launch snapshots. Git range-diff confirmed the dispatch patch is unchanged after rebase. The Monte Carlo source tree, simulation API, Monte Carlo tests, pyproject.toml and pixi.lock match the pinned revision.",
+  "test_sha256": {
+    "test_optical_finite_case.py": "d557a67e276c2c99486e1d035fd314717ca1716d1965e7b0e60c21fe9790a5d1"
+  },
+  "result": {
+    "passed": 5,
+    "skipped": 0,
+    "elapsed_seconds": 430.79,
+    "warnings": "The staged test module emitted an unregistered slow marker warning.",
+    "annulus": {
+      "comparisons": 119,
+      "phase_step_rad": 0.025716457416611656,
+      "source_pitch_change": 0.0014875438284151644,
+      "detector_pitch_change": 0.00272098481247914,
+      "joint_pitch_change": 0.004211941128053689,
+      "energy_change": 0.0003613897816060678,
+      "max_relative_flux_difference": 8.881784197001252e-15,
+      "peak_scaled_differences": {
+        "base_source_E": 4.41383391e-16,
+        "detector_E": 6.67452603e-14,
+        "detector_H": 6.35720612e-14
+      }
+    },
+    "disc": {
+      "comparisons": 119,
+      "phase_step_rad": 0.02963161068457062,
+      "source_pitch_change": 1.625912796037471e-05,
+      "detector_pitch_change": 0.0035982334760604326,
+      "joint_pitch_change": 0.003602580897717512,
+      "energy_change": 1.1941400732573865e-05,
+      "max_relative_flux_difference": 7.438494264988549e-15,
+      "peak_scaled_differences": {
+        "base_source_E": 2.82529419e-15,
+        "detector_E": 9.46549166e-14,
+        "detector_H": 1.10031978e-13
+      }
+    },
+    "deselected": 10
+  },
+  "tolerance_basis": "The 10 MeV comparisons allow 1e-10 relative flux and pulse-integral error and 1e-10 peak-scaled error per complex vector array to accommodate FP64 reduction ordering and vector nulls. Mesh checks independently require at most 2% change with pitch and 0.1% change in the energy integral. These are numerical checks for the stated geometry.",
+  "scope": "Eight 10 MeV primaries. A concentric 22 um radius PEC disc at the entrance and an 11 to 22 um annulus 1 mm upstream. A 0.2 um square aperture centered at (2, 0) um, 250 um from each screen. Automatic grid from 1.20 and 1.28 eV endpoints. CPU comparison at 222 pixels per side and 200 nm base pitch, refined to 100 and 50 nm, with 5, 9 and 17 energy nodes. Three 30 keV checks cover an offset disc and a synthetic subwavelength aperture through simulate and serial batch dispatch. These are numerical fixtures. The published theoretical anchors and physical-optics validity limits are unchanged.",
+  "comparison": "At 10 MeV compare complex source E at base pitch and detector E and H on seven meshes for every returned energy. Match by energy, source pitch and detector coordinates. Check the spectrum and both pulse-integral tables against CPU replay. The changes in the log are source, detector, joint and energy, respectively. At 30 keV compare to wider manual windows and verify unchanged X-ray output and identity in simulate.",
+  "rebased_revision": "a96e50f3fcc60af3916e0ed89ec5d48e16e4baf6"
+}
