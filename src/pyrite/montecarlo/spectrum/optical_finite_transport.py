@@ -150,7 +150,9 @@ def _pec_screens(
         keys = ("initial_r_ang", "initial_v_hat", "initial_E_keV", "initial_t0_ang")
         if any(key not in segments for key in keys):
             raise ValueError("upstream aperture requires primary launch snapshots")
-        p, v, e, t = (np.asarray(segments[key], dtype=float)[:n_histories] for key in keys)
+        from ..._backend import _to_cpu
+
+        p, v, e, t = (np.asarray(_to_cpu(segments[key][:n_histories]), dtype=float) for key in keys)
         _validate_state(p, v, e, t, n_histories, max_angle_rad)
         run = upstream_gap_ang / v[:, 2]
         if min_straight_after_ang is not None and np.any(run < min_straight_after_ang):

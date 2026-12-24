@@ -152,7 +152,9 @@ def run_case(
         integration. Supply inner_radius_m and upstream_gap_ang together for
         an aperture in vacuum before the launch plane. The separate output
         "finite_screen" holds the convergence report and photons/(eV pulse)
-        band. Raises ValueError on failed refinement or simultaneous planar
+        band. Optional max_retries (default zero) halves the base pitches
+        or inserts energy midpoints on failed axes, reusing the transport.
+        Raises ValueError on exhausted refinement or simultaneous planar
         TR. This observation is transient and does not enter checkpoints.
 
     Returns

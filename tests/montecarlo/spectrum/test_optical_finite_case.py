@@ -45,7 +45,7 @@ pytestmark = pytest.mark.slow
 
 
 @pytest.fixture(scope="module")
-def transported():
+def scene_inputs():
     # Ne > Ne_brem exercises selection of scored primaries from real segments.
     # No planar TR is scored; the separately specified PEC is a diagnostic.
     scene = pr.Scene(
@@ -74,7 +74,13 @@ def transported():
             )
         ),
     )
-    case = replace(api.build_case(scene, numerics), seed=11)
+    return scene, replace(numerics, seed=11)
+
+
+@pytest.fixture(scope="module")
+def transported(scene_inputs):
+    scene, numerics = scene_inputs
+    case = api.build_case(scene, numerics)
     transport = runner._transport_case(case)
     crossings = boundary_crossings(transport["segs"], [(0, case.thickness_ang, case.composition)])
     entry = (crossings.layer_before == -1) & (crossings.layer_after == 0)
@@ -389,3 +395,71 @@ def test_run_case_through_hole_from_launch_snapshots(transported):
     )
     assert single.photons_per_eV > 0
     assert float(photons[4]) == pytest.approx(64 * single.photons_per_eV, rel=1e-10, abs=0)
+
+
+@pytest.mark.parametrize("hole", [False, True], ids=["disc", "hole"])
+def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole):
+    scene, numerics = scene_inputs
+    _, transport, source = transported
+    physics = replace(scene.physics, transition_radiation="none")
+    if hole:
+        # Only launch snapshots enter the independent replay.
+        transport = dict(
+            Ne_brem=8, segs={k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
+        )
+        options = dict(
+            source=source,
+            energy_eV=[0.95, 1.0, 1.05],
+            outer_radius_m=6e-7,
+            inner_radius_m=1.5e-7,
+            upstream_gap_ang=1e5,
+            plane_z_m=5e-7,
+            aperture=PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=2e-7),
+            pitch_rtol=0.02,
+            energy_rtol=0.001,
+            nx=64,
+            ny=64,
+            dx_m=2.5e-8,
+            dy_m=2.5e-8,
+        )
+    else:
+        # The two endpoints alone leave > pi/4 per refined interval.
+        options = dict(
+            source=source,
+            energy_eV=[0.8, 1.2],
+            outer_radius_m=_RADIUS_M,
+            plane_z_m=5e-7,
+            aperture=PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7),
+            centre_xy_ang=(-500.0, 500.0),
+            pitch_rtol=0.05,
+            energy_rtol=0.01,
+            **_GRID,
+        )
+    plain = pr.simulate(scene, numerics=numerics, physics=physics)
+    assert plain.finite_screen is None
+    result = pr.simulate(
+        scene, numerics=numerics, physics=physics, finite_screen=options | {"max_retries": 1}
+    )
+    assert result.transition is None
+    assert result.provenance["identity_digest"] == plain.provenance["identity_digest"]
+    np.testing.assert_array_equal(result.brem.density, plain.brem.density)
+    np.testing.assert_array_equal(result.cxr.incoherent.density, plain.cxr.incoherent.density)
+    check = result.finite_screen
+    assert check.converged
+    assert check.band.configuration["screen"]["outer_radius_m"] == options["outer_radius_m"]
+    assert check.band.configuration["refinement_retries"] == int(not hole)
+    if not hole:
+        options["energy_eV"] = _ENERGY
+    host = case_finite_screen_plane_convergence(
+        plain.case, transport, subpixel_core=not hole, **options
+    )
+    assert host.converged
+    photons = check.band.collected_photons_per_eV_per_pulse
+    assert isinstance(photons, BACKEND.array_type)
+    # Same Green sums as the runner fixtures. Allow FP64 roundoff well
+    # below even the smallest admitted change in the band integral.
+    np.testing.assert_allclose(check.energy_rows, host.energy_rows, rtol=1e-10)
+    np.testing.assert_allclose(check.pitch_rows, host.pitch_rows, rtol=1e-10)
+    np.testing.assert_allclose(
+        BACKEND.to_cpu(photons), host.band.collected_photons_per_eV_per_pulse, rtol=1e-10
+    )

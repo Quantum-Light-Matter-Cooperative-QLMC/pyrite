@@ -80,6 +80,8 @@ photon_energies = { target = "pyrite.materials.emission:photon_energies", status
 # simulate composes independent models, observations and executor= scheduling;
 # no public request-wrapper export or change to serialized Case identity.
 # progress= (#776, #1955) reports transport batches and in-stage spectrum progress.
+# #616: simulate(finite_screen=...) and Result.finite_screen are experimental,
+# in-process only. The transient PEC observation is separate from case identity.
 simulate = { target = "pyrite.api:simulate", status = "stable", domain = "simulation", root_role = "core" }
 # #1162: second step of the stable two-step workflow; scores a Trajectories
 # without transporting and returns the Result simulate would. Absorbs the

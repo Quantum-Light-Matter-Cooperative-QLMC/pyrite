@@ -343,14 +343,15 @@ def case_finite_screen_plane_band(
         configuration["model"] = "finite-pec-detector-plane-green-v1"
         if subpixel_core:
             configuration["sampling"]["source_core"] = "polar-lagrange-v1"
-        if upstream_gap_ang is not None:
-            configuration["screen"] = dict(
-                upstream_gap_ang=float(upstream_gap_ang),
-                inner_radius_m=float(inner_radius_m),
-                outer_radius_m=float(outer_radius_m),
-                centre_xy_ang=list(map(float, centre_xy_ang)),
-                histories="primary launch snapshots",
-            )
+        configuration["screen"] = dict(
+            upstream_gap_ang=None if upstream_gap_ang is None else float(upstream_gap_ang),
+            inner_radius_m=float(inner_radius_m),
+            outer_radius_m=float(outer_radius_m),
+            centre_xy_ang=list(map(float, centre_xy_ang)),
+            histories="primary launch snapshots"
+            if upstream_gap_ang is not None
+            else "entrance crossings",
+        )
         configuration["sampling"]["detector_pitch_m"] = float(pitch)
         configuration["sampling"]["fft_boundary"] = "none; direct free-space Green sum"
         configuration["source_delay_spread_s"] = _delay_spread_s(screens)
@@ -533,10 +534,22 @@ class TransportedPlaneConvergence:
         """
         return (
             min(len(self.pitch_rows), len(self.energy_rows)) >= 3
-            and self.pitch_pointwise_change <= self.pitch_rtol
+            and self._pitch_resolved
+            and self._energy_resolved
+        )
+
+    @property
+    def _pitch_resolved(self) -> bool:
+        return (
+            self.pitch_pointwise_change <= self.pitch_rtol
             and self.source_pointwise_change <= self.pitch_rtol
             and self.detector_pointwise_change <= self.pitch_rtol
-            and self.energy_relative_change <= self.energy_rtol
+        )
+
+    @property
+    def _energy_resolved(self) -> bool:
+        return (
+            self.energy_relative_change <= self.energy_rtol
             and self.energy_phase_step_rad <= np.pi / 4
         )
 
@@ -675,6 +688,9 @@ def _validate_screen_request(case, options):
             raise ValueError(f"finite_screen does not support {key}")
     if case.get("energy_model") != "midpoint":
         raise ValueError("finite_screen requires midpoint transport clocks")
+    retries = options.get("max_retries", 0)
+    if not isinstance(retries, int) or isinstance(retries, bool) or retries < 0:
+        raise ValueError("finite_screen max_retries must be a nonnegative integer")
     gap = options.get("upstream_gap_ang")
     if gap is not None:
         _check_gap(gap, options.get("inner_radius_m", 0.0), options.get("outer_radius_m", 0.0))
@@ -685,16 +701,30 @@ def _validate_screen_request(case, options):
 
 
 def _score_screen_request(case, transport, options):
-    """Score once before spectrum retry can release or replace segments."""
-    result = case_finite_screen_plane_convergence(
-        case, transport, xp=None, subpixel_core=options.get("upstream_gap_ang") is None, **options
-    )
-    if not result.converged:
-        raise ValueError(
-            f"finite_screen failed refinement: source {result.source_pointwise_change:.4g}, "
-            f"detector {result.detector_pointwise_change:.4g}, joint pitch change {result.pitch_pointwise_change:.4g}, "
-            f"energy change {result.energy_relative_change:.4g}, "
-            f"phase step {result.energy_phase_step_rad:.4g} rad. "
-            "Use at least two refinements and resolve the source and energy grid."
+    """Refine on the same joined histories before spectrum recovery can release them."""
+    grid = dict(options)
+    budget = grid.pop("max_retries", 0)
+    for retry in range(budget + 1):
+        result = case_finite_screen_plane_convergence(
+            case, transport, xp=None, subpixel_core=grid.get("upstream_gap_ang") is None, **grid
         )
-    return result
+        if result.converged:
+            result.band.configuration["refinement_retries"] = retry
+            return result
+        if retry == budget or len(result.pitch_rows) < 3:
+            break
+        # Keep the physical window and all tolerances fixed. Recheck every
+        # axis on the new grid, including newly inserted energy nodes.
+        if not result._pitch_resolved:
+            grid.update(
+                nx=2 * grid["nx"], ny=2 * grid["ny"], dx_m=grid["dx_m"] / 2, dy_m=grid["dy_m"] / 2
+            )
+        if not result._energy_resolved:
+            grid["energy_eV"] = _with_midpoints(np.asarray(grid["energy_eV"], dtype=float))
+    raise ValueError(
+        f"finite_screen failed refinement: source {result.source_pointwise_change:.4g}, "
+        f"detector {result.detector_pointwise_change:.4g}, joint pitch change {result.pitch_pointwise_change:.4g}, "
+        f"energy change {result.energy_relative_change:.4g}, "
+        f"phase step {result.energy_phase_step_rad:.4g} rad. "
+        "Use at least two refinements and resolve the source and energy grid."
+    )

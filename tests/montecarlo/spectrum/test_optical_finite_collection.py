@@ -581,3 +581,34 @@ def test_green_delay_inside_hole_includes_partial_detector_pixels():
     spread = runner._green_delay_spread_s((screen,), 1e-6, aperture, 2e-7)
     path = np.hypot(1e-6, 2.7e-6) - np.hypot(1e-6, 3e-7)
     assert spread * 299792458.0 == pytest.approx(path, rel=1e-13, abs=0)
+
+
+@pytest.mark.parametrize("budget", [-1, True, 1.5])
+def test_screen_rejects_invalid_retry_budget(budget):
+    with pytest.raises(ValueError, match="max_retries"):
+        runner._validate_screen_request({"energy_model": "midpoint"}, {"max_retries": budget})
+
+
+def test_screen_retry_refines_only_pitch_and_preserves_window(monkeypatch):
+    # Coarse source values change by 50%, then stabilize. A constant
+    # spectral density makes trapezoidal energy integration exact.
+    def band(case, transport, energies, **grid):
+        assert grid["nx"] * grid["dx_m"] == _GRID["nx"] * _GRID["dx_m"]
+        assert grid["ny"] * grid["dy_m"] == _GRID["ny"] * _GRID["dy_m"]
+        assert len(energies) == 9
+        return SimpleNamespace(
+            collected_photons_per_eV_per_pulse=np.full_like(energies, 1 if grid["nx"] == 64 else 2),
+            configuration={"green_delay_spread_s": 0.0},
+        )
+
+    monkeypatch.setattr(runner, "case_finite_screen_plane_band", band)
+    options = dict(energy_eV=[1.0, 1.5, 2.0], pitch_rtol=0.01, energy_rtol=0.001, **_GRID)
+    with pytest.raises(ValueError, match="failed refinement"):
+        runner._score_screen_request({}, {}, options)
+    request = options | {"max_retries": 1}
+    report = runner._score_screen_request({}, {}, request)
+    assert request == options | {"max_retries": 1}
+    assert report.pitch_rows[0][0] == _GRID["dx_m"] / 2
+    assert report.band.configuration["refinement_retries"] == 1
+    assert report.pitch_rtol == options["pitch_rtol"]
+    assert report.converged

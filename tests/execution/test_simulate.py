@@ -7,9 +7,16 @@ import pytest
 
 from pyrite import Scene, api
 from pyrite.beams import Beam, PointBunch, Spot
-from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
+from pyrite.config import (
+    CxrReflections,
+    FixedSampling,
+    KernelTuning,
+    Numerics,
+    Physics,
+    RadiationNumerics,
+)
 from pyrite.detectors import Detector, IdealPhotonCounter, PixelGrid, PlanarDetector, PlanarPose
-from pyrite.execution import LocalExecutor
+from pyrite.execution import HostResources, LocalExecutor
 from pyrite.geometry import Footprint, Slab
 from pyrite.observations import Acquisition, Observation, PixelScorer
 
@@ -289,3 +296,32 @@ def test_realized_executor_uses_independently_keyed_prepared_case(
         assert result.provenance["execution"]["transport_realization"] == dict(
             Worker.transport_realization
         )
+
+
+@pytest.mark.parametrize("route", ["executor", "stream", "memory", "workers", "planar"])
+def test_finite_screen_refuses_unjoined_routes_before_transport(
+    scene, controls, route, monkeypatch
+):
+    def unexpected(*args):
+        pytest.fail("must refuse before source preparation")
+
+    monkeypatch.setattr(api, "_source_case", unexpected)
+    options = {}
+    if route == "executor":
+        options["executor"] = LocalExecutor()
+    elif route == "workers":
+        options["resources"] = HostResources(cpu_workers=2)
+    elif route == "planar":
+        scene = replace(
+            scene,
+            detector=PlanarDetector(PlanarPose.from_observation(100.0, 60.0), size_mm=(2.0, 2.0)),
+        )
+    else:
+        tuning = (
+            KernelTuning(stream_memory_mib=64)
+            if route == "memory"
+            else KernelTuning(stream_block_electrons=1)
+        )
+        controls = replace(controls, execution=tuning)
+    with pytest.raises(ValueError, match="finite_screen"):
+        api.simulate(scene, numerics=controls, finite_screen={}, **options)

@@ -882,13 +882,17 @@ electron transport or the PEC source model.
 
 ### Single-case disc observation
 
-For a fixed midpoint case with joined histories, `run_case` can score the
-same entrance crossings before ordinary X-ray scoring. The experimental
-`finite_screen` keyword takes a mapping. For example, given a 30 keV
-point bunch with eight scored physical electrons and planar TR disabled,
+For a fixed midpoint simulation with a scalar detector, `pyrite.simulate`
+can use the same histories for optical collection and X-ray scoring.
+The experimental `finite_screen` mapping describes a separate ideal screen.
+Supply the optical geometry, initial grid and tolerances explicitly. The
+slab footprint and X-ray detector do not determine them.
+
+The following example assumes a normal-incidence 30 keV point bunch with
+eight scored physical electrons, a point spot and planar TR disabled.
 
 ```python
-from pyrite.montecarlo.runner import run_case
+from pyrite import simulate
 from pyrite.montecarlo.spectrum.optical_finite_collection import PlaneAcceptance
 from pyrite.montecarlo.spectrum.optical_transition import OpticalBunchSource
 
@@ -906,14 +910,28 @@ options = dict(
     pitch_rtol=0.05,
     energy_rtol=0.01,
 )
-report = run_case(case, finite_screen=options)["finite_screen"]
+report = simulate(scene, numerics=numerics, finite_screen=options).finite_screen
 photons_per_eV_per_pulse = report.band.collected_photons_per_eV_per_pulse
 ```
 
 This uses the active backend, direct Green collection and subpixel integration.
-The runner raises `ValueError` if any refinement check or the phase
-check fail. The example tolerances apply to this mesh study only. For
-unconverged diagnostics use `case_finite_screen_plane_convergence` directly.
+The same options work with `run_case(case, finite_screen=options)["finite_screen"]`.
+Use joined in-process histories. An executor, multiple CPU workers or
+streamed scoring would separate the histories needed for coherent addition.
+
+By default, a failed pitch, energy or phase check raises `ValueError`.
+Set `max_retries=1` in the mapping to allow one more attempt using the
+same transport. Each retry halves both base pitches at fixed window if
+any spatial check fails, and inserts energy midpoints if the energy or
+phase check fails. All checks run again at the original tolerances.
+The report describes the accepted grid. Its `band.configuration` records
+`screen`, `sampling` and `refinement_retries`. Exhausting the budget or
+exceeding the grid limit raises an error. Start with a valid grid and at
+least two refinements. Each spatial retry can cost 16 times as much as
+the previous attempt, and doubling energy intervals adds another factor
+of about two. The example tolerances apply to this mesh study only.
+For unconverged diagnostics use `case_finite_screen_plane_convergence` directly.
+
 The output is transient. The runner never adds it to a directional spectrum
 or saves it in a checkpoint. It refuses planar TR, shard sums, adaptive
 sampling, channeling, grooved entrances, cone splitting and temporal profiles.
