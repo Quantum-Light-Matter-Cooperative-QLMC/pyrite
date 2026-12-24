@@ -306,3 +306,53 @@ def test_weak_region_absence_is_distinct_from_exact_agreement():
         assert weak["bins"] == int(value < 0.01)
         expected = [0, 0] if value < 0.01 else None
         assert weak["resampled_max_abs_relative_error_q50_q95"] == expected
+
+
+def test_observable_replay_preserves_shared_draw_and_native_channel_mass(tmp_path):
+    import hashlib
+    import json
+
+    from pyrite.detectors.timepix_response import TimepixResponse
+
+    # Nonuniform source. The satellite beyond the valley is outside the
+    # main peak, though its height also exceeds half the maximum.
+    grid = np.array([4000.0, 4500.0, 5100.0, 5200.0, 5400.0])
+    spectra = np.array([[0.0, 2.0, 4.0, 0.0, 3.0], [1.0, 0.0, 0.0, 0.0, 0.0]])
+    np.save(tmp_path / "grid_eV.npy", grid)
+    np.save(tmp_path / "per_primary.npy", spectra)
+    state = dict(
+        code_sha="source",
+        complete=True,
+        settings={"ne": 2, "seed": 0},
+        completed_primaries=2,
+        grid_sha256=hashlib.sha256(grid.tobytes()).hexdigest(),
+        production_mass_screen={"constructed_request_ratio": 2.0},
+        one_use_full_population_cost={"request_ratio": 0.5},
+    )
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    for name, p in (("production", [0.5, 1.0]), ("predictor", [1.0, 1.0])):
+        np.savez(tmp_path / f"{name}-projected-bin-fom.npz", probabilities=p, energy_eV=grid)
+    report = gate.replay_observables(tmp_path)
+    result = report["production"]
+    assert report["peak_window_eV"] == [4250, 5150]
+    assert result["peak_window"]["added_variance"] == (550 * 2 + 350 * 4) ** 2
+    assert result["peak_window"]["projected_fom"] == pytest.approx(1.0)
+    assert result["in_axis"]["reference"] == 500 + 550 * 2 + 350 * 4 + 200 * 3
+    assert report["predictor"]["peak_window"]["projected_fom"] == pytest.approx(0.5)
+    response = TimepixResponse(grid, **report["response_settings"])
+    signal = response.apply_native(spectra[0])
+    below = signal[response.out_edges_eV[1:] <= 5000].sum()
+    assert below > 0
+    assert result["detector_bands"][0]["added_variance"] == pytest.approx(below**2)
+    assert sum(b["reference"] for b in result["detector_bands"]) == pytest.approx(
+        response.apply_native(spectra.sum(axis=0)).sum()
+    )
+    np.savez(
+        tmp_path / "production-projected-bin-fom.npz", probabilities=[1.0, 1.0], energy_eV=grid + 1
+    )
+    with pytest.raises(ValueError, match="grid"):
+        gate.replay_observables(tmp_path)
+    state["complete"] = False
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="complete"):
+        gate.replay_observables(tmp_path)

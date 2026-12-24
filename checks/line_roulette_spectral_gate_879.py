@@ -474,7 +474,9 @@ def run(args):
     if BACKEND.name != "cuda":
         raise ValueError(f"remote CUDA gate required; resolved {BACKEND.name}")
     _ensure_pool_limit()
-    settings = {k: v for k, v in vars(args).items() if k not in ("out", "deadline")}
+    settings = {
+        k: v for k, v in vars(args).items() if k not in ("out", "deadline", "replay_observables")
+    }
     _, sha = _deployment()
     state_path = out / "state.json"
     state = (
@@ -786,9 +788,108 @@ def run(args):
     _json(state_path, state)
 
 
+def replay_observables(source):
+    """Project saved full-population draws onto fixed source and recorded-energy windows."""
+    from pyrite._grid_semantics import node_bin_edges_and_widths
+    from pyrite.detectors.timepix_response import TimepixResponse
+
+    state = json.loads((source / "state.json").read_text())
+    n = state["settings"]["ne"]
+    if not state.get("complete") or state["completed_primaries"] != n:
+        raise ValueError("need a complete spectral capture")
+    grid = np.load(source / "grid_eV.npy")
+    edges, widths = node_bin_edges_and_widths(grid)
+    if hashlib.sha256(grid.tobytes()).hexdigest() != state["grid_sha256"]:
+        raise ValueError("capture grid changed")
+    if edges[0] < 0 or edges[-1] > 300_000:
+        raise ValueError("Timepix replay requires source cells within 0–300 keV")
+    f = np.load(source / "per_primary.npy", mmap_mode="r")
+    if f.shape != (n, grid.size) or not np.isfinite(f).all() or np.min(f) < 0:
+        raise ValueError("need finite nonnegative primary spectra on the captured grid")
+    reference = f.sum(axis=0)
+    peak = int(reference.argmax())
+    if reference[peak] <= 0:
+        raise ValueError("empty analog spectrum")
+    # Freeze the connected half-height region on the analog sum. This is
+    # a linear window integral, distinct from refitting a peak on each draw.
+    below = np.flatnonzero(reference < reference[peak] / 2)
+    left = int(below[below < peak].max(initial=-1)) + 1
+    right = int(below[below > peak].min(initial=grid.size))
+    settings = dict(dE_mc=50.0, dE_out=25.0, n_mc=4096, seed=879)
+    response = TimepixResponse(grid, **settings)
+    channels = response.out_edges_eV
+    boundaries = [
+        0.0,
+        *(v for v in (5000.0, 20000.0, 100000.0) if v < channels[-1]),
+        float(channels[-1]),
+    ]
+    bands = list(zip(boundaries[:-1], boundaries[1:], strict=True))
+    # Native channels contain event mass, so only the overlap fraction applies.
+    fractions = band_weights(channels, bands) / np.diff(channels)
+    detected = response.apply_native(f) @ fractions.T
+    np.testing.assert_allclose(
+        detected.sum(axis=0), response.apply_native(reference) @ fractions.T, rtol=1e-10, atol=0
+    )
+    values = np.column_stack(
+        (f @ widths, f[:, peak], f[:, left:right] @ widths[left:right], detected)
+    )
+    report = dict(
+        capture_sha=state["code_sha"],
+        capture_settings=state["settings"],
+        analysis_sha=_deployment()[1],
+        grid_sha256=state["grid_sha256"],
+        response_settings=settings,
+        recorded_edges_eV=boundaries,
+        peak_eV=float(grid[peak]),
+        peak_window_eV=[float(edges[left]), float(edges[right])],
+        timing="Projected from measured source stages including screen; excludes detector postprocessing",
+    )
+    for name, ratio in (
+        ("production", state["production_mass_screen"]["constructed_request_ratio"]),
+        ("predictor", state["one_use_full_population_cost"]["request_ratio"]),
+    ):
+        with np.load(source / f"{name}-projected-bin-fom.npz") as data:
+            if not np.array_equal(data["energy_eV"], grid):
+                raise ValueError(f"{name} projection grid mismatch")
+            p = data["probabilities"]
+        if not np.isfinite(ratio) or ratio <= 0:
+            raise ValueError("need positive finite request ratio")
+        analog, added, gain = spectrum_fom(values, p, ratio)
+        rows = []
+        for i, column in enumerate(values.T):
+            tail = tail_statistics(column)
+            rows.append(
+                dict(
+                    reference=tail["total"],
+                    ess=tail["ess"],
+                    max_share=tail["max_share"],
+                    analog_variance=float(analog[i]),
+                    added_variance=float(added[i]),
+                    conditional_rse=float(np.sqrt(added[i]) / tail["total"])
+                    if tail["total"]
+                    else None,
+                    projected_fom=float(gain[i]) if np.isfinite(gain[i]) else None,
+                )
+            )
+        report[name] = dict(
+            request_ratio=ratio,
+            probability_min=float(p.min()),
+            in_axis=rows[0],
+            peak_density=rows[1],
+            peak_window=rows[2],
+            detector_bands=rows[3:],
+        )
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--replay-observables",
+        type=Path,
+        help="Replay a completed, checksum-verified capture on CPU using fixed peak and Timepix bands",
+    )
     parser.add_argument("--material", default="hbn")
     parser.add_argument("--energy", type=float, default=5000.0)
     parser.add_argument("--thickness", type=float, default=1e7)
@@ -821,6 +922,10 @@ def main():
         help="maximum L1/peak-normalized error, below the 1%% spectral gate margin",
     )
     args = parser.parse_args()
+    if args.replay_observables:
+        out = _ignored_output(args.out)
+        _json(out / "observables.json", replay_observables(args.replay_observables))
+        return
     if (
         not 5 <= args.pilot < args.ne
         or args.resamples < 2
