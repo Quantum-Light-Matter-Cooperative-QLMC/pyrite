@@ -207,10 +207,17 @@ def _check_temporal_only_law(source: OpticalBunchSource, law: str, histories) ->
             raise ValueError("finite-screen empirical law supports temporal offsets only")
 
 
-def _screen_fields(energy_eV, histories, *, nx, ny, dx_m, dy_m, xp=np):
+def _screen_fields(energy_eV, histories, *, nx, ny, dx_m, dy_m, xp=np, subpixel_core=False):
     for screen in histories:
         yield circular_pec_transition_field(
-            energy_eV, screen, nx=nx, ny=ny, dx_m=dx_m, dy_m=dy_m, xp=xp
+            energy_eV,
+            screen,
+            nx=nx,
+            ny=ny,
+            dx_m=dx_m,
+            dy_m=dy_m,
+            xp=xp,
+            subpixel_core=subpixel_core,
         )
 
 
@@ -351,10 +358,13 @@ def finite_screen_realization_field(
     ny: int,
     dx_m: float,
     dy_m: float,
+    subpixel_core: bool = False,
     xp: Any = np,
 ) -> ScreenSpectralField:
     """Exactly sum physical-electron complex surface fields, for realisations.
 
+    With subpixel_core=True each history contributes quadrature weights
+    for smooth downstream kernels as in circular_pec_transition_field.
     This full spectral field (V*s/m) can be sent through
     ``propagate_screen_field`` or ``observe_screen_green`` and later summed
     coherently across *linear* optical operators. A sampled ensemble that
@@ -366,7 +376,9 @@ def finite_screen_realization_field(
     if source.law != "realization":
         raise ValueError("only law='realization' has a physical complex bunch field")
     total = None
-    for field in _screen_fields(energy_eV, histories, nx=nx, ny=ny, dx_m=dx_m, dy_m=dy_m, xp=xp):
+    for field in _screen_fields(
+        energy_eV, histories, nx=nx, ny=ny, dx_m=dx_m, dy_m=dy_m, xp=xp, subpixel_core=subpixel_core
+    ):
         if total is None:
             total = xp.array(field.electric_xy_v_s_m, copy=True)
         else:

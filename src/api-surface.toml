@@ -80,6 +80,8 @@ photon_energies = { target = "pyrite.materials.emission:photon_energies", status
 # simulate composes independent models, observations and executor= scheduling;
 # no public request-wrapper export or change to serialized Case identity.
 # progress= (#776, #1955) reports transport batches and in-stage spectrum progress.
+# #616: simulate(finite_screen=...) and Result.finite_screen are experimental,
+# in-process only. Explicit or automatic grids stay outside case identity.
 simulate = { target = "pyrite.api:simulate", status = "stable", domain = "simulation", root_role = "core" }
 # #1162: second step of the stable two-step workflow; scores a Trajectories
 # without transporting and returns the Result simulate would. Absorbs the
@@ -436,7 +438,9 @@ track_photon_histories = { target = "pyrite.montecarlo.transport.photon_historie
 capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_metrics", status = "advanced-stable" }
 
 [package_exports."pyrite.montecarlo.runner"]
+# finite_screen= (#616) is an experimental single-case observation.
 run_case = { target = "pyrite.montecarlo.runner:run_case", status = "advanced-stable" }
+# finite_screens= (#616) is experimental, serial and transient.
 # gpu_transport_executor= and on_runtime= (#1667) are experimental keywords;
 # default "auto" (#1705) selects admitted thread widths 2/4. Width 6 is explicit-only (#1694).
 run_cases = { target = "pyrite.montecarlo.runner:run_cases", status = "advanced-stable" }

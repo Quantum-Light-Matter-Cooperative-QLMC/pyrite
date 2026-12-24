@@ -241,6 +241,8 @@ def test_marked_case_reports_timing_without_leaking_private_metrics(plain):
 def test_marked_case_routes_run_case_and_refuses_joined_scoring(plain):
     case, _ = plain
     marked = bind_realization(case, TransportRealization(reduction="shard-sum", shard_electrons=5))
+    with pytest.raises(ValueError, match="finite_screen requires joined"):
+        runner.run_case(marked, finite_screen={})
     got = runner.run_case(marked)
     _assert_bitwise(got, run_case_shard_scored(case, 5))
     with pytest.raises(ValueError, match="conflicts"):

@@ -92,6 +92,16 @@ engine internals. All retain their existing support level.
 | --- | --- | --- |
 | `run_case`, `run_cases` | Runner orchestration, advanced-stable compatibility paths | Lowered `Case`/case mappings, field-specific units; execute transport and scoring, resolving tables/backend and retaining existing result/provenance contracts. Batch scheduling/collection and existing errors remain runner concerns; use `simulate` for public scene orchestration. No new transport facade aliases. |
 
+The experimental keyword `pyrite.montecarlo.runner.run_case(case, finite_screen=options)`
+returns a separate `"finite_screen"` convergence report for a PEC disc or upstream annulus.
+For a batch, the experimental `run_cases(cases, finite_screens=requests)` takes
+one mapping or `None` per case and selects serial scoring. Each mapping
+can request `auto_grid=True` in place of the four spatial grid parameters.
+The optical geometry, energy range and tolerances remain explicit. Omit both keywords
+for ordinary scheduling and results. Requests stay outside case identity
+and checkpoints. See
+[finite-screen options and limits](../../physics/radiation-physics/optical-wavefront-and-detectors.md#single-case-disc-observation).
+
 See [detector response contracts](detectors.md#response-contracts),
 [saved beam diagnostics](beams.md#saved-beam-diagnostics), and
 [quantum solver diagnostics](quantum.md#solver-diagnostic-contracts) for

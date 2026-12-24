@@ -1,0 +1,33 @@
+JobID             State ExitCode
+------------ ---------- --------
+25570         COMPLETED      0:0
+2957671feed587da5cd1349a32336da680a7a43a
+57f203f12c9868ab5a2182c1fabdba2059f0f929d5607c5011fc4a9808a2e067  /home/user/runs/616-refined-2957671feed5/test_optical_large.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+✔ The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/2957671feed5/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 1 item
+
+../../../../runs/616-refined-2957671feed5/test_optical_large.py::test_large_annulus CPU ((2e-07, 5.575508641956624e-29), (1e-07, 5.551839375189732e-29), (5e-08, 5.554558786434894e-29)) ((5, 5.575508641956624e-29), (9, 5.573493710106159e-29), (17, 5.572989939540422e-29)) 0.0042119411280596595 0.0003613897816070735
+CUDA ((2e-07, 5.57550864195663e-29), (1e-07, 5.551839375189725e-29), (5e-08, 5.554558786434895e-29)) ((5, 5.57550864195663e-29), (9, 5.57349371010617e-29), (17, 5.572989939540423e-29)) 0.004211941128053689 0.0003613897816060678
+max relative error 8.881784197001252e-15
+PASSED
+
+=============================== warnings summary ===============================
+../../../../runs/616-refined-2957671feed5/test_optical_large.py:44
+  /home/user/runs/616-refined-2957671feed5/test_optical_large.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+18.34s call     runs/616-refined-2957671feed5/test_optical_large.py::test_large_annulus
+0.45s setup    runs/616-refined-2957671feed5/test_optical_large.py::test_large_annulus
+
+(1 durations < 0.005s hidden.  Use -vv to show these durations.)
+======================== 1 passed, 1 warning in 20.36s =========================

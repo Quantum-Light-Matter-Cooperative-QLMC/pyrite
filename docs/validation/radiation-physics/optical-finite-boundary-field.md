@@ -474,3 +474,98 @@ Reading:
   - This is a model-conditional consistency, not an anchor. The claim's status is unchanged.
   - The check's screening criterion is *separation*: every disc variant is below 0.10 and every other reading is above 0.15. Thresholds were set after seeing these results.
 - **Path to an anchor:** a horn acceptance model (multimode conical-horn pattern at 0.05–0.4 THz) or a measured horn/detector angular response. With it, pin the predicted curve.
+
+## Subpixel source integration (2026-12-24, issue #616)
+
+Fresh-context check at `bfe2e35d3`. The quantity under review is the action
+of `circular_pec_transition_field(..., subpixel_core=True)` on a smooth
+observation kernel. Start with the uniformly moving charge above and the
+PEC condition (Shkvarunets and Fiorito, Eq. (15)). Write
+$\mathbf u=h r\mathbf n$, where $h$ is the square pixel pitch in metres,
+$r$ is dimensionless and $\mathbf n$ a unit vector in the plane. Put
+$\mathbf m=\mathbf n-\hat{\mathbf d}(\hat{\mathbf d}\cdot\mathbf n)$.
+Since $K_1(x)\sim 1/x$ and $K_0(x)$ grows only logarithmically, the
+outgoing tangential field $\mathbf F=-\tilde{\mathbf E}_{\rm inc,t}$ satisfies
+
+$$
+\lim_{r\to0} r\mathbf F=
+-\frac{q e^{i\omega t_0}}{2\pi\varepsilon_0 v h}
+\frac{\mathbf m_t}{|\mathbf m|^2}.
+$$
+
+Thus a polar integral exists even for a hit exactly on a grid node.
+For a radial core weight $w$ supported inside metal, interpolate the
+observation kernel $G$ with cardinal polynomials $L_j$. Exchanging sum
+and integral in the core contribution gives
+
+$$
+\int w\mathbf F G\,dA\simeq h^2\sum_j G_j\mathbf D_j,
+\qquad
+\mathbf D_j=\int w(r) r\mathbf F L_j\,dr\,d\phi .
+$$
+
+The complementary point weights are $(1-w)\mathbf F$. No conjugation is
+involved. Partition of unity preserves the core integral for constant
+$G$, and the weights retain V s/m. For normal incidence opposite angles
+cancel for constant $G$, while the first radial moment survives.
+
+**Comparison.** `_deposit_core` uses 24 Gauss nodes over five pitches
+and 48 equally spaced angles. Its radial Jacobian and tensor product
+of 12 cardinal functions per axis match the expression above.
+The complement vanishes as $r^6$, so omitting the exact hit is valid.
+The furthest stencil corner is at most $6\sqrt{2}$ pitches away,
+inside the nine-pitch metal margin.
+
+For an independent numerical check use $G=\exp(-i\mathbf k\cdot\mathbf u)$
+on the infinite plane. Set $\mathbf d=\hat{\mathbf d}_t$,
+$A=I-\mathbf d\mathbf d^T$, $a=\omega/(\gamma v)$ and
+$\mathbf p=\mathbf k-\omega\mathbf d/v$. Changing variables to
+$A^{1/2}\mathbf u$ in the transform of $K_0$ and differentiating in
+space for the $K_1$ term gives
+
+$$
+\int \mathbf F G\,dA =
+\frac{i q\omega e^{i\omega t_0}}{\varepsilon_0\gamma^2v^2\sqrt{\det A}}
+\frac{\gamma\mathbf p/a+\mathbf d}{a^2+\mathbf p^T A^{-1}\mathbf p}.
+$$
+
+At 1 eV, $\mathbf k=(0.6,-0.3)\omega/c$, $t_0=1.2$ fs, intercept
+$(50,-50)$ nm and $\beta_z=-0.33$, a 3 µm disc extends more than
+40 decay lengths from the intercept. Relative complex vector errors
+on CPU for pitches 100, 50 and 25 nm were respectively
+$2.96,0.96,0.56$ in units of $10^{-5}$ at normal incidence and
+$1.46,1.48,0.76$ in the same units for $\beta_x=0.033$, $\beta_y=0$.
+The first pitch puts the hit on a node. **Rederived** for smooth
+kernels. These errors need not decrease at every step and do not
+establish accuracy for arbitrary propagation distances.
+
+## Upstream aperture drift
+
+A fresh review of `_pec_screens` at `f88dcb717` rederived the launch
+handoff from straight vacuum motion. For a launch at $z=0$ with unit
+direction $\mathbf u$, $u_z>0$, the upstream plane at $-g$ is a distance
+$L=g/u_z$ back along the trajectory. For kinetic energy $K$ use
+$\gamma=1+K/(m_ec^2)$ and $\beta=\sqrt{1-\gamma^{-2}}$. In launch
+coordinates (Å), subtract $L\mathbf u$ from position and $L/\beta$
+from the clock $ct$. After subtracting the screen centre and clock origin,
+rotate position and velocity by $\mathrm{diag}(1,-1,-1)$. For transverse
+position and time this gives
+
+$$
+(x',y')=10^{-10}(x_0-Lu_x-x_c,-y_0+Lu_y+y_c),\qquad
+t'=\frac{10^{-10}}{c}(ct_0-ct_{\rm ref}-L/\beta).
+$$
+
+Here $c$ is in m/s, the result in m and s. Normal incidence shifts
+only the clock during drift. As $g\to0^+$ the launch state is recovered
+in screen coordinates. Every scored primary must pass strictly inside
+the hole, including primaries that miss the downstream target.
+
+`test_upstream_vacuum_drift_preserves_phase_and_checks_clearance`
+checks a 3–4–5 trajectory at $\gamma=2$. The path is 500 Å,
+the local offset is $(40,-15)$ Å and the relative clock in Å is
+$100-500/\beta$. `test_run_case_through_hole_from_launch_snapshots`
+replays eight primaries without material rows. A common time shift
+cancels and the flux is 64 times the single-electron flux. Both tests
+passed. The handoff is rederived independently of the published disc
+anchor. Neither test validates the physical-optics aperture approximation.

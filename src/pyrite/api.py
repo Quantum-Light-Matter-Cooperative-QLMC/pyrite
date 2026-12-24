@@ -300,6 +300,7 @@ def simulate(
     executor: "Executor | None" = None,
     progress: "Callable[[SimulationProgress], None] | None" = None,
     resources: "HostResources | None" = None,
+    finite_screen: Mapping[str, Any] | None = None,
 ) -> Result:
     """Simulate one scene without reading or writing a checkpoint.
 
@@ -361,6 +362,17 @@ def simulate(
         per-electron CPU transport. The resolved settings are recorded in
         ``provenance["host_execution"]`` and stay out of case identity.
         Use without ``executor``.
+    finite_screen
+        Experimental, optional Green collection options for a separate
+        ideal conducting disc or upstream aperture. Supply a realized bunch,
+        energy nodes in eV, screen and detector geometry, and relative
+        pitch and energy tolerances. Set ``auto_grid=True`` in the mapping
+        to select the spatial grid and resolve the band from its endpoints,
+        or supply ``nx``, ``ny``, ``dx_m`` and ``dy_m`` for square pixels. Optional
+        ``max_retries`` permits further refinement (default zero). Requires
+        a scalar detector and joined in-process midpoint histories without
+        planar TR. Returns photons per eV per pulse and convergence checks
+        in ``Result.finite_screen``. Failed checks raise ValueError.
 
     Returns
     -------
@@ -392,19 +404,32 @@ def simulate(
         require_detector=True,
     )
     scene, resolved_numerics = request.scene, request.numerics
+    streaming = (
+        stream_block_electrons(resolved_numerics) is not None
+        or stream_memory_mib(resolved_numerics) is not None
+    )
     check_host_resources(
         resources,
         executor=request.executor,
         planar=isinstance(scene.detector, PlanarDetector),
         transport_core=resolved_numerics.execution.transport_core,
-        streaming=stream_block_electrons(resolved_numerics) is not None
-        or stream_memory_mib(resolved_numerics) is not None,
+        streaming=streaming,
     )
+    if finite_screen is not None and (
+        isinstance(scene.detector, PlanarDetector)
+        or request.executor is not None
+        or streaming
+        or (resources is not None and resources.cpu_workers > 1)
+    ):
+        raise ValueError(
+            "finite_screen requires a scalar detector and joined in-process histories "
+            "without an executor, streaming or parallel workers"
+        )
     with host_scope(resources):
-        return _simulate_resolved(request, progress, resources)
+        return _simulate_resolved(request, progress, resources, finite_screen)
 
 
-def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Result:
+def _simulate_resolved(request: ResolvedSimulation, progress, resources, finite_screen) -> Result:
     """:func:`simulate` after resolution, inside its host-resource scope."""
     scene, resolved_numerics = request.scene, request.numerics
     case, xsgen_tables = _source_case(request)
@@ -434,7 +459,10 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
             if block is None and memory is None:
                 core = resolved_numerics.execution.transport_core
-                output = run_case(case, transport_core=core, **_resident_rows(case, core))
+                options: dict[str, Any] = dict(_resident_rows(case, core))
+                if finite_screen is not None:
+                    options["finite_screen"] = finite_screen
+                output = run_case(case, transport_core=core, **options)
             else:
                 from .montecarlo.runner.stream_sizing import MemoryBlockSizer
                 from .montecarlo.runner.streamed_scoring import run_case_streamed
@@ -549,6 +577,7 @@ def _case_result(
         ),
         channeling=(None if channeling is None else SpectralDensity(output["E_grid"], channeling)),
         transition=(None if transition is None else SpectralDensity(output["E_grid"], transition)),
+        finite_screen=output.get("finite_screen"),
         temporal=(
             None
             if "temporal_t_fs" not in output

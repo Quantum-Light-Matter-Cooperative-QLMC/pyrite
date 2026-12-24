@@ -337,3 +337,73 @@ def test_runner_oblique_and_formation_scale_options(monkeypatch):
             theta_max_rad=0.9,
             **dict(options, min_formation_lengths=1e3),
         )
+
+
+def test_runner_selects_active_backend_only_when_requested(monkeypatch):
+    from pyrite._backend import BACKEND
+
+    _stub_runner_dependencies(monkeypatch, _entries())
+    transport = {"segs": {}, "Ne_brem": 2}
+    options = dict(source=_source(), outer_radius_m=3e-6, **_GRID)
+    for score, energy, extra, attribute in (
+        (case_finite_screen_realization_field, 1.0, {}, "electric_xy_v_s_m"),
+        (
+            case_finite_screen_band,
+            [0.8, 1.0],
+            {"theta_max_rad": 0.9},
+            "collected_photons_per_eV_per_pulse",
+        ),
+    ):
+        host = getattr(score({}, transport, energy, **extra, **options), attribute)
+        auto = getattr(score({}, transport, energy, xp=None, **extra, **options), attribute)
+        assert isinstance(host, np.ndarray)
+        assert isinstance(auto, BACKEND.array_type)
+        np.testing.assert_allclose(
+            BACKEND.to_cpu(auto), host, rtol=1e-10, atol=1e-12 * abs(host).max()
+        )
+
+
+def test_upstream_vacuum_drift_preserves_phase_and_checks_clearance():
+    from pyrite.montecarlo.spectrum.optical_finite_transport import _pec_screens
+
+    # A 3-4-5 triangle in y,z with gamma=2. The second launch misses the
+    # hole but is outside the scored prefix. No material segments exist.
+    snapshots = dict(
+        initial_r_ang=[[50.0, 320.0, 0.0], [1e5, 0.0, 0.0]],
+        initial_v_hat=[[0.0, 0.6, 0.8], [0.0, 0.0, 1.0]],
+        initial_t0_ang=[107.0, 0.0],
+        initial_E_keV=[510.99895069, 30.0],
+    )
+    options = dict(
+        upstream_gap_ang=400.0,
+        n_histories=1,
+        outer_radius_m=2e-6,
+        inner_radius_m=1e-6,
+        centre_xy_ang=(10.0, 5.0),
+        time_origin_ang=7.0,
+        max_angle_rad=0.7,
+        min_straight_after_ang=500.0,
+        min_formation_lengths=None,
+        formation_energy_eV=1.0,
+        formation_theta_max_rad=0.1,
+    )
+    (screen,) = _pec_screens(snapshots, **options)
+    beta = np.sqrt(3) / 2
+    assert screen.electron_x_m == pytest.approx(40e-10, abs=1e-24)
+    assert screen.electron_y_m == pytest.approx(-15e-10, abs=1e-24)
+    np.testing.assert_allclose(screen.beta_xyz, [0.0, -0.6 * beta, -0.8 * beta], rtol=1e-14)
+    assert screen.arrival_time_s == pytest.approx(
+        (100 - 500 / beta) * 1e-10 / 299792458, rel=1e-14, abs=0
+    )
+    with pytest.raises(ValueError, match="launch snapshots"):
+        _pec_screens({}, **options)
+    for change, message in [
+        (dict(upstream_gap_ang=0.0), "upstream_gap_ang"),
+        (dict(inner_radius_m=0.0), "inner_radius_m"),
+        (dict(min_straight_after_ang=501.0), "vacuum drift"),
+        (dict(min_formation_lengths=10.0), "formation-scale"),
+        (dict(n_histories=2, min_straight_after_ang=None), "inside the hole"),
+        (dict(n_histories=3), "entry positions"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            _pec_screens(snapshots, **(options | change))

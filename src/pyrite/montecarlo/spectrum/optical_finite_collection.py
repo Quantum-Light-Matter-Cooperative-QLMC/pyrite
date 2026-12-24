@@ -229,8 +229,8 @@ class FinitePlaneCollection:
 
     energy_eV: float
     z_m: float
-    spectral_energy_j_per_eV: float
-    photons_per_eV: float
+    spectral_energy_j_per_eV: Any
+    photons_per_eV: Any
     polarization: str
     configuration: dict = field(default_factory=dict)
 
@@ -340,6 +340,19 @@ def _green_fields(field: ScreenSpectralField, points, max_interactions):
     return e_out * area, curl * area / (1j * k0 * _Z0_OHM)
 
 
+def _green_aperture_size(aperture):
+    """Narrowest width and half-extent of the centred detector grid, in metres."""
+    half = aperture.radius_m if aperture.shape == "circle" else None
+    if half is None:
+        assert aperture.width_m is not None and aperture.height_m is not None
+        half = max(aperture.width_m, aperture.height_m) / 2
+        narrowest = min(aperture.width_m, aperture.height_m)
+    else:
+        narrowest = 2 * half
+    extent = max(abs(aperture.center_x_m), abs(aperture.center_y_m)) + half
+    return narrowest, extent
+
+
 def collect_screen_green(
     field: ScreenSpectralField,
     *,
@@ -347,6 +360,7 @@ def collect_screen_green(
     aperture: PlaneAcceptance,
     pitch_m: float,
     max_interactions: int = 2_000_000,
+    to_host: bool = True,
 ) -> FinitePlaneCollection:
     """Collected signed normal energy through ``aperture`` without FFT images.
 
@@ -359,9 +373,11 @@ def collect_screen_green(
     is the caller's responsibility and is not checked. The aperture-edge
     weights are applied at detector pixel centres, so the edge term is O(pitch)
     and not monotone in pitch: converge it over more than one refinement
-    (:func:`finite_aperture_spectral_convergence`). The source must be compact
+    (:func:`finite_aperture_spectral_convergence`). Apertures narrower than one
+    pixel are refused. The source must be compact
     (zero on the window border). Cost is O(source pixels x aperture points);
-    no Jones analyzer is applied.
+    no Jones analyzer is applied. With to_host=False both signed results
+    remain zero-dimensional arrays on the field backend for band reduction.
 
     Validation: optical-wavefront-propagation
     """
@@ -377,12 +393,10 @@ def collect_screen_green(
     xp = array_namespace(e)
     if bool(xp.any(e[:, [0, -1], :] != 0)) or bool(xp.any(e[:, :, [0, -1]] != 0)):
         raise ValueError("source is not compact inside its window")
-    half = aperture.radius_m if aperture.shape == "circle" else None
-    if half is None:
-        assert aperture.width_m is not None and aperture.height_m is not None
-        half = max(aperture.width_m, aperture.height_m) / 2
-    extent = max(abs(aperture.center_x_m), abs(aperture.center_y_m)) + half
-    n = 2 * int(np.ceil(extent / pitch_m)) + 2
+    narrowest, extent = _green_aperture_size(aperture)
+    if narrowest < pitch_m:
+        raise ValueError("aperture is narrower than one detector pixel; reduce pitch_m")
+    n = max(16, 2 * int(np.ceil(extent / pitch_m)) + 2)  # field minimum; padding has zero weight
     grid = ScreenSpectralField(field.energy_eV, pitch_m, pitch_m, np.zeros((2, n, n), complex))
     weights = aperture._weights(grid)
     coords = (np.arange(n) - (n - 1) / 2) * pitch_m
@@ -392,18 +406,18 @@ def collect_screen_green(
     )
     electric, magnetic = _green_fields(field, points, max_interactions)
     sz = xp.real(electric[:, 0] * magnetic[:, 1].conj() - electric[:, 1] * magnetic[:, 0].conj())
-    energy = float(
-        xp.sum(sz * xp.asarray(weights[rows, cols])) * pitch_m * pitch_m / (np.pi * _HBAR_EV_S)
-    )
+    flux = xp.sum(sz * xp.asarray(weights[rows, cols])) * pitch_m * pitch_m / (np.pi * _HBAR_EV_S)
+    energy = float(flux) if to_host else xp.asarray(flux)
     configuration = _configuration(field, plane_z_m, aperture, None)
     configuration["model"] = "finite-pec-detector-plane-green-v1"
     configuration["sampling"]["detector_pitch_m"] = float(pitch_m)
     configuration["sampling"]["fft_boundary"] = "none; direct free-space Green sum"
+    photons = energy / (field.energy_eV * _E_CHARGE_C)
     return FinitePlaneCollection(
         energy_eV=field.energy_eV,
         z_m=float(plane_z_m),
         spectral_energy_j_per_eV=energy,
-        photons_per_eV=energy / (field.energy_eV * _E_CHARGE_C),
+        photons_per_eV=photons if to_host else xp.asarray(photons),
         polarization="total",
         configuration=configuration,
     )

@@ -83,8 +83,37 @@ reports expected voltage and clipped voltage, an RMS-noise magnitude without
 adding random noise, and a SHA-256 fingerprint of the calibration. If a
 repetition frequency is given, it reports average incident/absorbed **optical
 power** in W without misapplying a pulse V/J gain as a DC V/W responsivity.
-No temporal impulse response, AC coupling, integration gate, thermal recovery,
-pile-up, shots/exposure, shot noise or instrument polarization is implied.
+Readings also report the collected photons per pulse $\int\Phi\,dE$. Temporal
+response, AC coupling, pulse trains and digitized counts are the separate
+operators below; integration gates, thermal recovery, shot noise and instrument
+polarization are not modeled.
+
+### Converting a collected spectrum
+
+Before calling `predict`, convert a photon density per unit of spectral
+coordinate $x$ to $\Phi(E)=\Phi_x(x)|dx/dE|$. This preserves the number
+of photons per pulse in corresponding intervals. Use vacuum wavelengths
+and ordinary frequency, with $h$ in eV s and $c$ in m/s.
+
+| Coordinate $x$ | Energy in eV | Multiply the density by |
+| --- | --- | --- |
+| Frequency $\nu$ in Hz | $h\nu$ | $1/h$ |
+| Wavelength $\lambda$ in m | $hc/\lambda$ | $\lambda/E$ |
+| Wavenumber $\sigma=1/\lambda$ in inverse metres | $hc\sigma$ | $1/(hc)$ |
+
+For photons per nm use $\lambda$ in nm in the multiplier and $hc$ in
+eV nm in the energy conversion. Reverse an increasing wavelength grid
+and its associated samples to obtain increasing energy. A dimensionless
+absorptance curve only needs the coordinate change and reordering.
+For bin totals, preserve each count and transform the bin edges before
+dividing by the new energy width. Check quadrature convergence separately
+when converting bin averages to nodal densities.
+
+The source already accounts for bunch charge. An exposure containing
+$M$ identical complete pulses collects $M U_{\rm absorbed}$ joules.
+Use the actual pulse count for a short gate. Repetition rate converts
+energy per pulse to average power. The temporal response below determines
+how overlapping pulses contribute to a voltage sample.
 
 Minimal *synthetic* use (these values are not a measured calibration):
 
@@ -104,6 +133,107 @@ reading = detector.predict(energy, collected_photons_per_eV_per_pulse, repetitio
 print(reading.absorbed_joule_per_pulse, reading.expected_voltage_v)
 ```
 
+### Temporal response, pulse trains, AC coupling and counts
+
+`pyrite.detectors.optical_temporal.DetectorTemporalResponse` is the measured
+linear impulse response of the whole channel, normalized to its isolated-pulse
+peak so the calibrated gain $G$ is unchanged:
+
+$$
+V(t)=G\sum_k U_k\,h(t-t_k),\qquad h(t)=\sum_j a_j e^{-t/\tau_j}\ (t\ge 0),\qquad \max_t h=1 .
+$$
+
+`single_pole(tau)` is a DC-coupled thermal detector (bolometer);
+`with_low_pass(tau)` adds amplifier/shaping rise; `with_ac_coupling(tau)`
+applies $\delta(t)-e^{-t/\tau}/\tau$. `pyroelectric(tau_T, tau_E)` is the thermal
+pole AC-coupled by $RC$, whose transfer $H(\omega)\propto i\omega/[(1+i\omega\tau_T)(1+i\omega\tau_E)]$
+is the standard voltage-responsivity shape (Porter 1981). For equal pulses $U$ at
+rate $f=1/T$:
+
+| Quantity | Expression |
+|---|---|
+| Transfer (s) | $H(\omega)=\sum_j a_j\tau_j/(1+i\omega\tau_j)$ |
+| DC responsivity (V/W) | $G\,H(0)=G\int h\,dt$; zero when AC-coupled |
+| Steady-state train | $G U\sum_j a_j e^{-s/\tau_j}/(1-e^{-T/\tau_j})$, $0\le s\le T$ after the latest pulse |
+| $n$-pulse train | same, times $1-e^{-mT/\tau_j}$ for the $m\le n$ pulses so far |
+| Mean | $G H(0)\cdot Uf$ (DC responsivity × average absorbed power) |
+| Lock-in fundamental (peak) | $2GUf\,\lvert H(2\pi f)\rvert$; RMS is $1/\sqrt2$ of it |
+| Pile-up ratio | steady-state peak / $G U$ |
+
+`predict_pulse_train(detector, absorbed_J, response, f)` returns these in V with
+both calibration hashes; `saturated` compares the larger steady-state swing
+(positive peak or AC-coupled negative minimum) with the detector's saturation
+voltage. Added shaping or coupling renormalizes $h$ to unit peak, so $G$ must be
+calibrated at that shaped output. `Digitizer` maps $N=N_0+gV$ to counts clipped to
+$[0,2^{\rm bits}-1]$, with noise $\sqrt{(g\sigma_V)^2+1/12}$ counts (uniform
+quantization of a noise-dithered round-to-nearest ADC; valid for analog noise
+of about 0.5 count or more).
+The pulse gain is never reused as a V/W responsivity: average-power readings
+need the temporal response. Shot noise, nonlinearity, thermal saturation and
+dead time are not modeled, and no measured response ships.
+
+```python
+import numpy as np
+from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
+from pyrite.detectors.optical_temporal import DetectorTemporalResponse, predict_pulse_train
+
+detector = CalibratedPulseEnergyDetector(
+    energy_eV=np.array([0.01, 1.0]),
+    efficiency=np.array([0.5, 0.5]),
+    pulse_gain_v_per_j=1e6,
+    calibration_id="synthetic demo: NOT a real calibration",
+)
+pyro = DetectorTemporalResponse.pyroelectric(0.1, 1e-3, "synthetic demo")
+reading = predict_pulse_train(detector, 1e-6, pyro, repetition_hz=10.0)
+print(reading.fundamental_rms_v, reading.mean_v)  # lock-in signal; zero DC mean
+```
+
+### Detector-class calibration records
+
+`pyrite.detectors.optical_detector_schema.OpticalDetectorCalibration` holds one
+validated calibration: detector class, `calibration_id`, the measured spectral
+energy-absorption table and the class's scalar parameters (SI unit in each
+name). Missing or unsupported parameters, nonpositive values and unknown classes
+are refused; `schema_sha256` fingerprints the record and is carried into the
+built detector's `calibration_id`. `build()` returns the calibrated pulse
+detector and its impulse response:
+
+| Class | Required parameters | Impulse response |
+|---|---|---|
+| `energy_channel` | `pulse_gain_v_per_j`, `time_constant_s` | single pole |
+| `pyroelectric` | `pulse_gain_v_per_j`, `thermal_time_constant_s`, `electrical_time_constant_s` | thermal pole AC-coupled by $RC$ |
+| `bolometer` | `responsivity_v_per_w`, `thermal_time_constant_s`, `nep_w_per_sqrt_hz`, `noise_bandwidth_hz`, `operating_temperature_k` | single pole |
+| `golay` | `responsivity_v_per_w`, `responsivity_modulation_hz` ($>0$), `time_constant_s`, `nep_w_per_sqrt_hz`, `noise_bandwidth_hz` | single pole |
+
+Every class also accepts `shaping_time_constant_s` (amplifier low-pass) and
+`saturation_v`. Power-responsivity classes are calibrated under sinusoidal
+modulation at $f_m$ (fundamental voltage over fundamental absorbed power), so
+
+$$
+R(f_m)=G\,\lvert H(2\pi f_m)\rvert\ \Rightarrow\ G=R(f_m)/\lvert H(2\pi f_m)\rvert,
+\qquad \sigma_V = R(f_m)\,\mathrm{NEP}\,\sqrt{\Delta f},
+$$
+
+with $f_m=0$ the DC responsivity; an AC-coupled channel has no DC
+responsivity and is refused there (`pulse_gain_from_power_responsivity`).
+The noise formula assumes white output noise over the declared band, with NEP
+quoted at $f_m$.
+
+Enter calibrations at this model's reference plane, not raw datasheet numbers:
+
+- Responsivity and pulse gain are per **absorbed** power or energy; the
+  absorptance table is applied separately. Divide an incident-power datasheet
+  value by $A(\lambda_{\rm cal})$ first, or absorption is counted twice.
+- $R(f_m)$ is a sinusoidal-fundamental ratio. A 50 % square-wave chop of
+  on-power $P_{\rm on}$ read as lock-in RMS gives
+  $R=\pi V_{\rm rms}/(\sqrt2\,P_{\rm on})$; an unconverted chopped value
+  biases $G$ by $\pi/2$–$\pi/4$ depending on convention.
+- Voltages refer to the **shaped** output: a detector-head calibration combined
+  with `shaping_time_constant_s` biases $G$ by $\sqrt{1+(2\pi f_m\tau_s)^2}$.
+`spectrometer` and `camera` have declared calibration needs
+(`UNSUPPORTED_DETECTOR_CLASSES`) but no forward operator, and refuse with
+`NotImplementedError`. No measured calibration ships.
+
 ## Boundaries and remaining gates
 
 - **#616:** the PEC disc/annulus **magnetic-equivalent surface-current**
@@ -111,10 +241,9 @@ print(reading.absorbed_joule_per_pulse, reading.expected_voltage_v)
   bounded reference, with oblique straight-charge incidence and transport
   handoff. Real materials, general finite surfaces and exact edge currents
   are not. Measured passive Jones elements and a pitch/window convergence
-  diagnostic exist (sections below). Measured element data, a measured DR
-  anchor and automatic production integration remain open (hemisphere and
-  finite-aperture spectral convergence and the published finite-disc
-  benchmark are below); bounded source/field CUDA parity is recorded below.
+  diagnostic exist. For a realized bunch, [finite-screen dispatch](#single-case-disc-observation)
+  can select and check the grid from an explicit optical setup. Measured
+  elements, experimental comparisons and lens prediction belong to #2182.
 - **#617:** supply a real measured and provenance-pinned detector calibration,
   temporal/electronic response and broader uncertainty propagation. The bounded
   field handoff, ideal polarized interferogram, conditional Gaussian fit,
@@ -210,16 +339,17 @@ solid-angle Jacobian integration. **These are synthetic numerical checks,
 not independent published finite-target evidence or experimental validation.**
 
 Constraints: circular flat PEC screens only; negative $\beta_z$ (backward
-radiation); one charge; source-grid centre sampling of the integrable $1/r$
-field; the point source cannot fall exactly on a metallic sample node;
-transverse wraparound and insufficient mesh resolution can bias the result.
+radiation). With point sampling, the charge cannot fall exactly on a metallic
+sample node. Disc dispatch integrates the singular core within pixels.
+Insufficient mesh resolution and periodic FFT wraparound can bias the result.
 Oblique beams are supported only under the straight-current ideal-PEC
 approximation detailed below. No imperfect metals, finite-conductivity edge
 currents, X-ray DTR, optical gratings or realistic apparatus are claimed.
 Bounded field-operator CUDA parity is documented below.
-The following section adds a bounded coherent-bunch reference estimator,
-not yet a production optical transport/instrument integration. Validation claim `optical-finite-boundary-field` remains
-**unanchored**, pending published finite-disc/DR benchmarks and hardware tests.
+The [finite-boundary ledger entry](../../validation/ledger-core-coherent-physics.md#optical-finite-boundary-field)
+records the Schmidt theoretical disc benchmark. That anchor covers the
+single-electron calculation. It does not cover a measured DR apparatus
+or the coherent-bunch estimator below.
 
 ```python
 import numpy as np
@@ -399,8 +529,8 @@ claiming a *detected* bunch spectrum. The response operator in #617 then
 converts such a collected spectrum to joules and an isolated-pulse signal.
 
 NumPy is the default; an explicit active CuPy backend retains source fields
-and moments on device. Automatic production transport/geometry integration
-remains separate.
+and moments on device. For transported realizations collected at finite
+distance, use [the Green band dispatcher](#single-case-disc-observation).
 For realistic bunches, memory is kept to a few FFT planes per energy, but
 computational cost scales with sampled histories × photon energies × FFT mesh.
 Numerical convergence must be established separately for the source/edge
@@ -513,13 +643,10 @@ pixi run pyrite-dev test --slow \
 ```
 
 This verifies the opt-in diagnostic handoff and population/unit contracts.
-The synthetic channel is not a measured calibration, and the common numerical
-mesh does not establish source or acceptance convergence. **Unresolved gates:**
-independent finite-boundary publication benchmark, formation-zone energy budget,
-production source/transport integration and experiment. Bounded field-operator
-CUDA parity is recorded below. `optical-finite-boundary-field` is `anchored` on
-the published theoretical finite-disc calculation of Schmidt et al. (below),
-not on a measurement.
+The common mesh in this normalization test does not establish source or
+acceptance convergence. The [dispatched band](#single-case-disc-observation)
+checks both separately. The synthetic detector calibration and the
+formation-zone energy budget remain outside the finite-disc benchmark.
 
 ## Finite-distance, polarization-resolved collection (#616 next slice)
 
@@ -658,10 +785,215 @@ volts remain separate from the source's photons/eV/pulse. The returned
 `configuration` records the grid, aperture, plane, ideal s/p Jones matrix and
 Fourier normalization; no optical response is inferred or re-applied.
 
-**Remaining evidence gates:** wavelength-dependent detector measurements and
-noise, source/grid/FFT-padding/acceptance convergence studies, comparison with
-a published finite-screen near-field observable, and production integration. This slice is **not** an anchored
-`optical-instrument-observable` or `optical-finite-boundary-field` validation.
+For a physical realization with square pixels and no Jones filter, pass
+`window_rtol=0.03` to require agreement within 3% at **every** energy node
+with a direct, non-periodic Green sum of the coherently summed source.
+The reference uses the same source pitch and detector pixel centres. The
+adapter rejects nonpositive reference flux or a failed comparison. It
+returns the FFT spectrum and records the tolerance and per-node relative
+errors in `configuration["window_check"]`. Omit the option to skip the
+extra source and Green calculations. Cost scales with the product of
+illuminated source pixels and aperture pixels per energy.
+
+The seeded 30 keV point-bunch test uses a 2 µm radius disc, a 2 µm square
+aperture 0.5 µm downstream and 0.1 µm pitch. A 6.4 µm periodic window
+fails at 0.8 eV. A 51.2 µm window passes at 0.8, 1.0 and 1.2 eV
+([CUDA record](../../validation/check-records/optical-window-cuda.json)).
+**Passing nodes do not cover the band between them.** The same 51.2 µm window
+misses by 8.4% at 0.9 eV. Over 17 nodes from 0.8 to 1.2 eV the largest error
+is 12%, 26% and 14% for 51.2, 102.4 and 204.8 µm windows. The FFT samples the
+integrable $1/k_z$ singularity on the light circle at positions that shift
+with energy. The error at typical energies roughly halves when the window
+doubles, but the error at one energy can still grow.
+
+For a band integral of a realization, use `method="green"`, which has no
+periodic window. `case_finite_screen_plane_convergence` scores the same
+transported histories with it and refines pixel pitch and energy nodes
+separately. Set `pitch_rtol` and `energy_rtol` explicitly:
+
+```python
+# result = case_finite_screen_plane_convergence(
+#     case, transport, [0.8, 1.0, 1.2], source=source,
+#     outer_radius_m=2e-6, aperture=aperture, plane_z_m=0.5e-6,
+#     nx=64, ny=64, dx_m=100e-9, dy_m=100e-9, xp=None,
+#     pitch_rtol=0.05, energy_rtol=0.01,
+# )
+# result.converged, result.pitch_pointwise_change, result.energy_relative_change
+```
+
+`converged` needs at least two refinements and compares the largest change
+on each axis with its tolerance. At every returned energy, the runner
+halves the source pitch alone, the detector pitch alone and both together.
+The other pitch stays at its base value during each independent check.
+This catches errors that cancel when the pitches change together.
+Each of `source_pointwise_change`, `detector_pointwise_change` and
+`pitch_pointwise_change` (joint) must meet `pitch_rtol`. Each change is
+scaled by the peak of the finer spectrum. The joint `pitch_rows` still
+report pulse energies on the original energy nodes.
+
+The runner also requires
+`result.energy_phase_step_rad` to be at most $\pi/4$. The runner bounds the phase
+advance on the finest grid from arrival times, oblique illumination
+and the range of Green paths across the whole screen. It retains the
+larger of this bound and the intercept estimate. Even one electron can
+produce unresolved fringes. In an offset-aperture example, the last
+two energy refinements changed the integral by less than 2%, yet nine
+nodes captured only 29% of the 129-node result. If the phase check
+fails, reduce the largest spacing in `energy_eV`. The bound includes
+weakly illuminated edges and can be conservative. See the
+[delay derivation](../../validation/radiation-physics/optical-wavefront-propagation.md#extended-green-delays).
+`result.band` is the finest energy grid at the base pitch and can go to
+`detect`. It can differ from the finest pitch by the sum of the pitch steps.
+
+**Pixel size matters most for off-centre electrons.** The source field varies
+over $\gamma v/\omega$, 68 nm for 30 keV electrons at 1 eV. One electron at the
+screen centre sits symmetrically between pixels, which cancels the leading
+error. Its spectrum changes by up to 19% over 200, 100 and 50 nm pixels, and by
+up to 2% over 100, 50 and 25 nm
+([CUDA record](../../validation/check-records/optical-green-cuda.json)).
+For random intercepts at 1 eV the
+[independent review](../../validation/radiation-physics/optical-wavefront-propagation.md#transported-direct-green-band-and-its-refinement-2026-12-24-issue-616)
+found median flux errors of 103%, 27% and 10% for one electron at 100, 50 and
+25 nm. For 100 simultaneous electrons in a 50 nm rms spot they were 33%, 4.8%
+and 2.1%. Use a small `pitch_rtol`. In that review a 20% tolerance accepted
+results with errors up to 63%.
+
+For a metal crossing, set `subpixel_core=True` in the transported Green
+band or its convergence check. The default remains point sampling.
+The polar area factor cancels the $1/\rho$ pole. A smooth radial weight
+selects the inner five pitches, and the Cartesian grid samples the
+complement. The solver integrates the inner field at 24 radial and 48
+azimuthal nodes and distributes it over 12 by 12 pixels using Lagrange
+interpolation of the downstream kernel. These pixel values represent
+quadrature weights. Do not interpret them as local surface fields.
+
+Use square pixels no wider than $2\gamma v/\omega$ at the highest energy,
+at least nine pitches of metal between each intercept and every rim, and
+transverse speed at most 10% of the normal speed. For a trajectory through
+a hole keep point sampling. Refine the pitch to resolve the propagation
+distance, wavelength and aperture even when using the polar rule.
+
+At fixed energy count, halving one pitch multiplies the approximate
+Green interaction count by four. Halving both multiplies it by 16. The check does not cover history count,
+electron transport or the PEC source model.
+
+### Single-case disc observation
+
+For a fixed midpoint simulation with a scalar detector, `pyrite.simulate`
+can use the same histories for optical collection and X-ray scoring.
+The experimental `finite_screen` mapping describes a separate ideal screen.
+Supply the physical geometry, optical energy range and tolerances explicitly.
+The slab footprint and X-ray detector do not determine them. Choose an
+automatic grid or specify the mesh yourself.
+
+The following example assumes a normal-incidence 30 keV point bunch with
+eight scored physical electrons, a point spot and planar TR disabled.
+
+```python
+from pyrite import simulate
+from pyrite.montecarlo.spectrum.optical_finite_collection import PlaneAcceptance
+from pyrite.montecarlo.spectrum.optical_transition import OpticalBunchSource
+
+options = dict(
+    source=OpticalBunchSource.realization(8 * 1.602176634e-7, "eight physical electrons"),
+    energy_eV=[0.8, 1.2],
+    outer_radius_m=2e-6,
+    plane_z_m=5e-7,
+    aperture=PlaneAcceptance("rectangle", width_m=4e-7, height_m=4e-7),
+    centre_xy_ang=(-500.0, 500.0),
+    auto_grid=True,
+    pitch_rtol=0.05,
+    energy_rtol=0.01,
+)
+report = simulate(scene, numerics=numerics, finite_screen=options).finite_screen
+photons_per_eV_per_pulse = report.band.collected_photons_per_eV_per_pulse
+```
+
+This uses the active backend, direct Green collection and subpixel integration.
+The same options work with `run_case(case, finite_screen=options)["finite_screen"]`.
+Use joined in-process histories. An executor, multiple CPU workers or
+streamed scoring would separate the histories needed for coherent addition.
+
+With `auto_grid=True`, pass the band endpoints or any strictly increasing
+positive `energy_eV` nodes. The runner keeps every requested node and
+bisects intervals until the **base** grid has at least four intervals
+and the largest geometric phase step is at most $\pi/4$. This uses the
+same arrival and extended-screen delay bounds as the final check.
+
+The starting square pixel spans at most the narrowest aperture width,
+a quarter of the shortest wavelength, a fifth of the detector distance and
+a sixteenth of the screen radius. For a disc, it also respects the subpixel
+core limit and leaves ten pixels between each intercept and the rim. For
+an annulus, it resolves both the minimum hole clearance and the metal width
+with at least six pixels. The source window includes an empty border.
+These fractions seed the refinement. Acceptance still requires the separate
+source, detector, joint and energy checks at the supplied tolerances.
+They cannot establish the physical accuracy of the PEC approximation.
+
+The automatic path caps each refined source and detector grid at 4096
+pixels per side and the refined band at 4097 nodes, including retries.
+Runtime also depends on the number of interacting pixel pairs. The
+`band.configuration["auto_grid"]` entry records the input energies,
+initial pitch in metres, initial pixels per side and initial node count.
+To select a mesh yourself, omit `auto_grid` and supply all four of
+`nx`, `ny`, `dx_m` and `dy_m`. For the example above, a manual alternative
+uses 64 × 64 pixels at 100 nm and starting energies of 0.8, 1.0 and 1.2 eV.
+
+By default, a failed pitch, energy or phase check raises `ValueError`.
+Set `max_retries=1` in the mapping to allow one more attempt using the
+same transport. Each retry halves both base pitches at fixed window if
+any spatial check fails, and inserts energy midpoints if the energy or
+phase check fails. All checks run again at the original tolerances.
+The report describes the accepted grid. Its `band.configuration` records
+`screen`, `sampling` and `refinement_retries`. Exhausting the budget or
+exceeding the grid limit raises an error. Start with a valid grid and at
+least two refinements. Each spatial retry can cost 16 times as much as
+the previous attempt, and doubling energy intervals adds another factor
+of about two. The example tolerances apply to this mesh study only.
+For unconverged diagnostics use `case_finite_screen_plane_convergence` directly.
+
+The output is transient. The runner never adds it to a directional spectrum
+or saves it in a checkpoint. It refuses planar TR, shard sums, adaptive
+sampling, channeling, grooved entrances, cone splitting and temporal profiles.
+
+For a batch, pass one request per case to `run_cases`, for example
+`run_cases([case, other_case], finite_screens=[options, None])`. Only the
+first output has a `finite_screen` report. The whole batch runs serially
+on the admitted backend so joined histories and optical arrays stay in
+one process. Omit `max_workers` or set it to zero. Explicit threads and
+transport-only runs are incompatible. To release each band after its
+callback, set `keep_results=False`.
+
+### Through-hole diffraction radiation
+
+To place a separate annular PEC screen in vacuum before the target, supply
+both `inner_radius_m` and `upstream_gap_ang` in the same mapping. Use a
+positive gap in ångströms and a hole radius strictly between zero and the
+outer radius. The screen lies at slab coordinate $z=-g$ for gap $g$.
+Measure the detector distance `plane_z_m` from the screen toward the
+upstream vacuum. The hole removes the singular core, so the runner uses
+point sampling on the metal. Resolve both rims and the detector aperture.
+
+The first `Ne_brem` launch snapshots include primaries that miss the
+downstream slab. No material crossing is required. For a unit flight
+direction $u$ the straight path to the launch plane is $L=g/u_z$.
+Subtract $L u$ from the launch position and $L/\beta$ from the arrival
+clock in ångströms of light travel before rotating into screen coordinates.
+Every projected intercept must lie strictly inside the hole. Any requested
+straight-path or formation-length minimum must fit within that vacuum drift.
+
+This approximation assumes uniform motion and no upstream fields or
+scattering. It leaves the downstream target intact and omits its optical
+response. Use hole and screen radii and rim clearances much larger than
+the wavelength. Mesh convergence alone cannot establish this regime.
+
+The [explicit-grid CPU/CUDA comparison](../../validation/check-records/optical-simulate-cuda.json)
+covers a 22 µm disc and an 11–22 µm upstream annulus. Both use eight
+10 MeV primaries and a 0.2 µm square aperture 250 µm from the screen.
+It checks complex fields and collected flux over seven meshes and 17
+energies per geometry. The replay uses only launch snapshots for the
+annulus. The measured slit experiment lacks a characterized horn acceptance,
+so it cannot validate this through-hole model.
 
 ## Polarized two-port Martin–Puplett forward model (#617, new slice)
 
@@ -779,6 +1111,58 @@ so a wide-angle s/p basis that rotates with observation direction is not
 silently identified with the instrument's wire-grid axes. This is an
 opt-in conservative approximation, not an arbitrary near-field polarimeter.
 
+For a known spatial phase at the input plane, pass a `SpectralPhasePupil`
+from the same module as `phase_pupil`. It applies the existing thin-pupil
+factor $\exp(+i\phi)$ to both transverse components of the realized field
+before vacuum propagation. A constant phase cancels from the coherency.
+A phase gradient changes the directions of the modes and can change the
+energy collected through an offset aperture.
+
+Supply unwrapped radians as a host array in (energy, y, x) order. Each
+map must match the corresponding photon energy, centred pixel grid and
+input plane exactly. To place the pupil downstream of the source, first
+use `propagate_screen_field` to reach that plane. The detector must lie
+farther downstream.
+
+```python
+from pyrite.montecarlo.spectrum.optical_interferometer_handoff import (
+    SpectralPhasePupil,
+    coherency_from_screen_fields,
+)
+
+pupil = SpectralPhasePupil(
+    energy_eV=energies,
+    phase_rad=phase_maps,
+    dx_m=dx,
+    dy_m=dy,
+    z_m=pupil_z,
+    provenance=map_source,
+)
+source = coherency_from_screen_fields(
+    fields,
+    plane_z_m=detector_z,
+    aperture=aperture,
+    phase_pupil=pupil,
+    provenance=field_source,
+)
+```
+
+The handoff checks angular leakage before and after applying the phase
+and at the detector. It refuses adjacent phase steps of $\pi$ or more
+along either grid axis. Finer sampling and a larger window are still
+needed to check convergence. The map preserves transverse magnitude
+in the paraxial model. It cannot predict a lens response from a focal
+length or replace a high-angle vector boundary calculation. The scan
+records the map provenance and a SHA-256 digest of the grid and maps.
+
+The scan's `source_provenance` records the collecting plane in metres,
+aperture geometry (`null` for the full FFT cell), angular limit in radians,
+allowed angular leakage and relative flux tolerance. Each Jones chain
+also records its declared collection half-angle. These settings enter
+`model_configuration_sha256` even when two choices yield identical spectra.
+The caller still supplies the source description and must establish that
+the angles at the optical elements fall within their calibrated range.
+
 Important limitations: the current field handoff is for **true complex
 realizations**, not a sampled $N\gg M$ bunch's intensity-only self/pair
 expectation. Neither the interferometer nor the adapter constructs the missing
@@ -832,12 +1216,55 @@ voltage offsets. An optional Gaussian relative scale prior can represent
 *one common* charge/throughput calibration uncertainty, but is **not** a
 substitute for correlated source-, transverse-, and response-model covariance.
 
+Declared transverse-source and detector-response shapes enter through
+`fit_gaussian_ctr(systematics=...)` as `CTRSystematicMode`s
+(`pyrite.detectors.optical_ctr_systematics`). Each mode is a signed,
+dimensionless 1σ fractional change $u_k(E)$ on the template grid, fully
+correlated across energy: of the coherent pair envelope (`"transverse"`:
+transverse form factor or pair-term acceptance) or of one or both ports'
+spectral efficiency (`"response"`). With pulls $a_k\sim\mathcal N(0,1)$,
+
+$$
+V(\sigma_t,a)=s\Big[K(\sigma_t)+\sum_k a_k D_k(\sigma_t)\Big]+\text{offsets},
+\qquad
+\chi^2=\lVert (y-V)/\delta y\rVert^2+\sum_k a_k^2 ,
+$$
+
+where $D_k$ is the 1σ voltage change at unit source scale. With a fitted
+$s$ this bilinear model is profiled exactly ($a_k$, offsets linear at each
+$s$; $s\ge0$ searched), so $a_k$ keeps its declared prior. Profiling the
+$a_k$ equals the chi-square with covariance $C+s^2\sum_k D_kD_k^{\mathsf T}$ at
+fixed scale and offsets, so the Δχ² interval includes the declared
+systematics; pulls are reported in `metadata["systematic_pulls"]`.
+`CTRSystematicMode.from_shifted_density` builds a mode from templates or
+efficiencies regenerated at the 1σ-shifted transverse size, acceptance or
+calibration (new support where the nominal is zero is refused). The
+modes are linear in $u_k$; if the data resolve the second-order change of a
+1σ shift, refit the shifted templates instead. This is a constrained-nuisance
+profile, not a marginal likelihood: for *fixed* nonzero true pulls the prior
+shrinks the fitted pulls, and coverage of $\sigma_t$ falls below 95 % when
+the data constrain a pull more tightly than its prior. Pulls are confined to the physical box $1+a_ku_k(E)\ge0$ on the band, so
+at each $s$ the fit is a bounded linear least squares; declare shapes with
+$|u_k|\ll1$ where the template matters. A two-port (`port=None`) response mode
+partly duplicates a free source scale: at its box edge the efficiency keeps
+only a remnant for a fixed penalty, and a large $s$ rescales that remnant
+while other pulls become cheap, so $\chi^2(s)$ can have a deep branch far out
+in $s$. With a free scale and no scale prior such modes are refused; give the
+scale a prior or fix it. Single-port modes are allowed: the other port pins $s$.
+The scale search is global ($s=0$, a log grid from $10^{-6}$ of the
+linear-fit scale, a growing upper bound, Brent from every grid minimum),
+because $\chi^2(s)$ can have a narrow minimum near $s=0$ where a pull's
+voltage $s\,a_kD_k$ is cheap. A Gaussian transverse form-factor change
+$u=-A(E/E_0)^2$ is first-order **degenerate** with $\sigma_t$: it widens the
+duration interval by $A\hbar^2/(2\sigma_tE_0^2)$ per unit pull rather than
+being identified separately. Not combinable with `charge_jitter`.
+
 For independent Gaussian measurement uncertainties, the reported 95% interval
 uses the conditional one-parameter profile criterion
 $\chi^2(\sigma_t)-\chi^2_{\min}\le 3.841$. If it reaches a declared fit bound,
 that endpoint is **`None` (open)**, not a finite fitted uncertainty; multiple
-separated admissible regions are flagged. This interval excludes spectral
-calibration errors, fitting the instrument transfer, sampling uncertainty of
+separated admissible regions are flagged. Without declared `systematics`,
+this interval excludes spectral calibration errors, fitting the instrument transfer, sampling uncertainty of
 the self/pair templates, drifts and correlated noise. A model can have a small
 $\chi^2$ while its RMS duration remains **unidentified**. The returned
 `is_identified_95` flag refers only to this stated Gaussian/conditional model.
@@ -1171,6 +1598,7 @@ continuation and the result records it:
 |---|---|---|
 | `"gaussian-to-unity"` | $\ln\lvert f\rvert=\ln\lvert f(E_\mathrm{lo})\rvert\,(E/E_\mathrm{lo})^2$, $\lvert f(0)\rvert=1$ | area 1; needs $\lvert f(E_\mathrm{lo})\rvert\le1$ |
 | `"constant"` | $\lvert f(E_\mathrm{lo})\rvert$ held to 0 | no normalization; long signed tails |
+| `"parabolic-intensity"` | $\lvert f\rvert^2=A^2-BE^2$, value and slope joined at $E_\mathrm{lo}$; band divided by $A^2$ | Leissner thesis Eqs. (6.12)–(6.13); intensity in arbitrary units; needs falling $\lvert f\rvert^2$ at $E_\mathrm{lo}$ |
 | above $E_\mathrm{hi}$ | $\lvert f\rvert\propto E^{-p}$ | analytic in Eq. (6); synthesis truncated at $8E_\mathrm{hi}$ |
 
 The result changes with the continuation. For a 200 fs Gaussian whose band
@@ -1239,15 +1667,16 @@ self, squared-weight self subtraction and distinct-pair moments one history at
 a time with O(nx×ny) field workspace, never a history-by-pixel tensor. Angular
 and finite-plane band arrays retain the selected backend; finite-plane moments
 use the bilinear flux of both coherently summed E and H. The three existing
-`case_finite_screen_*` adapters pass `xp` through after the host entrance and
-formation checks. Screen parameters, energy-node iteration, physical-population
+`case_finite_screen_*` adapters default to NumPy even on a CUDA host.
+Pass `xp=None` to follow the active NumPy or CuPy backend after the host
+entrance and formation checks. Other active backends are unsupported.
+Screen parameters, energy-node iteration, physical-population
 laws, weights and crossing extraction remain host control. `collect_cone`
 returns a host float by default; `to_host=False` retains its scalar on device.
 Band arrays can feed `predict_batch` without downloading the spectrum.
 
-These source kernels extend the bounded ideal-PEC operator; they do not wire
-it into the automatic production dispatcher or add self-consistent screen
-scattering/material response. Plane aperture masks and quadrature nodes
+Disc and through-hole observations dispatch these kernels without adding
+self-consistent screen scattering or material response. Plane aperture masks and quadrature nodes
 are built on the host and uploaded. Large complex field arrays stay on the
 device during propagation and collection; validation checks and final scalar
 fluxes synchronize with the host. The interferometer handoff now keeps its
@@ -1300,6 +1729,16 @@ PYRITE_TEST_BACKEND=cuda pixi run -e nvidia pyrite-dev test \
   tests/montecarlo/spectrum/test_optical_cuda_parity.py --durations=0
 ```
 
+The [aperture refinement run](../../validation/check-records/optical-aperture-cuda.json)
+(SLURM 24110, RTX 5080) added
+`test_optical_interferometer_handoff.py::test_aperture_refinement_converges_in_calibrated_port_voltages`
+to those seven tests. Two opposite transverse modes pass through a rectangle,
+a synthetic lossy retarder and two identical calibrated channels. Doubling
+the samples per side from 32 to 64 to 128 reduces the error in the voltage
+sum by a factor of four at each step. At 128 the relative error is below
+0.00016. The CPU and CUDA checks compare each port separately at every
+resolution. This isolates spatial integration for the prescribed field.
+
 [Native-source hardware evidence](../../validation/check-records/optical-source-cuda.json)
 records 15 passing tests (SLURM 2279): eight source checks and the seven retained
 device-operator checks. `tests/montecarlo/spectrum/test_optical_source_cuda.py` generates
@@ -1323,6 +1762,6 @@ $10^{-10}$. These account for float64/complex128 Bessel and reduction ordering,
 not physical mesh or aperture convergence. The record pins the synced source
 and staged test hashes and includes the exact remote command.
 
-This is hardware parity evidence for the bounded reference operators.
-Published finite-source/instrument benchmarks, measured calibration and
-full production source/transport integration remain required by #616/#617.
+These tests check hardware parity for the bounded reference operators.
+For the simulation and batch paths, see [finite-screen dispatch](#single-case-disc-observation)
+and [through-hole collection](#through-hole-diffraction-radiation).

@@ -366,6 +366,8 @@ def route_shard_sum(run_case):
 
         if case_reduction(case) is None:
             return run_case(case, *args, **kwargs)
+        if kwargs.get("finite_screen") is not None:
+            raise ValueError("finite_screen requires joined histories, not shard-sum")
         if len(args) > 1 or any(
             kwargs.get(key) is not None for key in ("observation_directions", "trajectory_capture")
         ):

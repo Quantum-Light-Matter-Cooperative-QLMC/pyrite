@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from .._numerics import Numerics
     from ..campaign.model import Scene
     from ..instrument import AcquisitionBatch
+    from ..montecarlo.runner.finite_screen_emission import TransportedPlaneConvergence
 
 
 @dataclass(frozen=True)
@@ -340,6 +341,23 @@ class CxrSpectra:
             object.__setattr__(self, key, array)
 
 
+def _validate_collected_observations(aperture, finite_screen, transition):
+    """Check the separate aperture tallies and optical bands outside the spectral grid."""
+    if finite_screen is not None:
+        from ..montecarlo.runner.finite_screen_emission import TransportedPlaneConvergence
+
+        if not isinstance(finite_screen, TransportedPlaneConvergence):
+            raise TypeError("finite_screen must be a TransportedPlaneConvergence or None")
+        if transition is not None or not finite_screen.converged:
+            raise ValueError("finite_screen requires a converged band without planar TR")
+    if aperture is not None:
+        from ..photon_event_observation import PhotonEventTally
+        from ..photon_observation import PhotonContinuumTally
+
+        if not isinstance(aperture, (PhotonContinuumTally, PhotonEventTally)):
+            raise TypeError("aperture must be a photon aperture tally or None")
+
+
 @dataclass(frozen=True, init=False)
 class Result:
     """One simulated scene: spectra, the inputs behind them, and how they were made.
@@ -352,6 +370,7 @@ class Result:
         ├── characteristic      SpectralDensity | None   atomic lines, CXR grid
         ├── channeling          SpectralDensity | None   planar CR, CXR grid
         ├── transition          SpectralDensity | None   transition radiation, CXR grid
+        ├── finite_screen       optical collection | None   photons per eV per pulse
         ├── brem                SpectralDensity  continuum, own wider grid
         ├── scene, numerics     what you asked for (shortcuts into provenance)
         ├── case                low-level resolved transport input (Case)
@@ -378,6 +397,8 @@ class Result:
     """Planar channeling radiation on the CXR grid (ADR-0018), or ``None`` when off."""
     transition: SpectralDensity | None
     """Planar-stack transition radiation on the CXR grid (#103), or ``None`` when off."""
+    finite_screen: TransportedPlaneConvergence | None
+    """Experimental transient PEC band and refinement report, excluded from spectral sums."""
     temporal: TemporalIntensity | None
     """Opt-in, response-free PXR/CBS intensity-versus-arrival-time diagnostic."""
     case: Case
@@ -403,6 +424,7 @@ class Result:
         provenance: Mapping[str, Any],
         spatial: SpatialResult | None = None,
         aperture: ApertureResult | None = None,
+        finite_screen: TransportedPlaneConvergence | None = None,
     ) -> None:
         if not isinstance(cxr, CxrSpectra) or not isinstance(brem, SpectralDensity):
             raise TypeError("Result requires cxr=CxrSpectra and brem=SpectralDensity")
@@ -430,12 +452,7 @@ class Result:
             raise TypeError("spatial must be a SpatialResult or None")
         if temporal is not None and not isinstance(temporal, TemporalIntensity):
             raise TypeError("temporal must be a TemporalIntensity or None")
-        if aperture is not None:
-            from ..photon_event_observation import PhotonEventTally
-            from ..photon_observation import PhotonContinuumTally
-
-            if not isinstance(aperture, (PhotonContinuumTally, PhotonEventTally)):
-                raise TypeError("aperture must be a photon aperture tally or None")
+        _validate_collected_observations(aperture, finite_screen, transition)
         if case is None or provenance is None:
             raise TypeError("Result requires case and provenance")
         for name, value in (
@@ -452,6 +469,7 @@ class Result:
             ),
             ("spatial", spatial),
             ("aperture", aperture),
+            ("finite_screen", finite_screen),
         ):
             object.__setattr__(self, name, value)
 

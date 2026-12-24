@@ -72,6 +72,16 @@ change case or observation identity. Meanwhile,
 The [observation example](../../reference/python-scene-recipes.md#compose-independent-observations)
 shows how to reuse the same geometry.
 
+For a scalar detector, `simulate(scene, finite_screen=options)` can also
+collect a realized bunch at a finite optical aperture. The experimental
+`result.finite_screen` report contains photons per eV per pulse on its own
+grid. It defaults to `None` and stays outside per-electron spectral sums and
+case identity. Only joined, in-process transport supports this option.
+Set `auto_grid=True` inside `options` to select a mesh and subdivide
+`energy_eV` from the supplied setup and histories. Keep `pitch_rtol`
+and `energy_rtol` explicit. Omit `nx`, `ny`, `dx_m` and `dy_m` in this mode.
+See the [screen geometry and refinement options](../../physics/radiation-physics/optical-wavefront-and-detectors.md#single-case-disc-observation).
+
 Use `simulate(scene, executor=executor)` to select an existing
 `pyrite.execution.Executor` independently of the physical scene. For example,
 `LocalExecutor()` uses the established batch runner for the single case.

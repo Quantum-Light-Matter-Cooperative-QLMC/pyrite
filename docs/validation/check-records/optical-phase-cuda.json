@@ -1,0 +1,32 @@
+{
+  "evidence_kind": "Synthetic spectral phase and aperture refinement with CPU/CUDA port parity",
+  "validation_ids": [
+    "optical-wavefront-propagation",
+    "optical-instrument-observable"
+  ],
+  "code_revision": "01b47ff36442dfe9778978ea7ef74427078496a6",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25499,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-phase-cuda.txt",
+  "provenance": "Home directory replaced by /home/user. All three staged tests and optical modules match rebased revision 554e9d16d18a3cf2c5893f7beaab2d436419610e.",
+  "test_sha256": {
+    "tests/montecarlo/spectrum/test_optical_cuda_parity.py": "22a46818ac65bc43d6618103ece926229ec3de89c84b1f862b5e6c928ed3a6c1",
+    "tests/montecarlo/spectrum/test_optical_interferometer_handoff.py": "693d309269ae1fcb69380ed796d319be38bef1299983d92977af10b9f883aa06",
+    "tests/montecarlo/spectrum/test_optical_phase_pupil.py": "f1f1d045b9bb96359222b3ff7fc720f963f2754f070ee3a08bde7e15e1da0c6a"
+  },
+  "result": {
+    "passed": 12,
+    "skipped": 0,
+    "elapsed_seconds": 33.48
+  },
+  "tolerance_basis": "FP64 port voltages on 32, 64 and 128 samples per side agree within 1e-11 relative plus 1e-12 times the analytic voltage sum. Midpoint integration predicts fourfold error reduction per doubling, tested within 1%. The phase ramp sum error is below 5.1e-5 at 128.",
+  "scope": "Seven CUDA parity tests, two CPU/CUDA aperture scans (one with a phase ramp and one with a lossy retarder), and three CPU phase contract tests. Synthetic inputs only. No measured response or production tolerance inferred."
+}

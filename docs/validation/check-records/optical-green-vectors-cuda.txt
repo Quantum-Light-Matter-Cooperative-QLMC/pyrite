@@ -1,0 +1,56 @@
+JobID             State ExitCode
+------------ ---------- --------
+25572         COMPLETED      0:0
+7e6f2fa6d2789210a7c8bf7670062d6beb75e806
+1326182fce8d4c404591e1f320b2b82ec79b183e1cdff95a107a23c51f5ff6b9  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py
+4a3953b8810a8c18c15160c7a150aa1c9fdfb0f4b8f96cd4cfa87577354024c6  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_finite_collection.py
+9f3a5600245550fef1be748749c962756709a98799d1990d1e7f763ba8ad6bdb  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_large.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/7e6f2fa6d278/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 4 items
+
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_large.py::test_large_annulus CPU 0.0014875438284161551 0.0027209848124773598 ((2e-07, 5.575508641956624e-29), (1e-07, 5.551839375189732e-29), (5e-08, 5.554558786434894e-29)) ((5, 5.575508641956624e-29), (9, 5.573493710106159e-29), (17, 5.572989939540422e-29)) 0.0042119411280596595 0.0003613897816070735
+CUDA 0.0014875438284151644 0.00272098481247914 ((2e-07, 5.57550864195663e-29), (1e-07, 5.551839375189725e-29), (5e-08, 5.554558786434895e-29)) ((5, 5.57550864195663e-29), (9, 5.57349371010617e-29), (17, 5.572989939540423e-29)) 0.004211941128053689 0.0003613897816060678
+max relative error 8.881784197001252e-15
+119 comparisons, peak-scaled source (base pitch), E, H [4.41383391e-16 6.67452603e-14 6.35720612e-14]
+PASSED
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band PASSED
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py::test_run_case_through_hole_from_launch_snapshots PASSED
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_finite_collection.py::test_green_flux_can_stay_on_field_backend PASSED
+
+=============================== warnings summary ===============================
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_large.py:44
+  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_large.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py:44
+  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+../../../../runs/616-vector-7e6f2fa6d278/test_optical_finite_collection.py:414
+  /home/user/runs/616-vector-7e6f2fa6d278/test_optical_finite_collection.py:414: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+101.21s call     runs/616-vector-7e6f2fa6d278/test_optical_large.py::test_large_annulus
+21.14s call     runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band
+12.69s call     runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py::test_run_case_through_hole_from_launch_snapshots
+10.43s setup    runs/616-vector-7e6f2fa6d278/test_optical_large.py::test_large_annulus
+0.06s setup    runs/616-vector-7e6f2fa6d278/test_optical_finite_case.py::test_run_case_collects_separate_converged_pec_band
+0.01s call     runs/616-vector-7e6f2fa6d278/test_optical_finite_collection.py::test_green_flux_can_stay_on_field_backend
+
+(6 durations < 0.005s hidden.  Use -vv to show these durations.)
+================== 4 passed, 3 warnings in 148.30s (0:02:28) ===================

@@ -9,12 +9,16 @@ the model neither propagates electrons through the screen nor adds recoil,
 multiple scattering or a material Fresnel factor. An optical or X-ray TR source
 on the same boundary must NOT be added incoherently to this idealized result.
 
-Only primary electrons entering at z=0 (slab +z), with incidence within
+The crossing adapter supports only primary electrons entering at z=0 (slab +z), with incidence within
 the caller-supplied angular bound, and backward radiation into upstream
-vacuum (-z), are supported. Local PEC coordinates are obtained by a
+vacuum (-z). Local PEC coordinates are obtained by a
 proper pi rotation about x: (x, y, z) -> (x, -y, -z). Each primary history
 must contribute *exactly one* entrance crossing. No secondary/side/back-face
 crossing may be substituted to fill a missing primary history.
+
+For an upstream annulus, the launch adapter uses all scored primary
+snapshots, including misses of the downstream target. It requires a
+straight vacuum drift from the aperture to the launch plane.
 
 The transport clock is in Angstroms of light travel; screen arrival times are
 seconds, measured against an explicit time origin in the same transport clock.
@@ -83,6 +87,46 @@ def entrance_pec_screens_from_crossings(
 
     Validation: optical-finite-boundary-field
     """
+    return _pec_screens(
+        crossings,
+        upstream_gap_ang=None,
+        outer_radius_m=outer_radius_m,
+        inner_radius_m=inner_radius_m,
+        n_histories=n_histories,
+        centre_xy_ang=centre_xy_ang,
+        time_origin_ang=time_origin_ang,
+        max_angle_rad=max_angle_rad,
+        min_straight_after_ang=min_straight_after_ang,
+        formation_energy_eV=formation_energy_eV,
+        formation_theta_max_rad=formation_theta_max_rad,
+        min_formation_lengths=min_formation_lengths,
+    )
+
+
+def _pec_screens(
+    records,
+    *,
+    upstream_gap_ang,
+    n_histories,
+    outer_radius_m,
+    inner_radius_m,
+    centre_xy_ang,
+    time_origin_ang,
+    max_angle_rad,
+    min_straight_after_ang,
+    min_formation_lengths,
+    formation_energy_eV,
+    formation_theta_max_rad,
+):
+    """Map slab crossings or trace launch snapshots to an upstream PEC hole.
+
+    Straight flight r = r0 + v_hat L, ct = ct0 + L/beta, with L in
+    Angstroms. Invert at z = -gap for the uniform-motion source of
+    Shkvarunets and Fiorito (0712.2848, Eqs. 19–25). At normal incidence
+    only the clock changes. As gap tends to zero the launch state returns.
+
+    Validation: optical-finite-boundary-field
+    """
     center = _check_handoff_options(
         n_histories=n_histories,
         centre_xy_ang=centre_xy_ang,
@@ -93,15 +137,35 @@ def entrance_pec_screens_from_crossings(
         formation_theta_max_rad=formation_theta_max_rad,
         min_formation_lengths=min_formation_lengths,
     )
-    indices = _entrance_indices(crossings, n_histories)
-    p, v, e, t = _entry_state(crossings, indices, n_histories, max_angle_rad)
-    if min_straight_after_ang is not None or min_formation_lengths is not None:
-        run = _straight_run(crossings, indices, min_straight_after_ang)
+    run = None
+    if upstream_gap_ang is None:
+        crossings = records
+        indices = _entrance_indices(crossings, n_histories)
+        p, v, e, t = _entry_state(crossings, indices, n_histories, max_angle_rad)
+        if min_straight_after_ang is not None or min_formation_lengths is not None:
+            run = _straight_run(crossings, indices, min_straight_after_ang)
+    else:
+        segments = records
+        _check_gap(upstream_gap_ang, inner_radius_m, outer_radius_m)
+        keys = ("initial_r_ang", "initial_v_hat", "initial_E_keV", "initial_t0_ang")
+        if any(key not in segments for key in keys):
+            raise ValueError("upstream aperture requires primary launch snapshots")
+        from ..._backend import _to_cpu
+
+        p, v, e, t = (np.asarray(_to_cpu(segments[key][:n_histories]), dtype=float) for key in keys)
+        _validate_state(p, v, e, t, n_histories, max_angle_rad)
+        run = upstream_gap_ang / v[:, 2]
+        if min_straight_after_ang is not None and np.any(run < min_straight_after_ang):
+            raise ValueError("vacuum drift is shorter than min_straight_after_ang")
     # Integer electron IDs are already sorted. Local coordinates are the
     # proper 180-degree x-rotation that sends the incident +z into -z.
-    offset_m = (p[:, :2] - center) * _ANG_TO_M
     gamma = 1.0 + e / _M_E_KEV
     beta = np.sqrt(1.0 - gamma**-2)
+    if upstream_gap_ang is not None:
+        assert run is not None
+        p = p - run[:, None] * v
+        t = t - run / beta
+    offset_m = (p[:, :2] - center) * _ANG_TO_M
     t_s = (t - time_origin_ang) * _ANG_TO_M / _C_M_S
     screens = tuple(
         PECCircularScreen(
@@ -118,6 +182,7 @@ def entrance_pec_screens_from_crossings(
         for (x, y), b, direction, clock in zip(offset_m, beta, v, t_s, strict=True)
     )
     if min_formation_lengths is not None:
+        assert run is not None
         assert formation_energy_eV is not None and formation_theta_max_rad is not None
         required = np.array(
             [
@@ -207,6 +272,18 @@ def _entry_state(crossings: BoundaryCrossings, indices, n_histories, max_angle_r
     e = np.asarray(crossings.kinetic_energy_keV, dtype=float)[indices]
     t = np.asarray(crossings.time_ang, dtype=float)[indices]
     q = np.asarray(crossings.charge)[indices]
+    _validate_state(p, v, e, t, n_histories, max_angle_rad)
+    planes = np.asarray(crossings.z_interfaces_ang, dtype=float)
+    if planes.ndim != 1 or planes.size < 2 or planes[0] != 0.0:
+        raise ValueError("PEC handoff needs the physical z=0 entrance plane")
+    if np.any(q != -1):
+        raise ValueError(
+            "the finite PEC transport diagnostic currently supports electron primaries only"
+        )
+    return p, v, e, t
+
+
+def _validate_state(p, v, e, t, n_histories, max_angle_rad):
     if (
         p.shape != (n_histories, 3)
         or v.shape != (n_histories, 3)
@@ -215,25 +292,14 @@ def _entry_state(crossings: BoundaryCrossings, indices, n_histories, max_angle_r
         or not all(np.all(np.isfinite(x)) for x in (p, v, e, t))
     ):
         raise ValueError("entry positions, directions, energies and arrival times must be finite")
-    planes = np.asarray(crossings.z_interfaces_ang, dtype=float)
-    if (
-        planes.ndim != 1
-        or planes.size < 2
-        or planes[0] != 0.0
-        or not np.all(np.abs(p[:, 2]) <= 1e-5)
-    ):
+    if not np.all(np.abs(p[:, 2]) <= 1e-5):
         raise ValueError("PEC handoff needs the physical z=0 entrance plane")
-    if np.any(q != -1):
-        raise ValueError(
-            "the finite PEC transport diagnostic currently supports electron primaries only"
-        )
     if np.any(e <= 0) or np.any(np.abs(np.linalg.norm(v, axis=1) - 1.0) > 1e-9):
         raise ValueError("entry energy must be positive and directions unit normalized")
     if np.any(v[:, 2] <= 0) or np.any(v[:, 2] < np.cos(max_angle_rad)):
         raise ValueError(
             "oblique or reverse-incident electron exceeds max_angle_rad (normal-incidence default)"
         )
-    return p, v, e, t
 
 
 def _straight_run(crossings: BoundaryCrossings, indices, min_straight_after_ang) -> np.ndarray:
@@ -247,3 +313,10 @@ def _straight_run(crossings: BoundaryCrossings, indices, min_straight_after_ang)
     if min_straight_after_ang is not None and np.any(run < min_straight_after_ang):
         raise ValueError("transport straight-after run is shorter than min_straight_after_ang")
     return run
+
+
+def _check_gap(gap, inner, outer):
+    if not np.isfinite(gap) or gap <= 0 or not 0 < inner < outer:
+        raise ValueError(
+            "require positive finite upstream_gap_ang and 0 < inner_radius_m < outer_radius_m"
+        )

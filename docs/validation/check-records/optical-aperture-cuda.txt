@@ -1,0 +1,40 @@
+fc9da13a9a0c74289b7318c6d81b77aa752031b0
+22a46818ac65bc43d6618103ece926229ec3de89c84b1f862b5e6c928ed3a6c1  /home/user/runs/616-fc9da13a9a0c/test_optical_cuda_parity.py
+ed1dee89b1b6a0d196bbd7d4eda3f3cba0ca9bb142e4de8b2e7a477877fc7e8a  /home/user/runs/616-fc9da13a9a0c/test_optical_interferometer_handoff.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/fc9da13a9a0c/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: xdist-3.8.0, platformdirs-4.14.8, cov-7.1.0, timeout-2.4.0, anyio-4.16.0
+collecting ... collected 8 items
+
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_propagated_field_and_fft_collection_match_on_device[screen0] PASSED [ 12%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_propagated_field_and_fft_collection_match_on_device[screen1] PASSED [ 25%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_direct_sums_match_on_device PASSED [ 37%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_monochromatic_wavefront_matches_on_device PASSED [ 50%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_end_to_end_interferogram_matches_from_device_fields PASSED [ 62%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_batched_detector_reduction_stays_on_device PASSED [ 75%]
+../../../../runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_device_jones_and_interferogram_reductions_and_save PASSED [ 87%]
+../../../../runs/616-fc9da13a9a0c/test_optical_interferometer_handoff.py::test_aperture_refinement_converges_in_calibrated_port_voltages PASSED [100%]
+
+============================== slowest durations ===============================
+9.50s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_direct_sums_match_on_device
+8.49s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_propagated_field_and_fft_collection_match_on_device[screen0]
+8.33s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_end_to_end_interferogram_matches_from_device_fields
+3.31s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_device_jones_and_interferogram_reductions_and_save
+0.11s call     runs/616-fc9da13a9a0c/test_optical_interferometer_handoff.py::test_aperture_refinement_converges_in_calibrated_port_voltages
+0.04s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_batched_detector_reduction_stays_on_device
+0.03s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_monochromatic_wavefront_matches_on_device
+0.01s call     runs/616-fc9da13a9a0c/test_optical_cuda_parity.py::test_propagated_field_and_fft_collection_match_on_device[screen1]
+
+(16 durations < 0.005s hidden.  Use -vv to show these durations.)
+============================== 8 passed in 30.39s ==============================

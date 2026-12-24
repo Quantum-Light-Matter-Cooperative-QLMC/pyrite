@@ -113,6 +113,8 @@ def run_case(
     transport_core: str = "auto",
     trajectory_capture: TrajectoryCapture | None = None,
     observation_directions=None,
+    *,
+    finite_screen: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run transport, line emission, and bremsstrahlung for one case.
 
@@ -142,6 +144,20 @@ def run_case(
         When given, the output also carries ``"directional"``: spectra at every
         direction from the same transport (see :func:`run_case_directions`).
         The scalar arrays are unchanged by it.
+    finite_screen
+        Experimental single-case PEC observation. Pass the keyword arguments
+        of case_finite_screen_plane_convergence including energy_eV, source,
+        aperture, distance and both tolerances. Supply a square-pixel grid
+        or set auto_grid=True to choose the pitches, window and initial
+        energy subdivision from the setup and histories. The runner selects the
+        active backend and subpixel disc or point-sampled upstream aperture
+        integration. Supply inner_radius_m and upstream_gap_ang together for
+        an aperture in vacuum before the launch plane. The separate output
+        "finite_screen" holds the convergence report and photons/(eV pulse)
+        band. Optional max_retries (default zero) halves the base pitches
+        or inserts energy midpoints on failed axes, reusing the transport.
+        Raises ValueError on exhausted refinement or simultaneous planar
+        TR. This observation is transient and does not enter checkpoints.
 
     Returns
     -------
@@ -149,6 +165,10 @@ def run_case(
         Line and bremsstrahlung arrays and grids, transport fractions, segment
         count, resolved crystal, incident energy, and optional timing metrics.
     """
+    if finite_screen is not None:
+        from .finite_screen_emission import _validate_screen_request
+
+        _validate_screen_request(case, finite_screen)
     if case.get("cxr_stokes"):
         from .emission_adapters import cxr_stokes_requested
 
@@ -163,7 +183,14 @@ def run_case(
         keep_segments_on_device=keep_segments_on_device,
         trajectory_capture=trajectory_capture,
     )
+    observation = None
+    if finite_screen is not None:
+        from .finite_screen_emission import _score_screen_request
+
+        observation = _score_screen_request(case, transport, finite_screen)
     out = _spectrum_with_recovery(case, transport, record_timing)
+    if observation is not None:
+        out["finite_screen"] = observation
     if case.get("channeling") is not None:  # zone diagnostics (#506), not persisted
         out["channeling"] = transport["segs"]["channeling"]
     if observation_directions is not None:

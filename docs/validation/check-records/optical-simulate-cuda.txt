@@ -1,0 +1,57 @@
+JobID             State ExitCode    Elapsed
+------------ ---------- -------- ----------
+25577         COMPLETED      0:0   00:04:47
+cb4c111665a90f14b4e56379e010855799272022
+d92580e33b7884391ebc3437eea8a6fad12e952926f17becdf934313030bd302  /home/user/runs/616-cb4c111665a9/test_optical_finite_case.py
+b638b47c583e9027405e3ba16a78d2d3bf26ccee69014c879ffb501bf59359c1  /home/user/runs/616-cb4c111665a9/test_optical_public_large.py
+name, driver_version
+NVIDIA GeForce RTX 5080, 610.47
+ WARN PyPI package files will overwrite files installed by conda packages:
+  - PyPI package 'uv' overwrites conda package 'uv':
+    - bin/uv
+    - bin/uvx
+
+The nvidia environment has been installed.
+cuda
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /home/user/dev/pyrite/deployments/cb4c111665a9/.pixi/envs/nvidia/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /home/user
+plugins: cov-7.1.0, timeout-2.4.0, platformdirs-4.16.0, anyio-4.16.0, xdist-3.9.0
+collecting ... collected 4 items
+
+../../../../runs/616-cb4c111665a9/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[disc] PASSED
+../../../../runs/616-cb4c111665a9/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[hole] PASSED
+../../../../runs/616-cb4c111665a9/test_optical_public_large.py::test_large[annulus] phase step 0.025716457416611656
+CPU 0.0014875438284161551 0.0027209848124773598 ((2e-07, 5.575508641956624e-29), (1e-07, 5.551839375189732e-29), (5e-08, 5.554558786434894e-29)) ((5, 5.575508641956624e-29), (9, 5.573493710106159e-29), (17, 5.572989939540422e-29)) 0.0042119411280596595 0.0003613897816070735
+CUDA 0.0014875438284151644 0.00272098481247914 ((2e-07, 5.57550864195663e-29), (1e-07, 5.551839375189725e-29), (5e-08, 5.554558786434895e-29)) ((5, 5.57550864195663e-29), (9, 5.57349371010617e-29), (17, 5.572989939540423e-29)) 0.004211941128053689 0.0003613897816060678
+max relative error 8.881784197001252e-15
+119 comparisons, peak-scaled source (base pitch), E, H [4.41383391e-16 6.67452603e-14 6.35720612e-14]
+PASSED
+../../../../runs/616-cb4c111665a9/test_optical_public_large.py::test_large[disc] phase step 0.02963161068457062
+CPU 1.6259127954173778e-05 0.003598233476065001 ((2e-07, 2.0289854272661188e-27), (1e-07, 2.0217230923058694e-27), (5e-08, 2.0222956732400265e-27)) ((5, 2.0289854272661188e-27), (9, 2.0290096564835182e-27), (17, 2.029015711069332e-27)) 0.0036025808977324897 1.1941400733104248e-05
+CUDA 1.625912796037471e-05 0.0035982334760604326 ((2e-07, 2.0289854272661163e-27), (1e-07, 2.02172309230587e-27), (5e-08, 2.0222956732400215e-27)) ((5, 2.0289854272661163e-27), (9, 2.0290096564835146e-27), (17, 2.0290157110693308e-27)) 0.003602580897717512 1.1941400732573865e-05
+max relative error 7.438494264988549e-15
+119 comparisons, peak-scaled source (base pitch), E, H [2.82529419e-15 9.46549166e-14 1.10031978e-13]
+PASSED
+
+=============================== warnings summary ===============================
+../../../../runs/616-cb4c111665a9/test_optical_finite_case.py:44
+  /home/user/runs/616-cb4c111665a9/test_optical_finite_case.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+../../../../runs/616-cb4c111665a9/test_optical_public_large.py:44
+  /home/user/runs/616-cb4c111665a9/test_optical_public_large.py:44: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    pytestmark = pytest.mark.slow
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================== slowest durations ===============================
+128.33s call     runs/616-cb4c111665a9/test_optical_public_large.py::test_large[disc]
+85.72s call     runs/616-cb4c111665a9/test_optical_public_large.py::test_large[annulus]
+41.10s call     runs/616-cb4c111665a9/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[disc]
+12.91s call     runs/616-cb4c111665a9/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[hole]
+10.19s setup    runs/616-cb4c111665a9/test_optical_finite_case.py::test_simulate_dispatches_converged_screen[disc]
+0.15s setup    runs/616-cb4c111665a9/test_optical_public_large.py::test_large[annulus]
+
+(6 durations < 0.005s hidden.  Use -vv to show these durations.)
+================== 4 passed, 2 warnings in 281.27s (0:04:41) ===================

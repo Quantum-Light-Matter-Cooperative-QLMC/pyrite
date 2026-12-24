@@ -1,0 +1,66 @@
+{
+  "evidence_kind": "Transported direct Green collection and separate pitch and energy refinement on CUDA",
+  "validation_ids": [
+    "optical-wavefront-propagation"
+  ],
+  "code_revision": "e71b5b1f7840cfe7e55becb4fb4a347a1cb3784c",
+  "device": "NVIDIA GeForce RTX 5080",
+  "driver_version": "610.47",
+  "python": "3.13.18",
+  "pytest": "9.2.0",
+  "slurm": {
+    "job_id": 25564,
+    "partition": "gpu-cuda",
+    "state": "COMPLETED",
+    "exit_code": "0:0"
+  },
+  "log": "optical-green-cuda.txt",
+  "provenance": "Home directory replaced by /home/user. All three staged tests match the pinned revision.",
+  "test_sha256": {
+    "tests/montecarlo/spectrum/test_optical_finite_case.py": "4b75ca463f37c0b612cbd5d187fbdfce2b7e8d45927b22eda55eca0b42f63aed",
+    "tests/montecarlo/spectrum/test_optical_finite_collection.py": "f6dee1ab78c514bd0dd7ac8873be0a30f6d1e921f458a9d9886aad51a9b5b699",
+    "tests/montecarlo/spectrum/test_optical_source_cuda.py": "b157e2f40a3198e5b1dbd8b97be8b20e6988e1f3106774a96d8cdeebedec9c68"
+  },
+  "result": {
+    "passed": 51,
+    "skipped": 0,
+    "elapsed_seconds": 42.68
+  },
+  "tolerance_basis": "Transported CUDA pulse energies agree with an independent one-electron CPU Green sum times population squared within 1e-10 relative at 200 and 100 nm pixels.",
+  "scope": "All case, collection and native source tests in the three staged modules, plus one single-electron refinement at 100, 50 and 25 nm pixels. Synthetic PEC disc only. History count, transport and source model errors are not covered.",
+  "fine_pitch_measurement": {
+    "pitch_rows": [
+      [
+        1e-07,
+        9.533581294163748e-24
+      ],
+      [
+        5e-08,
+        9.695018414016753e-24
+      ],
+      [
+        2.5e-08,
+        9.705280436116049e-24
+      ]
+    ],
+    "energy_rows": [
+      [
+        3,
+        9.533581294163748e-24
+      ],
+      [
+        5,
+        9.540057343519056e-24
+      ],
+      [
+        9,
+        9.541685034517033e-24
+      ]
+    ],
+    "pitch_change": 0.02032831041771678,
+    "energy_change": 0.0006788270889909661,
+    "converged": true,
+    "pitch_rtol": 0.05,
+    "energy_rtol": 0.01
+  }
+}
