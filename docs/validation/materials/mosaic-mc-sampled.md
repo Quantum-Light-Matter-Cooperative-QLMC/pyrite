@@ -232,3 +232,5 @@ The [study record](../check-records/mosaic-default-1207-study.json) holds every 
 - The perfect crystal takes the batched $(n_{seg}, N_g)$ route; the sampled mosaic takes the per-hkl route. Both reduce through the device Fourier bin-mean queues, so the perfect crystal costs more than sampled $K\le64$ because of its route.
 - $K=256$ is 3.1× faster than in job 12666 (118 s at `a2a7a4466`).
 - On the Radeon 8060S at 4096 histories, $K=256$ takes 28 s/call, 1.8× its perfect crystal (15 s).
+
+A 16-seed repeat with independent shifts (#1899) again fails the 1 % FWHM margin at $K=16$ and passes at $K=64$ for 16384 histories. Coordinating the shifts across primaries does not recover it ([record](../../research/physics/orientation-draws-1899.md)).
