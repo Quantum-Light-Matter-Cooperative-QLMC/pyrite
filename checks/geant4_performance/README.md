@@ -1403,7 +1403,8 @@ the NIST tungsten count and photon energy totals were within 1.1 combined
 standard errors of both baselines. Silicon B was sparse.
 
 - After CPU account and offline-runtime preflight, stage EGSnrc v2026
-  and the standalone scorer using the [pinned build and commands](../equal_precision/README.md#egsnrc-arm).
+  and the standalone scorer using the [pinned build](../equal_precision/README.md#egsnrc-arm)
+  and [NIST workflow smoke](../equal_precision/README.md#nist-workflow-smoke).
   Inventory the source pin, compiler and options, scorer binary, runtime
   libraries, NIST data, catalog and lock. Run one bound CPU workflow smoke
   with 200 W primaries for A and 200 for B at ESTEPE 0.05. Verify the NIST
