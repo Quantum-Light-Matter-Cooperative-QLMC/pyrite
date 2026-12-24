@@ -323,7 +323,7 @@ def test_observable_replay_preserves_shared_draw_and_native_channel_mass(tmp_pat
     state = dict(
         code_sha="source",
         complete=True,
-        settings={"ne": 2, "seed": 0},
+        settings={"ne": 2, "seed": 0, "parity_tolerance": 5e-5},
         completed_primaries=2,
         grid_sha256=hashlib.sha256(grid.tobytes()).hexdigest(),
         production_mass_screen={"constructed_request_ratio": 2.0},
@@ -347,6 +347,22 @@ def test_observable_replay_preserves_shared_draw_and_native_channel_mass(tmp_pat
     assert sum(b["reference"] for b in result["detector_bands"]) == pytest.approx(
         response.apply_native(spectra.sum(axis=0)).sum()
     )
+    # Signed numerical residue in a region with positive aggregate flux.
+    # Clipping each primary would break linearity and change the variance.
+    spectra[0, 0] = -1e-6
+    np.save(tmp_path / "per_primary.npy", spectra)
+    signed = gate.replay_observables(tmp_path)
+    correction = response.apply_native(np.array([1e-6, 0, 0, 0, 0]))
+    expected = below - correction[response.out_edges_eV[1:] <= 5000].sum()
+    assert signed["production"]["detector_bands"][0]["added_variance"] == pytest.approx(
+        expected**2, rel=1e-12
+    )
+    spectra[0, 0] = -0.5
+    np.save(tmp_path / "per_primary.npy", spectra)
+    with pytest.raises(ValueError, match="negative"):
+        gate.replay_observables(tmp_path)
+    spectra[0, 0] = 0.0
+    np.save(tmp_path / "per_primary.npy", spectra)
     np.savez(
         tmp_path / "production-projected-bin-fom.npz", probabilities=[1.0, 1.0], energy_eV=grid + 1
     )

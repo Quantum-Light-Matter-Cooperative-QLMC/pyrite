@@ -788,6 +788,19 @@ def run(args):
     _json(state_path, state)
 
 
+def _detector_bands(f, response, fractions):
+    """Apply the fixed native response in bounded batches to limit scratch memory."""
+    bands = np.empty((len(f), len(fractions)))
+    for start in range(0, len(f), 32):
+        rows = slice(start, start + 32)
+        block = f[rows]
+        native = response.apply_native(np.maximum(block, 0))
+        if block.min() < 0:
+            native -= response.apply_native(-np.minimum(block, 0))
+        bands[rows] = native @ fractions.T
+    return bands
+
+
 def replay_observables(source):
     """Project saved full-population draws onto fixed source and recorded-energy windows."""
     from pyrite._grid_semantics import node_bin_edges_and_widths
@@ -804,9 +817,13 @@ def replay_observables(source):
     if edges[0] < 0 or edges[-1] > 300_000:
         raise ValueError("Timepix replay requires source cells within 0–300 keV")
     f = np.load(source / "per_primary.npy", mmap_mode="r")
-    if f.shape != (n, grid.size) or not np.isfinite(f).all() or np.min(f) < 0:
-        raise ValueError("need finite nonnegative primary spectra on the captured grid")
+    if f.shape != (n, grid.size) or not np.isfinite(f).all():
+        raise ValueError("need finite primary spectra on the captured grid")
     reference = f.sum(axis=0)
+    mass = f @ widths
+    negative = -np.minimum(f, 0.0) @ widths
+    if np.any(reference < 0) or np.any(negative > state["settings"]["parity_tolerance"] * mass):
+        raise ValueError("negative aggregate density or excessive negative primary mass")
     peak = int(reference.argmax())
     if reference[peak] <= 0:
         raise ValueError("empty analog spectrum")
@@ -826,19 +843,21 @@ def replay_observables(source):
     bands = list(zip(boundaries[:-1], boundaries[1:], strict=True))
     # Native channels contain event mass, so only the overlap fraction applies.
     fractions = band_weights(channels, bands) / np.diff(channels)
-    detected = response.apply_native(f) @ fractions.T
+    # Fourier reductions can leave small signed residues in otherwise
+    # empty cells. Preserve them by linearity, using the same response for
+    # both parts. Reject material negatives before folding any primary.
+    detected = _detector_bands(f, response, fractions)
     np.testing.assert_allclose(
         detected.sum(axis=0), response.apply_native(reference) @ fractions.T, rtol=1e-10, atol=0
     )
-    values = np.column_stack(
-        (f @ widths, f[:, peak], f[:, left:right] @ widths[left:right], detected)
-    )
+    values = np.column_stack((mass, f[:, peak], f[:, left:right] @ widths[left:right], detected))
     report = dict(
         capture_sha=state["code_sha"],
         capture_settings=state["settings"],
         analysis_sha=_deployment()[1],
         grid_sha256=state["grid_sha256"],
         response_settings=settings,
+        negative_mass_fraction=float(negative.sum() / mass.sum()),
         recorded_edges_eV=boundaries,
         peak_eV=float(grid[peak]),
         peak_window_eV=[float(edges[left]), float(edges[right])],
