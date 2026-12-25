@@ -101,7 +101,7 @@ from ._si_sensor import (
     poisson_core,
     prep_spectrum,
 )
-from .response import convolve_detector
+from .response import _FWHM_PER_SIGMA, _redistribute_gaussian
 
 # ---- sensor variants (fixed, from the Eagle XO datasheet) --------------------
 # Active area and pixel pitch for the two CCD options; the active area (with the
@@ -300,7 +300,7 @@ class EagleResponse:
     ----------
     E_grid_eV
         One-dimensional spectrum grid in eV; need not be uniform, including
-        with ``resolve_energy=True`` (see :func:`convolve_detector`).
+        with ``resolve_energy=True``.
     coating
         ``"BN"`` (default) or ``"BEN"`` entrance coating.
     resolve_energy
@@ -344,21 +344,20 @@ class EagleResponse:
 
         Notes
         -----
-        Known approximation: ``resolve_energy`` applies one kernel width, the grid
-        median of :func:`energy_fwhm_eV`, at every energy. The result therefore
-        depends on grid extent and node spacing, and is too broad below the median
-        energy and too narrow above it. On a graded grid whose cells exceed about
-        1.5 sigma the kernel also overcounts, so detected mass is not conserved.
+        For isolated photon clusters each source contributes its detected
+        mass times a Gaussian with sigma = FWHM(E) / (2 sqrt(2 ln 2)).
+        The Fano and read-noise terms in :func:`energy_fwhm_eV` use the
+        incident energy. Without resolution the result is exactly
+        ``spec * QE(E)``. Midpoint cells conserve detected mass including
+        both tails, even when too coarse to resolve the line shape.
 
         Validation: eaglexo-energy-redistribution
         """
         spec = prep_spectrum(spec, self.E, "eaglexo_response")
         det = spec * self.qe
         if self.resolve_energy:
-            fwhm = float(np.median(energy_fwhm_eV(self.E, self.n_pix)))
-            return convolve_detector(
-                self.E, det, fwhm, return_outside=return_outside
-            )  # one grid-median width; see the docstring
+            sigma = energy_fwhm_eV(self.E, self.n_pix) / _FWHM_PER_SIGMA
+            return _redistribute_gaussian(self.E, det, sigma, return_outside=return_outside)
         if return_outside:
             return det, (0.0, 0.0)
         return det
