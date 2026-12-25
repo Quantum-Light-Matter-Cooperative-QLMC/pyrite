@@ -67,7 +67,9 @@ LLVM keeps libm `pow`; a constant-base `powf` becomes `exp10`, which rounded
 host pass (30 keV, seed 11, 1,000 histories, SBETHE shell, synthetic
 BremsLib, secondaries) on macOS arm64 at load 2.5. Every row field was
 bitwise equal to compiled Numba. Times are the warm run of interleaved
-pairs and include Python cascade orchestration.
+pairs and include Python cascade orchestration. They used exact radiative
+moments (`--moments exact`); see [prepared moments](#prepared-moment-timings)
+for the mode that new cases use.
 
 | Model | Target | Rows | Numba (s) | Ferrite (s) | Speedup |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -103,7 +105,8 @@ The flight follows the Numba core's order:
 host pass at `C1 = C2 = 0.05`, with and without shell soft-loss
 straggling. Each run used catalog ELSEPA, 30 keV, seed 11, 1,000 histories,
 SBETHE shell, synthetic BremsLib and secondaries, on macOS arm64 at load 1.7.
-Every row field was bitwise equal to compiled Numba.
+Every row field was bitwise equal to compiled Numba. These runs also used
+exact radiative moments.
 
 | Target | Straggling | Rows | Hinge rows | Delta rows | Numba (s) | Ferrite (s) | Speedup |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -167,6 +170,38 @@ It reuses both bound endpoints and skips row-start elastic rates when
 the step already uses bounds. A compound C1 = 0 replay test covers
 the fallback to detailed scattering.
 
+## Prepared-moment timings
+
+New cases look radiative moments up in a prepared table. Exact quadrature
+made the Numba runs in the SR, Mott and mixed tables 6 to 33 times as long,
+so their speedups mostly describe the quadrature. The same scenes and 1,000
+histories with prepared moments (`--moments table`, the scripts' default)
+gave:
+
+| Case | Target | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SR | Si | 0.264 | 0.331 | 0.249 | 0.80× | 1.06× |
+| SR | C+Si | 0.579 | 0.723 | 0.537 | 0.80× | 1.08× |
+| Mott | Si | 0.393 | 0.486 | 0.385 | 0.81× | 1.02× |
+| Mott | C+Si | 0.848 | 1.055 | 0.770 | 0.80× | 1.10× |
+| Mixed | Si | 0.650 | 0.555 | 0.450 | 1.17× | 1.45× |
+| Mixed | C+Si | 1.310 | 1.030 | 0.831 | 1.27× | 1.58× |
+| Mixed, straggled | Si | 0.578 | 0.525 | 0.419 | 1.10× | 1.38× |
+| Mixed, straggled | C+Si | 1.185 | 0.956 | 0.767 | 1.24× | 1.55× |
+
+Every row field was bitwise equal to Numba. Times are medians of three
+interleaved warm rounds on macOS arm64 at load 5.0, with one thread per
+numerical library. The scripts time copied columns unless
+`PYRITE_FERRITE_TRANSPORT_OWNED=1` is set. Copying rows into driver scratch
+costs about 0.2 µs per row, which is why copied columns trail.
+
+The native moment lookup now starts at the history's previous bracket, as the
+SBETHE lookup does, and returns the bracket the full search would. That search
+had taken 24% of all samples in a profile of SR on Si with owned columns. With
+both builds interleaved in one process, native SR, Mott, ELSEPA, mixed and cone
+runs became 5–26% faster. SR and Mott had run at 0.66–0.71× copied and
+0.82–0.88× owned.
+
 ## Detector-cone splitting
 
 The native core also runs the primaries' pass of ELSEPA detector-cone
@@ -202,30 +237,27 @@ to Numba with both copied and owned columns. Times are medians of
 interleaved warm rounds and include the copies' transport. Ratios use the
 unrounded medians.
 
-Prepared moments, the default, with 200 histories and five rounds
-(load 1.2):
+Prepared moments, the default for new cases, with 200 histories and five
+rounds (load 3.1):
 
 | Target | Roulette | Primary rows | Copies | Killed | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Si | off | 45,810 | 1,262 | 75 | 0.266 | 0.304 | 0.246 | 0.87× | 1.08× |
-| C+Si | off | 117,861 | 2,262 | 119 | 1.134 | 1.311 | 0.987 | 0.87× | 1.15× |
-| Si | `u_ref` | 45,810 | 896 | 75 | 0.226 | 0.261 | 0.209 | 0.87× | 1.08× |
-| C+Si | `u_ref` | 117,861 | 1,590 | 119 | 0.928 | 1.052 | 0.820 | 0.88× | 1.13× |
+| Si | off | 45,810 | 1,262 | 75 | 0.280 | 0.296 | 0.224 | 0.94× | 1.25× |
+| C+Si | off | 117,861 | 2,262 | 119 | 1.175 | 1.243 | 0.859 | 0.95× | 1.37× |
+| Si | `u_ref` | 45,810 | 896 | 75 | 0.241 | 0.252 | 0.198 | 0.96× | 1.22× |
+| C+Si | `u_ref` | 117,861 | 1,590 | 119 | 0.941 | 0.946 | 0.717 | 0.99× | 1.31× |
 
-Exact moments, with 25 histories and three rounds (load 3.1):
+Exact moments, with 25 histories and three rounds (load 3.3):
 
 | Target | Roulette | Primary rows | Copies | Killed | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Si | off | 6,647 | 133 | 7 | 0.362 | 0.184 | 0.176 | 1.96× | 2.06× |
-| C+Si | off | 11,474 | 240 | 13 | 4.066 | 2.024 | 1.991 | 2.01× | 2.04× |
-| Si | `u_ref` | 6,647 | 80 | 7 | 0.257 | 0.133 | 0.128 | 1.93× | 2.01× |
-| C+Si | `u_ref` | 11,474 | 177 | 13 | 3.141 | 1.567 | 1.542 | 2.00× | 2.04× |
+| Si | off | 6,647 | 133 | 7 | 0.367 | 0.188 | 0.180 | 1.95× | 2.04× |
+| C+Si | off | 11,474 | 240 | 13 | 4.207 | 2.198 | 2.067 | 1.91× | 2.03× |
+| Si | `u_ref` | 6,647 | 80 | 7 | 0.260 | 0.136 | 0.129 | 1.91× | 2.01× |
+| C+Si | `u_ref` | 11,474 | 177 | 13 | 3.156 | 1.577 | 1.548 | 2.00× | 2.04× |
 
-With prepared moments the copied delivery is slower than Numba. The plain
-core shows the same pattern on this machine: 0.91× on Si and 0.95× on C+Si
-copied, against 1.09× and 1.10× owned. The exact rows mostly time the
-moment quadrature, which makes a Numba history 11 (Si) to 29 (C+Si) times
-as expensive as the prepared lookup.
+With prepared moments, copied columns run at or just below Numba's speed.
+Use owned columns when speed matters.
 
 Start-up gains more. In a fresh process with `NUMBA_CACHE_DIR` pointing at
 an empty directory, the first 24-history Si case took 17.2 s through Numba
