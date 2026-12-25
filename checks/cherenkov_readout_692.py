@@ -1,5 +1,6 @@
-"""Replay the displaced disk study through synthetic isolated-pulse detectors.
+"""Replay disk or native plane spectra through synthetic isolated-pulse detectors.
 
+Use --plane with the complete job 25622 log for native silica histories.
 Pass job 25285, optionally followed by 25302 and then 25326, all complete.
 For the half-wavelength offset pass --half-offset-disk and its single log.
 Use --wide-offset-disk for the radius-3L repeat.
@@ -9,6 +10,7 @@ Use --film-energy to compare closed disk energy with both faces and guided modes
 Each plane is an alternative observation of one crossing per pulse. No measured
 calibration, feedback bound or production verdict.
 
+Validation: cherenkov-joint-slab-field
 Validation: cherenkov-guided-spectrum, cherenkov-joint-face-energy
 Validation: cherenkov-offset-disk, cherenkov-disk-energy, optical-instrument-observable
 """
@@ -22,6 +24,7 @@ import numpy as np
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
 
 _SHA = "8d095372838de11ea4a7206f703693c0479138ce"
+_PLANE_SHA = "fad8670afa44895cd4334e6c9455b2ef74a9b52d"
 _THRESHOLD_SHA = "832371bc3b13e8e8f27bf640b682a5dc34b44059"
 _RATIOS = (0.98, 1.0, 1.02)
 _WIDE_SHA = "828602ef7e9786073e52fc1aa39b732787449488"
@@ -143,23 +146,83 @@ def _load(base, supplement, interleaved, *, half_offset, radius, ratio):
     return film, disk, revision, geometry["beta"]
 
 
-def _readout(grid, spectra):
-    """Use the detector's batched reduction on two planes, one pulse each."""
+def _readout(grid, spectra, *, native=False):
+    """Reduce the energy axis of (..., energy, plane) for isolated pulses."""
+    # The disk calibration ends at 2.5 eV. The separate silica curves
+    # span 1.5-3 eV with all knots present even on the nine-node grid.
+    upper = 3 if native else 2.5
+    peak = [1.875, 2.25, 2.625] if native else [1.875, 2, 2.125]
     readings = {}
     for name, knots, efficiency in (
-        ("ramp", [1.5, 2.5], [0.2, 0.8]),
-        ("triangle", [1.5, 1.875, 2, 2.125, 2.5], [0, 0, 1, 0, 0]),
+        ("ramp", [1.5, upper], [0.2, 0.8]),
+        ("triangle", [1.5, *peak, upper], [0, 0, 1, 0, 0]),
     ):
         detector = CalibratedPulseEnergyDetector(
             np.array(knots), np.array(efficiency), 1e12, f"synthetic-692-{name}"
         )
-        pulse = detector.predict_batch(grid, spectra.T)
+        pulse = detector.predict_batch(grid, spectra.swapaxes(-1, -2))
         readings[name] = dict(
             response_sha256=pulse.response_sha256,
             absorbed_J=pulse.absorbed_joule_per_pulse.tolist(),
             expected_V=pulse.expected_voltage_v.tolist(),
         )
     return readings
+
+
+def plane_report(path):
+    """Replay the pinned native study with one incident electron per pulse."""
+    from checks.cherenkov_joint_692 import _PLANE_CONTROLS, _plane_summary
+
+    records = _records(path, _PLANE_SHA)
+    grid = np.linspace(1.5, 3, 33)
+    if len(records) != 1 + len(_PLANE_CONTROLS):
+        raise ValueError("expected complete native plane study")
+    header = records[0]
+    if header != dict(
+        seed=11,
+        thickness_mm=0.001,
+        distances_mm=[0.001, 0.002],
+        bounds_mm=[0.00025, 0.00225, -0.002, 0.002],
+        energy_eV=grid.tolist(),
+        rows=[3, 5, 3, 8, 3, 5],
+        exit_upstream=[False] * 6,
+    ):
+        raise ValueError("unexpected native histories or plane geometry")
+    controls = []
+    resolved = {}
+    for row, settings in zip(records[1:], _PLANE_CONTROLS, strict=True):
+        config = dict(zip(("method", "nodes", "cells", "padding"), settings, strict=True))
+        if any(row.get(k) != v for k, v in config.items()):
+            raise ValueError("unexpected plane control")
+        spectra = np.asarray(row["photons_per_eV"], dtype=float)
+        if spectra.shape != (6, 33, 2) or not np.all(np.isfinite(spectra) & (spectra >= 0)):
+            raise ValueError("invalid collected photon spectra")
+        resolved[settings] = spectra
+        for step in (4, 2, 1):
+            energy, samples = grid[::step], spectra[:, ::step]
+            band = _plane_summary(samples, energy)
+            logged = row["bands"][str(len(energy))]
+            for key, value in band.items():
+                actual = np.asarray(logged[key])
+                if actual.shape != np.shape(value) or not np.allclose(
+                    actual, value, rtol=1e-12, atol=0
+                ):
+                    raise ValueError("inconsistent plane integral or sampling statistics")
+            controls.append(
+                dict(
+                    **config,
+                    energies=len(energy),
+                    band=band,
+                    detector=_readout(energy, samples, native=True),
+                )
+            )
+    # Same propagating modes, aperture pixels and clock. Use the paired
+    # band benchmark tolerance for rounded alpha and phase arithmetic.
+    if not np.allclose(
+        resolved["joint", 128, 2, 2], resolved["reciprocal", 128, 2, 2], rtol=1e-8, atol=0
+    ):
+        raise ValueError("paired plane spectra disagree on the common mesh")
+    return dict(revision=_PLANE_SHA, geometry=header, controls=controls)
 
 
 def report(
@@ -247,25 +310,26 @@ if __name__ == "__main__":
     parser.add_argument("interleaved", type=Path, nargs="?")
     parser.add_argument("--film-energy", action="store_true")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--plane", action="store_true")
     study.add_argument("--half-offset-disk", action="store_true")
     study.add_argument("--wide-offset-disk", action="store_true")
     study.add_argument("--offset-threshold", type=float, choices=_RATIOS)
     args = parser.parse_args()
-    wide = args.wide_offset_disk or args.offset_threshold is not None
-    print(
-        json.dumps(
-            list(
-                report(
-                    args.base,
-                    args.supplement,
-                    args.interleaved,
-                    half_offset=args.half_offset_disk or wide,
-                    radius=3 if wide else 2,
-                    ratio=args.offset_threshold,
-                    film_energy=args.film_energy,
-                )
-            ),
-            allow_nan=False,
-            indent=2,
+    if args.plane:
+        if args.supplement or args.interleaved or args.film_energy:
+            parser.error("--plane expects one native log and no disk options")
+        result = plane_report(args.base)
+    else:
+        wide = args.wide_offset_disk or args.offset_threshold is not None
+        result = list(
+            report(
+                args.base,
+                args.supplement,
+                args.interleaved,
+                half_offset=args.half_offset_disk or wide,
+                radius=3 if wide else 2,
+                ratio=args.offset_threshold,
+                film_energy=args.film_energy,
+            )
         )
-    )
+    print(json.dumps(result, allow_nan=False, indent=2))

@@ -199,3 +199,29 @@ directly and checks the discrete comparisons. The spectral residuals
 show why a broadband agreement cannot justify arbitrary detector
 weighting. The study establishes neither a general clearance rule nor
 a calibrated detector count for transported trajectories.
+
+### Broadband collection on transported histories
+
+Run `python -m checks.cherenkov_joint_692 --plane` on a remote CPU
+at revision `fad8670afa44`. Job 25622 used six 230 keV primary electrons
+in 1 µm of fused silica (seed 11). Each primary contributes a separate
+spectrum over 1.5–3 eV. Integrate the signed propagating flux over
+$x=0.25$ to $2.25$ µm and $y=-2$ to $2$ µm, weighting boundary pixels
+by their area inside the rectangle. Place the rectangle at either 1 or
+2 µm beyond the exit. Each plane is an alternative measurement.
+
+The two calculations evaluate the reciprocal current integral separately
+on the same histories. They share the propagating Fourier transform and
+the aperture integration. Compare the photon yields at fixed mesh before
+varying the direction grid, the number of clock cells per transport row,
+the Fourier padding and the energy grid separately. Estimate the standard
+error of each band mean across the six primaries, keeping all energies
+from a given primary together.
+
+Replay the complete log with
+`python -m checks.cherenkov_readout_692 --plane slurm-25622.out`.
+The synthetic ramp increases linearly from 20% to 80% absorption over
+the band. The triangle peaks at 100% at 2.25 eV and vanishes outside
+1.875–2.625 eV. Both use one primary per isolated pulse and a gain of
+$10^{12}$ V/J. The spectra already include the aperture. Neither
+response represents a measured calibration.

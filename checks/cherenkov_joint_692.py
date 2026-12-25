@@ -1,5 +1,6 @@
 """Warm CPU replay benchmark. Run with pixi run --locked python -m checks.cherenkov_joint_692.
 
+Use --plane remotely for paired broadband finite-plane yields on native histories.
 Use --band on a remote CPU for the four-history paired reference study.
 Use --faces remotely for propagating energy on the same histories.
 Use --guided remotely for the lossless guided-mode comparison.
@@ -35,13 +36,24 @@ import numpy as np
 from pyrite.montecarlo.spectrum._cherenkov_accounting import _joint_face_energy
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from pyrite.montecarlo.spectrum._cherenkov_guided import _guided_spectrum
+from tests.montecarlo.spectrum.test_cherenkov_slab_reciprocity import _reciprocal_current_overlap
 from tests.montecarlo.spectrum.test_cherenkov_slab_tracks import (
     _aperture_fields,
+    _history_legs,
+    _rectangle_photons,
     _silica_pass,
     _slab_histories,
 )
 
 _DEPTH = 0.025
+_PLANE_CONTROLS = (
+    ("joint", 64, 2, 2),
+    ("joint", 96, 2, 2),
+    ("joint", 128, 2, 2),
+    ("joint", 128, 4, 2),
+    ("joint", 128, 2, 4),
+    ("reciprocal", 128, 2, 2),
+)
 
 
 def _score(batch, medium, nodes, cells, energies):
@@ -125,6 +137,105 @@ def _band(batches, medium, rows, histories):
             flush=True,
         )
         np.testing.assert_allclose(joint, complete, rtol=1e-8, atol=0)
+
+
+def _plane_summary(spectra, grid):
+    """Integrate each primary separately before estimating the mean and its error."""
+    photons = np.trapezoid(spectra, grid, axis=1)
+    if not np.isfinite(photons).all() or len(photons) < 2 or np.any(photons.mean(axis=0) <= 0):
+        raise ValueError("expected multiple histories with resolved plane means")
+    return dict(
+        photons=photons.tolist(),
+        mean=photons.mean(axis=0).tolist(),
+        sem=(photons.std(axis=0, ddof=1) / np.sqrt(len(photons))).tolist(),
+    )
+
+
+def _plane():
+    """Vary one discretization at a time on the same six primary passages.
+
+    Both amplitude implementations use the same propagating FFT. Compare
+    intensities across independent histories, never across the two planes.
+    Validation: cherenkov-joint-slab-field
+    """
+    depth, count, seed = 0.001, 6, 11
+    distances = (0.001, 0.002)
+    bounds = (0.00025, 0.00225, -0.002, 0.002)
+    medium, segments = _silica_pass(depth, count, seed=seed)
+    rows, histories = _slab_histories(segments, count, depth)
+    grid = np.linspace(*medium.band_eV, 33)
+    print(
+        json.dumps(
+            dict(
+                seed=seed,
+                thickness_mm=depth,
+                distances_mm=distances,
+                bounds_mm=bounds,
+                energy_eV=grid.tolist(),
+                rows=[len(order) for order, _, _ in histories],
+                exit_upstream=[bool(upstream) for _, _, upstream in histories],
+            )
+        ),
+        flush=True,
+    )
+
+    def passage(history, method, nodes, cells, padding):
+        order, betas, upstream = history
+        batch = {
+            key: value[order]
+            for key, value in segments.items()
+            if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+        }
+        legs = _history_legs(rows, order, cells)
+
+        def observe(energy):
+            def field(nx, ny):
+                if method == "joint":
+                    return _joint_slab_field(
+                        batch,
+                        medium,
+                        nx,
+                        ny,
+                        energy_eV=energy,
+                        thickness_mm=depth,
+                        subdivisions=cells,
+                    )
+                return _reciprocal_current_overlap(
+                    nx,
+                    ny,
+                    index=complex(np.sqrt(medium.response.epsilon(energy))),
+                    energy_eV=energy,
+                    thickness=depth,
+                    legs=legs,
+                    vacuum_betas=betas,
+                    exit_upstream=upstream,
+                )[1]
+
+            return [
+                _rectangle_photons(field, energy, distance, nodes, bounds, padding=padding)
+                for distance in distances
+            ]
+
+        return [observe(energy) for energy in grid]
+
+    for method, nodes, cells, padding in _PLANE_CONTROLS:
+        spectra = np.array([passage(h, method, nodes, cells, padding) for h in histories])
+        print(
+            json.dumps(
+                dict(
+                    method=method,
+                    nodes=nodes,
+                    cells=cells,
+                    padding=padding,
+                    photons_per_eV=spectra.tolist(),
+                    bands={
+                        len(grid[::step]): _plane_summary(spectra[:, ::step], grid[::step])
+                        for step in (4, 2, 1)
+                    },
+                )
+            ),
+            flush=True,
+        )
 
 
 def _faces(batches, medium):
@@ -509,6 +620,7 @@ def _paired_disk(offset=0.25, *, radius=2, beta=0.8):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--plane", action="store_true")
     study.add_argument("--band", action="store_true")
     study.add_argument("--faces", action="store_true")
     study.add_argument("--guided", action="store_true")
@@ -524,6 +636,9 @@ def main():
     study.add_argument("--wide-offset-disk", action="store_true")
     study.add_argument("--offset-threshold", type=float, choices=_THRESHOLD_RATIOS)
     args = parser.parse_args()
+    if args.plane:
+        _plane()
+        return
     if args.offset_threshold is not None:
         _paired_disk(0.5, radius=3, beta=args.offset_threshold / 1.46)
         return

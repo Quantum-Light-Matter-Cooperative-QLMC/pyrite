@@ -319,6 +319,21 @@ def test_native_wide_aperture_against_reciprocal_field_over_optical_band(
     np.testing.assert_allclose(rays / bands[-1][1:], expected_ratios, atol=5e-4, rtol=0)
 
 
+def _rectangle_photons(field, energy, distance, nodes, bounds, *, padding=2):
+    """Integrate signed plane flux over a rectangle in mm, including fractional pixels."""
+    flux, spacing = _propagating_plane_flux(
+        field, energy_eV=energy, distance_mm=distance, nodes=nodes, padding=padding
+    )
+    axis = (np.arange(len(flux)) - len(flux) // 2) * spacing
+    low, high = axis - spacing / 2, axis + spacing / 2
+    xlo, xhi, ylo, yhi = bounds
+    if not (low[0] <= xlo < xhi <= high[-1] and low[0] <= ylo < yhi <= high[-1]):
+        raise ValueError("aperture outside sampled plane")
+    width_x = np.maximum(0, np.minimum(xhi, high) - np.maximum(xlo, low))
+    width_y = np.maximum(0, np.minimum(yhi, high) - np.maximum(ylo, low))
+    return width_x @ flux @ width_y
+
+
 @pytest.mark.slow
 def test_native_history_against_finite_plane_propagating_field(record_property):
     thickness, distance, energy = 0.025, 0.012, 2.0
@@ -350,14 +365,7 @@ def test_native_history_against_finite_plane_propagating_field(record_property):
 
     collected = []
     for nodes, field in ((256, joint), (384, complete), (576, complete)):
-        flux, spacing = _propagating_plane_flux(
-            field, energy_eV=energy, distance_mm=distance, nodes=nodes
-        )
-        axis = (np.arange(len(flux)) - len(flux) // 2) * spacing
-        low, high = axis - spacing / 2, axis + spacing / 2
-        width_x = np.maximum(0, np.minimum(xhi, high) - np.maximum(xlo, low))
-        width_y = np.maximum(0, np.minimum(yhi, high) - np.maximum(ylo, low))
-        collected.append(width_x @ flux @ width_y)
+        collected.append(_rectangle_photons(field, energy, distance, nodes, (xlo, xhi, ylo, yhi)))
     assert collected[1] == pytest.approx(collected[2], rel=5e-4)
     record_property("joint_plane_photons_per_eV", collected[0])
     record_property("reference_plane_photons_per_eV", collected[-1])

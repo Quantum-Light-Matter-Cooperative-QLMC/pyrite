@@ -380,3 +380,22 @@ These six band comparisons fall within 5% for the specified crossing.
 They give no sampling uncertainty for transported histories or guarantee
 between sampled offsets and energies. See the separate
 [closed energy comparison](cherenkov-disk-energy.md#energy-across-the-bulk-threshold).
+
+### Mesh refinement at the displaced threshold
+
+Job 25562 repeated task 1 of job 25552 at 112 cells per $L$. To replay
+both meshes with the same propagating control, run
+`pixi run --locked python -m checks.cherenkov_readout_692 --offset-threshold 1 --film-energy BASE FINE`
+with the complete logs in that order. Both used revision `832371bc3b13`,
+$n\beta=1$, 17 energies and orders zero through ten.
+
+| Distance | Disk photons per crossing | Band error (%) | Peak at 2 eV (%) | Ramp (%) | Triangle (%) |
+|---|---|---|---|---|---|
+| $L$ | 0.000256151 | −0.218 | −0.733 | −0.201 | −0.630 |
+| $2L$ | 0.000151773 | −0.855 | −2.264 | −0.891 | −2.021 |
+
+The 96-cell band yields exceeded the 112-cell values by 0.161% and
+0.148%, respectively. The largest change at a sampled energy was 0.239%.
+On the finer mesh, taking every other energy gave band errors of −0.211%
+and −0.927%. These changes measure sensitivity for one normal crossing.
+The two synthetic response curves do not qualify a detector calibration.

@@ -179,3 +179,11 @@ energies exceeded the 96-cell values by 0.579–0.585%, larger than
 the film discrepancy at every speed. This comparison cannot establish
 the sign of the continuum difference or bound feedback on a slowing
 charge.
+
+For the [112-cell repeat at threshold](cherenkov-offset-disk.md#mesh-refinement-at-the-displaced-threshold)
+(job 25562), both caps and the wall gave 0.001021707 eV per crossing.
+The 96-cell value was 0.124% higher. The nine-node integral at 112 cells
+gave 0.001021871 eV. At all 17 energies the signed surface sum agreed
+with the summed work to within $3.3\times10^{-13}$ relative. The film
+total was 0.340% below the finer disk value. The work check tests discrete
+conservation. It supplies no upper bound on the continuum energy.
