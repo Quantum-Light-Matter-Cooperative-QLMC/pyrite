@@ -37,13 +37,20 @@ def copy_parent_ids(record, limit):
 
 
 def copy_strata(
-    segments: Mapping[str, Any], n_norm: int
+    segments: Mapping[str, Any], n_norm: int, *, weighted_lines: bool = False
 ) -> Iterator[tuple[float, dict[str, Any], int]]:
     """``(scale, stratum segments, n_c)`` per weight stratum of a split block.
 
     ``scale = W n_c / n_norm`` turns a score normalized by ``n_c`` copies into
     the stratum's per-primary contribution. Yields nothing without copies.
     ``_stream*`` accumulator keys of ``segments`` carry over.
+
+    For sampled CXR (#1638), the line reducer can apply each copy's W
+    before both the audit and the spectrum sum. The single view then
+    needs only n_c / N to undo copy normalization. Equal weights recover
+    the single-stratum result.
+
+    Validation: detector-cone-variance-reduction
     """
     record = segments.get("cone_split")
     if record is None or record.get("copies") is None:
@@ -54,19 +61,33 @@ def copy_strata(
     parent, in_limit = copy_parent_ids(record, n_norm)
     ids = np.asarray(_electron_ids(copies), dtype=np.int64)
     extra = {k: v for k, v in segments.items() if k.startswith("_stream")}
-    for ladder in np.unique(weight[in_limit]):
-        members = np.flatnonzero(in_limit & (weight == ladder))
-        rows = np.flatnonzero(np.isin(ids, members))
-        if rows.size == 0:
-            continue
+
+    def row_view(rows):
         view = dict(copies)
-        for field in _SEG_ARRAYS:
-            if field in view:
-                view[field] = _take(view[field], rows)
+        if rows is not None:
+            for field in _SEG_ARRAYS:
+                if field in view:
+                    view[field] = _take(view[field], rows)
         view.update(extra)
         # Indexed by copy ID even when rows are filtered to one weight stratum.
         view["_mosaic_copy_parents"] = parent
-        yield float(ladder) * n_copies / int(n_norm), view, n_copies
+        return view
+
+    if weighted_lines:
+        from ..._backend import REAL, xp
+
+        rows = np.flatnonzero(in_limit[ids])
+        if rows.size:
+            view = row_view(None if rows.size == ids.size else rows)
+            view["_cxr_copy_weights"] = xp.asarray(weight, dtype=REAL)
+            yield n_copies / int(n_norm), view, n_copies
+        return
+
+    for ladder in np.unique(weight[in_limit]):
+        members = np.flatnonzero(in_limit & (weight == ladder))
+        rows = np.flatnonzero(np.isin(ids, members))
+        if rows.size:
+            yield float(ladder) * n_copies / int(n_norm), row_view(rows), n_copies
 
 
 def fold_copies(
@@ -75,6 +96,7 @@ def fold_copies(
     score: Callable[[dict[str, Any], int], Any],
     *,
     sink: Any = None,
+    weighted_lines: bool = False,
 ) -> Any:
     """``sum_W scale_W score(stratum, n_c)``, or ``0.0`` without copies.
 
@@ -91,7 +113,7 @@ def fold_copies(
     total = None
     weight = None if sink is None else sink.weight
     try:
-        for scale, view, n_copies in copy_strata(segments, n_norm):
+        for scale, view, n_copies in copy_strata(segments, n_norm, weighted_lines=weighted_lines):
             if sink is not None:
                 sink.weight = scale
             part = score(view, n_copies)

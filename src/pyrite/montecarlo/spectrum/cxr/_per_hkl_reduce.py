@@ -52,13 +52,22 @@ def commit_reflection_lines(st, lines):
 
     _nsys_push("pyrite.lines.accum")
     targets, E_r, a_width, weight, idx, T_abs = lines
+    electron = st.seg_elec_id[idx]
+    copy_weights = st.segments.get("_cxr_copy_weights")
+    if copy_weights is not None:
+        # #1638: score W_c times each surviving line of copy c, before
+        # either the selection/edge audit or the bin reduction sees it.
+        # The runner rescales the copy-normalized sum by n_c / N.
+        # Validation: detector-cone-variance-reduction
+        weight = weight * copy_weights[electron]
+        targets = [(weight, st.spec)]
     good = xp.isfinite(weight) & (weight > 0)
     _accumulate_edge_truncation(
         st.request.truncation_audit,
         E_r[good],
         a_width[good],
         weight[good],
-        st.seg_elec_id[idx][good],
+        electron[good],
     )
     if _audit_skips_reduction(st.request.truncation_audit):
         _nsys_pop()

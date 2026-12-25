@@ -245,6 +245,25 @@ def _strata_line_sink(batch: EmissionBatch, folds: bool):
     return shared_bin_lines()
 
 
+def _weighted_copy_lines(adapter, batch: EmissionBatch, slot: str) -> bool:
+    """Internal #1638 trial, limited to the sampled per-reflection intensity sum."""
+    case = batch.case
+    return bool(
+        case.get("_weighted_copy_lines")
+        and slot == "spec"
+        and adapter.score is _cxr
+        and not batch.coherent
+        and not batch.stokes
+        and batch.line_screen is None
+        and batch.temporal is None
+        and case.get("line_quadrature") == "bin-mean"
+        and case.get("mosaic_mc_sampling") == "history"
+        and case.get("mosaic_mc_fwhm_rad")
+        and case.get("cxr_fiber") is None
+        and (case.get("transition_radiation") or {}).get("model") != "two-beam"
+    )
+
+
 def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool, sink=None) -> Any:
     """Detector-cone copies' spectrum, per power-of-two weight stratum (#379).
 
@@ -287,7 +306,13 @@ def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool, sink=No
             _fold_copy_audit(caller, audit, record, segments)
         return values
 
-    return fold_copies(batch.segments, n_norm, score, sink=sink)
+    return fold_copies(
+        batch.segments,
+        n_norm,
+        score,
+        sink=sink,
+        weighted_lines=_weighted_copy_lines(adapter, batch, slot),
+    )
 
 
 def _fold_copy_audit(caller: dict, audit: dict, record, segments) -> None:
@@ -300,7 +325,8 @@ def _fold_copy_audit(caller: dict, audit: dict, record, segments) -> None:
     ids = np.unique(np.asarray(_electron_ids(segments), dtype=np.int64))
     if ids.size == 0:
         return
-    weight = float(np.asarray(record["weight"])[ids[0]])
+    # Native lines already carry each copy's weight, including mass-only pilots.
+    weight = 1.0 if "_cxr_copy_weights" in segments else float(np.asarray(record["weight"])[ids[0]])
     for key in _COPY_AUDIT_SUMS:
         if key in audit:
             caller[key] = caller.get(key, 0.0) + weight * audit[key]
