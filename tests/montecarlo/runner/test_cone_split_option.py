@@ -1040,13 +1040,17 @@ def test_shared_strata_preserve_sampled_mosaic_realizations(monkeypatch, streame
 
 
 @host_backend_only("shared Fourier queues require the NumPy backend")
-def test_shared_strata_preserve_adaptive_uncertainty():
+@pytest.mark.parametrize("weighted", [False, True], ids=["shared", "weighted-mosaic"])
+def test_shared_strata_preserve_adaptive_uncertainty(weighted):
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
+    # At 48 histories the sampled fixture includes multiple copy weights.
+    # Relaxed stopping exercises the realized prefix, not interval coverage.
+    minimum, maximum = (48, 64) if weighted else (24, 32)
     settings = Precision(
         target_rse=0.5,
-        min_histories=24,
-        max_histories=32,
+        min_histories=minimum,
+        max_histories=maximum,
         observables=("cxr",),
         batch_means_band_eV=(200.0, 3000.0),
         max_history_share=1.0,
@@ -1054,12 +1058,15 @@ def test_shared_strata_preserve_adaptive_uncertainty():
         max_variance_of_variance=1.0,
         stability_checks=0,
     )
-    case = {**_fourier_split(32), "adaptive_precision": settings.to_dict()}
+    case = _sampled_mosaic_split(maximum) if weighted else _fourier_split(maximum)
+    case["adaptive_precision"] = settings.to_dict()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         results = []
         for shared in (False, True):
             current = {**case, "_shared_strata_lines": shared}
+            if weighted and shared:
+                current["_weighted_copy_lines"] = True
             results.append(runner._spectrum_case(current, runner._transport_case(current)))
 
     reference, shared = results
@@ -1067,6 +1074,9 @@ def test_shared_strata_preserve_adaptive_uncertainty():
     assert shared["cone_split"] == reference["cone_split"]
     ref_sampling = without_wall_clock(reference["adaptive_sampling"])
     sampling = without_wall_clock(shared["adaptive_sampling"])
+    if weighted:
+        assert sampling["realized_electrons"] == minimum
+        assert len(shared["cone_split"]["copy_weight_strata"]) > 1
     ref_batches, batches = ref_sampling.pop("batch_means"), sampling.pop("batch_means")
     assert sampling == ref_sampling
     assert batches["n_batches"] == ref_batches["n_batches"] > 1
