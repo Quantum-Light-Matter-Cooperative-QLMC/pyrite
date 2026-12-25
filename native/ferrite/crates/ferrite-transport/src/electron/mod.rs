@@ -280,6 +280,7 @@ struct History {
     elastic_cursor: Cursor,
     shell_hint: usize,
     stopping_hint: usize,
+    moment_hint: usize,
 }
 
 impl History {
@@ -446,8 +447,12 @@ fn end_energy(
         cutoff,
         step.length,
     ) {
-        let rate =
-            layer.midpoint_stopping(0.5 * (initial + cutoff), &mut h.stopping_hint, rad_scratch)?;
+        let rate = layer.midpoint_stopping(
+            0.5 * (initial + cutoff),
+            &mut h.stopping_hint,
+            &mut h.moment_hint,
+            rad_scratch,
+        )?;
         let distance = (cutoff - initial) / rate;
         if distance < step.length || (distance == step.length && !step.geometry()) {
             *step = Step {
@@ -459,7 +464,12 @@ fn end_energy(
     }
     step.cap_energy_loss(control.max_de_frac, initial, stopping);
     let midpoint = 0.5 * (initial + (initial + stopping * step.length));
-    let rate = layer.midpoint_stopping(midpoint, &mut h.stopping_hint, rad_scratch)?;
+    let rate = layer.midpoint_stopping(
+        midpoint,
+        &mut h.stopping_hint,
+        &mut h.moment_hint,
+        rad_scratch,
+    )?;
     Ok(initial + step.length * rate)
 }
 
@@ -557,9 +567,12 @@ fn plan_mixed(
     let low = mixed_elastic::window_low(energy, mixed.c2, cutoff);
     let elastic = layer.hard_bound(low, energy)?;
     let inelastic = models::shell_bound(&layer.shell, low.ln(), energy.ln())?;
-    let (_, radiative_low) = layer
-        .radiative
-        .moments(low * 1e3, rad_scratch, || (low * 1e3).ln())?;
+    let (_, radiative_low) =
+        layer
+            .radiative
+            .moments(low * 1e3, rad_scratch, &mut h.moment_hint, || {
+                (low * 1e3).ln()
+            })?;
     let radiative = if radiative_low > hard_radiative {
         radiative_low
     } else {
@@ -607,12 +620,12 @@ fn material_row(
     let layer = stack.layers.get(layer_id).ok_or(Error::Layer)?;
     let shell = layer.shell.rates(state.energy, &mut h.shell_hint)?;
     // Prepared soft and hard moments share the row's ELSEPA log and search.
-    let (soft_radiative, hard_radiative) =
-        layer
-            .radiative
-            .moments(state.energy * 1e3, &mut scratch.radiative, || {
-                h.elastic_cursor.log_ev(state.energy)
-            })?;
+    let (soft_radiative, hard_radiative) = layer.radiative.moments(
+        state.energy * 1e3,
+        &mut scratch.radiative,
+        &mut h.moment_hint,
+        || h.elastic_cursor.log_ev(state.energy),
+    )?;
     // Draw all three clocks before the hinge, including on a resumed step.
     let elastic_depth = h.streams[0].depth();
     let hard_depth = h.streams[1].depth();
@@ -815,6 +828,7 @@ pub fn run(
         elastic_cursor: Cursor::default(),
         shell_hint: usize::MAX,
         stopping_hint: usize::MAX,
+        moment_hint: usize::MAX,
     };
     let mut count = 0;
     let mut copies = 0;
