@@ -48,3 +48,69 @@ def test_mos2_grouped_entry_survives_basis_change_and_band_cut(oracle):
     # Individual mirror-well eigenvectors can swap as H changes; summed
     # occupation of the nearly degenerate pair is the measurable quantity.
     np.testing.assert_allclose(grouped[0], grouped[1], atol=1e-7, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"config_indices": [0]}, "indices"),
+        ({"config_indices": [1.0]}, "configuration index"),
+        ({"populations": np.empty((1, 2, 0))}, "band groups"),
+        ({"revision": "other"}, "PYRITE_SOURCE_REVISION"),
+        ({"depth_ang": [0, 250]}, "depth grid"),
+        ({"populations": np.full((1, 2, 4), np.nan)}, "finite"),
+        ({}, None),
+    ],
+)
+def test_strict_comparison_inputs(oracle, tmp_path, monkeypatch, change, message):
+    import json
+
+    monkeypatch.setenv("PYRITE_SOURCE_REVISION", "abc123")
+    cfg = {}
+    monkeypatch.setattr(oracle, "run", lambda args: cfg.update(oracle._config(args)))
+    oracle.main(
+        [
+            "run",
+            "--thickness",
+            "50",
+            "--exit-every",
+            "50",
+            "--cells",
+            "2",
+            "--orders",
+            "4",
+            "--out",
+            "unused",
+        ]
+    )
+    paths = [tmp_path / f"{i}.npz" for i in range(2)]
+    for i, path in enumerate(paths):
+        data = dict(
+            config=json.dumps(cfg),
+            revision="abc123",
+            config_indices=[i],
+            populations=np.zeros((1, 2, 9)),
+            depth_ang=[0, 50],
+        )
+        if i or message == "band groups":
+            data.update(change)
+        np.savez(path, **data)
+    report = tmp_path / "report.json"
+    command = [
+        "compare",
+        str(paths[1]),
+        str(paths[0]),
+        "--require-configs",
+        "2",
+        "--bands",
+        "1",
+        "--out",
+        str(report),
+    ]
+    if message is None:
+        assert oracle.main(command) == 0
+        assert json.loads(report.read_text())["config_indices"] == [1, 0]
+        return
+    with pytest.raises(SystemExit, match=message):
+        oracle.main(command)
+    assert not report.exists()

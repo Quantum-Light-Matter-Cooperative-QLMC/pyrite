@@ -334,6 +334,7 @@ def run(args) -> int:
     np.savez(
         args.out,
         populations=np.array(populations),
+        config_indices=np.arange(*args.configs),
         depth_ang=depth,
         config=json.dumps(cfg),
         seconds=np.array(seconds),
@@ -341,6 +342,37 @@ def run(args) -> int:
         revision=os.environ.get("PYRITE_SOURCE_REVISION", "unknown"),
     )
     return 0
+
+
+def _checked_indices(files, cfg, count):
+    """Verify a complete zero-based ensemble from the comparison deployment."""
+    revision = os.environ.get("PYRITE_SOURCE_REVISION")
+    if not revision or revision == "unknown" or any(str(f["revision"]) != revision for f in files):
+        raise SystemExit("captures must match a known PYRITE_SOURCE_REVISION")
+    step = max(1, round(cfg["exit_every_ang"] / cfg["slice_ang"])) * cfg["slice_ang"]
+    depth = np.arange(round(cfg["thickness_ang"] / step) + 1) * step
+    indices = []
+    for f in files:
+        values = f["populations"]
+        if (
+            "config_indices" not in f
+            or f["config_indices"].dtype.kind not in "iu"
+            or f["config_indices"].shape != (len(values),)
+        ):
+            raise SystemExit("expected one configuration index per captured population array")
+        indices.extend(f["config_indices"].tolist())
+        if (
+            len(depth) < 2
+            or not np.isclose(depth[-1], cfg["thickness_ang"], rtol=1e-12)
+            or not np.array_equal(f["depth_ang"], depth)
+            or values.ndim != 3
+            or values.shape[1] != len(depth)
+            or not np.isfinite(values).all()
+        ):
+            raise SystemExit("expected finite populations on the complete depth grid")
+    if count < 2 or len(indices) != count or sorted(indices) != list(range(count)):
+        raise SystemExit("expected configuration indices 0 through N-1 exactly once (N >= 2)")
+    return indices
 
 
 def compare(args) -> int:
@@ -351,6 +383,9 @@ def compare(args) -> int:
     if len(configs) != 1:
         raise SystemExit("all inputs must share one configuration")
     cfg = json.loads(configs.pop())
+    indices = None
+    if args.require_configs is not None:
+        indices = _checked_indices(files, cfg, args.require_configs)
     populations = np.concatenate([f["populations"] for f in files])
     depth = files[0]["depth_ang"]
     profile = planar_profile(cfg.get("crystal", "silicon"), tuple(cfg["hkl"]), cfg["temperature_K"])
@@ -366,7 +401,11 @@ def compare(args) -> int:
     dz = step / max(1, int(np.ceil(step / args.dz)))
     result = solver.propagate(depth[-1], dz, record_every=int(round(step / dz)))
     bands = min(args.bands, result.band_populations.shape[1])  # the solver reports bound bands
+    if indices is not None and (args.bands <= 0 or args.bands != bands):
+        raise SystemExit("solver must report all requested bands")
     groups = degenerate_groups(solver.basis.energies[0], bands, args.merge_eV)
+    if indices is not None and groups[-1][-1] >= populations.shape[2]:
+        raise SystemExit("captures must include all requested band groups")
     ours = np.stack([result.band_populations[:, g].sum(axis=1) for g in groups], axis=1)
     grouped = np.stack([populations[:, :, g].sum(axis=2) for g in groups], axis=2)
     theirs = grouped.mean(axis=0)
@@ -386,6 +425,8 @@ def compare(args) -> int:
         "pyrite_dz_ang": dz,
         "revisions": sorted({str(f["revision"]) for f in files}),
     }
+    if indices is not None:
+        report["config_indices"] = indices
     args.out.write_text(json.dumps(report, indent=1))
     for row in range(0, depth.size, max(1, depth.size // 8)):
         print(
@@ -458,6 +499,12 @@ def main(argv=None) -> int:
     go.add_argument("--out", type=Path, required=True)
     cmp_ = sub.add_parser("compare", help="merge configuration files and compare with PyRITE")
     cmp_.add_argument("files", nargs="+", type=Path)
+    cmp_.add_argument(
+        "--require-configs",
+        type=int,
+        metavar="N",
+        help="require indices 0 through N-1 once, full depth and bands, and PYRITE_SOURCE_REVISION",
+    )
     cmp_.add_argument("--bands", type=int, default=6)
     cmp_.add_argument(
         "--merge-eV",
