@@ -108,12 +108,15 @@ def _disk_flux(
     resolution,
     padding=1,
     profile=False,
+    unit_wavelengths=1,
 ):
     """Return scattered net axial flux in photons/eV for each downstream plane.
 
     Maxwell curl equations (Jackson, Classical Electrodynamics, 3rd ed.,
     §6.3), vacuum point-charge field of optical-finite-boundary-field,
-    positive-frequency Parseval. All lengths in vacuum wavelengths.
+    positive-frequency Parseval. Lengths and cells per unit length
+    use a common unit spanning unit_wavelengths vacuum wavelengths.
+    The default unit is one vacuum wavelength.
     Straight constant-speed electron along +z through the axis of a
     nonmagnetic dielectric cylinder in vacuum. Exclude the vacuum charge
     field before taking the flux. Unit index gives zero. Resolve the
@@ -126,7 +129,9 @@ def _disk_flux(
         raise ValueError("expected positive radius")
     if not 0 < energy_eV < np.inf or resolution <= 0:
         raise ValueError("expected positive photon energy and resolution")
-    h = 2 * np.pi / resolution
+    if not 0 < unit_wavelengths < np.inf:
+        raise ValueError("expected positive finite length unit")
+    h = 2 * np.pi * unit_wavelengths / resolution
     if not 0 < beta < 1 or 2 * np.sin(h / (2 * beta)) <= h or h / beta >= np.pi:
         raise ValueError("mesh must resolve the evanescent vacuum charge field")
     if not (0 <= annulus[0] < annulus[1] and min(distances) > 0 and depth > 0 and padding > 0):

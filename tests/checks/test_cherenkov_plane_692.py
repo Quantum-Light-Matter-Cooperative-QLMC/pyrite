@@ -60,9 +60,7 @@ def test_paired_spectra_keep_every_primary(monkeypatch, capsys):
     np.testing.assert_allclose(spectra, reference["photons_per_eV"], rtol=1e-8, atol=0)
 
 
-def test_native_detector_replay_requires_matching_controls(tmp_path):
-    from checks import cherenkov_readout_692 as replay
-
+def _native_records():
     grid = np.linspace(1.5, 3, 33)
     header = dict(
         seed=11,
@@ -91,6 +89,36 @@ def test_native_detector_replay_requires_matching_controls(tmp_path):
                 },
             )
         )
+
+    return records
+
+
+def test_path_sensitivity_matches_padding_and_retains_zero_primary(tmp_path):
+    from checks import cherenkov_readout_692 as replay
+    from checks.cherenkov_rectangle_692 import _path_sensitivity
+
+    path = tmp_path / "native.out"
+    path.write_text(replay._PLANE_SHA + "\n" + "\n".join(map(json.dumps, _native_records())))
+    straight = {("fft", 128, pad): np.tile([pad, 2 * pad], (33, 1)) for pad in (2, 4)}
+    report = _path_sensitivity(straight, path)
+    assert report["revision"] == replay._PLANE_SHA
+    assert [r["fft_padding"] for r in report["controls"]] == [2, 4]
+    for row in report["controls"]:
+        delta = 100 * (np.arange(6) / row["fft_padding"] - 1)
+        expected = np.column_stack([delta, delta])
+        np.testing.assert_allclose(row["per_primary_percent"], expected)
+        np.testing.assert_allclose(row["mean_percent"], delta.mean())
+        np.testing.assert_allclose(row["sem_pp"], delta.std(ddof=1) / np.sqrt(6))
+        for name in ("ramp", "triangle"):
+            np.testing.assert_allclose(row["absorbed_percent"][name], expected, atol=1e-12)
+
+
+def test_native_detector_replay_requires_matching_controls(tmp_path):
+    from checks import cherenkov_readout_692 as replay
+
+    records = _native_records()
+    header = records[0]
+    levels = np.arange(6)[:, None] * np.array([1, 2])
 
     def read(rows):
         path = tmp_path / "plane.out"

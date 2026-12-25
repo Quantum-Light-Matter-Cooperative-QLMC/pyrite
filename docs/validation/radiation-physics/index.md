@@ -23,6 +23,7 @@ cherenkov-joint-slab-field
 cherenkov-joint-face-energy
 cherenkov-guided-spectrum
 cherenkov-finite-disk
+cherenkov-disk-rectangle
 cherenkov-offset-disk
 cherenkov-disk-energy
 cherenkov-tr-component-accounting

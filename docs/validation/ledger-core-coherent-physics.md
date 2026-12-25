@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. `tests/montecarlo/spectrum/test_cherenkov_disk.py::test_joint_band_against_finite_disks` measures the limits of propagating-only collection.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. The anchor covers the infinite-film propagating field only. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the model.
 
+## `cherenkov-disk-rectangle`
+
+- **Claim:** For a centered axial crossing, a rectangular aperture collects the signed scattered photon spectrum of the axisymmetric Maxwell solution by integrating its radial cells over their intersection with the aperture.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_rectangle.py::{_rectangle_from_rings, _disk_rectangle}`
+- **Source:** [Finite disk](radiation-physics/cherenkov-finite-disk.md), positive-frequency Parseval and the radial midpoint sum from Maxwell curls (Jackson, Classical Electrodynamics, 3rd ed., §6.3). [Rectangle derivation](radiation-physics/cherenkov-disk-rectangle.md).
+- **Status:** rederived
+- **Assumptions:** Circular, homogeneous, isotropic, nonmagnetic disk or extended film in vacuum. Constant-speed normal motion on axis. The full-azimuth density per $s\,ds$ at scaled radius $s=k\rho$ is piecewise constant on radial cells. Rectangle on one side of the axis in x, symmetric about y = 0.
+- **Checks:** Constant signed density, partial rings, unit index, mesh coverage and fixed physical dimensions as wavelength changes.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_rectangle.py`.
+- **Notes:** The result is photons/eV per crossing. Rectangular acceptance does not imply rectangular radiator boundaries. No qualification for transported paths or feedback.
+
 ## `cherenkov-finite-disk`
 
 - **Claim:** The axisymmetric scattered Maxwell field gives signed axial spectral flux across a downstream annulus for a centered normal crossing of a finite dielectric disk.

@@ -225,3 +225,31 @@ the band. The triangle peaks at 100% at 2.25 eV and vanishes outside
 1.875–2.625 eV. Both use one primary per isolated pulse and a gain of
 $10^{12}$ V/J. The spectra already include the aperture. Neither
 response represents a measured calibration.
+
+Job 25622 produced the following results at 128 direction nodes per
+axis, two clock cells per row, double Fourier padding and 33 energies.
+Each pulse contains one incident primary. The uncertainty column gives
+the standard error of the mean photon yield across six histories.
+
+| Distance (µm) | Photons per primary | Standard error | Ramp (J per pulse) | Triangle (J per pulse) |
+|---|---|---|---|---|
+| 1 | 0.00100895 | 0.00001169 | 2.11042e−22 | 9.14765e−23 |
+| 2 | 0.000757045 | 0.000002527 | 1.60782e−22 | 6.84905e−23 |
+
+The maximum relative difference across all 396 matched spectral samples
+was below $6.14\times10^{-10}$. The table gives the signed percentage
+change in mean photon yield, $100(Y_{\rm coarse}/Y_{\rm fine}-1)$,
+varying only the named setting.
+
+| Setting | Coarse | Fine | 1 µm (%) | 2 µm (%) |
+|---|---|---|---|---|
+| Direction nodes per axis | 96 | 128 | +0.0542 | +0.00845 |
+| Clock cells per row | 2 | 4 | +0.000577 | +0.000605 |
+| Fourier padding factor | 2 | 4 | −0.0496 | −0.0475 |
+| Energy nodes | 17 | 33 | +0.0107 | +0.0266 |
+
+The largest change in either mean absorbed energy on these comparisons
+was 0.112% or less. Agreement on a common propagating grid cannot bound
+the effects of near fields and lateral boundaries. The
+[rectangular aperture on a disk](cherenkov-disk-rectangle.md) provides a
+separate Maxwell comparison for a prescribed straight passage only.
