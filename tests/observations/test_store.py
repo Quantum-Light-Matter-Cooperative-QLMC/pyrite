@@ -455,6 +455,28 @@ def test_acquisition_free_results_are_not_persistable() -> None:
         observation_from_result(legacy)
 
 
+def test_mixed_store_keeps_optical_windows_separate_from_counting(tmp_path):
+    from pyrite.observations import observation_inventory
+    from tests.campaign.test_cherenkov_production import _scene
+
+    store = ObservationStore("mixed", root=tmp_path)
+    result = pr.simulate(_scene(count=1))
+    pulse = store.put_optical(result)
+    counting = _simulate()
+    pixels = store.put(observation_from_result(counting))
+    with pytest.raises(ValueError, match="optical score"):
+        store.put_optical(counting)
+    with pytest.raises(ObservationStoreError, match="counting"):
+        store.load_optical(pixels)
+    assert store.load(pixels).spatial.optical is None
+    with pytest.raises(ValueError, match="unpixelated"):
+        replace(counting.spatial, optical=result.optical)
+    inventory = observation_inventory("mixed", observation_root=tmp_path)
+    assert inventory.problems == store.verify() == ()
+    assert inventory.optical_digests == (pulse,)
+    assert [entry.observation_digest for entry in inventory.entries] == [pixels]
+
+
 def test_unsupported_response_is_rejected_at_load(tmp_path) -> None:
     store = ObservationStore("hopg", root=tmp_path)
     digest = store.put(observation_from_result(_simulate()))

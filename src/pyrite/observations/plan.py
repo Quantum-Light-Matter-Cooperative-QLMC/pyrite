@@ -112,6 +112,7 @@ class PixelSampling:
             ),
             brem=SpectralFactors(background_energy, background, background_mu),
             detector=detector,
+            optical=output.get("optical"),
             coherent_cxr=(
                 None
                 if "spec_coherent_by_direction" not in output

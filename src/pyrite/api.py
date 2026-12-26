@@ -863,7 +863,13 @@ def _simulate_planar(
             **run_provenance(case, xsgen_tables, request.numerics),
             **_photon_isolation_provenance(case, output),
         },
-        spatial=(spatial if detector.pixels is not None or scene.acquisition is not None else None),
+        spatial=(
+            spatial
+            if detector.pixels is not None
+            or scene.acquisition is not None
+            or spatial.optical is not None
+            else None
+        ),
         aperture=_aperture_result(output),
     )
 

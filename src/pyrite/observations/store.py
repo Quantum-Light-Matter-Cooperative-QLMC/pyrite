@@ -14,6 +14,8 @@ its CXR sampling is unknown until a resolved source plan restores it. It is shar
 every response/acquisition choice over the same transport and geometry. An
 observation record holds the three canonical layer payloads that name it, from
 which the detector response, acquisition, and beam normalization are rebuilt.
+Single-window optical observations share the record directory and index.
+Their small, independent eV grid and calibrated pulse fit in one JSON record.
 
 Every file is written to a sibling temporary and moved into place with
 ``os.replace``, in dependency order (true object, record, index), so an
@@ -62,6 +64,7 @@ from ..instrument.observation import (
 )
 from ..results.model import PixelRayMap, Result, SpatialResult, SpectralFactors
 from ..results.spectral_support import _declared_line_sampling
+from .optical import OPTICAL_SCHEMA, StoredOpticalObservation, decode_optical, optical_record
 
 INDEX_SCHEMA = "pyrite.observation-index.v1"
 TRUE_SCHEMA = "pyrite.observation-true.v2"
@@ -277,6 +280,12 @@ class StoredObservation:
         )
 
 
+def _run_provenance(result: Result) -> dict[str, Any]:
+    return _jsonable(
+        {key: result.provenance[key] for key in _PROVENANCE_KEYS if key in result.provenance}
+    )
+
+
 def observation_from_result(result: Result) -> StoredObservation:
     """Extract the persistable observation from an acquisition-enabled result.
 
@@ -308,9 +317,7 @@ def observation_from_result(result: Result) -> StoredObservation:
         rep_rate_hz=float(scene.beam.rep_rate_hz),
         bunch_charge_pc=float(scene.beam.bunch_charge_pc),
         emission=physics.emission_policy,
-        provenance=_jsonable(
-            {key: result.provenance[key] for key in _PROVENANCE_KEYS if key in result.provenance}
-        ),
+        provenance=_run_provenance(result),
     )
 
 
@@ -407,11 +414,14 @@ class ObservationStore:
             return {}
         try:
             index = json.loads(self.index_path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise ObservationStoreError(f"unreadable observation index {self.index_path}") from exc
         if not isinstance(index, dict) or index.get("schema") != INDEX_SCHEMA:
             raise ObservationStoreError(f"unknown observation index schema in {self.index_path}")
-        return {key: list(value) for key, value in index["sources"].items()}
+        sources = index.get("sources")
+        if not isinstance(sources, dict) or not all(isinstance(v, list) for v in sources.values()):
+            raise ObservationStoreError(f"invalid observation sources in {self.index_path}")
+        return sources
 
     def sources(self) -> tuple[str, ...]:
         """Source content keys with at least one indexed observation."""
@@ -554,7 +564,6 @@ class ObservationStore:
     # -- records ------------------------------------------------------------
 
     def _write_record(self, observation: StoredObservation) -> None:
-        path = self.record_path(observation.digest)
         record = {
             "schema": RECORD_SCHEMA,
             "observation_identity_digest": observation.digest,
@@ -562,6 +571,10 @@ class ObservationStore:
             "emission": observation.emission,
             "provenance": _jsonable(observation.provenance),
         }
+        self._write_json_record(record)
+
+    def _write_json_record(self, record: Mapping[str, Any]) -> None:
+        path = self.record_path(record["observation_identity_digest"])
         tmp = self._temporary(path)
         try:
             tmp.write_text(json.dumps(record, indent=1, sort_keys=True))
@@ -575,23 +588,32 @@ class ObservationStore:
             raise ObservationStoreError(f"missing observation record {path}")
         try:
             record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise ObservationStoreError(f"corrupt observation record {path}") from exc
-        if not isinstance(record, dict) or record.get("schema") != RECORD_SCHEMA:
+        if not isinstance(record, dict) or record.get("schema") not in (
+            RECORD_SCHEMA,
+            OPTICAL_SCHEMA,
+        ):
             raise ObservationStoreError(f"unknown observation record schema in {path}")
+        if record["schema"] == RECORD_SCHEMA and "identity" not in record:
+            raise ObservationStoreError(f"incomplete observation record in {path}")
         return record
 
     # -- public -------------------------------------------------------------
 
     def record(self, observation_digest: str) -> Mapping[str, Any]:
-        """Return one observation's small JSON record without opening its factors.
+        """Return a JSON record without opening any true-spatial HDF5 file.
 
         Raises
         ------
         ObservationStoreError
-            If the record is missing, unreadable, or of an unknown schema.
+            If the record is missing, unreadable, of an unknown schema, or
+            contains invalid optical measurements.
         """
-        return self._read_record(observation_digest)
+        record = self._read_record(observation_digest)
+        if record["schema"] == OPTICAL_SCHEMA:
+            self._load_optical(observation_digest, record)
+        return record
 
     def put(self, observation: StoredObservation) -> str:
         """Persist ``observation`` idempotently and index it; return its digest.
@@ -623,9 +645,50 @@ class ObservationStore:
         self._add_to_index(observation.source_identity_digest, observation.digest)
         return observation.digest
 
+    def put_optical(self, result: Result) -> str:
+        """Persist one calibrated optical window and return its observation digest.
+
+        Accepts scalar and matching unpixelated planar results. No counting
+        acquisition is needed. A damaged copy is replaced on the next write.
+        """
+        provenance = _run_provenance(result)
+        provenance["case"] = {
+            k: result.case[k] for k in ("name", "E0_keV", "seed") if k in result.case
+        }
+        record = optical_record(result, provenance)
+        source = _check_digest("source_identity_digest", record["source_identity_digest"])
+        digest = record["observation_identity_digest"]
+        try:
+            self.load_optical(digest)
+        except ObservationStoreError:
+            decode_optical(record, digest)
+            self._write_json_record(record)
+        self._add_to_index(source, digest)
+        return digest
+
+    def load_optical(self, observation_digest: str) -> StoredOpticalObservation:
+        """Verify and reopen a single-window optical observation without transport."""
+        return self._load_optical(observation_digest, self._read_record(observation_digest))
+
+    @staticmethod
+    def _load_optical(digest: str, record: Mapping[str, Any]) -> StoredOpticalObservation:
+        if record["schema"] != OPTICAL_SCHEMA:
+            raise ObservationStoreError("open a counting observation with load()")
+        try:
+            _check_digest("source_identity_digest", record["source_identity_digest"])
+            return decode_optical(record, digest)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ObservationStoreError(f"invalid optical observation {digest}: {exc}") from exc
+
     def load(self, observation_digest: str) -> StoredObservation:
-        """Reopen one stored observation without transport."""
-        record = self._read_record(observation_digest)
+        """Reopen one counting observation without transport."""
+        return self._load_counting(observation_digest, self._read_record(observation_digest))
+
+    def _load_counting(
+        self, observation_digest: str, record: Mapping[str, Any]
+    ) -> StoredObservation:
+        if record["schema"] != RECORD_SCHEMA:
+            raise ObservationStoreError("optical observation requires load_optical()")
         layers = record["identity"]
         identity = link_identity(layers["true_spatial"], layers["response"], layers["acquisition"])
         if identity.observation_digest != observation_digest:
@@ -678,8 +741,13 @@ class ObservationStore:
         for source, digests in sources.items():
             for digest in digests:
                 try:
-                    stored = self.load(digest)
-                except ObservationStoreError as exc:
+                    record = self._read_record(digest)
+                    stored = (
+                        self._load_optical(digest, record)
+                        if record["schema"] == OPTICAL_SCHEMA
+                        else self._load_counting(digest, record)
+                    )
+                except (ObservationStoreError, ValueError) as exc:
                     problems.append(str(exc))
                     continue
                 if stored.source_identity_digest != source:

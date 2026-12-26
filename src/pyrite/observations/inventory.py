@@ -15,6 +15,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .optical import OPTICAL_SCHEMA
 from .store import ObservationStore, ObservationStoreError, StoredObservation
 
 CASE_MANIFEST_SCHEMA = "cxr.case-manifest.v1"
@@ -69,6 +70,8 @@ class ObservationEntry:
 class ObservationInventory:
     """Observations discovered for one checkpoint stem.
 
+    ``entries`` holds counting acquisitions. Open a digest listed separately
+    in ``optical_digests`` with ``store.load_optical(digest)``.
     ``problems`` lists unreadable index or record files instead of raising, so
     a partially transferred store still lists what it can.
     """
@@ -77,6 +80,7 @@ class ObservationInventory:
     store: ObservationStore
     entries: tuple[ObservationEntry, ...]
     problems: tuple[str, ...] = ()
+    optical_digests: tuple[str, ...] = ()
 
     def load(self, observation_digest: str) -> StoredObservation:
         """Reopen one listed observation without transport."""
@@ -143,10 +147,16 @@ def observation_inventory(
     for case in (manifest or {}).get("cases", ()):
         manifest_cases.setdefault(case["content_key"], (str(case["name"]), float(case["E0_keV"])))
     entries = []
+    optical_digests = []
     for key in sources:
         for digest in store.digests(key):
             try:
                 record = store.record(digest)
+                if record["schema"] == OPTICAL_SCHEMA:
+                    if record["source_identity_digest"] != key:
+                        raise ObservationStoreError("indexed under the wrong source")
+                    optical_digests.append(digest)
+                    continue
                 layers = record["identity"]
                 response = layers["response"]
                 config = layers["acquisition"]["config"]
@@ -176,7 +186,9 @@ def observation_inventory(
             entry.observation_digest,
         )
     )
-    return ObservationInventory(stem, store, tuple(entries), tuple(problems))
+    return ObservationInventory(
+        stem, store, tuple(entries), tuple(problems), tuple(optical_digests)
+    )
 
 
 __all__ = ["ObservationEntry", "ObservationInventory", "observation_inventory"]
