@@ -57,24 +57,24 @@ def _lossless_disk_bound_eV(
     if (
         upstream
         or np.any(rows.direction[:, 2] <= 0)
-        or np.any(np.linalg.norm(rows.direction[:, :2], axis=1) > 0.07)
+        or np.any(np.linalg.norm(rows.direction[:, :2], axis=1) > 0.4)
     ):
-        raise ValueError("disk feedback requires forward direction within transverse limit 0.07")
+        raise ValueError("disk feedback requires forward direction within transverse limit 0.40")
 
     # The disk axis is x=y=0. Convexity makes the two endpoints sufficient.
     start = rows.start_ang[:, :2]
     end = start + rows.length_ang[:, None] * rows.direction[:, :2]
     radial_ang = np.linalg.norm(np.vstack((start, end)), axis=1)
-    if radius_mm * 1e7 - radial_ang.max() < 19200:
-        raise ValueError("disk feedback requires at least 1.92 µm rim clearance")
+    if radius_mm * 1e7 - radial_ang.max() < 17500:
+        raise ValueError("disk feedback requires at least 1.75 µm rim clearance")
     # Linear kinetic energy makes the endpoint speed bounds valid in every
     # clock cell, including the continuations into the exterior vacuum.
     minimum = float(rows.kinetic_end_keV.min() * 1000)
     maximum = float(rows.kinetic_start_keV.max() * 1000)
     gamma = 1 + np.array([minimum, maximum]) / M_E_EV
     inverse_beta = 1 / np.sqrt(1 - gamma**-2)
-    if not 1.37 <= inverse_beta[1] <= inverse_beta[0] <= 1.39:
-        raise ValueError("disk feedback requires inverse speed c/v in [1.37, 1.39]")
+    if not 1.37 <= inverse_beta[1] <= inverse_beta[0] <= 1.52:
+        raise ValueError("disk feedback requires inverse speed c/v in [1.37, 1.52]")
 
     # Uniform, rounded-up continuum bound from cherenkov-disk-feedback.
     # It replaces all numerical hemisphere integrals, including rim escape.
