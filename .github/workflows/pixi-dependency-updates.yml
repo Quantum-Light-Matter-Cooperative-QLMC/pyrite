@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           case "$GROUP" in
             developer-tooling)
-              packages=(pytest pytest-xdist pytest-timeout pytest-cov hypothesis memray build hatchling grimp import-linter ruff ty pre-commit nbqa nbstripout radon complexipy pyyaml)
+              packages=(pytest pytest-xdist pytest-timeout pytest-cov hypothesis memray scalene build hatchling grimp import-linter ruff ty pre-commit nbqa nbstripout radon complexipy pyyaml)
               review='Run verify, focused dev tests, package-smoke, and check-skills as applicable.' ;;
             docs-notebooks)
               packages=(sphinx myst-parser myst-nb sphinx-autobuild pydata-sphinx-theme sphinxcontrib-bibtex sphinx-design marimo marimo-lens nbconvert nbformat pandoc uv matplotlib matplotlib-base plotly datashader imageio imageio-ffmpeg kaleido anywidget altair pydantic-ai-slim selenium geckodriver pyvista vtk-base trame trame-vtk trame-vuetify pymupdf)

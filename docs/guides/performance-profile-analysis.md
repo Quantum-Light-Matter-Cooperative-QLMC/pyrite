@@ -324,6 +324,40 @@ tables installed. Select the same file with
 Naming the node enables that slow test. Prime the JIT cache with the same
 node before capturing a warm run.
 
+## Locate Python work, native calls and copies
+
+Use Scalene when a CPU phase is slow and you need to distinguish Python
+work from calls into compiled code. This Linux x86-64 example evaluates
+200 synthetic lines on a 3 eV grid. It needs no material tables.
+
+<!-- verify: skip (optional Scalene task and viewer, exercised in the scalene environment) -->
+```bash
+mkdir -p scratch
+pixi run --locked -e scalene scalene-test --scalene-output scratch/bins.json \
+  'tests/montecarlo/spectrum/test_sinc_bin_integration.py::test_far_envelope_yield_error_stays_inside_its_bound[16.0-3.0]'
+pixi run --locked -e scalene scalene view --cli --reduced scratch/bins.json
+```
+
+Use a fresh filename and one complete test node, including its parameters.
+The task disables xdist, selects the CPU backend and limits BLAS, OpenMP and
+Numba to one thread. It samples the test call between fixture setup and
+teardown. A failed, skipped or too-short test leaves no report. If there
+are no samples, choose a test that spends longer in PyRITE.
+
+Read the Python, native and system columns together. Native time at a line
+such as a NumPy call can include work done inside that library. The copy
+column estimates traffic attributed to a source line over the sampled
+interval. A zero can mean that no copy was sampled. The task disables
+stack collection because the pinned Scalene 2.4 Linux build missed known
+array copies with stacks enabled.
+
+Use [Memray](#find-the-allocations-behind-a-cpu-test-peak) for allocations
+live at the peak, process RSS for resident memory and a device trace for
+GPU timing. For the remote grid case above, prime the same test first and
+compare repeated runs with identical inputs and thread limits. Use plain
+run times for performance claims. Reports include local paths and source
+lines. Review them before sharing.
+
 ## Understand memory recovery
 
 When a profile slows down after an OOM or changes its effective chunks,

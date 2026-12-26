@@ -343,6 +343,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `svml` | linux-64 | Intel SVML Numba from Anaconda `pkgs/main`; `test` only. Separate terms: [`LICENSE-SVML.md`](../development/licenses/LICENSE-SVML.md) |
 | `viz` | linux-64 | One-off research viewers and digitizers (conda-forge `vtk-base`, `pyvista`, `pymupdf`, `scikit-image`) |
 | `memray` | linux-64 | Python 3.13, CPU tests and native host allocation profiling |
+| `scalene` | linux-64 | Python 3.13, CPU tests and [line-level CPU and copy profiling](../guides/performance-profile-analysis.md#locate-python-work-native-calls-and-copies) |
 | `inference` | linux-64 | Python 3.13, CPU tests and the optional PyMC detector-count example |
 | `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
