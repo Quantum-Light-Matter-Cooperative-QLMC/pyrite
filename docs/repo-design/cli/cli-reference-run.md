@@ -11,12 +11,18 @@ Version: `0.42.0`
 ```text
 Usage: pyrite run [OPTIONS] [PROFILE]
 
-  Run catalog MC sweeps or one local physical scene.
+  Run a catalog sweep, one local physical scene or an optical disk campaign.
 
-  PROFILE defaults to PYRITE_PROFILE or the configured profile.current; with neither
-  set, naming no profile is a usage error. PROFILE owns material membership, campaign
-  ranges, and workload settings. Use -m/--material to run one profile member instead of
-  the full resolved membership.
+  With --cherenkov FILE, omit PROFILE and -m. Run the fixed silica disk locally or in
+  one remote CPU or NVIDIA allocation (60 min). Use --dry-run to inspect the inputs or
+  preview submission, then pyrite checkpoint cherenkov STEM to read results. Local
+  optical runs accept --output json. Remote runs wait and pull the full checkpoint
+  unless you use --detach.
+
+  For catalog runs, PROFILE defaults to PYRITE_PROFILE or the configured
+  profile.current; with neither set, naming no profile is a usage error. PROFILE owns
+  material membership, campaign ranges, and workload settings. Use -m/--material to run
+  one profile member instead of the full resolved membership.
 
   Resumes compatible checkpoints in CHECKPOINTS. Full writes component data beneath
   <material>/; variants use identity-qualified stems. With --ephemeral, require -m and
@@ -28,6 +34,13 @@ Usage: pyrite run [OPTIONS] [PROFILE]
 Options:
   -m, --material MATERIAL         Run one member of PROFILE instead of its full
                                   membership.
+  --cherenkov FILE                Opt in with JSON fields beam_energy_keV (array of 175,
+                                  230 or both), positive histories per energy,
+                                  nonnegative seed (incremented in order),
+                                  bunch_charge_pc and cherenkov (Cherenkov.to_record()
+                                  including calibration and distance 1 or 2 µm).
+                                  Optional parameter_sha256 pins the resolved campaign.
+                                  Writes resumable checkpoints.
   --ephemeral                     Run one local physical scene without
                                   checkpoint/cache/observation I/O; requires -m and
                                   singleton grids.
@@ -84,7 +97,8 @@ Options:
   --no-progress                   Disable progress bars/dashboard.
   -v, --verbose                   Increase dashboard detail.
   --no-sync                       With -R/--remote, skip code upload.
-  --dry-run                       With -R/--remote, print submission preview only.
+  --dry-run                       Preview remote submission or inspect a local
+                                  --cherenkov campaign without running it.
   --deployment SHA12              With --remote, use an existing pinned deployment and
                                   skip code upload.
   --photon-source [brem|characteristic|annihilation|none]

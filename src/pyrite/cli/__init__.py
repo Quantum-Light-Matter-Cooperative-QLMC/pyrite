@@ -33,7 +33,7 @@ _COMMANDS = {
 }
 
 _COMMAND_HELP = {
-    "run": "Run a profile's MC sweeps and write checkpoints.",
+    "run": "Run a profile, physical scene or optical disk campaign.",
     "app": "Launch or export interactive analysis notebooks.",
     "checkpoint": "Inspect and manipulate local simulation checkpoints.",
     "trajectories": "List, describe, export, and score saved trajectory captures.",

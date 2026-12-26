@@ -59,8 +59,13 @@ def _trajectories_dir(ctx, param, value):
 @click.command(
     "run",
     help=(
-        "Run catalog MC sweeps or one local physical scene.\n\n"
-        "PROFILE defaults to PYRITE_PROFILE or the configured profile.current; with "
+        "Run a catalog sweep, one local physical scene or an optical disk campaign.\n\n"
+        "With --cherenkov FILE, omit PROFILE and -m. Run the fixed silica disk "
+        "locally or in one remote CPU or NVIDIA allocation (60 min). Use --dry-run to inspect "
+        "the inputs or preview submission, then pyrite checkpoint cherenkov STEM to read "
+        "results. Local optical runs accept --output json. Remote runs wait and pull "
+        "the full checkpoint unless you use --detach.\n\n"
+        "For catalog runs, PROFILE defaults to PYRITE_PROFILE or the configured profile.current; with "
         "neither set, naming no profile is a usage error. PROFILE "
         "owns material membership, campaign ranges, and workload settings. "
         "Use -m/--material to run one profile member instead of the full resolved "
@@ -88,6 +93,17 @@ def _trajectories_dir(ctx, param, value):
     default=None,
     shell_complete=_cli_completion.complete_material,
     help="Run one member of PROFILE instead of its full membership.",
+)
+@click.option(
+    "--cherenkov",
+    type=click.Path(path_type=Path, dir_okay=False),
+    metavar="FILE",
+    help=(
+        "Opt in with JSON fields beam_energy_keV (array of 175, 230 or both), "
+        "positive histories per energy, nonnegative seed (incremented in order), bunch_charge_pc and "
+        "cherenkov (Cherenkov.to_record() including calibration and distance 1 or 2 µm). "
+        "Optional parameter_sha256 pins the resolved campaign. Writes resumable checkpoints."
+    ),
 )
 @click.option(
     "--ephemeral",
@@ -325,7 +341,11 @@ def _trajectories_dir(ctx, param, value):
 @click.option("--no-progress", is_flag=True, help="Disable progress bars/dashboard.")
 @click.option("-v", "--verbose", count=True, help="Increase dashboard detail.")
 @click.option("--no-sync", is_flag=True, help="With -R/--remote, skip code upload.")
-@click.option("--dry-run", is_flag=True, help="With -R/--remote, print submission preview only.")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Preview remote submission or inspect a local --cherenkov campaign without running it.",
+)
 @click.option(
     "--deployment",
     metavar="SHA12",
@@ -349,6 +369,8 @@ def _trajectories_dir(ctx, param, value):
 @_cli_core.output_option(wide=True)
 def _command(ctx, **options):
     """Click entry point for the staged root migration."""
+    if options.get("cherenkov") is not None:
+        return _run_cherenkov(ctx, options)
     overrides = _photon_aperture.photon_overrides(options)
     if overrides.get("source") == "none" and len(overrides) > 1:
         raise click.UsageError("--photon-source none cannot be combined with other photon options")
@@ -506,6 +528,34 @@ def _run_photon_aperture(ctx, options, profile, overrides):
     return _photon_aperture.run_aperture(options, profile, overrides, output_format)
 
 
+def _run_cherenkov(ctx, options):
+    from . import _cherenkov
+
+    remote = options["remote_target"] is not None
+    explicit = {
+        parameter.name: parameter.opts[-1] if isinstance(parameter, click.Option) else "PROFILE"
+        for parameter in ctx.command.params
+        if ctx.get_parameter_source(parameter.name) in _USER_PARAMETER_SOURCES
+    }
+    try:
+        _check_mode_combinations(ctx, options)
+        _cherenkov.check_options(explicit, remote, ctx.meta.get("pyrite.output_format"))
+    except click.UsageError as exc:
+        _cherenkov.usage_error(exc.format_message(), options["json_output"])
+    plan = _cherenkov.resolve(options["cherenkov"], options["json_output"])
+    if remote:
+        from subprocess import SubprocessError
+
+        try:
+            return _run_remote(ctx, options, optical=plan)
+        except (OSError, RuntimeError, SubprocessError) as exc:
+            raise _cli_core.CLIError(str(exc)) from None
+    if str(options["trajectories"]) == _BARE_TRAJECTORIES:
+        options["trajectories"] = output_dir("trajectories")
+    cache = _cache_gates(options["no_cache"], options["recompute"], None)
+    return _cherenkov.run_local(plan, options, cache)
+
+
 def _check_remote_only_flags(options):
     remote = options["remote_target"] is not None
     if options["wait"] and options["detach"]:
@@ -513,7 +563,10 @@ def _check_remote_only_flags(options):
     if not remote and (options["wait"] or options["detach"]):
         raise click.UsageError("--wait/--detach require -R/--remote")
     if not remote and (options["no_sync"] or options["dry_run"]):
-        raise click.UsageError("--no-sync/--dry-run require -R/--remote")
+        if not options.get("cherenkov"):
+            raise click.UsageError("--no-sync/--dry-run require -R/--remote")
+        if options["no_sync"]:
+            raise click.UsageError("--no-sync requires -R/--remote")
     if options["deployment"] is not None:
         if not remote:
             raise click.UsageError("--deployment requires -R/--remote")
@@ -577,7 +630,7 @@ _REMOTE_START_PARAMETER_NAMES = (
 )
 
 
-def _run_remote(ctx, options):
+def _run_remote(ctx, options, *, optical=None):
     """``-R/--remote``: hand the run to ``pyrite remote start`` on the target."""
     if options["json_output"]:
         raise click.UsageError("remote run does not yet support --output json")
@@ -606,6 +659,21 @@ def _run_remote(ctx, options):
             options["no_sync"] = True
             if not options["dry_run"]:
                 _ssh_capture(preflight_command())
+        if optical is not None:
+            from ...remote.cherenkov import submit_cherenkov
+
+            return submit_cherenkov(
+                optical.request,
+                optical.identity,
+                no_sync=options["no_sync"],
+                dry_run=options["dry_run"],
+                detach=options["detach"],
+                recompute=options["recompute"],
+                no_cache=options["no_cache"],
+                trajectories=trajectories,
+                overwrite_trajectories=options["overwrite_trajectories"],
+                trajectory_storage=options["trajectory_storage"],
+            )
         return ctx.invoke(
             remote_cli.start_command,
             **{name: options[name] for name in _REMOTE_START_PARAMETER_NAMES},
@@ -793,7 +861,9 @@ def _derived_command(name, *, excluded, implied, help):
             continue
         cloned = copy.copy(parameter)
         if name == "perf" and isinstance(cloned, click.Option):
-            if cloned.name == "performance_dir":
+            if cloned.name == "dry_run":
+                cloned.help = "With -R/--remote, print submission preview only."
+            elif cloned.name == "performance_dir":
                 cloned.hidden = False
                 cloned.help = "Write local telemetry below DIR."
             elif cloned.name == "performance_interval":
@@ -862,6 +932,7 @@ performance_command = _derived_command(
     "perf",
     excluded={
         "perf",
+        "cherenkov",
         "performance_profile",
         "trajectories",
         "overwrite_trajectories",

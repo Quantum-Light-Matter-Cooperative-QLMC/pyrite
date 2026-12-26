@@ -11,12 +11,14 @@ _COMMANDS = {
     "archive": "pyrite.cli.commands.archive.archive_group",
     "list": "pyrite.cli.commands.archive.list_command",
     "aperture": "pyrite.cli.commands._photon_aperture.checkpoint_aperture",
+    "cherenkov": "pyrite.cli.commands._cherenkov.checkpoint_cherenkov",
     "gc": "pyrite.cli.commands.cleanup.gc_command",
     "rm": "pyrite.cli.commands.cleanup.rm_command",
 }
 
 _COMMAND_HELP = {
     "aperture": "Read photon aperture histograms.",
+    "cherenkov": "Read optical spectra and calibrated pulse measurements.",
     "slim": "Shrink one checkpoint for transfer.",
     "recompute": "Recompute selected checkpoint datasets.",
     "archive": "Manage the long-term checkpoint shelf.",
