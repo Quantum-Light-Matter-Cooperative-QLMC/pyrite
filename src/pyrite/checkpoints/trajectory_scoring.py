@@ -35,6 +35,7 @@ from ..montecarlo.trajectories import (
     TrajectoryArtifact,
     TrajectoryArtifactError,
     artifact_spectrum_inputs,
+    case_digest,
     read_trajectory_artifact,
 )
 from ..results._optical import require_matching_optical_case, validate_optical
@@ -244,7 +245,9 @@ def score_stem(
     pending = 0
     for artifact in todo:
         digest = file_sha256(artifact.path)
-        out = stream_spectrum_from_artifact(artifact.path, max_segments=max_segments)
+        out = stream_spectrum_from_artifact(
+            artifact.path, case=artifact.case, max_segments=max_segments
+        )
         out["source_trajectory"] = {
             "path": os.fspath(artifact.path),
             "sha256": digest,
@@ -300,11 +303,18 @@ class SavedSummary:
     written: bool
 
 
-def _optical_case_metadata(case):
-    """Keep the physical population and repetition rate for recalibration."""
+def _export_case_metadata(artifact: TrajectoryArtifact):
+    """Bind the case label and energy, plus optical inputs for recalibration."""
     from ..results.store import DEFAULT_BUNCH_CHARGE_PC
 
+    case = artifact.case
+    labels = {"name": case["name"], "E0_keV": float(case["E0_keV"])}
+    if case.get("cherenkov") is None:
+        return labels
+    if "brem_source" in artifact.settings:
+        labels["brem_source"] = artifact.settings["brem_source"]
     return {
+        **labels,
         "cherenkov": case["cherenkov"],
         "Ne": case["Ne"],
         "bunch_charge_pc": case.get("bunch_charge_pc", DEFAULT_BUNCH_CHARGE_PC),
@@ -328,13 +338,31 @@ def _export_axes(data, components):
 
 def _check_optical_export(artifact: TrajectoryArtifact, target: Path) -> None:
     """Validate the independent score before keeping a previous replay."""
+    from ..campaign.profiles import case_content_key
+    from ..montecarlo.runner.case_tables import case_table_markers
+
     try:
         with np.load(target, allow_pickle=False) as data:
             metadata = json.loads(str(data["metadata"]))
-            expected = _optical_case_metadata(artifact.case)
-            if any(metadata["case"][key] != value for key, value in expected.items()):
+            case = artifact.case
+            if case.get("cherenkov") is None:
+                if (
+                    "optical" in metadata
+                    or "cherenkov" in metadata["case"]
+                    or {"optical_energy_eV", *OPTICAL_SPECTRA}.intersection(data.files)
+                ):
+                    raise ValueError("optical scoring is disabled for this trajectory")
+                return
+            if metadata["case"] != _export_case_metadata(artifact):
                 raise ValueError("different optical settings")
-            if metadata["source_trajectory"]["sha256"] != file_sha256(artifact.path):
+            if metadata["identity_digest"] != case_content_key(
+                case, xsgen_tables=case_table_markers(case)
+            ):
+                raise ValueError("different optical source identity")
+            source = metadata["source_trajectory"]
+            if source["schema_version"] != artifact.schema_version:
+                raise ValueError("different trajectory schema")
+            if source["sha256"] != file_sha256(artifact.path):
                 raise ValueError("different trajectory")
             score = {**metadata["optical"], "energy_eV": data["optical_energy_eV"]}
             score.update({key: data[key] for key in OPTICAL_SPECTRA})
@@ -355,7 +383,6 @@ def _export_optical(case, score, arrays, metadata):
     arrays["optical_energy_eV"] = payload.pop("energy_eV")
     for key in OPTICAL_SPECTRA:
         arrays[key] = payload.pop(key)
-    metadata["case"].update(_optical_case_metadata(case))
     metadata["optical"] = payload
     metadata["units"]["optical_energy_eV"] = "eV"
     metadata["units"].update(dict.fromkeys(OPTICAL_SPECTRA, "photons / incident primary / eV"))
@@ -386,12 +413,19 @@ def score_saved(
 
     target = Path(target)
     if target.exists() and not overwrite:
-        if artifact.case.get("cherenkov") is not None:
-            _check_optical_export(artifact, target)
+        _check_optical_export(artifact, target)
         return SavedSummary(artifact.path, target, None, written=False)
-    result = _score_recorded(
-        load_trajectories(artifact.path, stream=True), None, max_segments=max_segments
-    )
+    trajectories = load_trajectories(artifact.path, stream=True)
+    if artifact.case.get("cherenkov") is not None or trajectories.case.get("cherenkov") is not None:
+        if (
+            case_digest(trajectories.case) != case_digest(artifact.case)
+            or trajectories._stored_fingerprint != artifact.settings.get("segment_fingerprint")
+            or trajectories._brem_source != artifact.settings.get("brem_source", "mc")
+        ):
+            raise TrajectoryArtifactError(
+                f"optical trajectory {artifact.path} changed since planning"
+            )
+    result = _score_recorded(trajectories, None, max_segments=max_segments)
     arrays: dict[str, Any] = {}
     components: dict[str, dict[str, str]] = {}
     for path in _RESULT_COMPONENTS:
@@ -410,7 +444,7 @@ def score_saved(
         "format": "pyrite-trajectory-spectra",
         "units": {"photon_energy_eV": "eV", "density": "photons / incident electron / eV / sr"},
         "components": components,
-        "case": {"name": artifact.case["name"], "E0_keV": float(artifact.case["E0_keV"])},
+        "case": _export_case_metadata(artifact),
         "identity_digest": result.provenance.get("identity_digest"),
         "source_trajectory": {
             "path": os.fspath(artifact.path),

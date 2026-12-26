@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .._util.hashing import file_stamp
 from .trajectory_product import Trajectories
 
 if TYPE_CHECKING:
@@ -86,6 +87,12 @@ def save_trajectories(
     }
     if not trajectories._engine_overrides:
         settings["E_cut_by_electrons"] = electron_cutoffs(case)
+    if case.get("cherenkov") is not None:
+        settings["brem_source"] = (
+            trajectories.physics.brem_source
+            if trajectories.physics is not None
+            else trajectories._brem_source
+        )
     return write_trajectory_artifact(
         path,
         segments,
@@ -143,6 +150,7 @@ def load_trajectories(
     from .trajectory_product import ScoringRefusedError
 
     try:
+        stamp = file_stamp(os.stat(path)) if stream else None
         artifact = read_trajectory_artifact(path, load_transport=not stream)
         overrides = dict(artifact.settings.get("engine_overrides") or {})
         if overrides and artifact.spectrum_inputs is None:
@@ -150,11 +158,21 @@ def load_trajectories(
             case, inputs = artifact.case, {}
         else:
             case, inputs = _checked_case_and_inputs(artifact, None)
-    except TrajectoryArtifactError as error:
+    except (TrajectoryArtifactError, OSError) as error:
         field = "schema_version" if "schema_version" in str(error) else "artifact"
         raise ScoringRefusedError(field, str(error)) from error
     from ..montecarlo.runner.case_tables import case_table_markers
 
+    brem_source = "mc"
+    if case.get("cherenkov") is not None:
+        if (
+            artifact.provenance.get("producer") == "pyrite.storage.save_trajectories"
+            and artifact.settings.get("segment_fingerprint") is None
+        ):
+            raise ScoringRefusedError("fingerprint", f"missing optical fingerprint in {path}")
+        brem_source = artifact.settings.get("brem_source", "mc")
+        if brem_source not in ("mc", "none"):
+            raise ScoringRefusedError("brem_source", f"invalid optical brem_source in {path}")
     segments = artifact.transport
     if not stream and int(np.asarray(segments["L_ang"]).size) != int(
         artifact.attrs["segment_count"]
@@ -182,6 +200,8 @@ def load_trajectories(
         _stored_fingerprint=artifact.settings.get("segment_fingerprint"),
         _source=os.fspath(artifact.path),
         _stream=stream,
+        _brem_source=brem_source,
+        _source_stamp=stamp if case.get("cherenkov") is not None else None,
     )
 
 

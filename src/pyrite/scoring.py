@@ -244,7 +244,7 @@ def _score_recorded(
         cast("Case", case),  # a run artifact may record a legacy mapping case
         trajectories._xsgen_tables,
         output,
-        brem_source="mc",
+        brem_source=trajectories._brem_source,
         numerics=None,
         provenance={"scene": None, "trajectory_artifact": trajectories._source},
     )
@@ -267,15 +267,37 @@ def _require_recorded_case(trajectories: Trajectories, case, detector) -> None:
 
 
 def _streamed_output(trajectories: Trajectories, max_segments: int | None = None) -> dict[str, Any]:
+    from os import stat
+
+    from ._util.hashing import file_stamp, unchanged_while_reading
     from .montecarlo.runner.artifacts import stream_spectrum_from_artifact
     from .montecarlo.trajectories import TrajectoryArtifactError
 
-    assert trajectories._source is not None
+    path = trajectories._source
+    assert path is not None
+    stamp = trajectories._source_stamp
+
+    def check_source():
+        if stamp is not None and not unchanged_while_reading(stamp, file_stamp(stat(path))):
+            raise TrajectoryArtifactError(f"optical trajectory artifact {path} changed since load")
+
     try:
-        if max_segments is None:
-            return stream_spectrum_from_artifact(trajectories._source)
-        return stream_spectrum_from_artifact(trajectories._source, max_segments=max_segments)
-    except TrajectoryArtifactError as error:
+        check_source()
+        stored = trajectories._stored_fingerprint
+        if stamp is not None and stored is not None:
+            from .campaign.trajectory_io import stored_segment_fingerprint
+
+            # Read one column at a time in transported order. A batch plan can
+            # predate an in-place change to the rows, even with the same case.
+            if stored_segment_fingerprint(path) != stored:
+                raise ScoringRefusedError(
+                    "fingerprint", f"trajectory fingerprint mismatch in {path}"
+                )
+        options = {} if max_segments is None else {"max_segments": max_segments}
+        output = stream_spectrum_from_artifact(path, case=trajectories.case, **options)
+        check_source()
+        return output
+    except (TrajectoryArtifactError, OSError) as error:
         raise ScoringRefusedError("stream", str(error)) from error
 
 

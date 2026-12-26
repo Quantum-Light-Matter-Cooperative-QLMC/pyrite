@@ -368,8 +368,10 @@ def test_replay_refuses_a_different_optical_checkpoint_source(tmp_path):
 
 def test_replayed_optical_export_checks_the_source_and_keeps_detector(tmp_path, monkeypatch):
     import json
+    from dataclasses import replace
     from types import SimpleNamespace
 
+    from pyrite.api import source_content_key_fn
     from pyrite.checkpoints import trajectory_scoring as scoring
 
     case, output = _inputs()
@@ -381,10 +383,13 @@ def test_replayed_optical_export_checks_the_source_and_keeps_detector(tmp_path, 
         characteristic=None,
         transition=None,
         channeling=None,
-        provenance={},
+        provenance={"identity_digest": source_content_key_fn()(case)},
         optical=output["optical"],
     )
-    monkeypatch.setattr("pyrite.campaign.trajectory_io.load_trajectories", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "pyrite.campaign.trajectory_io.load_trajectories",
+        lambda *a, **k: SimpleNamespace(case=case, _stored_fingerprint=None, _brem_source="mc"),
+    )
     monkeypatch.setattr("pyrite.scoring._score_recorded", lambda *a, **k: result)
     assert scoring.score_saved(artifact, target, max_segments=1).written
     with np.load(target) as data:
@@ -402,6 +407,17 @@ def test_replayed_optical_export_checks_the_source_and_keeps_detector(tmp_path, 
     assert not scoring.score_saved(artifact, target, max_segments=1).written
     with np.load(target) as data:
         arrays = dict(data)
+    disabled = replace(artifact, case={key: v for key, v in case.items() if key != "cherenkov"})
+    with pytest.raises(scoring.TrajectoryArtifactError, match="optical"):
+        scoring.score_saved(disabled, target, max_segments=1)
+    for damaged in (
+        {**metadata, "identity_digest": "0" * 64},
+        {**metadata, "case": {**metadata["case"], "E0_keV": 175.0}},
+        {**metadata, "case": {**metadata["case"], "name": "another"}},
+    ):
+        np.savez(target, **{**arrays, "metadata": np.array(json.dumps(damaged))})
+        with pytest.raises(scoring.TrajectoryArtifactError, match="optical"):
+            scoring.score_saved(artifact, target, max_segments=1)
     np.savez(target, **arrays, transition_density=output["spec"])
     with pytest.raises(scoring.TrajectoryArtifactError, match="standalone transition"):
         scoring.score_saved(artifact, target, max_segments=1)
