@@ -7,7 +7,6 @@ from numpy.typing import NDArray
 from scipy.constants import c, electron_mass, elementary_charge
 
 from ..materials._schema import MaterialConfigError
-from .geometry import sample_to_lab_R
 
 
 @dataclass(frozen=True)
@@ -54,6 +53,9 @@ class ParticleBeam:
         This preserves direction, not momentum, and does not model acceleration.
         Validation: gpt-gdf-injection
         """
+        # Geometry initializes Numba. Keep ordinary scene construction import-light.
+        from .geometry import sample_to_lab_R
+
         if not np.isfinite(z_origin_m):
             raise self._error("z_origin_m must be finite")
         if energy_keV is not None and (not np.isfinite(energy_keV) or energy_keV <= 0):
