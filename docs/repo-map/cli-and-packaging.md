@@ -356,8 +356,8 @@ Real-hardware check: `checks/optical_response_cuda.py`, run through remote stagi
 and a bounded CUDA allocation.
 `OpticalResponse.to_record/from_record` preserve the data, supported segments,
 provenance and response digest in a self-contained versioned JSON record;
-restoration never fetches source data. Production Cherenkov remains proposed:
-[integration contract](../research/physics/production-cherenkov.md).
+restoration never fetches source data. `materials/optical_media.py` binds
+a response and a supported band to the transport medium.
 
 Bounded optical TR/CTR (#615): `montecarlo/spectrum/optical_transition.py`
 (physical-bunch source laws, weighted distinct-pair estimator, npz persistence),
@@ -369,10 +369,19 @@ parity: `checks/optical_transition_cuda.py`.
 Bulk Cherenkov source (#587): `montecarlo/spectrum/cherenkov.py`
 (`frank_tamm_yield`: Frank–Tamm yield and cone for an explicit weak-loss
 permittivity; `BulkEmissionMechanism` extension point for interface-free
-sources; `ConstantIndex` lossless nondispersive input). Standalone, not wired
-into transport or scoring; the optical diagnostics app maps its cone. Physics:
-`physics/radiation-physics/cherenkov-radiation.md`; Geant4 reference:
-`checks/cherenkov_geant4`.
+sources; `ConstantIndex` lossless nondispersive input). The optical diagnostics
+app maps the bulk cone. See [the source derivation](../physics/radiation-physics/cherenkov-radiation.md)
+and `checks/cherenkov_geant4` for the independent reference.
+
+The [experimental disk workflow](../guides/cherenkov-observation.md) (#692)
+uses `config.Cherenkov` and `campaign/cherenkov_cases.py` for scene lowering.
+`cli/commands/_cherenkov.py` exposes `run --cherenkov` and `checkpoint cherenkov`.
+`campaign/cherenkov_run.py` builds the portable request and dataset identity.
+`montecarlo/runner/cherenkov_emission.py::OpticalScorer` integrates the bulk
+source and the coherent field for live and replayed passages. `results/_optical.py`
+checks the separate `optical.h5` payload. `observations/optical.py` owns
+recalibration after loading. The [integration contract](../research/physics/production-cherenkov.md)
+links the independent field, feedback and detector checks.
 
 ## `validation/inner_shell_experiment.py`
 

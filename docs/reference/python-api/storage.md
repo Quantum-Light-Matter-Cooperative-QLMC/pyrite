@@ -64,6 +64,15 @@ Save a {py:class}`pyrite.transport.Trajectories` as the trajectory artifact
 
 Persist measurement observations separately from simulation results.
 
+For the [experimental disk measurement](../../guides/cherenkov-observation.md#keep-the-observation-or-replay-the-tracks),
+`store.put_optical(result)` returns an observation digest for either a scalar
+or a matching planar result. `store.load_optical(digest)` restores the native
+spectra, beam population, pulse rate and original calibration.
+`saved.rescore(response=...)` predicts a new pulse from the same collected
+photons without repeating transport. These records use
+`pyrite.observation-optical.v1` and appear under `optical_digests` in the
+inventory. Use `store.load(digest)` for counting observations.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary

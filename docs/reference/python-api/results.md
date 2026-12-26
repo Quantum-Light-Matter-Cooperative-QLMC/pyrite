@@ -28,6 +28,16 @@ Use `pyrite.results` for computed values. Historical root object pages remain li
    pyrite.results.directional.DirectionalSpectrum
 ```
 
+## Optical window
+
+`Result.optical` is `None` unless the [disk measurement](../../guides/cherenkov-observation.md)
+is selected. The matching plane shares this mapping through
+`Result.spatial.optical`. Integrate `cherenkov_internal`, `optical_joint`
+or `collected` separately over `energy_eV` to get photons per incident
+primary. The window already includes its angular and area acceptance.
+`optical_detected` reports the calibrated pulse. See the
+[stored fields and units](../../repo-design/storage/result-schema.md#optical-measurement).
+
 ## Intrinsic CXR polarization
 
 `result.cxr.incoherent_stokes` and `result.cxr.coherent_stokes` are
