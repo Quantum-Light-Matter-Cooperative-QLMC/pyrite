@@ -540,3 +540,20 @@ def test_constant_disk_hemisphere_extrema(primary, column, disk_eV_per_eV, expec
     error = study._percent(grid[1] * density[1, column], disk_eV_per_eV)
     # 0.001 percentage point for angular quadrature and rounding of the pin.
     assert error == pytest.approx(expected_percent, abs=0.001)
+
+
+def test_constant_disk_endpoint_paths_are_matched():
+    for primary in range(1, 7):
+        low, high = (
+            next(study._bent_study(primary, constant=True, endpoint=n)) for n in (1.45, 1.47)
+        )
+        assert low["seed"] == high["seed"] == 29
+        assert low["disk_bound_eV"] == high["disk_bound_eV"] == 4.60
+        assert low["medium_digest"] != high["medium_digest"]
+        assert low["n"] == [1.45] * 33
+        assert high["n"] == [1.47] * 33
+        assert low | {"n": high["n"], "medium_digest": high["medium_digest"]} == high
+    with pytest.raises(ValueError, match="constant disk"):
+        next(study._bent_study(1, endpoint=1.45))
+    with pytest.raises(ValueError, match="index endpoint"):
+        next(study._bent_study(1, constant=True, endpoint=1.46))

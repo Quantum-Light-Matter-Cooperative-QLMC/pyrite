@@ -10,6 +10,8 @@ Add --refinement LOG for the matching study from f82ee5bea401.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
+Add --endpoint 1.45 or 1.47 to --constant-disk for six seed-29 paths at
+each index limit of the feedback screen.
 Use --sommerfeld remotely to match the six transported paths by direct quadrature.
 Add --native LOG for transported-path sensitivity from fad8670afa44.
 With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
@@ -193,14 +195,27 @@ def _disk_controls(primary):
             yield key, _GRID[::4], base | {key: value}
 
 
-def _bent_study(primary, *, constant=False):
+def _constant_inputs(endpoint):
+    if endpoint is None:
+        return 11, _constant_disk()
+    if endpoint not in (1.45, 1.47):
+        raise ValueError("expected a feedback index endpoint")
+    return 29, _constant_disk(endpoint)
+
+
+def _bent_study(primary, *, constant=False, endpoint=None):
     """Study one complete history or the axial control (zero) per array task."""
-    medium, segments = _silica_pass(0.001, 6, seed=11)
-    rows, histories = _slab_histories(segments, 6, 0.001)
     if constant:
         if not primary:
             raise ValueError("disk feedback requires a transported passage")
-        medium = _constant_disk()
+        seed, medium = _constant_inputs(endpoint)
+        _, segments = _silica_pass(0.001, 6, seed=seed)
+    else:
+        if endpoint is not None:
+            raise ValueError("endpoint requires a constant disk")
+        seed = 11
+        medium, segments = _silica_pass(0.001, 6, seed=seed)
+    rows, histories = _slab_histories(segments, 6, 0.001)
     index = np.sqrt(medium.response.epsilon(_GRID))
     header = _header(medium, _GRID, index)
     if primary:
@@ -212,6 +227,12 @@ def _bent_study(primary, *, constant=False):
         minimum = float(np.min(rows.kinetic_end_keV[order]) * 1000)
         if constant:
             batch = _passage_rows(segments, order)
+            if endpoint is not None:
+                # Equal losses and row counts need not imply equal deflections.
+                header["track"] = {
+                    key: batch[key].tolist()
+                    for key in ("r_mid", "v_hat", "L_ang", "E_start_keV", "E_end_keV")
+                }
             header["disk_bound_eV"] = _lossless_disk_bound_eV(
                 batch, medium, thickness_mm=0.001, radius_mm=0.002
             )
@@ -219,7 +240,12 @@ def _bent_study(primary, *, constant=False):
         legs, betas = _axial()
         loss, minimum = 0.0, _KINETIC_EV
     yield dict(
-        header, seed=11, primary=primary, cells=len(legs), soft_loss_eV=loss, min_kinetic_eV=minimum
+        header,
+        seed=seed,
+        primary=primary,
+        cells=len(legs),
+        soft_loss_eV=loss,
+        min_kinetic_eV=minimum,
     )
     if constant:
         fft = [_propagating(medium, e, 128, 4, batch=batch) for e in _GRID]
@@ -835,6 +861,7 @@ if __name__ == "__main__":
     mode.add_argument("--bent", type=int, choices=range(7))
     mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
     mode.add_argument("--constant-logs", type=Path, nargs=6, metavar="LOG")
+    parser.add_argument("--endpoint", type=float, choices=(1.45, 1.47))
     mode.add_argument("--refine", action="store_true")
     mode.add_argument("--compare", type=Path, metavar="LOG")
     parser.add_argument("--refinement", type=Path, metavar="LOG")
@@ -842,6 +869,8 @@ if __name__ == "__main__":
     parser.add_argument("--direct", type=Path, metavar="LOG")
     parser.add_argument("--disks", type=Path, nargs=7, metavar="LOG")
     args = parser.parse_args()
+    if args.endpoint and not args.constant_disk:
+        parser.error("--endpoint requires --constant-disk")
     if args.disks and not args.direct:
         parser.error("--disks requires --direct")
     if args.direct and not args.native:
@@ -852,7 +881,9 @@ if __name__ == "__main__":
         parser.error("--refinement requires --compare")
     if args.bent is not None or args.constant_disk is not None:
         for record in _bent_study(
-            args.constant_disk or args.bent, constant=bool(args.constant_disk)
+            args.constant_disk or args.bent,
+            constant=bool(args.constant_disk),
+            endpoint=args.endpoint,
         ):
             print(json.dumps(record, allow_nan=False), flush=True)
     elif args.constant_logs:
