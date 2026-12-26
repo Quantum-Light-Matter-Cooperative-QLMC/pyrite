@@ -399,3 +399,25 @@ def test_largest_sampled_bent_disk_discrepancy():
     np.testing.assert_allclose(windows, [0.0005998333334541219, 0.0004294299432717408], rtol=0.001)
     np.testing.assert_allclose(faces, [0.003056470210150779, 0.00040215195533862186], rtol=0.001)
     np.testing.assert_allclose(joint, windows, rtol=0.05)
+
+
+def test_constant_index_study_uses_one_response_for_both_fields(monkeypatch):
+    def disk(e, n, legs, betas, **settings):
+        assert n == 1.46 and settings["radius"] == 2
+        return [e, 2 * e], [0.001, 0.002]
+
+    def joint(medium, e, nodes, padding, *, batch):
+        assert medium.absorption_basis == "assumed-lossless"
+        assert medium.response.epsilon(e) == 1.46**2
+        assert np.all(batch["electron_id"] == 3)
+        return [e, 2 * e]
+
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    monkeypatch.setattr(study, "_propagating", joint)
+    header, fft, base, *controls = study._bent_study(4, constant=True)
+    assert header["disk_bound_eV"] == 4.60
+    assert header["medium_digest"] != next(study._bent_study(4))["medium_digest"]
+    assert fft["photons_per_eV"] == base["photons_per_eV"]
+    assert len(controls) == 6
+    with pytest.raises(ValueError, match="transported"):
+        next(study._bent_study(0, constant=True))

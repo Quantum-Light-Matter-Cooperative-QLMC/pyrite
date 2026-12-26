@@ -174,6 +174,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** Independent inclined crossing in `tests/montecarlo/spectrum/test_cherenkov_accounting.py::test_inclined_feedback_envelope`.
 - **Notes:** [Analytic envelope](radiation-physics/cherenkov-film-feedback.md). Does not bound finite bodies or heating.
 
+## `cherenkov-disk-feedback`
+
+- **Claim:** One forward crossing of a finite nondispersive disk including its two semi-infinite vacuum legs radiates at most 4.60 eV integrated over 1.5–3 eV, even with unresolved resonances.
+- **Code:** `montecarlo/spectrum/_cherenkov_disk_feedback.py::_lossless_disk_bound_eV`
+- **Source:** Maxwell energy and finite propagation by Poynting balance (Jackson §6.7), [De Nittis and Lein](https://arxiv.org/abs/1710.10148) for unitary Maxwell evolution, [film](radiation-physics/cherenkov-film-feedback.md) and [guided projection](radiation-physics/cherenkov-guided-spectrum.md).
+- **Status:** anchored
+- **Assumptions:** Vacuum exterior, homogeneous lossless nonmagnetic constant index 1.45–1.47. Thickness 1 µm, clearance at least 1.92 µm from rim, transverse direction cosine magnitude at most 0.07, ratio of light speed to electron speed between 1.37 and 1.39 throughout.
+- **Checks:** Compact time filters, finite propagation margins, geometric tail summation, history and material refusals.
+- **Anchor:** Rational passband enclosure and six transported histories in `tests/montecarlo/spectrum/test_cherenkov_disk_feedback.py`.
+- **Notes:** [Derivation](radiation-physics/cherenkov-disk-feedback.md). Excludes dispersive silica and gives no detector error estimate.
+
 ## `cherenkov-tr-component-accounting`
 
 - **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.

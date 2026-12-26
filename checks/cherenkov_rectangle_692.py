@@ -8,13 +8,14 @@ Use --refine remotely for the 65-energy study at 128 and 160 cells/µm.
 Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
+Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Use --sommerfeld remotely to match the six transported paths by direct quadrature.
 Add --native LOG for transported-path sensitivity from fad8670afa44.
 With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
 
 Add --disks LOG0 ... LOG6 to the direct replay for job 25644.
 
-Validation: cherenkov-bent-disk, cherenkov-film-feedback
+Validation: cherenkov-bent-disk, cherenkov-film-feedback, cherenkov-disk-feedback
 Validation: cherenkov-sommerfeld-plane
 Validation: cherenkov-disk-rectangle, cherenkov-finite-disk
 Validation: cherenkov-joint-slab-field, optical-instrument-observable
@@ -30,10 +31,12 @@ from checks.cherenkov_readout_692 import _PLANE_SHA, _readout, _records, plane_r
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
 from pyrite.montecarlo.spectrum._cherenkov_accounting import _lossless_film_bound_eV
+from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import _lossless_disk_bound_eV
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
 from tests.montecarlo.spectrum.test_cherenkov_bent_disk import _bent_disk
 from tests.montecarlo.spectrum.test_cherenkov_disk import _normal_passage
+from tests.montecarlo.spectrum.test_cherenkov_disk_feedback import _constant_disk
 from tests.montecarlo.spectrum.test_cherenkov_disk_rectangle import (
     _BOUNDS_UM,
     _DISTANCES_UM,
@@ -179,10 +182,14 @@ def _disk_controls(primary):
             yield key, _GRID[::4], base | {key: value}
 
 
-def _bent_study(primary):
+def _bent_study(primary, *, constant=False):
     """Study one complete history or the axial control (zero) per array task."""
     medium, segments = _silica_pass(0.001, 6, seed=11)
     rows, histories = _slab_histories(segments, 6, 0.001)
+    if constant:
+        if not primary:
+            raise ValueError("disk feedback requires a transported passage")
+        medium = _constant_disk()
     index = np.sqrt(medium.response.epsilon(_GRID))
     header = _header(medium, _GRID, index)
     if primary:
@@ -192,12 +199,24 @@ def _bent_study(primary):
         legs = _history_legs(rows, order, 2)
         loss = float(np.sum(rows.kinetic_start_keV[order] - rows.kinetic_end_keV[order]) * 1000)
         minimum = float(np.min(rows.kinetic_end_keV[order]) * 1000)
+        if constant:
+            batch = {
+                key: value[order]
+                for key, value in segments.items()
+                if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+            }
+            header["disk_bound_eV"] = _lossless_disk_bound_eV(
+                batch, medium, thickness_mm=0.001, radius_mm=0.002
+            )
     else:
         legs, betas = _axial()
         loss, minimum = 0.0, _KINETIC_EV
     yield dict(
         header, seed=11, primary=primary, cells=len(legs), soft_loss_eV=loss, min_kinetic_eV=minimum
     )
+    if constant:
+        fft = [_propagating(medium, e, 128, 4, batch=batch) for e in _GRID]
+        yield _record(_GRID, fft, method="joint", nodes=128, fft_padding=4)
     for name, grid, settings in _disk_controls(primary):
         # Explicitly drop tabulated extinction in this lossless comparison.
         spectra = [
@@ -686,6 +705,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sommerfeld", action="store_true")
     mode.add_argument("--bent", type=int, choices=range(7))
+    mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
     mode.add_argument("--refine", action="store_true")
     mode.add_argument("--compare", type=Path, metavar="LOG")
     parser.add_argument("--refinement", type=Path, metavar="LOG")
@@ -701,8 +721,10 @@ if __name__ == "__main__":
         parser.error("--native requires --compare")
     if args.refinement and not args.compare:
         parser.error("--refinement requires --compare")
-    if args.bent is not None:
-        for record in _bent_study(args.bent):
+    if args.bent is not None or args.constant_disk is not None:
+        for record in _bent_study(
+            args.constant_disk or args.bent, constant=bool(args.constant_disk)
+        ):
             print(json.dumps(record, allow_nan=False), flush=True)
     elif args.compare:
         print(

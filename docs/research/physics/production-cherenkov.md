@@ -175,7 +175,13 @@ faces of an infinite film. For an explicitly lossless infinite film, the
 bounds the complete in-band energy including guided modes without numerical
 face integrals. The [finite disk study](../../validation/radiation-physics/cherenkov-bent-disk.md)
 measures the effect of a rim on six transported paths. Its integrated
-energy estimates have no certified remainder. Missing bounds fail the check. The provisional screens reuse
+dispersive energy estimates have no certified remainder.
+For a separate [constant-index disk](../../validation/radiation-physics/cherenkov-disk-feedback.md),
+a 4.60 eV continuum ceiling covers both vacuum legs and all escape channels
+at 1.5–3 eV. It requires 1 µm thickness, 1.92 µm rim clearance, a constant
+lossless index of 1.45–1.47 and restricted speeds and directions. The
+ceiling replaces the numerical energy sum. It gives no bound on the error
+in a detector window. Missing bounds fail the check. The provisional screens reuse
 the internal study limits of 1% of continuous loss and photon energy at
 most 0.1% of the minimum passage kinetic energy. Passing them alone gives
 no production accuracy guarantee. These checks have no public selector.

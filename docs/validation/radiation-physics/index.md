@@ -29,6 +29,7 @@ cherenkov-offset-disk
 cherenkov-disk-energy
 cherenkov-bent-disk
 cherenkov-film-feedback
+cherenkov-disk-feedback
 cherenkov-tr-component-accounting
 brem-source-comparison
 fixed-w-forward-bremsstrahlung
