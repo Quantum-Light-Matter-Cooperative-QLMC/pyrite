@@ -178,3 +178,107 @@ def test_refinement_joins_only_matching_samples_and_separates_errors(tmp_path, m
         changed = dict(rows[i], **study._record(study._FINE_GRID, flux))
         with pytest.raises(ValueError, match="shared spectrum"):
             replay([*rows[:i], changed, *rows[i + 1 :]])
+
+
+def test_direct_study_pairs_each_path_before_averaging(monkeypatch):
+    def joint(medium, energy, nodes, padding, *, batch):
+        assert (nodes, padding) == (128, 4)
+        assert len(np.unique(batch["electron_id"])) == 1
+        return [len(batch["electron_id"]), energy]
+
+    def direct(*, legs, energy_eV, **kwargs):
+        return [len(legs) / 2, energy_eV]
+
+    monkeypatch.setattr(study, "_plane_spectrum", direct)
+    monkeypatch.setattr(study, "_propagating", joint)
+    header, *records = study._sommerfeld()
+    assert header["rows"] == [3, 5, 3, 8, 3, 5]
+    assert header["seed"] == 11
+    assert len(records) == 26
+    for primary in range(7):
+        subset = [r for r in records if r["primary"] == primary]
+        assert len(subset) == {0: 2, 4: 9}.get(primary, 3)
+        assert all(r["photons_per_eV"] == subset[0]["photons_per_eV"] for r in subset)
+        assert subset[0]["photons_per_eV"][0][0] == (
+            header["rows"][primary - 1] if primary else 0.5
+        )
+    json.dumps(records, allow_nan=False)
+
+
+@pytest.mark.parametrize("energy", [1.5, 2.25, 3.0])
+def test_primary_four_against_full_plane_at_band_edges_and_center(energy):
+    medium, segments = study._silica_pass(0.001, 6, seed=11)
+    rows, histories = study._slab_histories(segments, 6, 0.001)
+    order, speeds, upstream = histories[3]
+    assert len(order) == 8 and not upstream
+    batch = {
+        key: value[order]
+        for key, value in segments.items()
+        if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+    }
+    joint = study._propagating(medium, energy, 128, 4, batch=batch)
+    inputs = dict(
+        index=np.sqrt(medium.response.epsilon(energy)),
+        energy_eV=energy,
+        legs=study._history_legs(rows, order, 2),
+        vacuum_betas=speeds,
+    )
+    outgoing = study._plane_spectrum(**inputs)
+    refined = study._plane_spectrum(
+        **inputs, order=54, window=36, azimuths=160, shift=0.15, cutoff=4
+    )
+    # Reserve 0.01% for the direct integration. Compare the propagating
+    # prediction against the study target only at these resolved points.
+    assert np.all(refined > 0)
+    np.testing.assert_allclose(outgoing, refined, rtol=1e-4, atol=0)
+    np.testing.assert_allclose(joint, refined, rtol=0.05, atol=0)
+
+
+def test_sommerfeld_replay_checks_pairs_and_refinements(tmp_path, monkeypatch):
+    def joint(medium, energy, nodes, padding, *, batch):
+        return [1, 2]
+
+    def direct(*, legs, propagating=False, **kwargs):
+        value = 1 if propagating else len(legs)
+        return [value, 2 * value]
+
+    monkeypatch.setattr(study, "_plane_spectrum", direct)
+    monkeypatch.setattr(study, "_propagating", joint)
+    header, *records = study._sommerfeld()
+    path = tmp_path / "sommerfeld.out"
+    native = tmp_path / "native.out"
+    straight = np.tile([1, 2], (33, 1))
+    fft = dict(
+        method="joint", nodes=128, cells=2, padding=4, photons_per_eV=[straight.tolist()] * 6
+    )
+    native.write_text(study._PLANE_SHA + "\n{}\n" + json.dumps(fft))
+
+    def replay(rows, revision=study._SOMMERFELD_REVISION):
+        path.write_text(revision + "\n" + "\n".join(map(json.dumps, [header, *rows])))
+        return study._direct_report(path, native, straight)
+
+    result = replay(records[::-1])
+    ref = np.array(header["rows"])[:, None] * [3.0, 6.0]
+    paired = result["fft_over_outgoing"]
+    assert paired["reference_mean"] == pytest.approx(ref.mean(axis=0))
+    np.testing.assert_allclose(paired["difference_sem"], ref.std(axis=0, ddof=1) / np.sqrt(6))
+    # Ratio of means differs from mean of ratios for unequal primary yields.
+    np.testing.assert_allclose(
+        paired["mean_percent"], 100 * (np.array([1.5, 3]) / ref.mean(axis=0) - 1)
+    )
+    assert result["per_primary"][3]["band_percent"] == pytest.approx([-93.75] * 2)
+    assert len(result["primary_4_refinement"]) == 6
+    for row in result["primary_4_refinement"].values():
+        np.testing.assert_allclose(row["band_percent"], 0)
+    with pytest.raises(ValueError, match="revision"):
+        replay(records, study._REVISION)
+    with pytest.raises(ValueError, match="complete"):
+        replay(records[:-1])
+    with pytest.raises(ValueError, match="duplicate"):
+        replay([*records[:-1], records[0]])
+    with pytest.raises(ValueError, match="control"):
+        replay([dict(records[0], nodes=256), *records[1:]])
+    # Alter the FFT with matching band integrals. Only the native replay catches this.
+    changed = study._record(study._GRID, 2 * straight)
+    with pytest.raises(ValueError, match="FFT changed"):
+        replay([dict(records[0], **changed), *records[1:]])

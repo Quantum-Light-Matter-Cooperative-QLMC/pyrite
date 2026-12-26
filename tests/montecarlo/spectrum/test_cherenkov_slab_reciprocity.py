@@ -369,9 +369,34 @@ def _reciprocal_current_overlap(
     """
     rho = np.hypot(nx, ny)
     vacuum_z = np.sqrt((1 - rho) * (1 + rho))
-    film_z = np.sqrt(index**2 - rho**2 + 0j)
     hx = np.divide(nx, rho, out=np.ones_like(rho), where=rho != 0)
     hy = np.divide(ny, rho, out=np.zeros_like(rho), where=rho != 0)
+    return _polar_overlap(
+        nx,
+        ny,
+        rho,
+        vacuum_z,
+        hx,
+        hy,
+        index=index,
+        energy_eV=energy_eV,
+        thickness=thickness,
+        legs=legs,
+        vacuum_betas=vacuum_betas,
+        exit_upstream=exit_upstream,
+    )
+
+
+def _polar_overlap(
+    nx, ny, rho, vacuum_z, hx, hy, *, index, energy_eV, thickness, legs, vacuum_betas, exit_upstream
+):
+    """Reciprocal slab overlap for real and complex polar directions.
+
+    Chi et al. (2025), Eq. (2), extended by the Weyl expansion for
+    forward exterior legs. Uniform vacuum motion cancels.
+    Validation: cherenkov-sommerfeld-plane
+    """
+    film_z = np.sqrt(index**2 - rho**2 + 0j)
     y0 = np.stack((vacuum_z, 1 / vacuum_z), axis=-1)
     y1 = np.stack((film_z, index**2 / film_z), axis=-1)
     enter = 2 * y0 / (y0 + y1)

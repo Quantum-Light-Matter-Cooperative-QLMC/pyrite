@@ -232,3 +232,7 @@ than 0.002 percentage points.
 These differences measure sensitivity to the path. Both predictions use
 the same propagating solver. Assessing the 5% accuracy target for those
 histories requires an independent calculation with the same paths.
+
+The [direct Sommerfeld comparison](cherenkov-sommerfeld-plane.md#matched-transported-passage)
+uses the same fourth primary to separate the effects of omitted modes
+and Fourier sampling in an extended film.

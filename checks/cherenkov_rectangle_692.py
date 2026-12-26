@@ -7,8 +7,11 @@ The Maxwell comparison covers one crossing. No calibration or production verdict
 Use --refine remotely for the 65-energy study at 128 and 160 cells/µm.
 Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
+Use --sommerfeld remotely to match the six transported paths by direct quadrature.
 Add --native LOG for transported-path sensitivity from fad8670afa44.
+With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
 
+Validation: cherenkov-sommerfeld-plane
 Validation: cherenkov-disk-rectangle, cherenkov-finite-disk
 Validation: cherenkov-joint-slab-field, optical-instrument-observable
 """
@@ -19,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from checks.cherenkov_readout_692 import _readout, _records, plane_report
+from checks.cherenkov_readout_692 import _PLANE_SHA, _readout, _records, plane_report
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
@@ -29,7 +32,13 @@ from tests.montecarlo.spectrum.test_cherenkov_disk_rectangle import (
     _DISTANCES_UM,
     _disk_rectangle,
 )
-from tests.montecarlo.spectrum.test_cherenkov_slab_tracks import _rectangle_photons
+from tests.montecarlo.spectrum.test_cherenkov_slab_tracks import (
+    _history_legs,
+    _rectangle_photons,
+    _silica_pass,
+    _slab_histories,
+)
+from tests.montecarlo.spectrum.test_cherenkov_sommerfeld import _axial, _plane_spectrum
 
 _FINE_GRID = np.linspace(1.5, 3.0, 65)
 _GRID = _FINE_GRID[::2]
@@ -40,9 +49,9 @@ _KINETIC_EV = 230_000
 _BETA = float(np.sqrt(1 - (1 + _KINETIC_EV / M_E_EV) ** -2))
 
 
-def _propagating(medium, energy, nodes, padding):
+def _propagating(medium, energy, nodes, padding, *, batch=None):
     depth_mm = 0.001
-    passage = _normal_passage(depth_mm, _BETA)
+    passage = _normal_passage(depth_mm, _BETA) if batch is None else batch
 
     def field(nx, ny):
         return _joint_slab_field(
@@ -52,7 +61,7 @@ def _propagating(medium, energy, nodes, padding):
             ny,
             energy_eV=energy,
             thickness_mm=depth_mm,
-            subdivisions=1,
+            subdivisions=1 if batch is None else 2,
         )
 
     return [
@@ -102,6 +111,48 @@ def _controls(refine):
     return _GRID, _FFT, _MESHES
 
 
+def _direct_controls(primary):
+    yield "propagating", dict(propagating=True)
+    yield "outgoing", {}
+    if primary == 4:
+        # Vary one control at a time for the path most sensitive to scattering.
+        yield "axial", dict(order=54)
+        yield "azimuth", dict(azimuths=160)
+        yield "aperture", dict(window=36)
+        yield "contour", dict(shift=0.15)
+        yield "tail", dict(cutoff=4.0)
+        yield "propagating_fine", dict(propagating=True, order=54, azimuths=160, window=36)
+
+
+def _sommerfeld():
+    """Recompute the joint FFT and direct references on each identical path."""
+    medium, segments = _silica_pass(0.001, 6, seed=11)
+    rows, histories = _slab_histories(segments, 6, 0.001)
+    index = np.sqrt(medium.response.epsilon(_GRID))
+    yield dict(_header(medium, _GRID, index), seed=11, rows=[len(h[0]) for h in histories])
+    for primary in (4, 1, 2, 3, 5, 6, 0):
+        if primary == 0:
+            legs, betas = _axial()
+        else:
+            order, betas, upstream = histories[primary - 1]
+            if upstream:
+                raise ValueError("expected a forward crossing")
+            legs = _history_legs(rows, order, 2)
+            batch = {
+                key: value[order]
+                for key, value in segments.items()
+                if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+            }
+            fft = [_propagating(medium, e, 128, 4, batch=batch) for e in _GRID]
+            yield _record(_GRID, fft, primary=primary, method="joint", nodes=128, fft_padding=4)
+        for name, settings in _direct_controls(primary):
+            values = [
+                _plane_spectrum(index=n, energy_eV=e, legs=legs, vacuum_betas=betas, **settings)
+                for e, n in zip(_GRID, index, strict=True)
+            ]
+            yield _record(_GRID, values, primary=primary, method=name, settings=settings)
+
+
 def study(*, refine=False):
     energies, fft, meshes = _controls(refine)
     medium = fused_silica_cherenkov_medium((_GRID[0], _GRID[-1]))
@@ -129,11 +180,51 @@ def study(*, refine=False):
 
 
 _REVISION = "1402f1adee38e2b8ac0c696d3107635f7b913a2e"
+_SOMMERFELD_REVISION = "50efc10ee95ab29955485f871550eca7edd33af7"
 _REFINEMENT_REVISION = "f82ee5bea401634a9103994903b3733beda49d8d"
 
 
 def _same_pair(logged, expected):
     return np.shape(logged) == (2,) and np.allclose(logged, expected, rtol=1e-12, atol=0)
+
+
+def _verify_header(header, energy, **extra):
+    medium = fused_silica_cherenkov_medium((_GRID[0], _GRID[-1]))
+    expected_header = _header(medium, energy, np.sqrt(medium.response.epsilon(energy)))
+    expected_header.update(extra)
+    header = header.copy()
+    # Pin the digest exactly. Allow roundoff in the complex square
+    # root of epsilon on different CPUs, without relaxing the grid.
+    for key in ("n", "kappa"):
+        observed = np.asarray(header.pop(key))
+        if observed.shape != energy.shape or not np.allclose(
+            observed, expected_header.pop(key), rtol=1e-14, atol=0
+        ):
+            raise ValueError("inconsistent optical index")
+    if header != json.loads(json.dumps(expected_header)):
+        raise ValueError("unexpected rectangle geometry, speed or silica response")
+
+
+def _verified_row(row, grid):
+    if row["energy_eV"] != grid.tolist():
+        raise ValueError("unexpected energy grid")
+    samples = np.asarray(row["photons_per_eV"], dtype=float)
+    expected = _record(grid, samples)
+    if np.any(samples <= 0):
+        raise ValueError("relative study requires positive spectra on both planes")
+    if row["bands"].keys() != {str(n) for n in expected["bands"]}:
+        raise ValueError("unexpected band grids")
+    for n, band in expected["bands"].items():
+        logged = row["bands"][str(n)]
+        if not _same_pair(logged["photons"], band["photons"]):
+            raise ValueError("inconsistent band integral")
+        for name, pulse in band["detector"].items():
+            actual = logged["detector"][name]
+            if actual["response_sha256"] != pulse["response_sha256"] or any(
+                not _same_pair(actual[k], pulse[k]) for k in ("absorbed_J", "expected_V")
+            ):
+                raise ValueError("inconsistent synthetic pulse response")
+    return samples
 
 
 def _verified_spectra(path, *, refine=False):
@@ -150,19 +241,7 @@ def _verified_spectra(path, *, refine=False):
     )
     if len(rows) != 1 + len(grids):
         raise ValueError("expected the complete rectangle study")
-    medium = fused_silica_cherenkov_medium((_GRID[0], _GRID[-1]))
-    expected_header = _header(medium, energy, np.sqrt(medium.response.epsilon(energy)))
-    header = rows[0]
-    # Pin the digest exactly. Allow roundoff in the complex square
-    # root of epsilon on different CPUs, without relaxing the grid.
-    for key in ("n", "kappa"):
-        observed = np.asarray(header.pop(key))
-        if observed.shape != energy.shape or not np.allclose(
-            observed, expected_header.pop(key), rtol=1e-14, atol=0
-        ):
-            raise ValueError("inconsistent optical index")
-    if header != json.loads(json.dumps(expected_header)):
-        raise ValueError("unexpected rectangle geometry, speed or silica response")
+    _verify_header(rows[0], energy)
     spectra = {}
     for row in rows[1:]:
         if "nodes" in row:
@@ -172,25 +251,7 @@ def _verified_spectra(path, *, refine=False):
         if key not in grids:
             raise ValueError("unknown or duplicate control")
         grid = grids.pop(key)
-        if row["energy_eV"] != grid.tolist():
-            raise ValueError("unexpected energy grid")
-        samples = np.asarray(row["photons_per_eV"], dtype=float)
-        expected = _record(grid, samples)
-        if np.any(samples <= 0):
-            raise ValueError("relative study requires positive spectra on both planes")
-        if row["bands"].keys() != {str(n) for n in expected["bands"]}:
-            raise ValueError("unexpected band grids")
-        for n, band in expected["bands"].items():
-            logged = row["bands"][str(n)]
-            if not _same_pair(logged["photons"], band["photons"]):
-                raise ValueError("inconsistent band integral")
-            for name, pulse in band["detector"].items():
-                actual = logged["detector"][name]
-                if actual["response_sha256"] != pulse["response_sha256"] or any(
-                    not _same_pair(actual[k], pulse[k]) for k in ("absorbed_J", "expected_V")
-                ):
-                    raise ValueError("inconsistent synthetic pulse response")
-        spectra[key] = samples
+        spectra[key] = _verified_row(row, grid)
     return spectra
 
 
@@ -302,7 +363,74 @@ def _path_sensitivity(samples, path):
     return dict(revision=native["revision"], controls=controls)
 
 
-def compare(path, *, refinement=None, native=None):
+def _paired_bands(predictions, references):
+    """Keep each incident primary intact when estimating paired differences."""
+    observed, expected = (np.trapezoid(s, _GRID, axis=1) for s in (predictions, references))
+    delta = observed - expected
+    return dict(
+        per_primary_percent=_percent(observed, expected).tolist(),
+        mean_percent=_percent(observed.mean(axis=0), expected.mean(axis=0)).tolist(),
+        reference_mean=expected.mean(axis=0).tolist(),
+        reference_sem=(expected.std(axis=0, ddof=1) / np.sqrt(len(expected))).tolist(),
+        difference_mean=delta.mean(axis=0).tolist(),
+        difference_sem=(delta.std(axis=0, ddof=1) / np.sqrt(len(delta))).tolist(),
+    )
+
+
+def _direct_report(path, native, straight):
+    rows = _records(path, _SOMMERFELD_REVISION)
+    controls = {
+        (p, name): dict(settings=settings)
+        for p in range(7)
+        for name, settings in _direct_controls(p)
+    }
+    controls.update({(p, "joint"): dict(nodes=128, fft_padding=4) for p in range(1, 7)})
+    if len(rows) != 1 + len(controls):
+        raise ValueError("expected complete Sommerfeld study")
+    _verify_header(rows[0], _GRID, seed=11, rows=[3, 5, 3, 8, 3, 5])
+    spectra = {}
+    for row in rows[1:]:
+        key = row["primary"], row["method"]
+        if key not in controls or any(row.get(k) != v for k, v in controls.pop(key).items()):
+            raise ValueError("unexpected or duplicate Sommerfeld control")
+        spectra[key] = _verified_row(row, _GRID)
+
+    def stack(method):
+        return np.stack([spectra[p, method] for p in range(1, 7)])
+
+    joint, prop, full = map(stack, ("joint", "propagating", "outgoing"))
+    # The native replay has already validated the original controls and grid.
+    original = next(
+        row
+        for row in _records(native, _PLANE_SHA)[1:]
+        if (row["method"], row["nodes"], row["cells"], row["padding"]) == ("joint", 128, 2, 4)
+    )
+    if not np.allclose(joint, original["photons_per_eV"], rtol=1e-10, atol=0):
+        raise ValueError("transported FFT changed since the native run")
+    return dict(
+        revision=_SOMMERFELD_REVISION,
+        fft_over_propagating=_paired_bands(joint, prop),
+        propagating_over_outgoing=_paired_bands(prop, full),
+        fft_over_outgoing=_paired_bands(joint, full),
+        per_primary=[_compare(_GRID, j, f) for j, f in zip(joint, full, strict=True)],
+        mean_spectra=[
+            _compare(_GRID[::step], joint.mean(axis=0)[::step], full.mean(axis=0)[::step])
+            for step in (4, 2, 1)
+        ],
+        straight_maxwell_over_outgoing=_compare(_GRID, straight, spectra[0, "outgoing"]),
+        primary_4_refinement={
+            name: _compare(
+                _GRID,
+                spectra[4, "propagating" if settings.get("propagating") else "outgoing"],
+                spectra[4, name],
+            )
+            for name, settings in _direct_controls(4)
+            if name not in ("propagating", "outgoing")
+        },
+    )
+
+
+def compare(path, *, refinement=None, native=None, direct=None):
     """Keep rim, mode truncation and numerical sensitivities separate."""
     samples = _verified_spectra(path)
     p = samples["fft", 256, 4]
@@ -332,17 +460,25 @@ def compare(path, *, refinement=None, native=None):
         result["refinement"] = _refinement(samples, refinement)
     if native is not None:
         result["transported_over_straight"] = _path_sensitivity(samples, native)
+    if direct is not None:
+        if native is None:
+            raise ValueError("direct comparison requires the native run")
+        result["sommerfeld"] = _direct_report(direct, native, film)
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sommerfeld", action="store_true")
     mode.add_argument("--refine", action="store_true")
     mode.add_argument("--compare", type=Path, metavar="LOG")
     parser.add_argument("--refinement", type=Path, metavar="LOG")
     parser.add_argument("--native", type=Path, metavar="LOG")
+    parser.add_argument("--direct", type=Path, metavar="LOG")
     args = parser.parse_args()
+    if args.direct and not args.native:
+        parser.error("--direct requires --native")
     if args.native and not args.compare:
         parser.error("--native requires --compare")
     if args.refinement and not args.compare:
@@ -350,11 +486,13 @@ if __name__ == "__main__":
     if args.compare:
         print(
             json.dumps(
-                compare(args.compare, refinement=args.refinement, native=args.native),
+                compare(
+                    args.compare, refinement=args.refinement, native=args.native, direct=args.direct
+                ),
                 indent=2,
                 allow_nan=False,
             )
         )
     else:
-        for record in study(refine=args.refine):
+        for record in _sommerfeld() if args.sommerfeld else study(refine=args.refine):
             print(json.dumps(record, allow_nan=False), flush=True)

@@ -20,6 +20,7 @@ frank-tamm-homogeneous-dielectric
 cherenkov-track-integration
 cherenkov-optical-escape
 cherenkov-joint-slab-field
+cherenkov-sommerfeld-plane
 cherenkov-joint-face-energy
 cherenkov-guided-spectrum
 cherenkov-finite-disk

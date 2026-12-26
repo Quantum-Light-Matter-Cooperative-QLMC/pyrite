@@ -75,6 +75,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py`. `tests/montecarlo/spectrum/test_cherenkov_disk.py::test_joint_band_against_finite_disks` measures the limits of propagating-only collection.
 - **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. The anchor covers the infinite-film propagating field only. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the model.
 
+## `cherenkov-sommerfeld-plane`
+
+- **Claim:** Direct angular integration gives the signed outgoing plane flux in photon equivalents/eV per crossing, including evanescent interference when the contour passes the guided modes.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_sommerfeld.py::{_axial_rule, _plane_spectrum}`, `tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py::_polar_overlap`
+- **Source:** [Chi et al. (2025), Eq. (2)](https://doi.org/10.1038/s41377-024-01712-x), the Weyl expansion of the outgoing Green function and positive-frequency Parseval. [Sommerfeld integral](radiation-physics/cherenkov-sommerfeld-plane.md).
+- **Status:** rederived
+- **Assumptions:** Near-normal forward electron crossing of a 1 µm laterally infinite, isotropic nonmagnetic silica film in vacuum. Prescribed piecewise linear path and clock. Subtract the field of uniform continued exit motion.
+- **Checks:** Uniform vacuum cancellation, contour deformation, axial Maxwell mesh and transported propagating Fourier comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_sommerfeld.py`.
+- **Notes:** Rectangles 1 and 2 µm from the exit. No lateral edges or radiation feedback.
+
 ## `cherenkov-disk-rectangle`
 
 - **Claim:** For a centered axial crossing, a rectangular aperture collects the signed scattered photon spectrum of the axisymmetric Maxwell solution by integrating its radial cells over their intersection with the aperture.
