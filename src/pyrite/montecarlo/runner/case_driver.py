@@ -58,7 +58,6 @@ from .case_tables import (
     _case_radiative_kwargs,
     _case_stopping_tables,
 )
-from .cherenkov_emission import cached_optical
 from .chunking import _RESOURCE_POLICY
 from .cutoffs import electron_cutoffs
 from .cxr_grid import coherent_flat_omission_limit as _coherent_flat_omission_limit
@@ -985,8 +984,10 @@ def _spectrum_case(case, tp, record_timing=False):
         from .photon_aperture import cached_photon_aperture
 
         out["photon_aperture"] = cached_photon_aperture(case, tp)
-    if (optical := cached_optical(case, tp)) is not None:
-        out["optical"] = optical
+    if case.get("cherenkov") is not None:
+        from .cherenkov_emission import cached_optical
+
+        out["optical"] = cached_optical(case, tp)
     if (isolation := case.get("photon_reflection_isolation")) is not None:
         out["photon_reflection_isolation"] = isolation
     out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})

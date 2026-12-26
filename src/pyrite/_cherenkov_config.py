@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ._physics_contract import CHERENKOV_MODEL
+
 if TYPE_CHECKING:
     from ._optical_energy import CalibratedPulseEnergyDetector
     from .materials.optical_media import CherenkovMedium
 
-CHERENKOV_MODEL = "joint-disk-window-v1"
 OPTICAL_GRID_EV = np.linspace(1.5, 3.0, 33)
 OPTICAL_GRID_EV.setflags(write=False)
 

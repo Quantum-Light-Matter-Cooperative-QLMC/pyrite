@@ -370,6 +370,7 @@ class Result:
         ├── characteristic      SpectralDensity | None   atomic lines, CXR grid
         ├── channeling          SpectralDensity | None   planar CR, CXR grid
         ├── transition          SpectralDensity | None   transition radiation, CXR grid
+        ├── optical             joint film and finite window, separate eV grid | None
         ├── finite_screen       optical collection | None   photons per eV per pulse
         ├── brem                SpectralDensity  continuum, own wider grid
         ├── scene, numerics     what you asked for (shortcuts into provenance)
@@ -808,7 +809,10 @@ class Result:
 
         scene = self.provenance.scene
         spatial = "—" if self.spatial is None else f"{self.spatial.shape} pixels"
-        return [
+        kind = "per-pixel factors"
+        if self.spatial is not None and self.optical is not None:
+            spatial, kind = "one optical window", "finite, unpixelated acceptance"
+        rows = [
             ("cxr.incoherent", grid(self.cxr.incoherent), "incoherent PXR/CBS"),
             ("cxr.coherent", grid(self.cxr.coherent), "coherent PXR/CBS"),
             ("characteristic", grid(self.characteristic), "atomic lines, CXR grid"),
@@ -830,8 +834,25 @@ class Result:
             ),
             ("case", f"Case, {len(self.case)} keys", "low-level transport input"),
             ("provenance", f"{len(self.provenance)} keys", "identity, models, diagnostics, env"),
-            ("spatial", spatial, "per-pixel factors"),
+            ("spatial", spatial, kind),
         ]
+        if self.optical is not None:
+            voltage = self.optical["optical_detected"]["reported_voltage_v"]
+            rows.extend(
+                [
+                    (
+                        "optical",
+                        "33 pts, 1.5–3 eV",
+                        "internal diagnostic and joint film estimate per primary",
+                    ),
+                    (
+                        "optical_detected",
+                        f"{voltage:.6g} V",
+                        "reported pulse voltage after finite acceptance",
+                    ),
+                ]
+            )
+        return rows
 
     def __repr__(self) -> str:
         digest = self.provenance.identity_digest

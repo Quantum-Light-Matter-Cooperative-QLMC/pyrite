@@ -9,12 +9,13 @@ import numpy as np
 
 from ..._cherenkov_config import OPTICAL_GRID_EV, Cherenkov, optical_inputs
 from ..._energy_grid_encoding import decode_energy_grid
-from ..._optical_payload import optical_content_sha256
+from ..._optical_payload import JOINT_DOMAIN, OPTICAL_UNITS, optical_content_sha256
 from ..spectrum._cherenkov_accounting import _require_joint_ownership
 from ..spectrum._cherenkov_disk_feedback import _screened_disk_passages
 from ..spectrum._cherenkov_field import _crossing
 from ..spectrum._cherenkov_plane import _joint_downstream_spectrum, _joint_window_spectrum
-from ..spectrum.cherenkov_tracks import cherenkov_track_source
+from ..spectrum.cherenkov import gated_refractive_index
+from ..spectrum.cherenkov_tracks import row_cherenkov_yield
 from ..spectrum.coherent_population import physical_bunch_electrons
 
 
@@ -157,7 +158,9 @@ def cached_optical(case, transport):
         return None
     validate_optical_case(case)
     if "_optical" not in transport:
-        transport["_optical"] = _score(case, _host_rows(transport["segs"]))
+        scorer = OpticalScorer(case)
+        scorer.add(transport["segs"])
+        transport["_optical"] = scorer.result()
     score = transport["_optical"]
     if (
         score["digest"] != case["cherenkov"]["digest"]
@@ -168,57 +171,120 @@ def cached_optical(case, transport):
     return score
 
 
-def _score(case, rows):
-    """Sum Chi et al. Eq. (2) intensities over independent primaries.
+class OpticalScorer:
+    """Accumulate complete passages, never splitting a coherent current.
 
-    The isolated pulse population multiplies accepted light once, after
-    incident-primary normalization. Subthreshold internal yield is zero
-    even when the finite slab radiates. Each path passes the total energy
-    check before contributing. Neither projection adds energy to the field.
+    Chi et al. Eq. (2) intensities add over independent primaries. Keep
+    the same history order for a live capture or any block size on disk.
+    Pending contributions stay private until every primary passes the
+    feedback and window checks. No detector response is applied per block.
 
     Validation: cherenkov-tr-component-accounting
     """
-    from ..._backend import BACKEND, xp
 
-    record = case["cherenkov"]
-    medium, detector = optical_inputs(record)
-    count = int(case["Ne"])
-    passages = _screened_disk_passages(
-        rows, medium, n_incident=count, thickness_mm=0.001, radius_mm=0.002
-    )
-    for primary, path in enumerate(passages):
-        try:
-            _require_window_path(path, case["E0_keV"])
-        except ValueError as exc:
-            raise ValueError(f"electron_id={primary}: {exc}") from exc
-    grid = OPTICAL_GRID_EV
-    source = cherenkov_track_source(rows, medium, grid, n_incident=count)
-    joint = xp.zeros(grid.size, dtype=xp.float64)
-    collected = xp.zeros_like(joint)
-    for path in passages:
-        joint += _joint_downstream_spectrum(path, medium, grid, xp=xp)
-        collected += _joint_window_spectrum(
-            path, medium, grid, distance_um=record["distance_um"], xp=xp
+    def __init__(self, case):
+        from ..._backend import xp
+
+        validate_optical_case(case)
+        self.case = case
+        self.medium, self.detector = optical_inputs(case["cherenkov"])
+        self.count = 0
+        self.refractive_index = xp.asarray(
+            gated_refractive_index(
+                OPTICAL_GRID_EV, self.medium.response, max_loss_tangent=self.medium.max_loss_tangent
+            )
         )
-    collected /= count
-    joint /= count
-    population = physical_bunch_electrons(case)
-    reading = detector.predict(
-        xp.asarray(grid), collected * population, repetition_hz=case.get("rep_rate_hz")
-    )
-    escaped = BACKEND.to_cpu(joint)
-    score = dict(
-        digest=record["digest"],
-        energy_eV=grid.copy(),
-        n_incident=count,
-        units="photons/(incident primary eV)",
-        cherenkov_internal=source.photons_per_eV,
-        optical_joint=escaped,
-        optical_joint_domain="downstream hemisphere, infinite-film estimate",
-        downstream_eV_per_primary=float(np.trapezoid(escaped * grid, grid)),
-        electrons_per_pulse=population,
-        collected=BACKEND.to_cpu(collected),
-        optical_detected=asdict(reading),
-    )
-    score["content_sha256"] = optical_content_sha256(score)
-    return score
+        self.joint = xp.zeros(OPTICAL_GRID_EV.size, dtype=xp.float64)
+        self.internal = xp.zeros_like(self.joint)
+        self.collected = xp.zeros_like(self.joint)
+
+    def add(self, segments):
+        """Score a block of complete electron IDs, consecutive across blocks."""
+        from ..._backend import xp
+
+        rows = _host_rows(segments)
+        ids = np.asarray(rows.get("electron_id"))
+        if (
+            ids.ndim != 1
+            or not ids.size
+            or ids.dtype.kind not in "iu"
+            or ids.min() != self.count
+            or ids.max() >= self.case["Ne"]
+            or rows.get("Ne", self.case["Ne"]) != self.case["Ne"]
+        ):
+            raise ValueError("optical scoring requires every incident electron exactly once")
+        n = int(ids.max()) + 1 - self.count
+        rows.update(electron_id=ids - self.count, Ne=n)
+        passages = _screened_disk_passages(
+            rows, self.medium, n_incident=n, thickness_mm=0.001, radius_mm=0.002
+        )
+        for primary, path in enumerate(passages, self.count):
+            try:
+                _require_window_path(path, self.case["E0_keV"])
+            except ValueError as exc:
+                raise ValueError(f"electron_id={primary}: {exc}") from exc
+        grid = OPTICAL_GRID_EV
+        for path in passages:
+            self.internal += self._internal(path)
+            self.joint += _joint_downstream_spectrum(path, self.medium, grid, xp=xp)
+            self.collected += _joint_window_spectrum(
+                path, self.medium, grid, distance_um=self.case["cherenkov"]["distance_um"], xp=xp
+            )
+        self.count += n
+
+    def _internal(self, path):
+        """One screened electron. Frank–Tamm on each linear-energy segment.
+
+        The per-passage disk screen already requires ≥460 eV soft loss.
+        Even taking the angular factor as one and the maximum qualified
+        path length (1 µm / sqrt(1−0.30²)), the 1.5–3 eV internal energy
+        is below 0.14 eV. This diagnostic never adds to the escaped budget.
+
+        Validation: cherenkov-track-integration
+        Validation: cherenkov-tr-component-accounting
+        """
+        from ..._backend import xp
+
+        length = xp.asarray(path["L_ang"], dtype=xp.float64)
+        return row_cherenkov_yield(
+            xp.asarray(path["E_start_keV"], dtype=xp.float64) * 1e3,
+            xp.asarray(path["E_end_keV"], dtype=xp.float64) * 1e3,
+            length * 1e-10,
+            -xp.ones_like(length),
+            self.refractive_index,
+        ).sum(axis=0)
+
+    def result(self):
+        """Normalize once, then apply the isolated pulse calibration once.
+
+        Subthreshold internal yield is zero even when the finite slab
+        radiates. Neither projection adds energy to the joint field.
+        Validation: cherenkov-tr-component-accounting
+        """
+        from ..._backend import BACKEND, xp
+
+        if self.count != self.case["Ne"]:
+            raise ValueError("incomplete optical incident population")
+        count = self.count
+        grid = OPTICAL_GRID_EV
+        collected = self.collected / count
+        escaped = BACKEND.to_cpu(self.joint / count)
+        population = physical_bunch_electrons(self.case)
+        reading = self.detector.predict(
+            xp.asarray(grid), collected * population, repetition_hz=self.case.get("rep_rate_hz")
+        )
+        score = dict(
+            digest=self.case["cherenkov"]["digest"],
+            energy_eV=grid.copy(),
+            n_incident=count,
+            units=OPTICAL_UNITS,
+            cherenkov_internal=BACKEND.to_cpu(self.internal / count),
+            optical_joint=escaped,
+            optical_joint_domain=JOINT_DOMAIN,
+            downstream_eV_per_primary=float(np.trapezoid(escaped * grid, grid)),
+            electrons_per_pulse=population,
+            collected=BACKEND.to_cpu(collected),
+            optical_detected=asdict(reading),
+        )
+        score["content_sha256"] = optical_content_sha256(score)
+        return score

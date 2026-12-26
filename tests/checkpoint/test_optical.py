@@ -10,7 +10,9 @@ from pyrite._util.hashing import canonical_json_digest
 from pyrite.checkpoints import _checkpoint_io as io
 from pyrite.checkpoints import _checkpoint_store as store
 from pyrite.checkpoints import persistence
+from pyrite.config import Cherenkov
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
+from pyrite.montecarlo.spectrum.coherent_population import physical_bunch_electrons
 from pyrite.montecarlo.trajectories import TrajectoryArtifact
 from pyrite.results import slim_results, store_result
 from pyrite.results.selection import slim_case_record
@@ -23,12 +25,8 @@ def _inputs():
     detector = CalibratedPulseEnergyDetector(
         np.array([1.5, 3.0]), np.array([0.3, 0.6]), 1e12, "synthetic"
     )
-    config = {
-        "model": "test",
-        "detector": {"response_sha256": detector.response_sha256},
-        "window_um": [1.0, 2.0],
-    }
-    config["digest"] = canonical_json_digest(config)
+    config = Cherenkov.silica(detector=detector, distance_um=2).to_record()
+    population = physical_bunch_electrons(case)
     case["cherenkov"] = config
     energy = np.linspace(1.5, 3.0, 33)
     collected = energy * 1e-4
@@ -38,7 +36,11 @@ def _inputs():
         "cherenkov_internal": np.full_like(energy, 0.005),
         "optical_joint": collected * 2,
         "collected": collected,
-        "optical_detected": asdict(detector.predict(energy, collected)),
+        "optical_detected": asdict(detector.predict(energy, collected * population)),
+        "electrons_per_pulse": population,
+        "downstream_eV_per_primary": float(np.trapezoid(energy * collected * 2, energy)),
+        "units": "photons/(incident primary eV)",
+        "optical_joint_domain": "downstream hemisphere, infinite-film estimate",
         "n_incident": case["Ne"],
         "extra": "preserved",
     }
@@ -103,6 +105,11 @@ def test_slim_keeps_optical_precision_and_refuses_incomplete_transfers():
         "reading",
         "detector",
         "voltage",
+        "pulse",
+        "units",
+        "energy",
+        "population",
+        "unknown_model",
     ],
 )
 def test_invalid_optical_result_refused_before_mutation(defect):
@@ -131,6 +138,19 @@ def test_invalid_optical_result_refused_before_mutation(defect):
         reading.pop("absorbed_joule_per_pulse")
     elif defect == "detector":
         reading["response_sha256"] = "b" * 64
+    elif defect == "units":
+        optical["units"] = "photons per sr"
+    elif defect == "energy":
+        optical["downstream_eV_per_primary"] *= 2
+    elif defect == "population":
+        optical["electrons_per_pulse"] *= 2
+    elif defect == "pulse":
+        reading["absorbed_joule_per_pulse"] *= 2
+    elif defect == "unknown_model":
+        config = case["cherenkov"]
+        config["model"] = "legacy"
+        config.pop("digest")
+        optical["digest"] = config["digest"] = canonical_json_digest(config)
     elif defect == "voltage":
         reading["reported_voltage_v"] = np.inf
     if defect != "voltage":
@@ -252,7 +272,7 @@ def test_same_name_and_energy_do_not_override_optical_identity(tmp_path, source)
     from pyrite.runs.run import run_sweep
 
     case, _ = _inputs()
-    case["cherenkov"]["window_um"][1] = 1.5
+    case["cherenkov"]["distance_um"] = 1.0
     config = case["cherenkov"]
     config.pop("digest")
     config["digest"] = canonical_json_digest(config)

@@ -171,11 +171,11 @@ def cherenkov_track_rows(segments: Mapping[str, Any], *, layer: int = 0) -> Cher
     )
 
 
-def _log1p_ratio(x: np.ndarray) -> np.ndarray:
+def _log1p_ratio(x, xp):
     """``log1p(x)/x`` for ``x >= 0``, 1 at 0."""
     small = x < 1e-8
-    safe = np.where(small, 1.0, x)
-    return np.where(small, 1.0 - 0.5 * x, np.log1p(safe) / safe)
+    safe = xp.where(small, 1.0, x)
+    return xp.where(small, 1.0 - 0.5 * x, xp.log1p(safe) / safe)
 
 
 def row_cherenkov_yield(
@@ -186,35 +186,39 @@ def row_cherenkov_yield(
     refractive_index: Any,
     *,
     rest_energy_eV: float = M_E_EV,
-) -> np.ndarray:
+) -> Any:
     """Exact linear-gamma Frank--Tamm integral of each row, ``(rows, energies)``.
 
     Rows have kinetic endpoints [eV] (either order), path length [m] and
     charge number; ``refractive_index`` is ``n(E)`` on the photon grid.
     Returns photons per eV of photon energy emitted along each row.
+    Stage all arrays with the same NumPy or CuPy backend before calling.
 
     Validation: cherenkov-track-integration
     """
-    n = np.asarray(refractive_index, dtype=float)[None, :]
-    g0 = 1.0 + np.asarray(kinetic_start_eV, dtype=float)[:, None] / rest_energy_eV
-    g1 = 1.0 + np.asarray(kinetic_end_eV, dtype=float)[:, None] / rest_energy_eV
-    lo, hi = np.minimum(g0, g1), np.maximum(g0, g1)
+    from ..._backend import array_namespace
+
+    xp = array_namespace(kinetic_start_eV, kinetic_end_eV, length_m, charge, refractive_index)
+    n = xp.asarray(refractive_index, dtype=float)[None, :]
+    g0 = 1.0 + xp.asarray(kinetic_start_eV, dtype=float)[:, None] / rest_energy_eV
+    g1 = 1.0 + xp.asarray(kinetic_end_eV, dtype=float)[:, None] / rest_energy_eV
+    lo, hi = xp.minimum(g0, g1), xp.maximum(g0, g1)
     n2 = n * n
     radiates = n > 1.0
-    gamma_t = np.sqrt(np.where(radiates, n2 / np.where(radiates, n2 - 1.0, 1.0), np.inf))
-    a = np.maximum(lo, gamma_t)
-    width = np.maximum(hi - a, 0.0)
+    gamma_t = xp.sqrt(xp.where(radiates, n2 / xp.where(radiates, n2 - 1.0, 1.0), xp.inf))
+    a = xp.maximum(lo, gamma_t)
+    width = xp.maximum(hi - a, 0.0)
     span = hi - lo
     # Fraction of the row above threshold; a constant-speed row is all or nothing.
-    above = np.where(span > 0.0, width / np.where(span > 0.0, span, 1.0), (lo > gamma_t) * 1.0)
-    a_fin = np.where(np.isfinite(a), a, 2.0)
+    above = xp.where(span > 0.0, width / xp.where(span > 0.0, span, 1.0), (lo > gamma_t) * 1.0)
+    a_fin = xp.where(xp.isfinite(a), a, 2.0)
     mean = (1.0 - 1.0 / n2) - 0.5 / n2 * (
-        _log1p_ratio(width / (a_fin - 1.0)) / (a_fin - 1.0)
-        - _log1p_ratio(width / (a_fin + 1.0)) / (a_fin + 1.0)
+        _log1p_ratio(width / (a_fin - 1.0), xp) / (a_fin - 1.0)
+        - _log1p_ratio(width / (a_fin + 1.0), xp) / (a_fin + 1.0)
     )
-    mean = np.where(above > 0.0, np.maximum(mean, 0.0), 0.0)
-    z2 = np.asarray(charge, dtype=float)[:, None] ** 2
-    length = np.asarray(length_m, dtype=float)[:, None]
+    mean = xp.where(above > 0.0, xp.maximum(mean, 0.0), 0.0)
+    z2 = xp.asarray(charge, dtype=float)[:, None] ** 2
+    length = xp.asarray(length_m, dtype=float)[:, None]
     return FRANK_TAMM_PER_EV_M * z2 * length * above * mean
 
 

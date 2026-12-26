@@ -95,7 +95,8 @@ def stream_spectrum_from_artifact(
     incoherent line, characteristic, continuum and per-history transition
     radiation estimators over disjoint electron blocks. Each is a track-length sum normalized by a fixed electron
     count, so blocks add; only the floating-point summation order differs from
-    the live run.
+    the live run. The optical scorer adds complete passages in electron
+    order and calibrates the pulse only after the final block.
 
     Raises
     ------
@@ -108,23 +109,31 @@ def stream_spectrum_from_artifact(
     artifact = read_trajectory_artifact(path, load_transport=False)
     case, inputs = _checked_case_and_inputs(artifact, case)
     _check_streamable(case, artifact.path)
+    from .cherenkov_emission import OpticalScorer
+
     try:
+        optical = OpticalScorer(case) if case.get("cherenkov") is not None else None
         scorer = block_scorer(case, inputs)
     except ValueError as error:
         raise TrajectoryArtifactError(str(error)) from error
     segs = {}
     with collect_line_data_coverage() as line_coverage:
         for segs in iter_electron_row_blocks(path, max_segments):
+            if optical is not None:
+                optical.add(segs)
             scorer.add(segs)
     if scorer.n_segments != int(artifact.attrs["segment_count"]):
         raise TrajectoryArtifactError(f"trajectory artifact {artifact.path} segments are truncated")
-    return scorer.result(
+    result = scorer.result(
         Ne=segs["Ne"],
         n_backscattered=segs["n_backscattered"],
         n_missed=segs["n_missed"],
         line_coverage=line_coverage,
         diagnostic_grid=inputs.get("diagnostic_grid"),
     )
+    if optical is not None:
+        result["optical"] = optical.result()
+    return result
 
 
 def _checked_case_and_inputs(artifact, case):

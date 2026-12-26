@@ -89,14 +89,7 @@ def resolved_physics_view(
     transition = resolved.get("transition_radiation")
     if transition is not None:
         selections["emission.transition"] = transition["model"]
-    if resolved.get("photon_transport") is not None:
-        from ._photon_config import CUDA_MODEL
-
-        selections["observation.photon"] = (
-            "cuda-reference"
-            if resolved["photon_transport"]["model"] == CUDA_MODEL
-            else "cpu-reference"
-        )
+    selections.update(_observation_models(resolved))
     # Reuse facade policy with legacy defaults, without mutating Case omissions.
     Physics(
         elastic_model=selections["transport.elastic"],
@@ -191,6 +184,19 @@ def resolved_physics_view(
         ),
         backend_availability=backend_availability,
     )
+
+
+def _observation_models(case):
+    selections = {}
+    if case.get("photon_transport") is not None:
+        from ._photon_config import CUDA_MODEL
+
+        selections["observation.photon"] = (
+            "cuda-reference" if case["photon_transport"]["model"] == CUDA_MODEL else "cpu-reference"
+        )
+    if case.get("cherenkov") is not None:
+        selections["emission.optical"] = case["cherenkov"]["model"]
+    return selections
 
 
 def optical_markers(case: Mapping[str, Any]) -> dict[str, str]:

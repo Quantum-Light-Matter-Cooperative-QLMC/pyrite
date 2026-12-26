@@ -8,6 +8,8 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Literal
 
+CHERENKOV_MODEL = "joint-disk-window-v1"
+
 
 def _strings(values: tuple[str, ...]) -> tuple[str, ...]:
     if isinstance(values, str):
@@ -286,6 +288,19 @@ BUILTIN_DESCRIPTORS = DescriptorCatalog(
             implementations=("cpu",),
             output_slots=("spec_channeling",),
             required_datasets=("channeling_thermal",),
+        ),
+        ModelDescriptor(
+            "emission.optical",
+            CHERENKOV_MODEL,
+            "montecarlo.runner.cherenkov_emission",
+            (
+                "complete forward primary electron passages, continuous loss",
+                "lossless silica disk and independent calibrated optical window",
+                "no standalone transition radiation or coupled transport",
+            ),
+            implementations=("cpu", "cuda"),
+            output_slots=("optical",),
+            streaming_requirements=("whole-electron blocks on recorded trajectories",),
         ),
         ModelDescriptor(
             "emission.transition",

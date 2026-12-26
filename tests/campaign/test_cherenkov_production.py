@@ -187,3 +187,153 @@ def test_campaign_resumes_both_energies(tmp_path):
     first, count = run()
     assert count == len(first) == 2
     assert run() == (first, 0)
+
+
+@pytest.mark.slow
+def test_export_scores_whole_passages_in_one_row_blocks(tmp_path):
+    from pyrite.checkpoints.trajectory_scoring import plan_scoring, score_saved
+    from pyrite.storage import load_trajectories, save_trajectories
+    from pyrite.transport import simulate_trajectories
+
+    scene = _scene(230, count=2)
+    t = simulate_trajectories(
+        scene.beam,
+        scene.target,
+        physics=scene.physics,
+        numerics=scene.numerics,
+        detector=scene.detector,
+    )
+    path = save_trajectories(t, tmp_path / "sample.h5")
+    reference = pr.score_spectra(t)
+    streamed = pr.score_spectra(load_trajectories(path, stream=True))
+    assert streamed.optical["content_sha256"] == reference.optical["content_sha256"]
+    [artifact] = plan_scoring([path]).saved
+    target = tmp_path / "pulse.npz"
+    assert score_saved(artifact, target, max_segments=1).written
+    assert not score_saved(artifact, target, max_segments=1).written
+    with np.load(target, allow_pickle=False) as data:
+        metadata = json.loads(str(data["metadata"]))
+        assert metadata["optical"]["content_sha256"] == reference.optical["content_sha256"]
+        assert metadata["case"]["cherenkov"] == scene.physics.cherenkov.to_record()
+        for name in ("cherenkov_internal", "optical_joint", "collected"):
+            np.testing.assert_array_equal(data[name], reference.optical[name])
+
+
+def test_configured_sweep_and_model_identifiers():
+    from pyrite._physics_provenance import resolved_physics_view
+    from pyrite.campaign.legacy import adapt_configured_sweep
+    from pyrite.campaign.lowering import build_sweep_cases
+    from pyrite.campaign.profiles import dataset_identity
+    from pyrite.campaign.sweep import Sweep
+    from pyrite.montecarlo.spectrum.cherenkov_tracks import CHERENKOV_TRACK_MODEL
+    from pyrite.results.store import Settings
+
+    scene = _scene()
+    sweep = Sweep(beam=scene.beam.to_spec(), target=scene.target, detector=scene.detector)
+    settings = Settings(
+        n_electrons=1,
+        n_electrons_brem=1,
+        cxr_source="none",
+        cherenkov=_configuration().to_record(),
+        straggling=False,
+        inelastic_model="continuous",
+        atomic_electron_deflection="none",
+        radiative_model="uncoupled",
+        bremsstrahlung_model="eedl",
+    )
+    [case] = build_sweep_cases(adapt_configured_sweep(sweep, settings))
+    assert case["cherenkov"] == settings.cherenkov
+    view = resolved_physics_view(case, table_markers={})
+    assert dict(view.model_markers)["cherenkov_track_model"] == CHERENKOV_TRACK_MODEL
+    assert f"emission.optical/{case['cherenkov']['model']}" in view.descriptor_ids
+    context = dataset_identity("sio2", settings, sweep)
+    changed = dataset_identity(
+        "sio2", replace(settings, cherenkov=_configuration(1).to_record()), sweep
+    )
+    assert context["parameter_sha256"] != changed["parameter_sha256"]
+    assert context["resolved_parameters"]["cherenkov_track_model"] == CHERENKOV_TRACK_MODEL
+
+
+@pytest.mark.parametrize("energy", [230, 175])
+def test_production_bulk_and_repeated_ids(energy):
+    from pyrite._backend import BACKEND
+    from pyrite.montecarlo.runner.cherenkov_emission import OpticalScorer
+    from pyrite.montecarlo.spectrum.cherenkov_tracks import cherenkov_track_source
+    from tests.montecarlo.spectrum.test_cherenkov_plane import _passage
+
+    scene = _scene(energy)
+    scorer = OpticalScorer(build_case(scene))
+    rows = _passage(energy, scorer.medium)
+    separate = cherenkov_track_source(rows, scorer.medium, np.linspace(1.5, 3.0, 33), n_incident=1)
+    np.testing.assert_allclose(
+        BACKEND.to_cpu(scorer._internal(rows)), separate.photons_per_eV, rtol=1e-11, atol=0
+    )
+    with pytest.raises(ValueError, match="incident"):
+        scorer.add({**rows, "electron_id": rows["electron_id"] + 1})
+    with pytest.raises(ValueError, match="incomplete"):
+        scorer.result()
+
+
+@pytest.mark.parametrize(
+    "defect,match",
+    [
+        ("offset", "centered"),
+        ("angle", "0.30"),
+        ("radius", "0.20"),
+        ("loss", "continuous"),
+        ("energy", "declared energy"),
+        ("backward", "terminal face"),
+    ],
+)
+def test_geometry_qualification_refuses_outliers(defect, match):
+    from pyrite.montecarlo.runner.cherenkov_emission import OpticalScorer
+    from pyrite.montecarlo.transport.events import EVENT_ELASTIC
+    from tests.montecarlo.spectrum.test_cherenkov_plane import _passage
+
+    scorer = OpticalScorer(build_case(_scene(count=1)))
+    path = _passage(230, scorer.medium)
+    if defect == "offset":
+        path["r_mid"][:, 0] += 1
+    elif defect in {"angle", "radius"}:
+        # Violate each limit in isolation, staying inside the energy screen.
+        t, depth = (0.31, 5000.0) if defect == "angle" else (0.28, 2000.0)
+        path["L_ang"][0] = depth
+        path["r_mid"][0, 2] = depth / 2
+        length = (10000 - depth) / np.sqrt(1 - t * t)
+        path["v_hat"][1] = [t, 0, np.sqrt(1 - t * t)]
+        path["L_ang"][1] = length
+        path["r_mid"][1] = [t * length / 2, 0, (10000 + path["L_ang"][0]) / 2]
+    elif defect == "loss":
+        path["E_start_keV"][1] -= 0.01
+    elif defect == "energy":
+        path["E_start_keV"][0] += 0.01
+    else:
+        path["event_kind"][-1] = EVENT_ELASTIC
+    with pytest.raises(ValueError, match=match):
+        scorer.add(path)
+
+
+def test_unsupported_sensor_and_slab_combinations():
+    from pyrite._cherenkov_config import optical_inputs
+    from pyrite.instrument import PlanarDetector, PlanarPose
+    from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+
+    medium, detector = optical_inputs(_configuration().to_record())
+    with pytest.raises(TypeError, match="calibrated"):
+        Cherenkov.silica(detector=None, distance_um=1)
+    with pytest.raises(TypeError, match="explicit"):
+        Cherenkov(None, detector, distance_um=1)
+    with pytest.raises(ValueError, match="constant lossless"):
+        Cherenkov(fused_silica_cherenkov_medium((1.5, 3)), detector, distance_um=1)
+    with pytest.raises(ValueError, match=r"band|cover"):
+        Cherenkov(medium, replace(detector, energy_eV=np.array([1.5, 2.95])), distance_um=1)
+    with pytest.raises(ValueError, match="breakpoints"):
+        Cherenkov(
+            medium,
+            replace(detector, energy_eV=np.array([1.5, 2.1, 3]), efficiency=np.ones(3)),
+            distance_um=2,
+        )
+    for pixels in (None, pr.detectors.PixelGrid((2, 2), (0.002, 0.001))):
+        pose = PlanarPose((0.00125, 0, 0.002 if pixels is None else 0.003))
+        with pytest.raises(ValueError, match="unpixelated"):
+            build_case(_scene(detector=PlanarDetector(pose, (0.002, 0.004), pixels=pixels)))

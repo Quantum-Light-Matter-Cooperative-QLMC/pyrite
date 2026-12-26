@@ -1,55 +1,52 @@
 """Integrity checks for the optical score on its own photon energy axis."""
 
-import re
-from dataclasses import fields
+from dataclasses import asdict
 from numbers import Real
 
 import numpy as np
 
-from .._cherenkov_config import OPTICAL_GRID_EV
-from .._optical_payload import OPTICAL_SPECTRA, optical_content_sha256
-from .._util.hashing import canonical_json_digest
-from ..detectors.optical_energy import OpticalPulseReading
-
-_READING_FIELDS = {field.name for field in fields(OpticalPulseReading)}
-_OPTIONAL_VALUES = {
-    "average_incident_power_w",
-    "average_absorbed_power_w",
-    "incident_photons_per_pulse",
-}
+from .._cherenkov_config import OPTICAL_GRID_EV, Cherenkov, optical_inputs
+from .._optical_payload import JOINT_DOMAIN, OPTICAL_SPECTRA, OPTICAL_UNITS, optical_content_sha256
 
 
-def _validate_reading(detector, reading):
-    if not isinstance(reading, dict) or reading.keys() != _READING_FIELDS:
-        raise ValueError("missing or incomplete optical_detected pulse reading")
-    response = reading["response_sha256"]
+def _matches(actual, expected):
+    if expected is None or isinstance(expected, (bool, str)):
+        return type(actual) is type(expected) and actual == expected
+    # FP64 pulse integration can differ in the last bits between CPU and CUDA.
+    return (
+        isinstance(actual, Real)
+        and not isinstance(actual, bool)
+        and np.isfinite(actual)
+        and actual >= 0
+        and np.isclose(actual, expected, rtol=1e-11, atol=0.0)
+    )
+
+
+def _validate_projections(case, optical, detector):
+    """Check population and reapply the recorded response to accepted photons."""
+    from ..montecarlo.spectrum.coherent_population import physical_bunch_electrons
+
+    if optical.get("units") != OPTICAL_UNITS or optical.get("optical_joint_domain") != JOINT_DOMAIN:
+        raise ValueError("invalid optical units or downstream scope")
+    energy = optical["energy_eV"]
+    total = np.trapezoid(energy * optical["optical_joint"], energy)
+    population = physical_bunch_electrons(case)
+    if not _matches(optical.get("downstream_eV_per_primary"), total):
+        raise ValueError("optical downstream energy disagrees with the joint field")
+    if not _matches(optical.get("electrons_per_pulse"), population):
+        raise ValueError("optical pulse population disagrees with the beam")
+    reading = optical.get("optical_detected")
+    expected = asdict(
+        detector.predict(
+            energy, optical["collected"] * population, repetition_hz=case.get("rep_rate_hz")
+        )
+    )
     if (
-        not isinstance(response, str)
-        or not re.fullmatch("[0-9a-f]{64}", response)
-        or not isinstance(detector, dict)
-        or detector.get("response_sha256") != response
+        not isinstance(reading, dict)
+        or reading.keys() != expected.keys()
+        or any(not _matches(reading[key], value) for key, value in expected.items())
     ):
-        raise ValueError("optical_detected detector response does not match the optical case")
-    if not isinstance(reading["saturated"], bool):
-        raise ValueError("invalid optical_detected saturation flag")
-    for name in _READING_FIELDS - {"response_sha256", "saturated"}:
-        value = reading[name]
-        if value is None and name in _OPTIONAL_VALUES:
-            continue
-        if (
-            not isinstance(value, Real)
-            or isinstance(value, bool)
-            or not np.isfinite(value)
-            or value < 0
-        ):
-            raise ValueError(f"invalid optical_detected {name}")
-    if (reading["average_incident_power_w"] is None) != (
-        reading["average_absorbed_power_w"] is None
-    ):
-        raise ValueError("incomplete optical_detected average power")
-    expected, reported = reading["expected_voltage_v"], reading["reported_voltage_v"]
-    if reported > expected or reading["saturated"] != (reported < expected):
-        raise ValueError("inconsistent optical_detected saturation")
+        raise ValueError("optical_detected disagrees with the calibrated optical response")
 
 
 def validate_optical(case, optical) -> None:
@@ -60,7 +57,8 @@ def validate_optical(case, optical) -> None:
     if not isinstance(config, dict) or not isinstance(optical, dict):
         raise ValueError("optical output and case cherenkov settings must both be present")
     try:
-        digest = canonical_json_digest({k: v for k, v in config.items() if k != "digest"})
+        digest = Cherenkov.from_record(config).digest
+        _, detector = optical_inputs(config)
     except (TypeError, ValueError) as exc:
         raise ValueError("invalid optical case settings") from exc
     if digest != config.get("digest") or digest != optical.get("digest"):
@@ -69,7 +67,7 @@ def validate_optical(case, optical) -> None:
     if type(count) is not int or count < 1 or count != case.get("Ne"):
         raise ValueError("invalid optical incident count for the case Ne")
     _validate_spectra(optical)
-    _validate_reading(config.get("detector"), optical.get("optical_detected"))
+    _validate_projections(case, optical, detector)
     try:
         checksum = optical_content_sha256(optical)
     except (TypeError, ValueError) as exc:
@@ -92,7 +90,7 @@ def _validate_spectra(optical):
         if (
             not isinstance(values, np.ndarray)
             or values.shape != grid.shape
-            or values.dtype.kind not in "fiu"
+            or values.dtype != np.float64
             or not np.isfinite(values).all()
             or np.any(values < 0)
         ):

@@ -4,6 +4,8 @@ import hashlib
 
 from ._util.hashing import canonical_json_bytes
 
+OPTICAL_UNITS = "photons/(incident primary eV)"
+JOINT_DOMAIN = "downstream hemisphere, infinite-film estimate"
 OPTICAL_SPECTRA = ("cherenkov_internal", "optical_joint", "collected")
 _ARRAYS = ("energy_eV", *OPTICAL_SPECTRA)
 

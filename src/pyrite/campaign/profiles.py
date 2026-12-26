@@ -38,6 +38,7 @@ from .._numerics import (
     validate_profile_numerics,
 )
 from .._off_settings import OFF_VALUES
+from .._physics_provenance import optical_markers
 from .._precision import (
     _adaptive_sampling_markers,
     _brem_band_reduction_markers,
@@ -453,6 +454,8 @@ def _identity_v1(
     settings_payload = resolved["settings"]
     if optical is None:
         settings_payload.pop("cherenkov", None)
+    else:
+        resolved.update(optical_markers({"cherenkov": optical}))
     resolved.update(_channeling_identity(settings_payload, crystallography["crystal"]))
     # Transition radiation (#103) is opt-in on the same divergence-only rule.
     transition = settings_payload.pop("transition_radiation", "off")
@@ -693,8 +696,6 @@ def case_content_key(
     if case.get("cherenkov") is None:
         payload.update(_structure_factor_identity(_case_crystals(case)))
     else:
-        from .._physics_provenance import optical_markers
-
         payload.update(optical_markers(case))
         payload["optical_population"] = physical_bunch_electrons(case)
         payload["optical_repetition_hz"] = case.get("rep_rate_hz")
