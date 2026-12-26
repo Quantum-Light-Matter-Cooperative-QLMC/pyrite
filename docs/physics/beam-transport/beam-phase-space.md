@@ -146,3 +146,12 @@ Space charge, source-to-crystal beamline transport, the coherent form factor, `<
 See the [GDF input contract](../../reference/gdf-beams.md) for units, explicit ray-plane
 projection, normalization and limitations, the [visual import guide](../../guides/gpt-gdf-beams.md),
 and the [independent derivation](../../validation/beam-transport/gpt-gdf-injection.md).
+
+## BeamPhysics snapshots and screens
+
+[BeamPhysics imports](../../reference/python-api/beams.md#openpmd-beams)
+convert lab momentum to velocity and kinetic energy, then use the same
+joint draw and signed entrance projection as native GPT. The sum of positive
+live macrocharges sets the default charge magnitude. A screen retains
+crossing times relative to its earliest live particle. See the
+[independent derivation](../../validation/beam-transport/openpmd-beam-injection.md).

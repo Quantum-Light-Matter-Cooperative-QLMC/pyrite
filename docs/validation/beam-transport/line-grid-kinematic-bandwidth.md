@@ -413,7 +413,7 @@ other code adds energy to a transported electron: there is no `E += …` in
 
 **GPT/GDF.**
 
-- `BeamSpec.gdf_beam` and `host_pass._gdf_entry` refuse `energy_spread_frac`
+- `BeamSpec.gdf_beam` and `beam_entry.imported_entry` refuse `energy_spread_frac`
   with a GDF source.
 - A non-shape-only sweep sets the case energy to `gdf.energy_keV.max()`
   (`_case_energies`), so the automatic stop is evaluated at the realized maximum

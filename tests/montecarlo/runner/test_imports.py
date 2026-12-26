@@ -25,7 +25,8 @@ def test_public_scene_construction_does_not_initialize_execution() -> None:
         assert {
             "numba", "pyrite._backend", "pyrite.campaign.lowering",
             "pyrite.montecarlo.runner", "pyrite.montecarlo.transport",
-            "pyrite.instrument.acquisition",
+            "pyrite.instrument.acquisition", "pyrite.montecarlo._openpmd_hdf5",
+            "beamphysics", "matplotlib",
         }.isdisjoint(sys.modules)
         import pyrite.montecarlo as mc
         assert "run_case" in dir(mc)

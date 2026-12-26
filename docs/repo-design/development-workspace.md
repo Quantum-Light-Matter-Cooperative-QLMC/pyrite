@@ -15,7 +15,7 @@ pixi run pyrite-dev --help
 ```
 
 `pixi run` uses the `default` environment: Python 3.13, every dependency group,
-the `dask` and `optimization` extras and the interactive apps. Run commands
+the `dask`, `optimization` and `openpmd` extras and the interactive apps. Run commands
 through `pixi run`, or open an activated shell with `pixi shell`.
 
 ## Pixi tasks
@@ -332,7 +332,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 
 | Environment | Platforms | Contents |
 |---|---|---|
-| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization` |
+| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization`, `openpmd` |
 | `py314` | linux-64, linux-aarch64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
 | `py314t` | linux-64 (CUDA 13 driver) | Experimental free-threaded CPython 3.14 with TBB and CuPy 14 for the scoring lane trial in `checks/free_threaded_lanes.py`. Uses the default spreader. The pinned cuFINUFFT build has no compatible ABI. |
 | `py315` | linux-64 | Nonblocking Python 3.15 probe: every `default` group except `oracle` |
@@ -351,7 +351,9 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `runtime-intel` | linux-64 | Core, Dask, optimization, Intel SYCL; shares the `intel` solve |
 
 Production environments omit test, lint, documentation, notebook, browser and
-oracle groups and the app/plot extras. A shared solve-group keeps common
+oracle groups and the `apps`, `plots` and `openpmd` extras. The optional
+BeamPhysics reader pulls in Matplotlib, so only `default` and `py314`
+include it for integration tests. A shared solve-group keeps common
 packages pinned to the same builds as the corresponding developer environment.
 For tests, plotting, tutorials, and validation, continue using the existing
 developer environments. Select a runtime explicitly on named remote targets

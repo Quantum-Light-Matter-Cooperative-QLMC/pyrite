@@ -523,6 +523,53 @@ def primary_directions(beam_dir, transverse_slopes, Ne):
     return dirs
 
 
+def imported_entry(p):
+    """Both import formats share the same joint sampling and projection."""
+    from .._openpmd import OpenPMDSource
+    from ..gdf import load_gdf_beam
+
+    if (
+        p.groove is not None
+        or p.beam_fwhm_mm
+        or p.beam_fwhm_y_mm
+        or p.transverse_distribution is not None
+        or p.energy_spread_frac
+        or p.bunch_length_fs is not None
+        or p.long_offsets_fs is not None
+        or p.longitudinal_distribution is not None
+    ):
+        raise ValueError(
+            "imported beams require a flat entrance and no analytic phase-space settings"
+        )
+    source = p.gdf_source
+    if isinstance(source, OpenPMDSource):
+        return source.records().sample(
+            p.Ne, p.seed, source["z_origin_m"], p.tilt_polar_rad, p.tilt_azim_rad
+        )
+    if source.get("format") == "openpmd-beamphysics":
+        raise ValueError(
+            "openPMD metadata alone cannot launch transport. Rebind the original Beam."
+        )
+    gdf = load_gdf_beam(
+        source["path"],
+        source["time_s"],
+        source["tolerance_s"],
+        source["normalization"],
+        screen_position_m=source.get("screen_position_m"),
+        screen_tolerance_m=source.get("screen_tolerance_m", 1e-9),
+    )
+    if gdf.sha256 != source["sha256"]:
+        raise ValueError("GDF file changed after case construction; rebuild the run")
+    return gdf.sample(
+        p.Ne,
+        p.seed,
+        source["z_origin_m"],
+        p.tilt_polar_rad,
+        p.tilt_azim_rad,
+        energy_keV=float(p.E0_keV) if source.get("shape_only", False) else None,
+    )
+
+
 def analytic_primary_entry(sample, p, transport_core, *, replaced, start):
     """``(pos, dirs, E_keV, beam_entry)`` of one transport pass's analytic beam.
 

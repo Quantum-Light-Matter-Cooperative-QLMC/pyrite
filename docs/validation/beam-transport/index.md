@@ -37,6 +37,7 @@ photon-mc-arrival-time
 photon-secondary-feedback
 linear-bunch-front-tilt
 gpt-gdf-injection
+openpmd-beam-injection
 coherent-line-grid-fringe-spacing
 coherent-line-grid-windowed-resolution
 coherent-flat-term-omission

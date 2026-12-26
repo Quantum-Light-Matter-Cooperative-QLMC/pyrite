@@ -441,7 +441,10 @@ class Precision:
                 "adaptive precision does not support coherent emission; use fixed counts"
             )
         # Particle cascades stop on whole primary histories (#1240).
-        if case.get("gdf_source") is not None and case.get("gdf_source") is not False:
+        source = case.get("gdf_source")
+        if source is not None and source is not False:
+            if isinstance(source, Mapping) and source.get("format") == "openpmd-beamphysics":
+                raise ValueError("openPMD beams require fixed history counts")
             raise ValueError("adaptive precision does not support gdf_source; use fixed counts")
         if case.get("groove_spacing_ang") is not None:
             self._validate_periodic(case)
@@ -606,7 +609,7 @@ def default_precision_fallback(
     *,
     fixed_counts: bool,
     emission: str | None,
-    gdf_beam: bool = False,
+    imported_source: str | None = None,
     grooved: bool = False,
 ) -> str | None:
     """Why a profile without a ``precision`` table keeps fixed counts, or ``None``.
@@ -620,7 +623,9 @@ def default_precision_fallback(
         return "the profile sets fixed history counts"
     if emission in ("coherent", "both"):
         return f"emission is {emission!r} (adaptive is incoherent-only)"
-    if gdf_beam:
+    if imported_source == "openpmd":
+        return "the beam is an openPMD particle group"
+    if imported_source == "gpt_gdf":
         return "the beam is a GDF particle file"
     if grooved:
         return "the target has a grooved entrance face"

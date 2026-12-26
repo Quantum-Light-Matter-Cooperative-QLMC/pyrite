@@ -1,7 +1,7 @@
 """The public electron beam: one choice per kind of beam property.
 
 :class:`Beam` holds exactly one transverse description, one longitudinal
-description, and an optional GPT/GDF source, each a small frozen object, so an
+description, and an optional external source, each a small frozen object, so an
 invalid mix cannot be constructed and the type hints list what is allowed:
 
 * transverse -- :class:`TransverseSpot` (Gaussian entrance spot), :class:`PointSpot`, or a
@@ -10,7 +10,8 @@ invalid mix cannot be constructed and the type hints list what is allowed:
 * longitudinal -- :class:`PointBunch`, :class:`Offsets`, or a
   :class:`~pyrite.campaign.longitudinal.LongitudinalDistribution` policy;
 * source -- analytic by default, or :class:`GdfSource` through
-  :meth:`Beam.from_gdf`.
+  :meth:`Beam.from_gdf`, or a snapshot from :meth:`Beam.from_particle_group`
+  or :meth:`Beam.from_openpmd`.
 
 The transport layers consume the flat :class:`~pyrite.campaign.sweep.BeamSpec`
 record, an internal lowering target that also backs profile files and case
@@ -18,21 +19,29 @@ payloads. :meth:`Beam.to_spec` lowers to it field-for-field.
 """
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Self
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
 
 from .._units import _is_pint_quantity, _scalar_quantity, normalize_unit
 from .._util.spec_defaults import UNSET as _UNSET
 from .._util.spec_defaults import _Unset
+from ..montecarlo._openpmd import OpenPMDSource
 from ..montecarlo.bunch_front import BunchFrontTilt, validate_front_source
 from ..montecarlo.transverse import TransverseDistribution
 from ..quantum.state import TransverseStateSpec
+from .beam_cases import check_imported_phase_space
 from .longitudinal import LongitudinalDistribution, _timing_quantity_fs
 from .sweep import BeamSpec
 
 if TYPE_CHECKING:
+    from beamphysics import ParticleGroup
     from pint import Quantity
+
+else:
+    # Keep runtime type introspection independent of the optional extra.
+    ParticleGroup = object
 
 
 def _kinetic_energy_keV(value: object) -> float | np.ndarray:
@@ -372,6 +381,8 @@ class Beam:
         returns fresh quantities in Hz and pC; storage remains numeric.
     gdf
         A :class:`GdfSource`; build through :meth:`from_gdf`.
+    openpmd
+        Frozen particle data built by :meth:`from_openpmd` or :meth:`from_particle_group`.
     bunch_front_tilt
         Optional :class:`BunchFrontTilt` in degrees. Correlates incoming
         arrival time with lab transverse position without rotating the mean
@@ -392,6 +403,7 @@ class Beam:
     bunch_charge_pc: float = 1.0
     gdf: GdfSource | None = None
     bunch_front_tilt: BunchFrontTilt | None = None
+    openpmd: OpenPMDSource | None = field(default=None, kw_only=True)
     state: TransverseStateSpec | None = field(default=None, kw_only=True)
 
     def __init__(
@@ -406,6 +418,7 @@ class Beam:
         transverse: Transverse,
         longitudinal: Longitudinal,
         state: TransverseStateSpec | None = None,
+        openpmd: OpenPMDSource | None = None,
         kinetic_energy: object = _UNSET,
         repetition_rate: object = _UNSET,
         bunch_charge: object = _UNSET,
@@ -436,6 +449,7 @@ class Beam:
             "rep_rate_hz": rep_rate_hz,
             "bunch_charge_pc": bunch_charge_pc,
             "gdf": gdf,
+            "openpmd": openpmd,
             "bunch_front_tilt": bunch_front_tilt,
             "state": state,
         }
@@ -520,8 +534,6 @@ class Beam:
         )
         if self.state is not None and not isinstance(self.state, TransverseStateSpec):
             raise TypeError("Beam.state must be a TransverseStateSpec or None")
-        if self.state is not None and self.gdf is not None:
-            raise ValueError("Beam.state conflicts with a GDF source carrying its own phase space")
         if not isinstance(self.transverse, (TransverseSpot, PointSpot, TransverseDistribution)):
             raise TypeError(
                 "Beam.transverse must be a TransverseSpot, PointSpot, or TransverseDistribution"
@@ -534,35 +546,142 @@ class Beam:
             self.bunch_front_tilt, BunchFrontTilt
         ):
             raise TypeError("Beam.bunch_front_tilt must be a BunchFrontTilt")
+        source = self._validate_source()
         front = validate_front_source(
             self.bunch_front_tilt,
             transverse=self.transverse
             if isinstance(self.transverse, TransverseDistribution)
             else None,
             energy_spread=self.energy_spread_frac,
-            source="gpt_gdf" if self.gdf is not None else "analytic",
+            source=source,
             longitudinal=self.longitudinal
             if isinstance(self.longitudinal, LongitudinalDistribution)
             else None,
             offsets=self.longitudinal if isinstance(self.longitudinal, Offsets) else None,
         )
         object.__setattr__(self, "bunch_front_tilt", front)
-        if self.gdf is not None:
-            if not isinstance(self.gdf, GdfSource):
-                raise TypeError("Beam.gdf must be a GdfSource")
-            if (
-                not isinstance(self.transverse, PointSpot)
-                or not isinstance(self.longitudinal, PointBunch)
-                or self.energy_spread_frac is not None
-            ):
-                raise ValueError(
-                    "a GDF source carries its own phase space: use Beam.from_gdf and omit "
-                    "transverse, longitudinal and energy_spread_frac"
-                )
-            if self.gdf.normalization == "gdf_charge" and not (
-                np.isfinite(self.rep_rate_hz) and self.rep_rate_hz > 0
-            ):
-                raise ValueError("gdf_charge requires finite positive rep_rate_hz")
+
+    def _validate_source(self) -> str:
+        if self.gdf is None and self.openpmd is None:
+            return "analytic"
+        if self.gdf is not None and self.openpmd is not None:
+            raise ValueError("openPMD and GDF sources are mutually exclusive")
+        if self.state is not None:
+            raise ValueError("Beam.state conflicts with a source carrying its own phase space")
+        if (
+            not isinstance(self.transverse, PointSpot)
+            or not isinstance(self.longitudinal, PointBunch)
+            or self.energy_spread_frac is not None
+        ):
+            raise ValueError(
+                "an imported source carries its own phase space: omit "
+                "transverse, longitudinal and energy_spread_frac"
+            )
+        if self.openpmd is not None:
+            if not isinstance(self.openpmd, OpenPMDSource):
+                raise TypeError("use Beam.from_particle_group or Beam.from_openpmd")
+            energy, rate, charge = self.openpmd.validated_scalars(
+                self.energy_keV, self.rep_rate_hz, self.bunch_charge_pc
+            )
+            object.__setattr__(self, "energy_keV", energy)
+            object.__setattr__(self, "rep_rate_hz", rate)
+            object.__setattr__(self, "bunch_charge_pc", charge)
+            return "openpmd"
+        if not isinstance(self.gdf, GdfSource):
+            raise TypeError("Beam.gdf must be a GdfSource")
+        if self.gdf.normalization == "gdf_charge" and not (
+            np.isfinite(self.rep_rate_hz) and self.rep_rate_hz > 0
+        ):
+            raise ValueError("gdf_charge requires finite positive rep_rate_hz")
+        return "gpt_gdf"
+
+    @classmethod
+    def from_particle_group(
+        cls,
+        particles: "ParticleGroup",
+        *,
+        z_origin_m: float,
+        rep_rate_hz: float = 5000.0,
+        normalization: Literal["source_charge", "pyrite_current"] = "source_charge",
+        bunch_charge_pc: float | None = None,
+    ) -> Self:
+        """Snapshot live electrons from a ``beamphysics.ParticleGroup``.
+
+        Requires the optional ``openpmd`` extra. Coordinates must be in the
+        PyRITE lab axes. Supply the target origin along lab z in metres.
+        Live records (status 1) must share a time in seconds (snapshot)
+        or a z coordinate in metres (screen). Screen times are relative
+        to the earliest live crossing. Positions, momenta in eV/c and
+        positive weights in coulombs are copied before sampling.
+
+        By default, ``source_charge`` derives charge from the live weights
+        and uses ``rep_rate_hz`` (Hz) for average current. In
+        ``pyrite_current`` mode weights are relative only and
+        ``bunch_charge_pc`` defaults to 1 pC. The maximum live kinetic
+        energy sets the grid bound. Each history keeps its own energy.
+        Only local, incoherent runs with flat entrances are supported.
+        """
+        from .._util.extras import require_extra
+
+        require_extra("openpmd", "beamphysics", feature="ParticleGroup import")
+        from beamphysics import ParticleGroup
+
+        if not isinstance(particles, ParticleGroup):
+            raise TypeError("particles must be a beamphysics.ParticleGroup")
+        return cls._from_openpmd_data(
+            particles.data, None, z_origin_m, rep_rate_hz, normalization, bunch_charge_pc
+        )
+
+    @classmethod
+    def from_openpmd(
+        cls,
+        path: str | Path,
+        *,
+        z_origin_m: float,
+        group: str | None = None,
+        rep_rate_hz: float = 5000.0,
+        normalization: Literal["source_charge", "pyrite_current"] = "source_charge",
+        bunch_charge_pc: float | None = None,
+    ) -> Self:
+        """Snapshot one BeamPhysics HDF5 particle group from ``path``.
+
+        Select a unique electron group by HDF5 path with ``group`` when
+        several groups exist. The file may be closed or moved after this
+        call. Reload it to pick up changed data. Units, placement,
+        normalization and restrictions follow :meth:`from_particle_group`.
+        """
+        from .._util.extras import require_extra
+
+        require_extra("openpmd", "beamphysics", feature="BeamPhysics HDF5 import")
+        from ..montecarlo._openpmd_hdf5 import read_openpmd
+
+        data, selected = read_openpmd(path, group)
+        return cls._from_openpmd_data(
+            data, selected, z_origin_m, rep_rate_hz, normalization, bunch_charge_pc
+        )
+
+    @classmethod
+    def _from_openpmd_data(cls, data, group, origin, rate, normalization, charge) -> Self:
+        from ..montecarlo._openpmd import openpmd_source
+
+        source = openpmd_source(
+            data,
+            group=group,
+            normalization=normalization,
+            z_origin_m=normalize_unit(origin, "m", field="z_origin_m", expected="length"),
+        )
+        if normalization == "source_charge":
+            if charge is not None:
+                raise ValueError("bunch_charge_pc requires normalization='pyrite_current'")
+            charge = source["charge_c"] * 1e12
+        return cls(
+            energy_keV=source["max_energy_keV"],
+            transverse=PointSpot(),
+            longitudinal=PointBunch(),
+            rep_rate_hz=rate,
+            bunch_charge_pc=1.0 if charge is None else charge,
+            openpmd=source,
+        )
 
     @classmethod
     def from_gdf(
@@ -631,6 +750,8 @@ class Beam:
             fields["long_shape"] = longitudinal.shape
         elif isinstance(longitudinal, LongitudinalDistribution):
             fields["longitudinal"] = longitudinal
+        if self.openpmd is not None:
+            fields.update(source="openpmd", openpmd=self.openpmd)
         if self.gdf is not None:
             gdf = self.gdf
             fields.update(
@@ -651,21 +772,18 @@ class Beam:
         """Build the equivalent beam from a flat :class:`BeamSpec`."""
         if isinstance(spec, cls):
             return spec
+        if spec.source == "openpmd" or spec.openpmd is not None:
+            spec.imported_beam()
+            return cls(
+                energy_keV=spec.energy_keV,
+                transverse=PointSpot(),
+                longitudinal=PointBunch(),
+                rep_rate_hz=spec.rep_rate_hz,
+                bunch_charge_pc=spec.bunch_charge_pc,
+                openpmd=spec.openpmd,
+            )
         if spec.source == "gpt_gdf":
-            if (
-                spec.transverse is not None
-                or spec.longitudinal is not None
-                or spec.bunch_length_fs is not None
-                or spec.long_offsets_fs is not None
-                or spec.energy_spread_frac is not None
-                or spec.long_shape != "gaussian"
-                or spec.transverse_fwhm_x_mm is not None
-                or spec.transverse_fwhm_y_mm is not None
-                or spec.bunch_front_tilt is not None
-            ):
-                raise ValueError(
-                    "gpt_gdf is incompatible with analytic phase-space fields; clear both spot FWHMs"
-                )
+            check_imported_phase_space(spec)
             if not spec.gdf_path:
                 raise ValueError("gpt_gdf requires gdf_path")
             if spec.gdf_z_origin_m is None:

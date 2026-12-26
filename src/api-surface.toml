@@ -50,8 +50,10 @@ canonical_facades = ["tools", "beams", "geometry", "config", "detectors", "obser
 [root_exports]
 AcquisitionBatch = { target = "pyrite.instrument:AcquisitionBatch", status = "advanced-stable", domain = "results", root_role = "specialized" }
 Analysis = { target = "pyrite.campaign.model:Analysis", status = "advanced-stable", domain = "results", root_role = "specialized" }
+# Beam.from_particle_group and Beam.from_openpmd (#2200) are optional openpmd
+# input factories on the same stable class, with no new top-level exports.
 # Beam's additive quantity boundaries (kinetic_energy, repetition_rate, bunch_charge)
-# retains this class binding, numeric dataclass storage and legacy imports.
+# retain this class binding, numeric dataclass storage and legacy imports.
 Beam = { target = "pyrite.campaign.beam:Beam", status = "stable", domain = "beams", root_role = "core" }
 Channeling = { target = "pyrite.quantum:Channeling", status = "experimental", domain = "quantum", root_role = "experimental" }
 ChannelingNumerics = { target = "pyrite.quantum:ChannelingNumerics", status = "experimental", domain = "quantum", root_role = "experimental" }

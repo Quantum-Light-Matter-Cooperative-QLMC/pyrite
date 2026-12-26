@@ -21,7 +21,10 @@ def _sweep(*, n_electrons=None, gdf=False, grooved=False):
     return SimpleNamespace(
         n_electrons=n_electrons,
         n_electrons_brem=None,
-        beam=SimpleNamespace(gdf_beam=lambda: object() if gdf else None),
+        beam=SimpleNamespace(
+            source="gpt_gdf" if gdf else "analytic",
+            imported_beam=lambda: object() if gdf else None,
+        ),
         target=SimpleNamespace(entrance_face=object() if grooved else None),
     )
 

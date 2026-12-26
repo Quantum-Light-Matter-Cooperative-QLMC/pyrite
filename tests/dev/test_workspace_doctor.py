@@ -20,10 +20,12 @@ def test_manifest_policy():
     pixi = manifest["tool"]["pixi"]
     del pixi["dependencies"]["packaging"]
     del pixi["feature"]["oracle"]["dependencies"]["matplotlib-base"]
+    pixi["environments"]["runtime-cpu"]["features"].append("openpmd")
     errors = workspace_doctor.manifest_errors(manifest)
-    assert len(errors) == 2
+    assert len(errors) == 3
     assert "packaging" in errors[0]
     assert "oracle" in errors[1]
+    assert "runtime-cpu" in errors[2] and "openpmd" in errors[2]
 
 
 def test_lock_conflict_diagnostic(monkeypatch):
