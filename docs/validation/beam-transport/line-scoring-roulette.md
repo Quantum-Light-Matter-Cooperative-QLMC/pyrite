@@ -131,7 +131,56 @@ primary mass, not from independently squared copies. The unthinned audit
 retains the transport weights; continuum and characteristic scoring do not
 use the line-roulette decisions. The model is opt-in and has no measured
 FOM qualification yet. Artifact streaming, windowed grids,
-reflection selection, mosaic, full fiber and multilayer routes remain refused.
+reflection selection, analytic mosaic broadening and multilayer routes remain refused.
+
+For fixed counts on an explicit grid, the combined model also accepts
+`mosaic_route="mc"` and `mosaic_route="mc-sampled"` with fixed reflections.
+The former sums the Gauss–Hermite product rule before selection. The latter
+reuses each incident primary’s seeded tilt draws across reflections, copies,
+the mass screen and the selected rows. Copy IDs address weight and mass bins
+only. Adaptive stopping, automatic grids and durable block restart remain
+unqualified for this combination.
+
+`tests/montecarlo/runner/test_split_mosaic_roulette.py` reconstructs basal
+and non-basal HOPG lines with explicit miscuts and individual copy weights.
+It checks conditional moments over 2,048 roulette seeds at fixed transport
+and orientation. This does not measure between-transport variance.
+
+Full-fiber HOPG supports fixed counts and explicit bin-mean grids.
+Use the default roulette model without splitting and the split-primary
+model with splitting. The screen counts basal rows once per tilt. For
+non-basal rows, quadrature uses every sector midpoint at weight
+$1/N_{\rm roll}$. With `FiberAverage(cutoff_invang=4, roll_sampling="history")`, one
+sector roll per incident primary applies to every non-basal reflection and
+copy. Either roll rule accepts deterministic tilt quadrature. Only history
+roll accepts `mosaic_route="mc-sampled"` here. All $K$ sampled tilts have
+weight $1/K$ and share the primary's roll. The case records the roll RNG
+version in `cxr_fiber.roll_rng`. BremsLib lattice subtraction always uses
+the full reflection domain, even for discarded histories.
+
+`tests/montecarlo/runner/test_fiber_roulette.py` checks the weighted screen
+against separate basal and non-basal calls and reconstructs history spectra
+from explicit azimuths, miscuts and copy weights. The 30 keV CPU checks
+cover all four arms. At roulette floor one the result must reproduce the
+unthinned spectrum on the same transport. At floor one half the tests
+check the conditional mass moments over 2,048 draw seeds.
+
+The [joint HOPG example](../../reference/python-scene-recipes.md#check-splitting-and-roulette-together-on-hopg)
+uses the public simulation API. In the same test module,
+`test_joint_public_identity_and_provenance` checks distinct case identities
+for the four arms and identical identities for omitted and disabled policies.
+It checks the parent crystallite marker in the resolved physics, the common
+incident count in both sampling records and the reflection count in the
+continuum correction.
+
+The CPU tests cover all seven HOPG orientation routes. With splitting
+and roulette enabled, they check copy renumbering and live block retry.
+Split-only scoring can resume from a committed block. Line roulette
+refuses durable block restart. Retained and streamed trajectory replay
+with roulette exclude splitting because capture omits split copies.
+Adaptive stopping, automatic grids, grouped flights and cascades are
+outside this fiber combination. These checks alone cannot establish
+equal-precision gains or resolved-feature precision.
 
 For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
 and no extra reference pass. For `resonance-population`, the invariant
@@ -202,6 +251,314 @@ The pooled best-arm gains (1.96× and 4.8×) apply only to N = 4096. The 128-his
 On the 1 MeV case the analog production pass was timed after #1390 and #1392 made the per-flush reduction cheaper. It took 180 s at N = 16 (285k rows) and 6413 s at N = 256 (5.2M rows), so the time grows faster than the row count: 0.63 ms per row against 1.24 ms. The arm above scored 67.8% of rows in 36% of the analog time, for a measured figure-of-merit gain of 2.3–2.5×. Its kept rows ran at the N = 16 rate of 0.65 ms per row. Part of that gain therefore comes from per-row cost falling with fewer rows scored, not from the variance trade alone; a linear cost model predicts 1.2×. Because per-row cost depends on N, a gain measured at one N does not transfer to another without a timed run.
 
 `reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
+
+### HOPG orientation pilots on CPU
+
+Keep analog scoring for the tested 1 µm HOPG scenes. At 30 and 300 keV,
+analog had the lowest projected cost for both line-band yield and Eagle XO
+charge across all seven orientation routes. The comparison used analog,
+cone splitting, roulette (floor 0.5) and both together. Each arm ran 128
+primaries per seed, with seed 0 for warm-up and seeds 1–16 paired across
+arms. Projected cost is mean run time times the across-seed sample
+variance. It assumes negligible bias and excludes offline detector analysis.
+
+The largest apparent window gain was 1.044× for split-only yield from
+4,500 to below 5,350 eV at 300 keV with quadrature roll and deterministic
+tilt. Its paired bootstrap 95% interval was 0.914–1.261×. Only two seeds
+produced copies. The windows were chosen using the same pilot spectra and
+can mix reflection families. These measurements do not establish a gain
+at equal precision or qualify individual line widths.
+
+Reproduce the four arms with `checks/orientation_roulette_1535.py` on the
+explicit 10 eV grid. Run `pixi run --locked python -m checks.orientation_observables_1535`
+on the saved JSON files for window moments and BN-coated Eagle XO charge
+from the saved line spectrum. This includes diffracted bremsstrahlung for
+the perfect-slab routes without mosaic tilt. The `--families` pilot records
+that contribution separately from basal and nonbasal CXR. The charge
+integrates the full bin means before exposure
+or acquisition noise. [Pilot settings and results](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1535)
+include the separate 5 MeV h-BN control, where rare events limit inference.
+
+### Measured stopping on CPU
+
+With joint history roll and tilt, analog reached the common precision
+targets fastest in all three 30 keV repeats. At 300 keV every arm reached
+the 128-seed cap without meeting the targets for the 002 and 004 RMS
+widths. All four arms met the other 29 targets at the cap.
+
+| Arm | 30 keV seconds to target (seeds) | 300 keV seconds to cap |
+| --- | ---: | ---: |
+| Analog | 23.73–28.08 (16–18) | 94.11–94.98 |
+| Split | 36.04–39.96 (16–17) | 94.49–95.77 |
+| Roulette | 36.46–46.43 (18–23) | 109.12–112.68 |
+| Combined | 53.95–85.32 (16–27) | 110.02–114.45 |
+
+Times include transport, scoring, five reflection replays, charge processing
+and stopping checks. Warm-up, calibration and file writing are excluded.
+Each independent seed supplies one measurement from 128 primaries.
+The width statistic averages the full-band RMS widths of individual runs.
+It includes orientation broadening and can differ from the width of the
+pooled spectrum.
+
+At 300 keV, the three seeds with the largest squared deviations from each
+arm and repeat's mean accounted for 32–63% of the sum of squared deviations
+for 002 and 50–61% for 004. Even omitting those three seeds separately for
+each width and recomputing the sample standard error on the remaining 125
+gave 2.44–3.29 times the 002 target (2.30 eV) and 2.57–3.49 times the 004
+target (4.33 eV). This sensitivity check leaves the stopping results
+unchanged. The large fluctuations also occurred with analog scoring.
+
+To reproduce the CPU measurements (array 25491, revision `fecb030ba`),
+run `python -m checks.orientation_observables_1535 --benchmark 300 --first-seed 145 --cap 128 --sha "$CODE_SHA" --out run.json`
+on the remote CPU target. Use first seeds 145, 273 and 401 at each energy
+in keV, with a separate output file per run. The benchmark sets each
+absolute standard error target to 2% of the analog mean on seeds 81–88
+and checks all targets after each seed from 16 onward. Repeated checks
+give no coverage guarantee. This outer benchmark leaves the production
+adaptive sampling restrictions in place.
+
+For a timed check of what happens after stopping, add
+`--holdout-seeds H` with at least two extra seeds. Every arm runs through
+the cap and then another H seeds. The reported time and metrics still
+end at the first qualifying prefix or the cap. A crossing after the cap
+cannot turn a miss into a success. The `continuation` record includes
+all later rows and the first prefix length that lost precision after
+a crossing. Only the H seeds after the cap enter the holdout mean.
+Drift is the holdout mean minus the stopped mean divided by the target
+standard error. It is undefined for an arm that missed the cap.
+
+In a longer 300 keV repeat, analog crossed first and then exceeded
+the error budget again at prefix lengths 2525–2626. It recovered at
+1901.76 s, still ahead of the first split crossing. All arms met all
+31 targets at the cap and at 4096 seeds. On the 1024 holdout seeds
+alone, every arm missed both width targets.
+
+| Arm | Seeds at first crossing | Active seconds | 002 drift (target units) | 004 drift (target units) |
+| --- | ---: | ---: | ---: | ---: |
+| Analog | 2509 | 1816.79 | −1.82 | −1.44 |
+| Split | 2645 | 1921.62 | −2.26 | −2.25 |
+| Roulette | 2654 | 2255.71 | −2.31 | −1.66 |
+| Combined | 2672 | 2291.13 | −2.30 | −2.03 |
+
+To reproduce job 25643 (revision `41184886085b`, two CPU threads), run
+`python -m checks.orientation_observables_1535 --benchmark 300 --first-seed 3001 --cap 3072 --holdout-seeds 1024 --sha "$CODE_SHA" --out run.json`.
+Only seeds 6073–7096 enter the holdout. These times and drifts give
+no reason to switch away from analog or relax adaptive restrictions.
+
+The thick control also lacked a reliable gain. In two 192-seed repeats
+on 1 mm of h-BN at 5 MeV (array 25587, seeds 1385–1768), no arm reached
+the band-yield standard error target of $10^{-8}$ between 64 and 128
+seeds. In each arm and repeat one seed supplied 37.8–48.1% of total yield.
+
+### How rare histories affect the basal widths
+
+The benchmark averages the RMS widths of individual 128-primary runs.
+To measure the width of the accumulated spectrum, pool the spectra first.
+Each run contributes its yield times the sum of its squared width and the
+squared distance of its centroid from the pooled centroid. Divide the sum
+by the total yield and take the square root. This retains the contribution
+of bright runs whose lines lie far from the pooled centroid.
+
+The table uses all seeds through each arm’s own stopping point in array
+25491. Each range spans four arms and three repeats. The jackknife
+recomputes the pooled width after omitting each seed in turn. The original
+thresholds apply only to the mean of the run widths.
+
+| Beam | Reflection | Mean run width (eV) | Pooled width (eV) | Pooled width jackknife SE (eV) |
+| --- | --- | ---: | ---: | ---: |
+| 30 keV | 002 | 242.9–255.1 | 244.1–256.6 | 2.5–4.1 |
+| 30 keV | 004 | 525.0–556.2 | 528.6–561.6 | 6.0–9.7 |
+| 300 keV | 002 | 142.2–165.4 | 183.0–202.7 | 12.5–29.5 |
+| 300 keV | 004 | 266.0–309.2 | 349.2–442.2 | 37.1–63.7 |
+
+At 30 keV the two widths differed by at most 1.2% within each comparison.
+At 300 keV the pooled width exceeded the mean run width by 19–34% for
+002 and 26–50% for 004. These descriptive errors cannot establish
+sequential coverage or a time advantage.
+
+Two selected 300 keV runs show how a low-energy contribution can dominate
+the squared deviations about a run’s centroid. In analog seed 524, primary
+92 supplied 14.8% of 004 yield and 84.5% of its second central moment.
+Its largest contribution to that moment was in the 560 eV bin. In split
+seed 273, copies of primary 40 alone supplied 74.8% of the 004 moment.
+The same parents dominated with roulette enabled. These examples identify
+individual contributions without estimating their frequency.
+
+Run `pixi run --locked python -m checks.orientation_widths_1535 STOP.json`
+on each saved joint benchmark file. For the two replays, add
+`--trace analog --seed 524` to the repeat starting at 401 or
+`--trace split --seed 273` to the repeat starting at 273. Use `roulette`
+and `combined` respectively to check the same seeds with thinning.
+The CPU replay checks each reflection’s yield, centroid and RMS width
+against the saved values after folding the exact bin integrals by primary.
+
+### Do the basal widths agree at equal counts?
+
+At 300 keV, the first two samples showed a 7–9 eV increase in mean 002
+run width with cone splitting. A separate 512-seed comparison found a
+smaller difference. The benchmark targets of 2.30 eV for 002 and 4.33 eV
+for 004 govern the standard error of each arm’s mean. They cannot test
+for bias. Matching expected intensities does not guarantee matching mean
+widths of finite runs.
+
+Each entry gives the split estimate minus analog in eV, with one paired
+standard error. Each seed supplies 128 incident primaries per arm. For the
+pooled widths the jackknife omits the same seed from both spectra before
+recomputing the difference.
+
+| Beam, seeds | Line | Mean run width difference | Pooled width difference |
+| --- | --- | ---: | ---: |
+| 30 keV, 1001–1256 | 002 | +0.27 ± 0.42 | +0.16 ± 0.42 |
+| 30 keV, 1001–1256 | 004 | +1.40 ± 1.00 | +1.11 ± 1.03 |
+| 300 keV, 145–528 | 002 | +8.78 ± 2.13 | +7.99 ± 5.13 |
+| 300 keV, 145–528 | 004 | +13.80 ± 5.04 | +22.66 ± 19.51 |
+| 300 keV, 1257–1384 | 002 | +7.48 ± 3.77 | +7.52 ± 4.17 |
+| 300 keV, 1257–1384 | 004 | +9.89 ± 7.41 | +13.78 ± 9.79 |
+| 300 keV, 2001–2512 | 002 | +2.76 ± 1.76 | +0.76 ± 3.17 |
+| 300 keV, 2001–2512 | 004 | +2.80 ± 2.61 | +1.23 ± 4.73 |
+| 300 keV, 3001–7096 | 002 | +5.23 ± 1.11 | −1.81 ± 3.69 |
+| 300 keV, 3001–7096 | 004 | +7.67 ± 1.63 | +8.81 ± 5.86 |
+| 300 keV, 7101–9148 | 002 | +6.79 ± 1.16 | −3.38 ± 11.29 |
+| 300 keV, 7101–9148 | 004 | +9.64 ± 2.13 | −12.07 ± 31.22 |
+
+An additive check weights each bin’s intensity by squared distance from
+a fixed energy and integrates over the full reflection band. The reference
+energies are the frozen window midpoints, 1050 and 2025 eV at 30 keV and
+2475 and 4925 eV at 300 keV for 002 and 004 respectively. This second
+moment has units of integrated yield times eV². In the first two 300 keV
+samples, the three largest squared deviations accounted for 62–93% of
+the paired variance for 002 and 93–98% for 004. The corresponding shares
+were 54% and 62% for seeds 3001–7096 and 98% and 99% for 7101–9148.
+In the 512-seed comparison, split minus analog
+002 yield was (7.24 ± 3.62) × 10⁻¹² in the pilot’s yield units.
+Three seeds supplied 84% of its paired variance. These sparse tails
+leave the cause of the width differences unresolved.
+
+Seed 2270 made the largest contribution to the paired 002 width variance
+in that comparison. Analog primary 116 supplied 48.2% of the second
+moment about the analog run centroid. The single copy of primary 109
+supplied 60.2% about the split run centroid. The 002 width fell from
+708.6 to 163.1 eV. Across all 512 seeds, every arm met the other 29
+targets. Standard errors for the mean run widths were 4.41–4.56 eV for
+002 and 9.78–9.90 eV for 004.
+
+For example, at 300 keV the single copy of primary 69 in seed 1289
+supplied 91.0% of the split 002 second moment about its own run centroid.
+The width rose from 87.8 to 319.4 eV. In seed 1294, analog primary 26
+supplied 87.7% of that run’s 002 moment. The split run retained no copies
+and the width fell from 271.9 to 94.5 eV.
+
+Run `pixi run --locked python -m checks.orientation_widths_1535 --paired FILE ...`
+separately for each sample. Use all three 300 keV benchmark files from
+25491 (all arms reached the cap), or the four 30 keV or two 300 keV
+fixed-count `--lines` files from 25587 (revision `b7dabf08c`). The latter
+use joint roll and tilt with 64 seeds per file. Add `--trace split --seed 1289`
+to the 300 keV files from 25587 to replay the copy. For seeds 2001–2512,
+use all four joint 300 keV `--lines` files from 25638 (revision
+`cc481b324`, 128 seeds per file) and change the trace seed to 2270.
+The first comparisons include the earlier stopping study’s holdouts.
+The 512-seed comparison used fresh seeds and a fixed count. None of
+these comparisons qualifies adaptive stopping or an equal-precision speedup.
+
+For seeds 3001–7096, run
+`pixi run --locked python -m checks.orientation_widths_1535 --paired --include-continuation run.json`
+on the output of 25643. This exploratory comparison reuses every seed,
+including the holdout. The shift in mean run widths persists. Pooling
+changes its sign for 002 and increases the uncertainty for both lines.
+As a check on the additive spectrum, the first moment about the same
+fixed energies (yield times centroid offset) changed by
+$(-2.35 \pm 0.80)\times 10^{-8}$ for 002 and
+$(-0.885 \pm 0.325)\times 10^{-8}$ for 004 in yield times eV.
+Three seeds supplied 40% and 61% of those paired variances respectively.
+
+The final two rows use a separate fixed sample of 2048 seeds. The mean
+run width differences persisted, while both first moment differences
+changed sign. At the same fixed energies, split minus analog gave
+$(+3.17 \pm 3.79)\times 10^{-8}$ for 002 and
+$(+1.17 \pm 1.77)\times 10^{-8}$ for 004 in yield times eV. Seed 7141
+alone contributed 98% and 97% of the paired first moment variances.
+In its analog run, primary 32 supplied 70.2% of 002 yield and 75.7% of
+004 yield. Splitting stopped this primary at the cone event and retained
+no copies in the run. The two widths fell from 917.8 to 88.5 eV and
+from 1736.1 to 158.1 eV. These tail-sensitive samples establish neither
+intensity equivalence nor systematic bias.
+
+To reproduce the fixed comparison, run
+`python -m checks.orientation_roulette_1535 --energy-keV 300 --route joint --lines --histories 128 --seeds 256 --first-seed F --sha SHA --out FILE`
+on a remote CPU. Job 25732 used revision `9b1a6776cc93`. Give each task
+its own file and the full commit hash. Start at 7101 and increase the
+first seed by 256 for each of eight tasks. Pass the eight files together
+to `checks.orientation_widths_1535 --paired`. Add `--trace analog --seed 7141` or
+`--trace split --seed 7141` for the two replays. All 2048 seeds enter
+the estimates, including the seed selected for inspection.
+
+## Independent verification of fixed-count orientations (#1535)
+
+Condition on transport, [cone splitting](detector-cone-variance-reduction.md)
+and the realized orientations. For incident primary $i$, let $c=0$ denote
+its original rows with $W_{i0}=1$ and $c>0$ its copies with transport
+weights $W_{ic}$. Let $L_{ic}(t,\phi)$ sum the incoherent line densities
+of those rows after roll $\phi$ then lab-frame tilt $t$. The
+[fiber average](../radiation-physics/cxr-fiber-intensity-average.md)
+gives basal rows unit roll weight and non-basal rows either equal sector
+midpoint weights or one uniform sector draw. Call this operation $A_i$.
+It is the identity without fiber averaging. Use normalized Gauss–Hermite
+weights $q_k$ or
+[sampled tilts](../materials/mosaic-mc-sampled.md) with $q_k=1/K$.
+The seed and global parent ID fix each draw across copies, batches and
+both passes.
+
+$$
+F_i = \sum_c W_{ic}\sum_k q_k A_i L_{ic}(t_{ik},\phi),
+\qquad
+M_i = \sum_c W_{ic}\sum_k q_k A_i
+      \sum_{\ell\in(i,c,t_{ik},\phi)} \frac{\pi w_\ell}{a_\ell}.
+$$
+
+The transport and orientation weights are dimensionless. $F_i$ and
+$w_\ell$ have units photons per eV per sr and $M_i$ photons per sr
+since $a_\ell$ is in inverse eV. With identical keep windows and
+nonnegative line masses, $M_i=0$ implies $F_i=0$.
+Apply {eq}`eq-roulette-probability` to $M_i$ once. For independent
+Bernoulli draws conditional on the above data, $B_i/p_i$ has mean one
+and variance $1/p_i-1$ on positive masses. Hence for bins $b,d$,
+
+$$
+\mathbb{E}_B[\hat S_b]=\frac{1}{N}\sum_i F_{ib},
+\qquad
+\operatorname{Cov}_B(\hat S_b,\hat S_d)
+=\frac{1}{N^2}\sum_{i:M_i>0}(1/p_i-1)F_{ib}F_{id}.
+$$
+
+The unnormalized mass variance uses $M_i^2$ without $N^{-2}$.
+Squaring after summing preserves cross terms between copies and
+orientations. The reference is the unthinned score at the same draws
+or quadrature order. Floor one removes roulette variance, zero tilt
+recovers the untilted crystal and removing copies leaves ordinary
+primary roulette.
+
+**Source comparison at `9a86ff4b8`.** The composition matches.
+`_prepared_history_rows` and `mosaic_orientations` look up global
+parents while retaining copy IDs for mass bins. `fiber_lines` applies
+the same roll weights to the audit and spectrum. `score_split_block`
+folds masses onto parents before selection. For a population normalized
+by $n_c$ copies, `_score_population` multiplies its selected density by
+$W n_c/(N p_i)$, leaving $W/(N p_i)$ per copy. `fiber_emission_tables`
+uses the complete fixed reflection set regardless of $B_i$.
+
+**Numerical check.** The split joint fixture in `test_fiber_roulette.py`
+at 30 keV, seed 1 and $N=16$ produced seven copies. With starting
+azimuth 0.31 rad, $K=3$ and floor $1/2$, independent scalar counter
+draws and explicit miscuts reproduced every selection. Maximum absolute
+differences divided by the respective peaks were $2.1\times10^{-14}$
+or less for primary masses and $5.0\times10^{-14}$ or less for the
+spectrum (CPU FP64, exact bin pairs). Enumerating all $2^{14}$ possible
+decisions on those scalar scores recovered the predicted bin covariance
+to $4\times10^{-16}$ of its peak. The recorded added mass variance
+agreed within $5\times10^{-15}$ relative. This verifies conditional
+weighting only. The default Fourier reduction has its own numerical
+residual. Transport variance, stopping precision and GPU parity remain
+outside this check.
 
 ## Independent verification
 
