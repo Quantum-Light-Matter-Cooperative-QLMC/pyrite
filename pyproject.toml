@@ -935,6 +935,15 @@ memray = ">=1.21,<2"
 [tool.pixi.feature.memray.tasks]
 memray-test = { cmd = "pyrite-dev test -p no:xdist -p tests.helpers.native_allocations", env = { PYRITE_TEST_BACKEND = "cpu", OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1" }, description = "Record native host allocations for one test call with --memray-output FILE NODE_ID" }
 
+[tool.pixi.feature.scalene]
+platforms = ["linux-64"]
+
+[tool.pixi.feature.scalene.pypi-dependencies]
+scalene = ">=2.4,<3"
+
+[tool.pixi.feature.scalene.tasks]
+scalene-test = { cmd = "python -m tests.helpers.scalene_profile", env = { PYRITE_TEST_BACKEND = "cpu", OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1", NUMBA_NUM_THREADS = "1" }, description = "Sample Python, native CPU and copies for one test call with --scalene-output FILE NODE_ID" }
+
 [tool.pixi.feature.inference]
 platforms = ["linux-64"]
 
@@ -1088,4 +1097,5 @@ runtime-intel = { features = ["py313", "gpu-stack", "intel", "dask", "optimizati
 svml = { features = ["py313", "svml", "test"] }
 viz = { features = ["py313", "test", "notebooks", "viz"], solve-group = "py313" }
 memray = { features = ["cpu", "py313", "test", "memray"], solve-group = "py313" }
+scalene = { features = ["cpu", "py313", "test", "scalene"], solve-group = "py313" }
 inference = { features = ["cpu", "py313", "test", "inference"], solve-group = "py313" }
