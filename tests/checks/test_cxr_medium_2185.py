@@ -94,8 +94,9 @@ def test_quadratic_paths_against_coupled_system(optical, static):
         np.testing.assert_array_equal(paths[:2], 0.0)
 
 
-def test_leading_terms_match_production_and_complex_mean_derivative():
-    x = medium.line()
+@pytest.mark.parametrize("angle", [119, 165])
+def test_leading_terms_match_production_and_complex_mean_derivative(angle):
+    x = medium.line(angle=angle)
     base, _, real, loss = medium.direct(x)
     ei = np.hypot(M_E_EV, np.linalg.norm(x.pi))
     ef = ei - x.energy
@@ -138,7 +139,13 @@ def test_leading_terms_match_production_and_complex_mean_derivative():
         step = 0.01
         derivative = (missing(step, increment) - missing(-step, increment)) / (2 * step)
         np.testing.assert_allclose(derivative, expected, rtol=1e-8, atol=1e-15)
-    np.testing.assert_array_equal(missing(0.0, mean), 0.0)
+
+    # At zero contrast the complex and real 3x3 solves can round differently.
+    # Allow O(n * eps * cond) per solve on the unprojected vacuum field scale.
+    condition = np.linalg.cond(_maxwell(k + g, x.omega))
+    scale = abs(chi) * np.linalg.norm(virtual(1.0))
+    roundoff = 2 * j.size * np.finfo(float).eps * condition * scale
+    np.testing.assert_allclose(missing(0.0, mean), 0.0, rtol=0, atol=roundoff)
 
 
 @pytest.mark.parametrize("coincident", [False, True])
