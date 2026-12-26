@@ -944,6 +944,10 @@ matplotlib-base = ">=3.11.0"
 [tool.pixi.feature.inference.pypi-dependencies]
 pymc = ">=6.5,<7"
 
+[tool.pixi.feature.inference.activation.env]
+# Keep compiled graphs writable in checkouts with a read-only home directory.
+PYTENSOR_FLAGS = "base_compiledir=$PIXI_PROJECT_ROOT/.pixi/pytensor"
+
 # CUDA 13 from conda-forge: CuPy and cuFINUFFT link one toolkit pinned by
 # `cuda-version`, replacing the CUDA 13 CuPy wheel plus CUDA 12 runtime wheels
 # of the PyPI `nvidia` extra. Never combine with that extra (CuPy twice).

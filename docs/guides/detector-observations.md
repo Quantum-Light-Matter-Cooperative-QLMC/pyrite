@@ -64,3 +64,39 @@ The earlier fixed CPU example remains downloadable as a
 {download}`script <../examples/detector_observations.py>` with its
 {download}`cached output and provenance <../examples/data/detector_observations.json>`;
 its bounded sampling is illustrative, not a convergence or calibration study.
+
+## Estimate relative exposure from a count image
+
+The {download}`PyMC example <../examples/count_inference.py>` reads the cached
+16 × 16 expectation above. It draws a new Poisson image at 1.25 times the
+reference exposure with seed 2195. Run it from a Linux x86-64 checkout with
+the optional `inference` environment. No simulation or table download is
+needed.
+
+<!-- verify: skip (standalone Python example in the optional Pixi inference environment) -->
+```bash
+pixi run --locked -e inference python docs/examples/count_inference.py
+pixi run --locked -e inference test --slow tests/dev/test_count_inference.py
+```
+
+Let $\mu_i$ be the expected counts in pixel $i$ over the single 500–4000 eV
+reporting window. For a positive dimensionless exposure ratio $s$, assume
+independent counts $y_i\sim\mathrm{Poisson}(s\mu_i)$. A Gamma prior with
+shape 2 and **rate** 2 gives a Gamma posterior with shape $2+\sum_i y_i$
+and rate $2+\sum_i\mu_i$. This gives an exact check of the sampled mean
+and standard deviation. The script uses four serial chains with seed 42
+and prints the central 95% posterior interval. The injected ratio is fixed
+before drawing the data, so the posterior mean can differ from it.
+
+For another acquisition, pass `fit_exposure` a reference image from
+`batch.expected.sum(axis=-1)` reshaped to the panel and a separate integer
+image. Match the pixel selection and order, reporting window, detector
+response and source components. Use realized counts for the observation.
+Pixels with no events still constrain the exposure when their expected
+counts are positive. A positive count at zero predicted rate contradicts
+this model.
+
+This fit treats the simulated image as fixed. Its interval includes counting
+uncertainty only. Transport sampling error, background, response calibration
+and source intensity uncertainty require additional modeling. A common
+intensity change is indistinguishable from a change in exposure here.
