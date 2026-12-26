@@ -118,6 +118,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/orientation_roulette_1535.py": (),
     "checks/orientation_importance_1535.py": (),  # Frozen joint orientation pilot
     "checks/orientation_observables_1535.py": (),  # Offline pilot analysis only
+    "checks/orientation_widths_1535.py": (),  # Fixed-grid width diagnostics only
     "checks/roulette879_analysis.py": (),
     "checks/line_roulette_fom_879.py": (),
     "checks/line_roulette_blocks_879.py": (),
