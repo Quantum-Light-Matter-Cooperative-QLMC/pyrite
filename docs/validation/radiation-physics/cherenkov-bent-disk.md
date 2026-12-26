@@ -267,5 +267,129 @@ The largest change in integrated energy was 0.046% on energy refinement
 and 0.0022% on solver refinement at 17 energies. These changes measure
 sensitivity. They cannot exclude an unresolved narrow resonance between
 samples. The analytic ceiling applies only to the laterally infinite
-model. The finite disk still requires an independent upper bound before
-using its energy for a feedback decision.
+model. The [constant-index disk bound](cherenkov-disk-feedback.md)
+does not cover this dispersive example.
+
+## Window accuracy below and above threshold
+
+Job 25672 compared the propagating film with the finite Maxwell disk at
+175 and 230 keV. Both calculations used the same synthetic, lossless
+index $n=1.46$, a 1 µm thickness and vacuum outside. The disk radius
+was 2 µm. An electron entered normally at the centre. The rectangle
+covered $0.25\le x\le 2.25$ µm and $-2\le y\le 2$ µm at either 1 or
+2 µm beyond the exit. The two planes are alternative observations.
+The subthreshold 175 keV signal includes interface and trajectory
+radiation even though the internal Frank–Tamm yield vanishes.
+
+Each energy used 256 seed-29 silica histories with FP64 midpoint
+transport, screened Rutherford scattering and uncoupled radiation.
+Both field calculations used two clock cells per transport row.
+Electron IDs 0–5 were fixed before inspecting deflections. Eight
+further paths at each energy stressed transverse direction and
+displacement. Only the first six enter means and sampling errors.
+Transport draws depend on batch size, so generating six electrons
+would give different paths.
+
+### Accepted photons and detector response
+
+Integrate each spectrum on 33 equally spaced photon energies from
+1.5 to 3 eV before pairing the two calculations by incident electron.
+Both yield columns are in $10^{-6}$ photons per incident electron.
+The uncertainties are sample standard deviations divided by $\sqrt{6}$.
+The percentage is the mean paired difference divided by the disk mean.
+
+| Electron energy | Distance | Disk mean ± SEM | Film minus disk ± SEM | Relative difference |
+|---:|---:|---:|---:|---:|
+| 175 keV | 1 µm | 275.09 ± 2.26 | −2.202 ± 0.032 | −0.800% |
+| 175 keV | 2 µm | 233.44 ± 1.71 | −1.731 ± 0.024 | −0.742% |
+| 230 keV | 1 µm | 1004.52 ± 7.17 | −0.642 ± 0.120 | −0.064% |
+| 230 keV | 2 µm | 757.86 ± 5.57 | −2.525 ± 0.074 | −0.333% |
+
+Apply the [synthetic ramp and triangle](cherenkov-joint-slab-field.md#broadband-collection-on-transported-histories)
+after selecting the window. The entries below give film minus disk
+absorbed energy per isolated one-electron pulse in $10^{-25}$ J,
+with paired sampling SEM and relative difference. The fixed gain
+$10^{12}$ V/J scales both differences and uncertainties. There is
+no measurement of hardware calibration uncertainty in this study.
+
+| Electron energy | Distance | Ramp | Triangle |
+|---:|---:|---:|---:|
+| 175 keV | 1 µm | −4.026 ± 0.046 (−0.755%) | −2.249 ± 0.058 (−0.879%) |
+| 175 keV | 2 µm | −3.017 ± 0.040 (−0.645%) | −1.776 ± 0.034 (−0.819%) |
+| 230 keV | 1 µm | −2.320 ± 0.196 (−0.112%) | −1.025 ± 0.106 (−0.111%) |
+| 230 keV | 2 µm | −4.967 ± 0.152 (−0.313%) | −1.897 ± 0.070 (−0.275%) |
+
+### Resolution and lateral limits
+
+All 56 window integrals, including the stress paths, exceeded
+$2.08\times10^{-4}$ photons per electron in each calculation.
+The film used 128 Fourier nodes per axis and fourfold padding.
+The disk used the two [quadratures above](#numerical-sensitivity).
+The base solve kept orders through 8 with 64 source azimuths.
+The refined solve kept orders through 10 with 96 source azimuths.
+The maxima below include all 28 paths and both planes, rounded up.
+The grid column is the change in film versus disk error in percentage
+points. The last column compares base and refined disk integrals at
+the same 17 energies.
+
+| Quantity | Largest absolute error at 33 energies | 17 to 33 energies (pp) | Disk refinement |
+|---|---:|---:|---:|
+| Accepted photons | 1.475% | 0.112 | 0.0029% |
+| Ramp absorbed energy | 1.422% | 0.090 | 0.0026% |
+| Triangle absorbed energy | 1.397% | 0.209 | 0.0042% |
+
+Separately, changing from 17 to 33 energies moved individual photon
+yields by less than 0.044% for the film and 0.129% for the disk.
+Disk refinement changed the sampled window spectra by less than
+0.038%. The largest spectral errors were −4.576% at 175 keV (ID 158)
+and −3.074% at 230 keV (ID 79), both at 1.875 eV and 2 µm.
+
+**Supported comparison.** Use the 5% relative tolerance for the full
+band in these two windows, at these two incident energies and fixed
+index. Require every forward primary to stay within 0.20 µm of the axis
+(at least 1.80 µm from the rim), with transverse direction cosine
+magnitude at most 0.30. The stress paths reached 0.215 µm and
+0.355 at 175 keV, and 0.219 µm and 0.313 at 230 keV, with each
+maximum taken separately. The cuts cover 11 of the 14 study paths
+at 175 keV and 12 of 14 at 230 keV. Their largest individual band errors were
+1.043% and 0.655% or less. The margin to 5% exceeds the observed
+quadrature and solver shifts even on the wider stress set.
+`test_wide_window_extrema_against_finite_disk` checks the CPU scorer
+at the largest sampled spectral discrepancies inside the cuts.
+The evidence gives no uniform bound on unsampled paths, narrow
+spectral features, arbitrary response curves, other apertures,
+different distances or rectangular sidewalls.
+
+**Hemisphere limits.** Divide each hemisphere's energy density by
+photon energy before integrating photon number. The downstream
+hemisphere is an infinite-film estimate. Its mean error relative to
+the disk was −7.260% at 175 keV and −1.980% at 230 keV. Across all
+paths the largest downstream deficits were 11.356% and 3.832%.
+Upstream mean errors reached −41.265% and −61.127%. Do not extend
+the window tolerance to a hemisphere or assign film guide power to
+either face.
+
+Both disk hemispheres together gave 0.002056–0.007459 eV per passage.
+The [4.60 eV continuum ceiling](cherenkov-disk-feedback.md) was below
+0.948% of continuous loss on all 28 paths. Only that ceiling enters
+the feedback decision. Both original 256-electron populations include
+[unsupported paths](cherenkov-disk-feedback.md#population-coverage).
+Production must refuse the entire batch if any path fails.
+
+### Reproduction
+
+At revision `13c279ea379971f966e0967b28817a3f554e2e61`, each remote CPU
+task ran `python -m checks.cherenkov_rectangle_692 --wide-passage TASK`
+with the bundled catalog. Tasks 0–13 used 175 keV and 14–27 used
+230 keV. Replay the complete logs in any order.
+
+```bash
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --wide-logs slurm-25672_*.out
+```
+
+Replay regenerates the paths, checks the geometry, optical identity,
+solver settings, band integrals and both pulse responses, then applies
+the continuum screen separately to each selected passage. The SHA-256
+of the canonical JSON records in task order is
+`b231ddbe8918907e9289aa0b511eef445099d25982af8f138c7b88ef31f02cc9`.

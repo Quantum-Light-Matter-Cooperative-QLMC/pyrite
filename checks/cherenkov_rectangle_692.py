@@ -8,6 +8,7 @@ Use --refine remotely for the 65-energy study at 128 and 160 cells/µm.
 Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
 Use --wide-passage TASK remotely for 175 and 230 keV deflection controls (0–27).
+Replay job 25672 with --wide-logs slurm-25672_*.out in any order.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
@@ -32,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from checks.cherenkov_readout_692 import _PLANE_SHA, _readout, _records, plane_report
+from pyrite._util.hashing import canonical_json_digest
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
 from pyrite.montecarlo.spectrum._cherenkov_accounting import (
@@ -284,10 +286,11 @@ _WIDE_PATHS = [
 ]
 
 
-def _wide_inputs(task):
+def _wide_inputs(task, *, segments=None):
     energy, primary = _WIDE_PATHS[task]
     medium = _constant_disk()
-    _, segments = _silica_pass(0.001, 256, seed=29, energy_keV=energy)
+    if segments is None:
+        _, segments = _silica_pass(0.001, 256, seed=29, energy_keV=energy)
     batch = _passage_rows(segments, segments["electron_id"] == primary)
     rows, order, upstream = _crossing(batch, 0.001)
     if upstream:
@@ -551,6 +554,11 @@ def _path_sensitivity(samples, path):
 def _paired_bands(predictions, references, grid=_GRID):
     """Keep each incident primary intact when estimating paired differences."""
     observed, expected = (np.trapezoid(s, grid, axis=1) for s in (predictions, references))
+    return _paired_values(observed, expected)
+
+
+def _paired_values(observed, expected):
+    """Compare two arrays of measurements with one row per incident primary."""
     delta = observed - expected
     return dict(
         per_primary_percent=_percent(observed, expected).tolist(),
@@ -625,6 +633,14 @@ def _disk_log(path, primary):
     return spectra
 
 
+def _window_and_faces(row, grid):
+    window = _verified_row(row, grid)
+    faces = np.asarray(row["hemispheres_eV_per_eV"], dtype=float)
+    if faces.shape != window.shape or not np.all(np.isfinite(faces) & (faces > 0)):
+        raise ValueError("invalid hemisphere spectra")
+    return window, faces
+
+
 def _disk_spectra(rows, primary):
     controls = list(_disk_controls(primary))
     if len(rows) != len(controls):
@@ -633,10 +649,7 @@ def _disk_spectra(rows, primary):
     for row, (name, grid, settings) in zip(rows, controls, strict=True):
         if row["method"] != name or row["settings"] != settings:
             raise ValueError("unexpected bent disk control")
-        window = _verified_row(row, grid)
-        faces = np.asarray(row["hemispheres_eV_per_eV"])
-        if faces.shape != window.shape or not np.all(np.isfinite(faces) & (faces > 0)):
-            raise ValueError("invalid hemisphere spectra")
+        window, faces = _window_and_faces(row, grid)
         if not _same_pair(row["radiated_eV"], np.trapezoid(faces, grid, axis=0)):
             raise ValueError("inconsistent radiated energy")
         result[name] = window, faces
@@ -712,6 +725,7 @@ def _passage_report(primary, loss, joint, log):
 
 _ENDPOINT_REVISION = "fdd31c44b844214a3de4cdcaacda29d9bd161772"
 _CONSTANT_REVISION = "b13cc0dc7a03a2cc578752cd9b9fae134a9c0d6a"
+_WIDE_REVISION = "13c279ea379971f966e0967b28817a3f554e2e61"
 
 
 def _face_comparison(film, disk, grid):
@@ -830,6 +844,140 @@ def constant_disk_report(paths, *, endpoint=None):
     )
 
 
+def _check_wide_header(logged, expected):
+    """Keep the trajectory identity exact except for accumulated length roundoff."""
+    expected = json.loads(json.dumps(expected))
+    # The last leg subtracts accumulated distances from 1 µm. Use a
+    # tolerance in units of slab thickness, even for short final legs.
+    for section, field, scale in (
+        ("track", "r_mid", 1e4),
+        ("track", "L_ang", 1e4),
+        (None, "radius_um", 1),
+        (None, "transverse", 1),
+    ):
+        source = logged if section is None else logged[section]
+        target = expected if section is None else expected[section]
+        value = np.asarray(source[field])
+        if value.shape != np.shape(target[field]) or not np.allclose(
+            value, target[field], rtol=0, atol=64 * np.finfo(float).eps * scale
+        ):
+            raise ValueError(f"unexpected wide passage {field}")
+        target[field] = source[field]
+    if logged != expected:
+        raise ValueError("unexpected wide passage, geometry or response")
+
+
+def _wide_quadrature(row):
+    """Check sensitivity of each verified integral before taking joint/disk ratios."""
+    coarse, fine = (row["bands"][n] for n in ("17", "33"))
+    return dict(
+        photons_33=fine["photons"],
+        photons_17_over_33_percent=_percent(coarse["photons"], fine["photons"]).tolist(),
+        absorbed_17_over_33_percent={
+            name: _percent(
+                coarse["detector"][name]["absorbed_J"], fine["detector"][name]["absorbed_J"]
+            ).tolist()
+            for name in ("ramp", "triangle")
+        },
+    )
+
+
+def _wide_pair(task, records, segments):
+    """Check one pinned path and separate window photon and hemisphere energy spectra."""
+    expected, batch, _, _, medium = _wide_inputs(task, segments=segments)
+    header, *rows = records
+    _check_wide_header(header, expected)
+    ceiling = _lossless_disk_bound_eV(batch, medium, thickness_mm=0.001, radius_mm=0.002)
+    spectra = {}
+    controls = [("joint", _GRID, None), *_wide_controls()]
+    for row, (method, grid, settings) in zip(rows, controls, strict=True):
+        if row["method"] != method or row.get("settings") != settings:
+            raise ValueError("unexpected wide study control")
+        window, faces = _window_and_faces(row, grid)
+        if method != "joint" and np.trapezoid(faces.sum(axis=1), grid) > ceiling:
+            raise ValueError("disk estimate exceeds the continuum ceiling")
+        spectra[method] = window, faces
+    joint, film = spectra.pop("joint")
+    disk, faces = spectra["disk"]
+    loss = float(np.sum(batch["E_start_keV"] - batch["E_end_keV"]) * 1000)
+    report = _passage_report(header["electron_id"], loss, joint, spectra)
+    # The older six-path reports numbered primaries from one. Here the
+    # native electron_id identifies a path within a 256-primary transport.
+    report["electron_id"] = report.pop("primary")
+    film, faces = film / _GRID[:, None], faces / _GRID[:, None]
+    report.update(
+        transverse=header["transverse"],
+        radius_um=header["radius_um"],
+        within_window_limits=header["transverse"] <= 0.30 and header["radius_um"] <= 0.20,
+        disk_bound_eV=ceiling,
+        quadrature={row["method"]: _wide_quadrature(row) for row in rows[:2]},
+        joint_over_disk_17=_compare(_GRID[::2], joint[::2], disk[::2]),
+        hemisphere_photons_percent=_percent(
+            np.trapezoid(film, _GRID, axis=0), np.trapezoid(faces, _GRID, axis=0)
+        ).tolist(),
+    )
+    return report, (joint, disk, film, faces)
+
+
+def _wide_sample(pairs):
+    """Estimate sampling uncertainty on just the six prespecified incident IDs."""
+    joint, disk, film, faces = np.stack(pairs, axis=1)
+    prediction, reference = (_readout(_GRID, s, native=True) for s in (joint, disk))
+    return dict(
+        photons=_paired_bands(joint, disk),
+        hemisphere_photons=_paired_bands(film, faces),
+        absorbed_J={
+            name: _paired_values(
+                np.asarray(prediction[name]["absorbed_J"]),
+                np.asarray(reference[name]["absorbed_J"]),
+            )
+            for name in reference
+        },
+    )
+
+
+def wide_disk_report(paths):
+    """Replay job 25672 in task order, independently of shell glob ordering."""
+    logs = {}
+    for path in paths:
+        records = _records(path, _WIDE_REVISION)
+        if len(records) != 4:
+            raise ValueError("expected a complete wide passage log")
+        header = records[0]
+        key = header["kinetic_eV"] / 1000, header["electron_id"]
+        if key in logs or key not in _WIDE_PATHS:
+            raise ValueError(f"unexpected or duplicate wide passage {key}")
+        logs[key] = records
+    if logs.keys() != set(_WIDE_PATHS):
+        raise ValueError("expected the complete set of wide passage logs")
+
+    by_keV = {}
+    for energy in sorted({e for e, _ in _WIDE_PATHS}):
+        _, segments = _silica_pass(0.001, 256, seed=29, energy_keV=energy)
+        sample, stress, pairs = [], [], []
+        for task, (kinetic, primary) in enumerate(_WIDE_PATHS):
+            if kinetic != energy:
+                continue
+            report, spectra = _wide_pair(task, logs[energy, primary], segments)
+            if primary < 6:
+                sample.append(report)
+                pairs.append(spectra)
+            else:
+                stress.append(report)
+        by_keV[energy] = dict(sample=dict(passages=sample, **_wide_sample(pairs)), stress=stress)
+    return dict(
+        revision=_WIDE_REVISION,
+        records_sha256=canonical_json_digest([logs[key] for key in _WIDE_PATHS]),
+        seed=29,
+        population=256,
+        medium_digest=_constant_disk().digest,
+        bounds_um=_BOUNDS_UM,
+        distances_um=_DISTANCES_UM,
+        hemisphere_columns=["downstream", "upstream"],
+        by_keV=by_keV,
+    )
+
+
 def _direct_report(path, native, samples, refined, disks=None):
     rows = _records(path, _SOMMERFELD_REVISION)
     controls = {
@@ -937,6 +1085,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sommerfeld", action="store_true")
     mode.add_argument("--wide-passage", type=int, choices=range(len(_WIDE_PATHS)))
+    mode.add_argument("--wide-logs", type=Path, nargs=len(_WIDE_PATHS), metavar="LOG")
     mode.add_argument("--bent", type=int, choices=range(7))
     mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
     mode.add_argument("--constant-logs", type=Path, nargs=6, metavar="LOG")
@@ -961,6 +1110,8 @@ if __name__ == "__main__":
     if args.wide_passage is not None:
         for record in _wide_passage(args.wide_passage):
             print(json.dumps(record, allow_nan=False), flush=True)
+    elif args.wide_logs:
+        print(json.dumps(wide_disk_report(args.wide_logs), indent=2, allow_nan=False))
     elif args.bent is not None or args.constant_disk is not None:
         for record in _bent_study(
             args.constant_disk or args.bent,

@@ -7,6 +7,10 @@ import pytest
 
 from checks import cherenkov_rectangle_692 as study
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+from pyrite.montecarlo.spectrum._cherenkov_plane import (
+    _joint_downstream_spectrum,
+    _joint_window_spectrum,
+)
 
 
 def test_signed_flux_is_never_clipped():
@@ -626,3 +630,138 @@ def test_deflection_probe_samples_both_sides_of_threshold(monkeypatch):
             study._verified_row(fft, study._GRID), study._verified_row(base, study._GRID)
         )
         assert len(study._verified_row(refined, study._GRID[::2])) == 17
+
+
+@pytest.fixture
+def wide_logs(tmp_path, monkeypatch):
+    # Two different 256-electron transports. Reuse their rows for the
+    # malformed-log cases, with no Maxwell solves in this regression.
+    captures = {
+        energy: study._silica_pass(0.001, 256, seed=29, energy_keV=energy) for energy in (175, 230)
+    }
+    monkeypatch.setattr(study, "_silica_pass", lambda *a, energy_keV, **kw: captures[energy_keV])
+
+    def joint(medium, energy, nodes, padding, *, batch):
+        primary = int(batch["electron_id"][0])
+        sign = 1 if batch["E_start_keV"].max() == 175 else -1
+        shift = sign * primary / 100 if primary < 6 else 0.25
+        return [(1 + shift) * energy**2, (1 - shift) * energy**2]
+
+    def disk(e, n, legs, betas, **settings):
+        value = 1 if settings["order"] == 40 else 1.25
+        return [value * e**2, value * e**2], [0.001 * e, 0.002 * e]
+
+    # The hemispheres carry energy per eV. Dividing by photon energy
+    # before integration makes the disk photon spectra constant.
+    def faces(path, medium, grid, **settings):
+        return np.tile([0.0009, 0.001], (len(grid), 1))
+
+    monkeypatch.setattr(study, "_propagating", joint)
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    monkeypatch.setattr(study, "_joint_face_spectrum", faces)
+
+    paths = [tmp_path / f"wide-{task}" for task in range(28)]
+    for task, path in enumerate(paths):
+        _write_wide_log(path, study._wide_passage(task))
+    return paths
+
+
+def _write_wide_log(path, rows, revision=study._WIDE_REVISION):
+    path.write_text(revision + "\n" + "\n".join(map(json.dumps, rows)))
+
+
+def test_wide_replay_keeps_deflection_controls_out_of_sampling_errors(wide_logs):
+    report = study.wide_disk_report(wide_logs[::-1])
+    json.dumps(report, allow_nan=False)
+    # Trapezoid bias for the quadratic is band width times step²/6.
+    coarse, fine = (7.875 + 1.5 * (1.5 / intervals) ** 2 / 6 for intervals in (16, 32))
+    for energy, sign in ((175, 1), (230, -1)):
+        result = report["by_keV"][energy]
+        sample = result["sample"]
+        assert [p["electron_id"] for p in sample["passages"]] == list(range(6))
+        assert len(result["stress"]) == 8
+        assert sum(p["within_window_limits"] for p in result["stress"]) == (
+            5 if energy == 175 else 6
+        )
+        paired = sample["photons"]
+        assert paired["mean_percent"] == pytest.approx([2.5 * sign, -2.5 * sign])
+        assert paired["difference_sem"] == pytest.approx([fine * 0.01 * np.sqrt(3.5 / 6)] * 2)
+        for pulse in ("ramp", "triangle"):
+            reading = sample["absorbed_J"][pulse]
+            assert reading["mean_percent"] == pytest.approx(paired["mean_percent"])
+            relative_sem = np.array(reading["difference_sem"]) / reading["reference_mean"]
+            np.testing.assert_allclose(relative_sem, 0.01 * np.sqrt(3.5 / 6))
+        assert sample["hemisphere_photons"]["reference_mean"] == pytest.approx([0.0015, 0.003])
+        assert sample["hemisphere_photons"]["mean_percent"] == pytest.approx([-10, -50])
+        control = result["stress"][0]
+        assert control["disk_bound_eV"] == 4.60
+        assert control["joint_over_disk"]["band_percent"] == pytest.approx([25, -25])
+        assert control["joint_over_disk_17"]["band_percent"] == pytest.approx([25, -25])
+        for method in ("joint", "disk"):
+            shift = control["quadrature"][method]["photons_17_over_33_percent"]
+            np.testing.assert_allclose(shift, 100 * (coarse / fine - 1))
+        refined = control["controls"]["refined"]["window"]
+        assert refined["band_percent"] == pytest.approx([-20, -20])
+
+
+def test_wide_replay_verifies_paths_spectra_and_feedback(wide_logs):
+    paths = wide_logs
+    with pytest.raises(ValueError, match="complete"):
+        study.wide_disk_report(paths[:-1])
+    with pytest.raises(ValueError, match="duplicate"):
+        study.wide_disk_report([paths[1], *paths[1:]])
+
+    header, fft, base, fine = list(study._wide_passage(0))
+    path = paths[0]
+    _write_wide_log(path, [header, fft, base, fine], study._BENT_REVISION)
+    with pytest.raises(ValueError, match="revision"):
+        study.wide_disk_report(paths)
+    _write_wide_log(path, [header, fft, base])
+    with pytest.raises(ValueError, match="complete"):
+        study.wide_disk_report(paths)
+    _write_wide_log(path, [header, fft, base, dict(fine, settings=base["settings"])])
+    with pytest.raises(ValueError, match="control"):
+        study.wide_disk_report(paths)
+    _write_wide_log(path, [header, fft, dict(base, hemispheres_eV_per_eV=[[2, 2]] * 33), fine])
+    with pytest.raises(ValueError, match="ceiling"):
+        study.wide_disk_report(paths)
+    _write_wide_log(path, [header, fft, base, dict(fine, hemispheres_eV_per_eV=[[1, 0]] * 17)])
+    with pytest.raises(ValueError, match="hemisphere"):
+        study.wide_disk_report(paths)
+    header["track"]["r_mid"][0][2] += 1e-6
+    _write_wide_log(path, [header, fft, base, fine])
+    with pytest.raises(ValueError, match="passage"):
+        study.wide_disk_report(paths)
+
+
+@pytest.mark.parametrize(
+    ("task", "prediction", "reference", "downstream"),
+    [
+        (
+            9,
+            [0.000199953073221265, 0.000129442603508423],
+            [0.000201041633215869, 0.000133712917854301],
+            0.000982868824510028,
+        ),
+        (
+            21,
+            [0.000579937624647864, 0.000403433715672912],
+            [0.000584196222272527, 0.000412820488936720],
+            0.00301530608927194,
+        ),
+    ],
+)
+def test_wide_window_extrema_against_finite_disk(task, prediction, reference, downstream):
+    # Job 25672 at 13c279ea3799. Largest sampled window discrepancy at
+    # each incident energy for transverse <= 0.30 and radius <= 0.20 µm.
+    header, path, _, _, medium = study._wide_inputs(task)
+    assert header["transverse"] <= 0.30 and header["radius_um"] <= 0.20
+    energy = np.array([1.875])
+    windows = [_joint_window_spectrum(path, medium, energy, distance_um=d)[0] for d in (1, 2)]
+    # The full downstream estimate is for the film. Pin its normalization
+    # in eV/eV without imposing the disk window accuracy target on it.
+    face = _joint_downstream_spectrum(path, medium, energy)
+    np.testing.assert_allclose(face * energy, downstream, rtol=1e-6, atol=0)
+    # Allow one ppm for platform variation of the same film quadrature.
+    np.testing.assert_allclose(windows, prediction, rtol=1e-6, atol=0)
+    np.testing.assert_allclose(windows, reference, rtol=0.05, atol=0)
