@@ -423,6 +423,7 @@ def test_constant_index_study_uses_one_response_for_both_fields(monkeypatch):
         next(study._bent_study(0, constant=True))
 
 
+@pytest.mark.slow
 def test_screened_constant_disk_against_bent_maxwell(record_property):
     # Primary 5 gave the largest spectral discrepancy in the dispersive
     # study. Keep its path and windows, change both fields to n=1.46.
@@ -443,6 +444,12 @@ def test_screened_constant_disk_against_bent_maxwell(record_property):
         [study._bent_disk(e, 1.46, legs, speeds, order=32, cut=4, mmax=3, window=24) for e in grid]
     ).transpose(1, 0, 2)
     joint = np.array([study._propagating(medium, e, 128, 4, batch=batch) for e in grid])
+    # Job 25654_5, b13cc0dc7a03. Pin the base solve at the largest
+    # observed spectral discrepancy (1.875 eV). As for 25644_5, allow
+    # 0.1% for lower mode order at the same transverse cutoff.
+    assert grid[1] == 1.875
+    np.testing.assert_allclose(disk[1], [0.000616799132832, 0.000440011025083], rtol=0.001)
+    np.testing.assert_allclose(hemispheres[1], [0.003145311888, 0.00042113781346], rtol=0.001)
     assert np.all(hemispheres > 0) and np.all(disk > 0)
     estimate = np.trapezoid(hemispheres.sum(axis=1), grid)
     record_property("disk_estimate_eV", float(estimate))
@@ -457,3 +464,40 @@ def test_screened_constant_disk_against_bent_maxwell(record_property):
             f"error_{len(grid[::step])}_percent", study._percent(prediction, reference).tolist()
         )
         np.testing.assert_allclose(prediction, reference, rtol=0.05, atol=0)
+
+
+def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, tmp_path):
+    def disk(e, n, legs, betas, **settings):
+        return [e, 2 * e], [0.001, 0.002]
+
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    monkeypatch.setattr(study, "_propagating", lambda medium, e, *a, **kw: [1.01 * e, 1.98 * e])
+
+    def write(path, rows):
+        path.write_text(study._CONSTANT_REVISION + "\n" + "\n".join(map(json.dumps, rows)))
+
+    paths = []
+    for primary in range(1, 7):
+        path = tmp_path / f"constant{primary}.out"
+        records = list(study._bent_study(primary, constant=True))
+        write(path, records)
+        paths.append(path)
+
+    report = study.constant_disk_report(paths)
+    np.testing.assert_allclose(report["joint_over_disk"]["mean_percent"], [1, -1])
+    assert report["passages"][3]["disk_estimate_eV"] == pytest.approx(0.0045)
+    assert len(report["passages"][3]["controls"]) == 6
+    with pytest.raises(ValueError, match="passage"):
+        study.constant_disk_report(paths[::-1])
+    write(path, records[:-1])
+    with pytest.raises(ValueError, match="complete"):
+        study.constant_disk_report(paths)
+    # A correctly integrated spectrum can still contradict the analytic ceiling.
+    excessive = dict(records[2], hemispheres_eV_per_eV=[[2, 2]] * 33, radiated_eV=[3, 3])
+    write(path, [*records[:2], excessive, *records[3:]])
+    with pytest.raises(ValueError, match="continuum ceiling"):
+        study.constant_disk_report(paths)
+    for field in ("disk_bound_eV", "medium_digest"):
+        write(path, [dict(records[0], **{field: None}), *records[1:]])
+        with pytest.raises(ValueError, match="passage"):
+            study.constant_disk_report(paths)

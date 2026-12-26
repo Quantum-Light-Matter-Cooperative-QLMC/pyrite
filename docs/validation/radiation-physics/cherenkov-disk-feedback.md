@@ -268,3 +268,49 @@ between samples. The tolerances bound series and interpolation errors.
 No measured yield or hardware parity enters the comparison.
 
 **Verdict** — rederived for the prescribed disk and band.
+
+## Six crossings at constant index
+
+Job 25654 ran `--constant-disk` for primaries 1–6 at revision
+`b13cc0dc7a03` on the lab CPU partition. Use the same seed-11 electron
+paths, 2 µm radius disk, 1 µm thickness, rectangular windows and solver
+settings as the [bent disk study](cherenkov-bent-disk.md#six-transported-crossings).
+Both solvers now use the synthetic lossless index 1.46 throughout
+1.5–3 eV. The analytic screen checks the path and optical input before
+either solver runs. Replay the six complete logs in primary order.
+
+```bash
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --constant-logs slurm-25654_[1-6].out
+```
+
+The two hemisphere integrals together gave 0.006905–0.006932 eV per
+passage at 33 energy points. The independent 4.60 eV ceiling was at most
+0.948% of the corresponding continuous loss. Only the ceiling enters
+the feedback screen. The difference between the estimate and the ceiling
+leaves room for unresolved spectral structure.
+
+Compare the propagating joint prediction with the signed Maxwell window
+flux on each identical path. The two yield columns below are in millionths
+of a photon per incident electron. Each uncertainty is the standard error
+across six histories, with differences paired before averaging. The last
+column divides the mean difference by the disk mean.
+
+| Distance beyond exit | Disk mean ± SEM | Joint minus disk ± SEM | Relative difference |
+|---|---:|---:|---:|
+| 1 µm | 998.12 ± 11.35 | −0.602 ± 0.186 | −0.060% |
+| 2 µm | 752.63 ± 2.45 | −2.447 ± 0.016 | −0.325% |
+
+All six integrated window comparisons stayed within 0.331%. The largest
+sampled spectral difference was −2.106% on primary 5 at 1.875 eV on the
+farther plane. Changing from 17 to 33 energies moved the mean band
+comparisons by less than 0.024 percentage points and the disk energy
+estimates by less than 0.0071%. At the 17 shared energies the combined
+solver refinement changed individual window spectra by less than 0.030%
+and integrated window yields by less than 0.0010%. The extra controls
+on primary 4 isolated the largest spectral shift to the transverse cutoff.
+
+These six paths meet the 5% study target. The energy argument does not
+bound the error of the propagating approximation for other paths or
+apertures. Applying the constant-index ceiling to the earlier dispersive
+silica calculation would require a separate proof.

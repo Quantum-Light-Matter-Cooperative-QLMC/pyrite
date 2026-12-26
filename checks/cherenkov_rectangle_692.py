@@ -9,6 +9,7 @@ Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
+Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
 Use --sommerfeld remotely to match the six transported paths by direct quadrature.
 Add --native LOG for transported-path sensitivity from fad8670afa44.
 With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
@@ -511,16 +512,21 @@ _BENT_REVISION = "c7307778b11269ab3b2ec071f099a5196592c7f7"
 
 def _disk_log(path, primary):
     rows = _records(path, _BENT_REVISION)
-    controls = list(_disk_controls(primary))
-    if len(rows) != 1 + len(controls):
-        raise ValueError("expected complete bent disk controls")
+    spectra = _disk_spectra(rows[1:], primary)
     header = next(_bent_study(primary))
     extra = {
         key: header[key] for key in ("seed", "primary", "cells", "soft_loss_eV", "min_kinetic_eV")
     }
     _verify_header(rows[0], _GRID, **extra)
+    return spectra
+
+
+def _disk_spectra(rows, primary):
+    controls = list(_disk_controls(primary))
+    if len(rows) != len(controls):
+        raise ValueError("expected complete bent disk controls")
     result = {}
-    for row, (name, grid, settings) in zip(rows[1:], controls, strict=True):
+    for row, (name, grid, settings) in zip(rows, controls, strict=True):
         if row["method"] != name or row["settings"] != settings:
             raise ValueError("unexpected bent disk control")
         window = _verified_row(row, grid)
@@ -565,37 +571,79 @@ def _disk_report(paths, joint, film, samples, refined):
         }
         loss = float(np.sum(path["E_start_keV"] - path["E_end_keV"]) * 1000)
         ceiling = _lossless_film_bound_eV(path, medium, thickness_mm=0.001)
-        window, total = log["disk"]
-        energy = float(np.trapezoid(total, _GRID))
-        controls = {}
-        for name, (other, other_total) in log.items():
-            if name == "disk":
-                continue
-            step = (len(_GRID) - 1) // (len(other) - 1)
-            grid = _GRID[::step]
-            controls[name] = dict(
-                window=_compare(grid, window[::step], other),
-                energy_percent=float(
-                    _percent(np.trapezoid(total[::step], grid), np.trapezoid(other_total, grid))
-                ),
-                energy_peak_abs_percent=float(np.max(abs(_percent(total[::step], other_total)))),
-            )
         reports.append(
             dict(
-                primary=primary + 1,
-                soft_loss_eV=loss,
+                **_passage_report(primary + 1, loss, joint[primary], log),
                 film_bound_eV=ceiling,
-                disk_estimate_eV=energy,
-                disk_percent_loss=100 * energy / loss,
-                energy_17_over_33_percent=float(
-                    _percent(np.trapezoid(total[::2], _GRID[::2]), energy)
-                ),
-                joint_over_disk=_compare(_GRID, joint[primary], window),
-                disk_over_film=_compare(_GRID, window, film[primary]),
-                controls=controls,
+                disk_over_film=_compare(_GRID, log["disk"][0], film[primary]),
             )
         )
     return dict(result, passages=reports)
+
+
+def _passage_report(primary, loss, joint, log):
+    window, total = log["disk"]
+    energy = float(np.trapezoid(total, _GRID))
+    controls = {}
+    for name, (other, other_total) in log.items():
+        if name == "disk":
+            continue
+        step = (len(_GRID) - 1) // (len(other) - 1)
+        grid = _GRID[::step]
+        controls[name] = dict(
+            window=_compare(grid, window[::step], other),
+            energy_percent=float(
+                _percent(np.trapezoid(total[::step], grid), np.trapezoid(other_total, grid))
+            ),
+            energy_peak_abs_percent=float(np.max(abs(_percent(total[::step], other_total)))),
+        )
+    return dict(
+        primary=primary,
+        soft_loss_eV=loss,
+        disk_estimate_eV=energy,
+        disk_percent_loss=100 * energy / loss,
+        energy_17_over_33_percent=float(_percent(np.trapezoid(total[::2], _GRID[::2]), energy)),
+        joint_over_disk=_compare(_GRID, joint, window),
+        controls=controls,
+    )
+
+
+_CONSTANT_REVISION = "b13cc0dc7a03a2cc578752cd9b9fae134a9c0d6a"
+
+
+def constant_disk_report(paths):
+    """Compare the screened constant-index passages, independent of silica logs."""
+    if len(paths) != 6:
+        raise ValueError("expected six constant-index disk logs")
+    joint, disk, passages = [], [], []
+    for primary, path in enumerate(paths, 1):
+        rows = _records(path, _CONSTANT_REVISION)
+        header = next(_bent_study(primary, constant=True))
+        if not rows or rows[0] != json.loads(json.dumps(header)):
+            raise ValueError("unexpected constant disk passage, response or bound")
+        expected = dict(method="joint", nodes=128, fft_padding=4)
+        if len(rows) < 2 or any(rows[1].get(k) != v for k, v in expected.items()):
+            raise ValueError("missing matched joint spectrum")
+        fft = _verified_row(rows[1], _GRID)
+        spectra = _disk_spectra(rows[2:], primary)
+        passage = _passage_report(primary, header["soft_loss_eV"], fft, spectra)
+        if passage["disk_estimate_eV"] > header["disk_bound_eV"]:
+            raise ValueError("disk estimate exceeds the continuum ceiling")
+        passages.append(dict(passage, disk_bound_eV=header["disk_bound_eV"]))
+        joint.append(fft)
+        disk.append(spectra["disk"][0])
+    predictions, references = np.stack(joint), np.stack(disk)
+    return dict(
+        revision=_CONSTANT_REVISION,
+        passages=passages,
+        joint_over_disk=_paired_bands(predictions, references),
+        mean_spectra=[
+            _compare(
+                _GRID[::step], predictions.mean(axis=0)[::step], references.mean(axis=0)[::step]
+            )
+            for step in (2, 1)
+        ],
+    )
 
 
 def _direct_report(path, native, samples, refined, disks=None):
@@ -706,6 +754,7 @@ if __name__ == "__main__":
     mode.add_argument("--sommerfeld", action="store_true")
     mode.add_argument("--bent", type=int, choices=range(7))
     mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
+    mode.add_argument("--constant-logs", type=Path, nargs=6, metavar="LOG")
     mode.add_argument("--refine", action="store_true")
     mode.add_argument("--compare", type=Path, metavar="LOG")
     parser.add_argument("--refinement", type=Path, metavar="LOG")
@@ -726,6 +775,8 @@ if __name__ == "__main__":
             args.constant_disk or args.bent, constant=bool(args.constant_disk)
         ):
             print(json.dumps(record, allow_nan=False), flush=True)
+    elif args.constant_logs:
+        print(json.dumps(constant_disk_report(args.constant_logs), indent=2, allow_nan=False))
     elif args.compare:
         print(
             json.dumps(
