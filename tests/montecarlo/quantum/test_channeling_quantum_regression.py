@@ -1,4 +1,4 @@
-"""Independent closed-form oracles for bounded two-time source research."""
+"""Analytic and external oracles for bounded two-time source research."""
 
 import numpy as np
 import pytest
@@ -55,6 +55,58 @@ def test_complex_current_cross_terms_are_retained():
     np.testing.assert_allclose(
         spectral_quadratic_form(result, [2 / 3], amplitudes=amplitudes), 0, atol=1e-14
     )
+
+
+def test_ordered_three_level_correlations_match_qutip():
+    """Validation: cr-quantum-regression-correlation. Compare both orderings directly."""
+    qt = pytest.importorskip("qutip")
+    # Complex level mixing and a decay into a coherent superposition. The
+    # incident trace of 3/4 makes unintended state normalization observable.
+    h_eV = np.array([[0, 0.3j, 0], [-0.3j, 1, 0.5], [0, 0.5, 2.5]])
+    hbar_v_eV_ang = 2.0
+    jumps = [
+        np.array([[0, 0, 0.4], [0, 0, 0.3j], [0, 0, 0]]),
+        np.diag([0.2, -0.2, 0.1]),
+    ]
+    psi = np.array([1, 1j, -1]) / 2
+    rho = np.outer(psi, psi.conj())
+    currents = [
+        np.array([[0, 1, 0.2j], [0, 0, 0], [0, 0, 0]]),
+        np.array([[0, 0.2j, 0], [0.3j, 0, 1], [0, 0, 0]]),
+    ]
+    z = np.array([0.0, 0.25, 0.75, 1.5])
+    result = regression_correlation(h_eV, jumps, rho, currents, z, hbar_v_eV_ang=hbar_v_eV_ang)
+    np.testing.assert_allclose(result.trace, 0.75, rtol=0, atol=1e-14)
+    assert result.values[0, 0, 0, 1] == pytest.approx(-0.04j, abs=1e-14)
+
+    # QuTiP indexes the earlier depth and the delay. Its Hamiltonian is
+    # in inverse angstroms, the supplied jumps already in inverse sqrt(angstrom).
+    early, late = np.triu_indices(z.size)
+    delays, lag = np.unique(z[late] - z[early], return_inverse=True)
+    generator_h = qt.Qobj(h_eV / hbar_v_eV_ang)
+    collapse = [qt.Qobj(jump) for jump in jumps]
+    options = {"method": "dop853", "atol": 1e-12, "rtol": 1e-12, "normalize_output": False}
+    for a, b in np.ndindex(2, 2):
+        # G_ab(i,j) = <J_b†(z_j) J_a(z_i)>. Ask QuTiP for each time
+        # ordering instead of reconstructing one by Hermitian symmetry.
+        for reverse in (False, True):
+            reference = qt.correlation_2op_2t(
+                generator_h,
+                qt.Qobj(rho),
+                z,
+                delays,
+                collapse,
+                qt.Qobj(currents[b]).dag(),
+                qt.Qobj(currents[a]),
+                reverse=reverse,
+                options=options,
+            )
+            i, j = (late, early) if reverse else (early, late)
+            # Allow accumulated local error over two integrations and a
+            # three-level trace, including nearly cancelling cross terms.
+            np.testing.assert_allclose(
+                result.values[i, j, a, b], reference[early, lag], rtol=0, atol=2e-10
+            )
 
 
 def test_positive_energy_peak_and_finite_time_sinc_limit():
