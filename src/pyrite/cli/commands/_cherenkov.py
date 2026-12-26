@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import click
 
@@ -29,7 +30,7 @@ _REMOTE = {"remote_target", "target", "no_sync", "deployment", "wait", "detach"}
 
 
 def check_options(explicit, remote, output_format):
-    allowed = _COMMON | (_REMOTE if remote else {"checkpoint_dir"})
+    allowed = _COMMON | (_REMOTE if remote else {"checkpoint_dir", "progress_file"})
     incompatible = [flag for name, flag in explicit.items() if name not in allowed]
     if incompatible:
         raise click.UsageError("--cherenkov does not support " + ", ".join(incompatible))
@@ -144,16 +145,23 @@ def _readout(results):
     return dict(cherenkov=config, records=sorted(rows, key=lambda row: int(row["seed"])))
 
 
-def _execute(plan, checkpoint, capture, cache):
+def _execute(plan, checkpoint, capture, cache, progress_file):
     from ..._backend import BACKEND
     from ...montecarlo.transport.precision import precision_provenance
+    from ...runs._material_progress import MaterialProgress
     from ...runs.run import run_sweep
 
+    meter = MaterialProgress(
+        SimpleNamespace(progress_file=progress_file, no_progress=True), "sio2", len(plan.cases)
+    )
+    meter.set_checkpoint_stem(plan.stem, checkpoint.parent)
     computed = 0
 
     def count(_case):
         nonlocal computed
         computed += 1
+        if progress_file is not None:
+            meter.note_case(_case)
 
     results = {}
     read, write = cache
@@ -163,28 +171,37 @@ def _execute(plan, checkpoint, capture, cache):
         # A fresh run restarts the checkpoint before the usual todo check.
         # Refuse a conflicting capture before discarding any existing result.
         preflight_capture(capture, plan.cases, plan.cases)
-    complete = run_sweep(
-        plan.cases,
-        results,
-        checkpoint_path=checkpoint,
-        dataset_identity=plan.identity,
-        max_workers=0,
-        progress=False,
-        resume=read,
-        cache_read=read,
-        cache_write=write,
-        content_key_fn=plan.content_key,
-        on_case=count,
-        trajectory_capture=capture,
-    )
-    if not complete:
-        raise RuntimeError(f"incomplete optical campaign at {checkpoint}")
-    return dict(
-        backend=BACKEND.name,
-        transport_precision=precision_provenance(BACKEND.name),
-        computed=computed,
-        **_readout(results),
-    )
+    meter.write_started()
+    try:
+        complete = run_sweep(
+            plan.cases,
+            results,
+            checkpoint_path=checkpoint,
+            dataset_identity=plan.identity,
+            max_workers=0,
+            progress=False,
+            resume=read,
+            cache_read=read,
+            cache_write=write,
+            content_key_fn=plan.content_key,
+            on_case=count,
+            on_progress=meter.record_progress,
+            on_activity=meter.record_activity if progress_file is not None else None,
+            trajectory_capture=capture,
+        )
+        if not complete:
+            raise RuntimeError(f"incomplete optical campaign at {checkpoint}")
+        output = dict(
+            backend=BACKEND.name,
+            transport_precision=precision_provenance(BACKEND.name),
+            computed=computed,
+            **_readout(results),
+        )
+    except Exception:
+        meter.write_failed()
+        raise
+    meter.finish("done")
+    return output
 
 
 def run_local(plan, options, cache):
@@ -210,7 +227,7 @@ def run_local(plan, options, cache):
                     records=[_case_row(case) for case in plan.cases],
                 )
             else:
-                payload.update(_execute(plan, checkpoint, capture, cache))
+                payload.update(_execute(plan, checkpoint, capture, cache, options["progress_file"]))
     except (OSError, TypeError, ValueError, RuntimeError, OverflowError) as exc:
         _fail(_RUN, exc, options["json_output"])
     _show(_RUN, payload, options["json_output"])

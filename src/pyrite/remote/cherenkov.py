@@ -27,9 +27,10 @@ cat > "$JOBDIR/cherenkov.json" <<'PYRITE_OPTICAL_INPUT' || exit 1
 {record}
 PYRITE_OPTICAL_INPUT
 echo "running sio2 since $(date -Is)" > "$JOBDIR/state"
-{config.shell_job_run()} pyrite run --cherenkov "$JOBDIR/cherenkov.json" --output json{flags} \\
+{config.shell_job_run()} pyrite run --cherenkov "$JOBDIR/cherenkov.json" --output json --progress-file "$JOBDIR/progress/sio2.json"{flags} \\
   >> "$JOBDIR/log" 2>&1 || exit $?
-echo "done $(date -Is)" > "$JOBDIR/state"
+echo "completed: sio2" >> "$JOBDIR/log"
+echo "done [1/1] $(date -Is)" > "$JOBDIR/state"
 """
 
 
@@ -79,6 +80,8 @@ def submit_cherenkov(
         f"job: {jobid}\nkind: run\nmaterials: sio2\nquick: False\n"
         f"checkpoint_stem: {stem}\nparameter_sha256: {digest}\n"
     )
+    if trajectories is not None:
+        metadata += f"trajectories: {capture_root(trajectories)}\n"
     upload = scripts._write_job_script_command(jobdir, metadata)
     if dry_run:
         report(f"# Code upload: {not no_sync} · wait and pull: {not detach}")

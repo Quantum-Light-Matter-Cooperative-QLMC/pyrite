@@ -140,7 +140,14 @@ def test_run_resume_and_inspect(tmp_path, disk):
     from pyrite.montecarlo.trajectories import read_trajectory_artifact
 
     root = tmp_path / "captures"
-    run = _json(_run(tmp_path, disk, "--trajectories", root, "-o", "json"))
+    progress = tmp_path / "progress" / "sio2.json"
+    run = _json(
+        _run(tmp_path, disk, "--trajectories", root, "--progress-file", progress, "-o", "json")
+    )
+    snapshot = json.loads(progress.read_text())
+    assert (snapshot["material"], snapshot["state"]) == ("sio2", "done")
+    assert snapshot["total_cases"] == snapshot["completed_new_cases"] == 2
+    assert snapshot["cached_cases"] == 0
     assert run["computed"] == 2
     assert (Path(run["checkpoint"]) / "optical.h5").is_file()
     assert run["cherenkov"] == disk["cherenkov"]
@@ -165,7 +172,11 @@ def test_run_resume_and_inspect(tmp_path, disk):
         )
     refused = _run(tmp_path, disk, "--recompute", "--trajectories", root, "-o", "json")
     assert "--overwrite-trajectories" in _json(refused, code=1)
-    resumed = _json(_run(tmp_path, disk, "-o", "json"))
+    resumed = _json(_run(tmp_path, disk, "--progress-file", progress, "-o", "json"))
+    snapshot = json.loads(progress.read_text())
+    assert snapshot["state"] == "done"
+    assert snapshot["cached_cases"] == 2
+    assert snapshot["completed_new_cases"] == 0
     assert resumed["computed"] == 0
     assert resumed["records"] == run["records"]
     args = ["checkpoint", "cherenkov", run["stem"], "--checkpoint-dir", tmp_path / "out"]

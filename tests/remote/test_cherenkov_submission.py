@@ -64,6 +64,11 @@ def test_pinned_preview_forwards_cuda_and_validated_inputs(disk, monkeypatch):
     assert "pyrite._device_launch cuda" in script
     assert "install --locked -e runtime-nvidia" in script
     assert "pyrite run --cherenkov" in script
+    assert '--progress-file "$JOBDIR/progress/sio2.json"' in script
+    assert (
+        "trajectories: /cluster/project/deployments/123456abcdef/pyrite-output/trajectories"
+        in script
+    )
     assert "/pyrite-output/trajectories" in script and "--recompute" in script
     assert "pyrite._entry.scan" not in script
     assert "sio2@cherenkov-" in script
@@ -92,7 +97,8 @@ def test_payload_roundtrip_through_bash(tmp_path, disk, monkeypatch):
     prefix = f"JOBDIR={config.shell_word(str(jobdir))}\nfake_run() {{ return 0; }}\n"
     subprocess.run(["bash"], input=prefix + payload, check=True, text=True)
     assert json.loads((jobdir / "cherenkov.json").read_text()) == data
-    assert (jobdir / "state").read_text().startswith("done")
+    assert (jobdir / "state").read_text().startswith("done [1/1]")
+    assert "completed: sio2" in (jobdir / "log").read_text().splitlines()
     failed = subprocess.run(
         ["bash"], input=prefix.replace("return 0", "return 17") + payload, text=True, check=False
     )
