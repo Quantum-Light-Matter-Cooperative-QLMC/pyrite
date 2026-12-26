@@ -122,8 +122,8 @@ def _validate_spectra(optical):
             raise ValueError(f"invalid optical {key} spectrum")
 
 
-def require_matching_optical_case(requested, stored) -> None:
-    """Bind an optical score to its charged histories across X-ray grid repairs."""
+def require_matching_optical_case(requested, stored, *, include_xray=False) -> None:
+    """Match charged histories for component joins and the entire case for reuse."""
     if requested.get("cherenkov") is None and stored.get("cherenkov") is None:
         return
     from ..montecarlo.trajectories import case_digest
@@ -142,6 +142,8 @@ def require_matching_optical_case(requested, stored) -> None:
     }
 
     def source_digest(case):
+        if include_xray:
+            return case_digest(case)
         return case_digest({k: v for k, v in case.items() if k not in xray_keys})
 
     if source_digest(requested) != source_digest(stored):

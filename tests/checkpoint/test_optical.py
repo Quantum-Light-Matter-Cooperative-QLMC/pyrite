@@ -295,6 +295,17 @@ def test_same_name_and_energy_do_not_override_optical_identity(tmp_path, source)
         )
 
 
+@pytest.mark.parametrize("field", ["E_grid_line", "E_grid_brem"])
+def test_retuned_optical_case_cannot_satisfy_original_request(tmp_path, field):
+    from pyrite.runs.run import run_sweep
+
+    case, _ = _inputs()
+    results = _records()
+    results["film"][230.0]["case"][field] = (100.0, 500.0, 100.0)
+    with pytest.raises(ValueError, match="optical checkpoint source"):
+        run_sweep([case], results, checkpoint_dir=tmp_path, progress=False)
+
+
 @pytest.mark.parametrize("defect", ["missing", "digest"])
 def test_wrong_optical_cas_blob_cannot_supply_a_result(tmp_path, defect):
     from pyrite.runs.run import run_sweep
@@ -357,7 +368,8 @@ def _artifact(tmp_path, case):
     )
 
 
-def test_replay_refuses_a_different_optical_checkpoint_source(tmp_path):
+@pytest.mark.parametrize("field", ["seed", "E_grid_line", "E_grid_brem"])
+def test_replay_refuses_a_different_optical_checkpoint_source(tmp_path, field):
     from pyrite.checkpoints import trajectory_scoring as scoring
 
     case, _ = _inputs()
@@ -365,7 +377,7 @@ def test_replay_refuses_a_different_optical_checkpoint_source(tmp_path):
     artifact = _artifact(tmp_path, case)
     plan = scoring.StemPlan("hopg", {"parameter_sha256": "a" * 64}, [artifact])
     assert scoring.score_stem(plan, tmp_path, max_segments=1).kept == 1
-    case["seed"] += 1
+    case[field] = case["seed"] + 1 if field == "seed" else (100.0, 500.0, 100.0)
     with pytest.raises(scoring.TrajectoryArtifactError, match="optical"):
         scoring.score_stem(plan, tmp_path, max_segments=1)
 
@@ -490,6 +502,48 @@ def test_optical_repair_rejects_mismatched_campaign_identity(tmp_path, sidecar):
     (tmp_path / sidecar).write_text(json.dumps(changed))
     with pytest.raises(ValueError, match="optical"):
         dataset_context(tmp_path, require_identity=True)
+
+
+@pytest.mark.parametrize("sidecar", [True, False])
+def test_profile_cannot_replace_a_missing_optical_campaign_identity(tmp_path, sidecar):
+    import json
+
+    from pyrite.checkpoints.recompute_defaults import dataset_context, optical_repair_key
+
+    path = tmp_path / ("alias" if sidecar else "sio2@cherenkov-0123456789ab")
+    path.mkdir()
+    if sidecar:
+        cases = dict(schema="cxr.case-manifest.v1", material="sio2", variant="cherenkov")
+        (path / "cases.json").write_text(json.dumps(cases))
+    with pytest.raises(ValueError, match="missing optical"):
+        dataset_context(path, catalog_profile="standard", require_identity=True)
+    with pytest.raises(ValueError, match="missing optical"):
+        optical_repair_key(path, _records(), {"brem_step_eV": 100.0})
+
+
+@pytest.mark.parametrize("field", ["E_grid", "E_grid_brem"])
+def test_optical_repair_checks_materialized_grids(tmp_path, monkeypatch, field):
+    import json
+
+    from pyrite.checkpoints.recompute_defaults import optical_repair_key
+
+    parameters = {"source_content_keys": ["a" * 64, "b" * 64]}
+    identity = dict(
+        material="sio2",
+        variant="cherenkov",
+        resolved_parameters=parameters,
+        parameter_sha256=canonical_json_digest(parameters),
+    )
+    (tmp_path / "meta.json").write_text(json.dumps({"dataset_identity": identity}))
+    # A one-energy replay has no cases.json and only a subset of the pinned keys.
+    monkeypatch.setattr("pyrite.api.source_content_key_fn", lambda: lambda case: "b" * 64)
+    results = _records()
+    key = optical_repair_key(tmp_path, results, {})
+    record = results["film"][230.0]
+    assert key(record["case"]) == "b" * 64
+    record[field][0] += 1.0
+    with pytest.raises(ValueError, match="grid"):
+        optical_repair_key(tmp_path, results, {})
 
 
 def test_optical_repairs_refuse_overlap_before_any_scoring():

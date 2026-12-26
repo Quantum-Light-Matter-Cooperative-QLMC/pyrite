@@ -44,7 +44,7 @@ def _validate_optical_reuse(cases, results, *, in_memory):
         record = results.get(case["name"], {}).get(case["E0_keV"])
         if record is None:
             continue
-        require_matching_optical_case(case, record.get("case", {}))
+        require_matching_optical_case(case, record.get("case", {}), include_xray=True)
         # Checkpoint loaders already validate their payloads, including in
         # low-retention mode where only metadata reaches this function.
         if in_memory:

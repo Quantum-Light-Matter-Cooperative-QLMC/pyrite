@@ -177,6 +177,10 @@ pyrite run --cherenkov disk.json --dry-run
 pyrite run --cherenkov disk.json --trajectories captures -o json
 ```
 
+Pass the file written by Python directly to `--cherenkov`. Rewriting
+decimal fields as integers (for example, `2.0` as `2`) changes the canonical
+measurement record and fails its identity check.
+
 Copy `payload.stem` from the JSON into `STEM`. With the bundled catalog,
 the following are representative values for this specific one-electron
 sample. The two voltages use the synthetic gain.
@@ -203,9 +207,10 @@ on `optical_energy_eV` and the pulse in `metadata["optical"]["optical_detected"]
 after parsing the JSON metadata.
 
 To regenerate **only the X-ray components** in place, use the same stem
-without a catalog profile. Each command uses the recorded grid and history
-count. The optical score stays unchanged. To change the number of primaries,
-edit the JSON request and run the complete campaign.
+without a catalog profile or grid overrides. Each command requires the
+recorded grids, history counts and transport tables. The optical score stays
+unchanged. If the tables changed or you want a different number of primaries,
+run the complete campaign again using the new settings.
 
 ```bash
 pyrite checkpoint recompute brem STEM --redo-all

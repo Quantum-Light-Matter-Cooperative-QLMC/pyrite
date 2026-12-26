@@ -493,14 +493,17 @@ def _manifest_save(checkpoint_path, results, dataset_identity=None, *, transport
     return _manifest_write(checkpoint_path, manifest)
 
 
-def _save_recomputed_checkpoint(checkpoint_path, results, *, components):
+def _save_recomputed_checkpoint(checkpoint_path, results, *, components, content_key_fn=None):
     """Atomically refresh a recomputed component and its CAS reachability data.
 
     CAS blobs land first, component and summary manifests next, and ``cases.json``
     last. A crash therefore never publishes a content-key reference before its
     blob or component exists.
     """
-    from ..campaign.profiles import case_content_key
+    if content_key_fn is None:
+        from ..campaign.profiles import case_content_key
+
+        content_key_fn = case_content_key
 
     path = Path(checkpoint_path)
     root = path.parent
@@ -512,7 +515,7 @@ def _save_recomputed_checkpoint(checkpoint_path, results, *, components):
             payload = _cas_payload_from_record(record)
             if not isinstance(case, dict) or not _valid_cas_payload(payload):
                 continue
-            key = case_content_key(case)
+            key = content_key_fn(case)
             _checkpoint_store.cas_save(str(case["crystal"]), key, root, payload)
             cases.append(case)
             keys_by_case_id[id(case)] = key

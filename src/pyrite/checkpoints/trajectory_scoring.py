@@ -273,7 +273,7 @@ def score_stem(
 def _check_optical_replay(artifact: TrajectoryArtifact, record: dict) -> None:
     """Do not skip scoring a different optical source under the same case name."""
     try:
-        require_matching_optical_case(artifact.case, record["case"])
+        require_matching_optical_case(artifact.case, record["case"], include_xray=True)
         source = record.get("source_trajectory")
         if artifact.case.get("cherenkov") is not None and source is not None:
             if source.get("sha256") != file_sha256(artifact.path):

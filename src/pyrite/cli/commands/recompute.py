@@ -198,8 +198,8 @@ def _reject_remote_local_options(ctx: click.Context, json_output: bool) -> None:
         "Recompute only brem backgrounds in existing checkpoints.\n\n"
         "Pass MATERIALS or --all, never both. Updates checkpoint files in place "
         "and skips records already at target unless --redo-all.\n\n"
-        "For a Cherenkov stem, omit --profile. Repairs keep the optical signal "
-        "and require the recorded history count."
+        "For a Cherenkov stem, omit --profile and grid overrides. Repairs keep "
+        "the optical signal and require the recorded history count and transport tables."
     ),
 )
 @click.argument(
@@ -432,8 +432,8 @@ def _cxr_cli_json(args):
         "Recompute only CXR spectra in existing checkpoints.\n\n"
         "Pass MATERIALS or --all, never both. Updates checkpoint files in place "
         "and skips records already at target unless --redo-all.\n\n"
-        "For a Cherenkov stem, omit --profile. Repairs keep the optical signal "
-        "and require the recorded history count."
+        "For a Cherenkov stem, omit --profile and grid overrides. Repairs keep "
+        "the optical signal and require the recorded history count and transport tables."
     ),
 )
 @click.argument(

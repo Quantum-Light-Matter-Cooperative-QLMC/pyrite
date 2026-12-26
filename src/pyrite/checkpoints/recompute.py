@@ -464,13 +464,18 @@ def repair_checkpoint(checkpoint_path, save_every=100, max_seconds=None, status=
     :func:`repair_brem_wide`. ``max_seconds``/``status`` thread the
     chunked-resubmission deadline through. Returns the repaired ``results`` dict
     (also usable directly in the notebook)."""
+    from .recompute_defaults import optical_repair_key
+
     if not _checkpoint_exists(checkpoint_path):
         print(f"no such checkpoint: {checkpoint_path}")
         return {}
     results = _checkpoint_load(checkpoint_path)
+    content_key_fn = optical_repair_key(checkpoint_path, results, kw)
 
     def save_cb(results):  # atomic; resumable on crash; keeps the sidecar manifest in step
-        _save_recomputed_checkpoint(checkpoint_path, results, components=("brem",))
+        _save_recomputed_checkpoint(
+            checkpoint_path, results, components=("brem",), content_key_fn=content_key_fn
+        )
 
     n = repair_brem_wide(
         results,
@@ -635,16 +640,22 @@ def recxr_checkpoint(
     saving every ``save_every`` records. Mirror of :func:`repair_checkpoint`.
     ``max_seconds``/``status`` thread the chunked-resubmission deadline through
     to :func:`repair_cxr_spec`."""
+    from .recompute_defaults import optical_repair_key
+
     if not _checkpoint_exists(checkpoint_path):
         print(f"no such checkpoint: {checkpoint_path}")
         return {}
     results = _checkpoint_load(checkpoint_path)
+    content_key_fn = optical_repair_key(checkpoint_path, results, kw)
+    if content_key_fn is not None:
+        kw["from_config"] = False
 
     def save_cb(results):
         _save_recomputed_checkpoint(
             checkpoint_path,
             results,
             components=("characteristic", "channeling", "transition", "line"),
+            content_key_fn=content_key_fn,
         )
 
     n = repair_cxr_spec(

@@ -58,6 +58,26 @@ def _stored_identity(meta, meta_path):
     return identity
 
 
+def _repair_metadata(checkpoint_path):
+    """A missing campaign manifest must not permit a profile-based repair."""
+    from ..campaign.profiles import variant_stem
+
+    meta_path, cases_path = _identity_files(checkpoint_path)
+    identity = _stored_identity(_json_object(meta_path), meta_path)
+    cases = _json_object(cases_path)
+    stem = Path(checkpoint_path).name.removesuffix(".pkl")
+    optical_stem = stem.rpartition("-")[0] == "sio2@cherenkov"
+    if optical_stem or (cases or {}).get("variant") == "cherenkov":
+        if not identity or identity.get("variant") != "cherenkov":
+            raise ValueError("missing optical campaign identity. Restore meta.json or rerun.")
+        if optical_stem and (
+            not {"material", "parameter_sha256"} <= identity.keys()
+            or stem != variant_stem(identity)
+        ):
+            raise ValueError("optical campaign identity disagrees with the checkpoint stem")
+    return identity, cases, cases_path
+
+
 def _optical_context(identity, cases, catalog_profile):
     """A portable disk run has no profile from which to borrow X-ray defaults."""
     from .._util.hashing import canonical_json_digest
@@ -68,7 +88,8 @@ def _optical_context(identity, cases, catalog_profile):
     if (
         identity.get("material") != "sio2"
         or not isinstance(parameters, dict)
-        or not parameters.get("source_content_keys")
+        or not isinstance(parameters.get("source_content_keys"), list)
+        or not parameters["source_content_keys"]
         or canonical_json_digest(parameters) != identity.get("parameter_sha256")
     ):
         raise ValueError("invalid optical checkpoint identity")
@@ -78,6 +99,57 @@ def _optical_context(identity, cases, catalog_profile):
     ):
         raise ValueError("checkpoint metadata disagrees on the optical campaign")
     return DatasetContext("sio2", None, True)
+
+
+def optical_repair_key(checkpoint_path, results, options):
+    """Preflight a portable campaign and pin its table-aware keys across saves.
+
+    Replay can restore only a subset of the original energies. Verify each
+    available case against the request, independently of HDF5 iteration order.
+    A partial replay need not have published a cases.json pointer table yet.
+    """
+    if not any(
+        record.get("case", {}).get("cherenkov") is not None
+        for by_energy in results.values()
+        for record in by_energy.values()
+    ):
+        return None
+    identity, cases, _ = _repair_metadata(checkpoint_path)
+    if not identity or identity.get("variant") != "cherenkov":
+        return None
+    _optical_context(identity, cases, options.get("catalog_profile"))
+    overrides = (
+        "brem_start_eV",
+        "brem_stop_eV",
+        "brem_step_eV",
+        "brem_nodes",
+        "cxr_start_eV",
+        "line_stop_eV",
+        "line_step_eV",
+    )
+    if options.get("profile_defaults") or any(options.get(key) is not None for key in overrides):
+        raise ValueError("optical campaigns require the recorded X-ray grids. Omit grid overrides.")
+
+    from .._energy_grid_encoding import decode_energy_grid
+    from ..api import source_content_key_fn
+    from ..results import records
+
+    source_key = source_content_key_fn()
+    expected = identity["resolved_parameters"]["source_content_keys"]
+
+    def checked_key(case):
+        key = source_key(case)
+        if key not in expected:
+            raise ValueError("optical source or table identity changed. Rerun the full campaign.")
+        return key
+
+    for record in records(results):
+        case = record["case"]
+        checked_key(case)
+        for field, axis in (("E_grid_line", "E_grid"), ("E_grid_brem", "E_grid_brem")):
+            if not np.array_equal(decode_energy_grid(case[field]), record.get(axis)):
+                raise ValueError(f"optical checkpoint disagrees with its stored {field} grid")
+    return checked_key
 
 
 def dataset_context(
@@ -92,10 +164,7 @@ def dataset_context(
     its reduced grid and history counts no longer exist, so a profile-aware
     recompute would silently retarget it onto the full grid.
     """
-    meta_path, cases_path = _identity_files(checkpoint_path)
-    meta = _json_object(meta_path)
-    cases = _json_object(cases_path)
-    identity = _stored_identity(meta, meta_path)
+    identity, cases, cases_path = _repair_metadata(checkpoint_path)
     material = identity.get("material") if identity else None
     if identity and legacy_tier(identity) == RETIRED_SURVEY_TIER:
         raise ValueError(

@@ -81,8 +81,8 @@ Usage: pyrite checkpoint recompute brem [OPTIONS] [MATERIALS]...
   Pass MATERIALS or --all, never both. Updates checkpoint files in place and skips
   records already at target unless --redo-all.
 
-  For a Cherenkov stem, omit --profile. Repairs keep the optical signal and require the
-  recorded history count.
+  For a Cherenkov stem, omit --profile and grid overrides. Repairs keep the optical
+  signal and require the recorded history count and transport tables.
 
 Options:
   -a, --all                  Recompute every checkpoint.
@@ -124,8 +124,8 @@ Usage: pyrite checkpoint recompute cxr [OPTIONS] [MATERIALS]...
   Pass MATERIALS or --all, never both. Updates checkpoint files in place and skips
   records already at target unless --redo-all.
 
-  For a Cherenkov stem, omit --profile. Repairs keep the optical signal and require the
-  recorded history count.
+  For a Cherenkov stem, omit --profile and grid overrides. Repairs keep the optical
+  signal and require the recorded history count and transport tables.
 
 Options:
   -a, --all                  Recompute every checkpoint.
