@@ -252,6 +252,71 @@ On the 1 MeV case the analog production pass was timed after #1390 and #1392 mad
 
 `reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
 
+### HOPG orientation pilots on CPU
+
+Keep analog scoring for the tested 1 µm HOPG scenes. At 30 and 300 keV,
+analog had the lowest projected cost for both line-band yield and Eagle XO
+charge across all seven orientation routes. The comparison used analog,
+cone splitting, roulette (floor 0.5) and both together. Each arm ran 128
+primaries per seed, with seed 0 for warm-up and seeds 1–16 paired across
+arms. Projected cost is mean run time times the across-seed sample
+variance. It assumes negligible bias and excludes offline detector analysis.
+
+The largest apparent window gain was 1.044× for split-only yield from
+4,500 to below 5,350 eV at 300 keV with quadrature roll and deterministic
+tilt. Its paired bootstrap 95% interval was 0.914–1.261×. Only two seeds
+produced copies. The windows were chosen using the same pilot spectra and
+can mix reflection families. These measurements do not establish a gain
+at equal precision or qualify individual line widths.
+
+Reproduce the four arms with `checks/orientation_roulette_1535.py` on the
+explicit 10 eV grid. Run `pixi run --locked python -m checks.orientation_observables_1535`
+on the saved JSON files for window moments and BN-coated Eagle XO charge
+from the saved line spectrum. This includes diffracted bremsstrahlung for
+the perfect-slab routes without mosaic tilt. The `--families` pilot records
+that contribution separately from basal and nonbasal CXR. The charge
+integrates the full bin means before exposure
+or acquisition noise. [Pilot settings and results](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1535)
+include the separate 5 MeV h-BN control, where rare events limit inference.
+
+### Measured stopping on CPU
+
+With joint history roll and tilt, analog reached the common precision
+targets fastest in all three 30 keV repeats. At 300 keV every arm reached
+the 128-seed cap without meeting the targets for the 002 and 004 RMS
+widths. All four arms met the other 29 targets at the cap.
+
+| Arm | 30 keV seconds to target (seeds) | 300 keV seconds to cap |
+| --- | ---: | ---: |
+| Analog | 23.73–28.08 (16–18) | 94.11–94.98 |
+| Split | 36.04–39.96 (16–17) | 94.49–95.77 |
+| Roulette | 36.46–46.43 (18–23) | 109.12–112.68 |
+| Combined | 53.95–85.32 (16–27) | 110.02–114.45 |
+
+Times include transport, scoring, five reflection replays, charge processing
+and stopping checks. Warm-up, calibration and file writing are excluded.
+Each independent seed supplies one measurement from 128 primaries.
+The width statistic averages the full-band RMS widths of individual runs.
+It includes orientation broadening and can differ from the width of the
+pooled spectrum.
+
+At 300 keV, the three seeds with the largest squared deviations from each
+arm and repeat's mean accounted for 32–63% of the sum of squared deviations
+for 002 and 50–61% for 004. Even omitting those three seeds separately for
+each width and recomputing the sample standard error on the remaining 125
+gave 2.44–3.29 times the 002 target (2.30 eV) and 2.57–3.49 times the 004
+target (4.33 eV). This sensitivity check leaves the stopping results
+unchanged. The large fluctuations also occurred with analog scoring.
+
+To reproduce the CPU measurements (array 25491, revision `fecb030ba`),
+run `python -m checks.orientation_observables_1535 --benchmark 300 --first-seed 145 --cap 128 --sha "$CODE_SHA" --out run.json`
+on the remote CPU target. Use first seeds 145, 273 and 401 at each energy
+in keV, with a separate output file per run. The benchmark sets each
+absolute standard error target to 2% of the analog mean on seeds 81–88
+and checks all targets after each seed from 16 onward. Repeated checks
+give no coverage guarantee. This outer benchmark leaves the production
+adaptive sampling restrictions in place.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.
