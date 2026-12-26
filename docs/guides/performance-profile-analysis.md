@@ -353,10 +353,15 @@ array copies with stacks enabled.
 
 Use [Memray](#find-the-allocations-behind-a-cpu-test-peak) for allocations
 live at the peak, process RSS for resident memory and a device trace for
-GPU timing. For the remote grid case above, prime the same test first and
-compare repeated runs with identical inputs and thread limits. Use plain
-run times for performance claims. Reports include local paths and source
-lines. Review them before sharing.
+GPU timing. Reports include local paths and source lines. Review them
+before sharing.
+
+Allow extra memory for profiling. In [four paired runs of the remote
+grid case](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2203),
+median peak process RSS rose from 443 MiB to 3.09 GiB with Scalene.
+Check the overhead on your workload before scaling up. Prime the same
+test first and compare repeated runs with identical inputs and thread
+limits. Use plain run times for performance claims.
 
 ## Understand memory recovery
 
