@@ -500,10 +500,9 @@ class Case(Mapping[str, Any]):
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Fields starting at transport_realization postdate the legacy layout.
-        for _ in range(11):
-            if state[-1] is not _ABSENT:
-                break
+        # The pre-transport_realization layout ends at cxr_source (88 slots).
+        # Preserve that entire prefix even when its last fields are absent.
+        while len(state) > 88 and state[-1] is _ABSENT:
             state.pop()
         return state
 

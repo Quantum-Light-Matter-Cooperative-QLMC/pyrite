@@ -153,16 +153,22 @@ def cached_optical(case, transport):
     if case.get("cherenkov") is None:
         return None
     validate_optical_execution(case)
+    # Directional copies may change the X-ray grid, never the beam, sample
+    # or optical measurement. Power in particular depends on the pulse rate.
+    key = (
+        case["cherenkov"]["digest"],
+        case["E0_keV"],
+        case["seed"],
+        case["Ne"],
+        physical_bunch_electrons(case),
+        case.get("rep_rate_hz"),
+    )
     if "_optical" not in transport:
         scorer = OpticalScorer(case)
         scorer.add(transport["segs"])
-        transport["_optical"] = scorer.result()
-    score = transport["_optical"]
-    if (
-        score["digest"] != case["cherenkov"]["digest"]
-        or score["n_incident"] != case["Ne"]
-        or score["electrons_per_pulse"] != physical_bunch_electrons(case)
-    ):
+        transport["_optical"] = (key, scorer.result())
+    cached_key, score = transport["_optical"]
+    if cached_key != key:
         raise ValueError("optical transport cached for different inputs")
     return score
 
@@ -195,7 +201,10 @@ class OpticalScorer:
         self.collected = xp.zeros_like(self.joint)
 
     def add(self, segments):
-        """Score a block of complete electron IDs, consecutive across blocks."""
+        """Score complete, consecutive electron IDs, squaring each passage once.
+
+        Validation: cherenkov-tr-component-accounting
+        """
         from ..._backend import xp
 
         rows = _host_rows(segments)

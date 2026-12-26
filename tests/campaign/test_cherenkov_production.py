@@ -58,9 +58,12 @@ def test_bound_configuration():
 
 
 def test_opt_in_case_and_ownership():
+    import pickle
+
     scene = _scene()
     case = build_case(scene)
     assert case["cherenkov"] == _configuration().to_record()
+    assert pickle.loads(pickle.dumps(case))["cherenkov"] == case["cherenkov"]
     assert case["rep_rate_hz"] == scene.beam.rep_rate_hz == 5000.0
     assert case["bunch_charge_pc"] == scene.beam.bunch_charge_pc == 1.0
     assert case["crystal"] == "sio2"
@@ -189,6 +192,28 @@ def test_saved_directions_and_live_agree(tmp_path):
         directional["optical"],
     ):
         assert score["content_sha256"] == reference["content_sha256"]
+
+
+def test_directional_cache_requires_the_same_beam_and_measurement():
+    from pyrite._cherenkov_config import optical_inputs
+    from pyrite.montecarlo.runner.cherenkov_emission import cached_optical
+    from tests.montecarlo.spectrum.test_cherenkov_plane import _passage
+
+    case = build_case(_scene(count=1))
+    medium, _ = optical_inputs(case["cherenkov"])
+    transport = {"segs": _passage(230, medium)}
+    score = cached_optical(case, transport)
+    assert cached_optical(case, transport) is score
+    for settings in (
+        {"rep_rate_hz": 1000.0},
+        {"seed": 12},
+        {"E0_keV": 175.0},
+        {"bunch_charge_pc": 2.0},
+        {"Ne": 2, "Ne_brem": 2},
+        {"cherenkov": _configuration(1).to_record()},
+    ):
+        with pytest.raises(ValueError, match="cached for different inputs"):
+            cached_optical({**case, **settings}, transport)
 
 
 def test_campaign_resumes_both_energies(tmp_path):
