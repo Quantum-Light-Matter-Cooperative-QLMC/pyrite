@@ -155,7 +155,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `cherenkov-joint-face-energy`
 
 - **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
-- **Code:** `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`, `montecarlo/spectrum/_cherenkov_accounting.py::_joint_face_energy`
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`, `montecarlo/spectrum/_cherenkov_accounting.py::{_joint_face_spectrum,_joint_face_energy}`
 - **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with the [downstream field normalization](radiation-physics/cherenkov-joint-slab-field.md).
 - **Status:** rederived
 - **Assumptions:** Laterally infinite homogeneous reciprocal film in vacuum, prescribed single primary electron, straight exterior legs, full specified band. No detector weighting or guided-mode contribution.

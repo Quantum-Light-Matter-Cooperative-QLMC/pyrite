@@ -473,6 +473,17 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
     monkeypatch.setattr(study, "_bent_disk", disk)
     monkeypatch.setattr(study, "_propagating", lambda medium, e, *a, **kw: [1.01 * e, 1.98 * e])
 
+    # Disk eV/eV are constant. Give the film the same total energy
+    # only after including its guide, with different forward/backward shares.
+    def faces(path, medium, grid, **kwargs):
+        return [0.0015, 0.0005] / grid[:, None]
+
+    def guided(path, *, energy_eV, **kwargs):
+        return np.array([0.00025, 0.00075]) / energy_eV
+
+    monkeypatch.setattr(study, "_joint_face_spectrum", faces)
+    monkeypatch.setattr(study, "_guided_spectrum", guided)
+
     def write(path, rows):
         path.write_text(study._CONSTANT_REVISION + "\n" + "\n".join(map(json.dumps, rows)))
 
@@ -485,6 +496,16 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
 
     report = study.constant_disk_report(paths)
     np.testing.assert_allclose(report["joint_over_disk"]["mean_percent"], [1, -1])
+    comparison = report["hemispheres"]
+    assert comparison["columns"] == ["downstream", "upstream"]
+    for count in (17, 33):
+        faces_report = comparison[f"film_over_disk_{count}"]
+        np.testing.assert_allclose(faces_report["photons"]["mean_percent"], [50, -75])
+        np.testing.assert_allclose(faces_report["energy_eV"]["reference_mean"], [0.0015, 0.003])
+        budget = comparison["budget_eV"][count]
+        assert budget["guided_mean"] == pytest.approx(0.0015)
+        assert budget["faces_over_disk"]["mean_percent"] == pytest.approx(-100 / 3)
+        assert budget["faces_and_guided_over_disk"]["mean_percent"] == pytest.approx(0, abs=1e-12)
     assert report["passages"][3]["disk_estimate_eV"] == pytest.approx(0.0045)
     assert len(report["passages"][3]["controls"]) == 6
     with pytest.raises(ValueError, match="passage"):
@@ -501,3 +522,21 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
         write(path, [dict(records[0], **{field: None}), *records[1:]])
         with pytest.raises(ValueError, match="passage"):
             study.constant_disk_report(paths)
+
+
+@pytest.mark.parametrize(
+    ("primary", "column", "disk_eV_per_eV", "expected_percent"),
+    [(2, 0, 0.003005208262755064, -3.473986), (4, 1, 0.000440157497019578, -76.932480)],
+)
+def test_constant_disk_hemisphere_extrema(primary, column, disk_eV_per_eV, expected_percent):
+    # Job 25654, b13cc0dc7a03, base disk solves at the largest sampled
+    # discrepancy on each side. The film misses substantial backward light.
+    _, segments = study._silica_pass(0.001, 6, seed=11)
+    path = study._passage_rows(segments, segments["electron_id"] == primary - 1)
+    grid = np.array([1.5, 1.828125, 3.0])
+    density = study._joint_face_spectrum(
+        path, study._constant_disk(), grid, thickness_mm=0.001, subdivisions=2, n_cos=32, n_phi=12
+    )
+    error = study._percent(grid[1] * density[1, column], disk_eV_per_eV)
+    # 0.001 percentage point for angular quadrature and rounding of the pin.
+    assert error == pytest.approx(expected_percent, abs=0.001)

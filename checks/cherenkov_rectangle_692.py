@@ -17,7 +17,7 @@ With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
 Add --disks LOG0 ... LOG6 to the direct replay for job 25644.
 
 Validation: cherenkov-bent-disk, cherenkov-film-feedback, cherenkov-disk-feedback
-Validation: cherenkov-sommerfeld-plane
+Validation: cherenkov-sommerfeld-plane, cherenkov-joint-face-energy, cherenkov-guided-spectrum
 Validation: cherenkov-disk-rectangle, cherenkov-finite-disk
 Validation: cherenkov-joint-slab-field, optical-instrument-observable
 """
@@ -31,9 +31,13 @@ import numpy as np
 from checks.cherenkov_readout_692 import _PLANE_SHA, _readout, _records, plane_report
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
-from pyrite.montecarlo.spectrum._cherenkov_accounting import _lossless_film_bound_eV
+from pyrite.montecarlo.spectrum._cherenkov_accounting import (
+    _joint_face_spectrum,
+    _lossless_film_bound_eV,
+)
 from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import _lossless_disk_bound_eV
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
+from pyrite.montecarlo.spectrum._cherenkov_guided import _guided_spectrum
 from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
 from tests.montecarlo.spectrum.test_cherenkov_bent_disk import _bent_disk
 from tests.montecarlo.spectrum.test_cherenkov_disk import _normal_passage
@@ -135,6 +139,16 @@ def _direct_controls(primary):
         yield "propagating_fine", dict(propagating=True, order=54, azimuths=160, window=36)
 
 
+def _passage_rows(segments, selection):
+    """Select a single primary from the row arrays of the seed-11 transport."""
+    shape = segments["electron_id"].shape
+    return {
+        key: value[selection]
+        for key, value in segments.items()
+        if getattr(value, "shape", ())[:1] == shape
+    }
+
+
 def _sommerfeld():
     """Recompute the joint FFT and direct references on each identical path."""
     medium, segments = _silica_pass(0.001, 6, seed=11)
@@ -149,11 +163,7 @@ def _sommerfeld():
             if upstream:
                 raise ValueError("expected a forward crossing")
             legs = _history_legs(rows, order, 2)
-            batch = {
-                key: value[order]
-                for key, value in segments.items()
-                if getattr(value, "shape", ())[:1] == rows.electron_id.shape
-            }
+            batch = _passage_rows(segments, order)
             fft = [_propagating(medium, e, 128, 4, batch=batch) for e in _GRID]
             yield _record(_GRID, fft, primary=primary, method="joint", nodes=128, fft_padding=4)
         for name, settings in _direct_controls(primary):
@@ -201,11 +211,7 @@ def _bent_study(primary, *, constant=False):
         loss = float(np.sum(rows.kinetic_start_keV[order] - rows.kinetic_end_keV[order]) * 1000)
         minimum = float(np.min(rows.kinetic_end_keV[order]) * 1000)
         if constant:
-            batch = {
-                key: value[order]
-                for key, value in segments.items()
-                if getattr(value, "shape", ())[:1] == rows.electron_id.shape
-            }
+            batch = _passage_rows(segments, order)
             header["disk_bound_eV"] = _lossless_disk_bound_eV(
                 batch, medium, thickness_mm=0.001, radius_mm=0.002
             )
@@ -444,9 +450,9 @@ def _path_sensitivity(samples, path):
     return dict(revision=native["revision"], controls=controls)
 
 
-def _paired_bands(predictions, references):
+def _paired_bands(predictions, references, grid=_GRID):
     """Keep each incident primary intact when estimating paired differences."""
-    observed, expected = (np.trapezoid(s, _GRID, axis=1) for s in (predictions, references))
+    observed, expected = (np.trapezoid(s, grid, axis=1) for s in (predictions, references))
     delta = observed - expected
     return dict(
         per_primary_percent=_percent(observed, expected).tolist(),
@@ -535,7 +541,7 @@ def _disk_spectra(rows, primary):
             raise ValueError("invalid hemisphere spectra")
         if not _same_pair(row["radiated_eV"], np.trapezoid(faces, grid, axis=0)):
             raise ValueError("inconsistent radiated energy")
-        result[name] = window, faces.sum(axis=1)
+        result[name] = window, faces
     return result
 
 
@@ -564,11 +570,7 @@ def _disk_report(paths, joint, film, samples, refined):
     reports = []
     for primary, log in enumerate(logs[1:]):
         mask = segments["electron_id"] == primary
-        path = {
-            key: value[mask]
-            for key, value in segments.items()
-            if getattr(value, "shape", ())[:1] == mask.shape
-        }
+        path = _passage_rows(segments, mask)
         loss = float(np.sum(path["E_start_keV"] - path["E_end_keV"]) * 1000)
         ceiling = _lossless_film_bound_eV(path, medium, thickness_mm=0.001)
         reports.append(
@@ -582,12 +584,14 @@ def _disk_report(paths, joint, film, samples, refined):
 
 
 def _passage_report(primary, loss, joint, log):
-    window, total = log["disk"]
+    window, faces = log["disk"]
+    total = faces.sum(axis=1)
     energy = float(np.trapezoid(total, _GRID))
     controls = {}
-    for name, (other, other_total) in log.items():
+    for name, (other, other_faces) in log.items():
         if name == "disk":
             continue
+        other_total = other_faces.sum(axis=1)
         step = (len(_GRID) - 1) // (len(other) - 1)
         grid = _GRID[::step]
         controls[name] = dict(
@@ -611,11 +615,86 @@ def _passage_report(primary, loss, joint, log):
 _CONSTANT_REVISION = "b13cc0dc7a03a2cc578752cd9b9fae134a9c0d6a"
 
 
+def _face_comparison(film, disk, grid):
+    """Compare paired photon spectra before acceptance, never detector weighted."""
+    if np.any(film <= 0) or np.any(disk <= 0):
+        raise ValueError("relative study requires positive hemisphere spectra")
+    error = _percent(film, disk)
+    peak = np.argmax(abs(error).reshape(-1, 2), axis=0)
+    primary, node = np.divmod(peak, len(grid))
+    return dict(
+        photons=_paired_bands(film, disk, grid),
+        energy_eV=_paired_bands(film * grid[:, None], disk * grid[:, None], grid),
+        peak_percent=error[primary, node, np.arange(2)].tolist(),
+        peak_primary=(primary + 1).tolist(),
+        peak_eV=grid[node].tolist(),
+    )
+
+
+def _budget_comparison(grid, film, guided, disk):
+    """Compare total energies without assigning film guide power to either face."""
+    faces = film.sum(axis=-1) * grid
+    reference = disk.sum(axis=-1) * grid
+    lateral = guided * grid
+    return dict(
+        faces_over_disk=_paired_bands(faces, reference, grid),
+        faces_and_guided_over_disk=_paired_bands(faces + lateral, reference, grid),
+        guided_mean=float(np.trapezoid(lateral, grid, axis=1).mean()),
+    )
+
+
+def _constant_faces(logs):
+    """Reconstruct the same six complete crossings as the pinned Maxwell logs."""
+    medium = _constant_disk()
+    _, segments = _silica_pass(0.001, 6, seed=11)
+
+    paths = [_passage_rows(segments, segments["electron_id"] == i) for i in range(6)]
+
+    def spectrum(path, n_cos, n_phi):
+        return _joint_face_spectrum(
+            path, medium, _GRID, thickness_mm=0.001, subdivisions=2, n_cos=n_cos, n_phi=n_phi
+        )
+
+    # Disk logs carry eV/eV. Convert to photons/eV before band integration.
+    disk = np.stack([log["disk"][1] for log in logs]) / _GRID[:, None]
+    refined = np.stack([log["refined"][1] for log in logs]) / _GRID[::2, None]
+    coarse, fine = (
+        np.stack([spectrum(path, *orders) for path in paths]) for orders in ((32, 12), (64, 24))
+    )
+    # The film can retain energy laterally. The finite disk already
+    # includes light scattered from the rim in its two vacuum hemispheres.
+    indices = np.sqrt(medium.response.epsilon(_GRID)).real
+    guided = np.array(
+        [
+            [
+                _guided_spectrum(
+                    path, index=n, energy_eV=e, thickness_mm=0.001, subdivisions=2, n_phi=24
+                ).sum()
+                for n, e in zip(indices, _GRID, strict=True)
+            ]
+            for path in paths
+        ]
+    )
+    return dict(
+        columns=["downstream", "upstream"],
+        budget_eV={
+            count: _budget_comparison(
+                _GRID[::step], fine[:, ::step], guided[:, ::step], disk[:, ::step]
+            )
+            for count, step in ((17, 2), (33, 1))
+        },
+        film_over_disk_33=_face_comparison(fine, disk, _GRID),
+        film_over_disk_17=_face_comparison(fine[:, ::2], disk[:, ::2], _GRID[::2]),
+        film_32x12_over_64x24=_face_comparison(coarse, fine, _GRID),
+        disk_over_refined=_face_comparison(disk[:, ::2], refined, _GRID[::2]),
+    )
+
+
 def constant_disk_report(paths):
     """Compare the screened constant-index passages, independent of silica logs."""
     if len(paths) != 6:
         raise ValueError("expected six constant-index disk logs")
-    joint, disk, passages = [], [], []
+    joint, passages, logs = [], [], []
     for primary, path in enumerate(paths, 1):
         rows = _records(path, _CONSTANT_REVISION)
         header = next(_bent_study(primary, constant=True))
@@ -631,10 +710,11 @@ def constant_disk_report(paths):
             raise ValueError("disk estimate exceeds the continuum ceiling")
         passages.append(dict(passage, disk_bound_eV=header["disk_bound_eV"]))
         joint.append(fft)
-        disk.append(spectra["disk"][0])
-    predictions, references = np.stack(joint), np.stack(disk)
+        logs.append(spectra)
+    predictions, references = np.stack(joint), np.stack([log["disk"][0] for log in logs])
     return dict(
         revision=_CONSTANT_REVISION,
+        hemispheres=_constant_faces(logs),
         passages=passages,
         joint_over_disk=_paired_bands(predictions, references),
         mean_spectra=[

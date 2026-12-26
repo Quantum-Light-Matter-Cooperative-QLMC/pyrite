@@ -90,7 +90,7 @@ class _FaceEnergy(NamedTuple):
     upstream_eV: float
 
 
-def _joint_face_energy(
+def _joint_face_spectrum(
     segments: Mapping[str, Any],
     medium: CherenkovMedium,
     energy_eV: np.ndarray,
@@ -99,15 +99,13 @@ def _joint_face_energy(
     subdivisions: int,
     n_cos: int,
     n_phi: int,
-) -> _FaceEnergy:
-    """Integrate both propagating hemispheres before detector acceptance.
+) -> np.ndarray:
+    """Return photons/eV per passage, columns downstream then upstream.
 
-    Chi et al. (2025), doi:10.1038/s41377-024-01712-x, Eq. (2), with
-    the vacuum photon normalization of cherenkov-joint-slab-field.
-    For a single complete passage integrate E times the summed s,p
-    photon density against dE d(cos theta) dphi. Uniform vacuum motion
-    gives zero on both faces. Refine all grids before interpreting the
-    result. Guided modes and dissipation require a separate bound.
+    Chi et al. (2025), Eq. (2), with the reciprocal vacuum normalization.
+    Integrate the summed s,p density against d(cos theta) dphi before
+    acceptance. Uniform vacuum motion cancels on both faces. Infinite
+    film only, excluding guided modes, rim radiation and dissipation.
 
     Validation: cherenkov-joint-face-energy
     """
@@ -139,6 +137,42 @@ def _joint_face_energy(
                 observe_upstream=upstream,
             )
             density[i, j] = weights @ np.sum(np.abs(field) ** 2, axis=-1)
+    if not np.isfinite(density).all():
+        raise ValueError("nonfinite joint face spectrum")
+    return density
+
+
+def _joint_face_energy(
+    segments: Mapping[str, Any],
+    medium: CherenkovMedium,
+    energy_eV: np.ndarray,
+    *,
+    thickness_mm: float,
+    subdivisions: int,
+    n_cos: int,
+    n_phi: int,
+) -> _FaceEnergy:
+    """Integrate both propagating hemispheres before detector acceptance.
+
+    Chi et al. (2025), doi:10.1038/s41377-024-01712-x, Eq. (2), with
+    the vacuum photon normalization of cherenkov-joint-slab-field.
+    For a single complete passage integrate E times the summed s,p
+    photon density against dE d(cos theta) dphi. Uniform vacuum motion
+    gives zero on both faces. Refine all grids before interpreting the
+    result. Guided modes and dissipation require a separate bound.
+
+    Validation: cherenkov-joint-face-energy
+    """
+    energy = np.asarray(energy_eV, dtype=float)
+    density = _joint_face_spectrum(
+        segments,
+        medium,
+        energy,
+        thickness_mm=thickness_mm,
+        subdivisions=subdivisions,
+        n_cos=n_cos,
+        n_phi=n_phi,
+    )
     result = np.trapezoid(energy[:, None] * density, energy, axis=0)
     if not np.isfinite(result).all():
         raise ValueError("nonfinite joint face energy")

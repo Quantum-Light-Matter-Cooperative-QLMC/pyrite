@@ -10,6 +10,7 @@ from pyrite.materials.crystal import ALPHA_FS, HC_EV_ANG, M_E_EV
 from pyrite.montecarlo.spectrum._cherenkov_accounting import (
     _joint_energy_bound_eV,
     _joint_face_energy,
+    _joint_face_spectrum,
 )
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from pyrite.montecarlo.spectrum.transition_radiation import planar_transition_radiation
@@ -58,15 +59,14 @@ def test_normal_reversal_energy_per_hemisphere():
     medium = _medium(1)
     lo, hi = medium.band_eV
     expected = ALPHA_FS * (hi - lo) / np.pi * ((1 + beta**2) * np.arctanh(beta) / beta - 1)
-    got = _joint_face_energy(
-        _return_path(beta, np.array([0.0, 0.0, -1.0])),
-        medium,
-        np.array([lo, hi]),
-        thickness_mm=_DEPTH,
-        subdivisions=2,
-        n_cos=32,
-        n_phi=4,
-    )
+    path = _return_path(beta, np.array([0.0, 0.0, -1.0]))
+    grid = np.array([lo, 1.8, 2.7, hi])
+    options = dict(thickness_mm=_DEPTH, subdivisions=2, n_cos=32, n_phi=4)
+    # Constant energy per eV implies a 1/E photon spectrum on each face.
+    photons = _joint_face_spectrum(path, medium, grid, **options)
+    assert photons.shape == (len(grid), 2)
+    np.testing.assert_allclose(grid[:, None] * photons, expected / (hi - lo), rtol=1e-11, atol=0)
+    got = _joint_face_energy(path, medium, grid, **options)
     np.testing.assert_allclose(got, [expected, expected], rtol=1e-11, atol=0)
 
 

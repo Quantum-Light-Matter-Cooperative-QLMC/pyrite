@@ -226,6 +226,13 @@ energy. The following checks exercise the face integrals.
   continuous loss on this history. No bound on total feedback follows
   from this ratio. A transparent film can still retain guided radiation.
 
+The [finite-rim comparison](../../validation/radiation-physics/cherenkov-joint-face-energy.md#hemisphere-comparison-with-a-finite-rim)
+on six constant-index paths found 1.94% fewer downstream photons and
+60.91% fewer upstream photons in the infinite-film approximation.
+Counting guided energy once in the film brought total energy within
+0.021% of the disk. Keep this energy comparison separate from predicted
+hemisphere yields and from finite detector windows.
+
 ## CPU and GPU scoring design
 
 Run `pixi run --locked python -m checks.cherenkov_joint_692` for the warm
