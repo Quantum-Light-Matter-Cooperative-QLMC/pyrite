@@ -171,13 +171,19 @@ def _plan_brem(results, request, only_nonfinite):
         _validate_grid(request.target_nodes, "brem_nodes", minimum=2)
     for records in results.values():
         for record in records.values():
-            refuse_axial_channeling(record["case"])
-            validate_optical(record["case"], record.get("optical"), components=record)
+            case = record["case"]
+            refuse_axial_channeling(case)
+            validate_optical(case, record.get("optical"), components=record)
+            if case.get("cherenkov") is not None and request.ne_brem not in (None, case["Ne"]):
+                raise ValueError(
+                    "cannot change the brem history count for an optical case. "
+                    "Rerun the full case to score the new charged histories."
+                )
             if only_nonfinite and _brem_at_target(record, request):
                 skipped += 1
                 continue
             grid, updates = _brem_target(record, request)
-            _check_optical_target(record["case"], "E_grid_brem", grid)
+            _check_optical_target(case, "E_grid_brem", grid)
             todo.append((record, grid, updates))
     return todo, skipped
 

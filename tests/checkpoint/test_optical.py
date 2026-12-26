@@ -318,6 +318,7 @@ def test_wrong_optical_cas_blob_cannot_supply_a_result(tmp_path, defect):
 
 
 def test_reline_preserves_optical_grid_and_count_and_reseeds_cas(tmp_path, monkeypatch):
+    from pyrite._energy_grid_encoding import decode_energy_grid
     from pyrite.checkpoints import recompute
 
     monkeypatch.setattr(
@@ -331,6 +332,9 @@ def test_reline_preserves_optical_grid_and_count_and_reseeds_cas(tmp_path, monke
     record = store.load("hopg", tmp_path)["film"][230.0]
     _check(record)
     np.testing.assert_array_equal(record["E_grid"], np.arange(100.0, 200.0, 5.0))
+    np.testing.assert_array_equal(
+        decode_energy_grid(record["case"]["E_grid_line"]), record["E_grid"]
+    )
     blob = store.cas_load("hopg", "d" * 64, tmp_path)
     np.testing.assert_equal(blob["optical"], record["optical"])
     with pytest.raises(ValueError, match="optical"):
@@ -463,6 +467,29 @@ def test_injected_transition_companion_is_rejected_after_join(tmp_path):
         store.load("hopg", tmp_path)
     with pytest.raises(ValueError, match="already includes"):
         store.load_selected("hopg", tmp_path, {("film", 230.0)})
+
+
+@pytest.mark.parametrize("sidecar", ["cases.json", "meta.json"])
+def test_optical_repair_rejects_mismatched_campaign_identity(tmp_path, sidecar):
+    import json
+
+    from pyrite.checkpoints.recompute_defaults import dataset_context
+
+    parameters = {"source_content_keys": ["a" * 64]}
+    identity = dict(
+        material="sio2", variant="cherenkov", parameter_sha256=canonical_json_digest(parameters)
+    )
+    meta = {"dataset_identity": dict(identity, resolved_parameters=parameters)}
+    cases = dict(identity, schema="cxr.case-manifest.v1")
+    (tmp_path / "meta.json").write_text(json.dumps(meta))
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    context = dataset_context(tmp_path, require_identity=True)
+    assert context.identified and not context.use_profile_defaults(True)
+    changed = json.loads((tmp_path / sidecar).read_text())
+    changed.get("dataset_identity", changed)["parameter_sha256"] = "b" * 64
+    (tmp_path / sidecar).write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="optical"):
+        dataset_context(tmp_path, require_identity=True)
 
 
 def test_optical_repairs_refuse_overlap_before_any_scoring():

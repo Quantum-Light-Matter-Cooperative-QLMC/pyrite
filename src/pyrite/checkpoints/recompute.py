@@ -100,7 +100,7 @@ def _recompute_checkpoints(
         context = dataset_context(
             path, catalog_profile=catalog_profile, require_identity=require_identity
         )
-        options = prepare(context, context.identified or require_identity)
+        options = prepare(context, context.use_profile_defaults(require_identity))
         kw = {}
         if progress_file is not None:
             latest = {"total_cases": 0, "cached_cases": 0, "completed_new_cases": 0}
@@ -286,7 +286,7 @@ def recxr_checkpoints(
             "material": context.material,
             "cxr_ne": resolved_ne,
             "line_step_eV": line_step_eV,
-            "from_config": from_config,
+            "from_config": from_config and context.catalog_profile is not None,
             "redo_all": redo_all,
         }
         if cxr_start_eV is not None:
@@ -615,12 +615,8 @@ def _repair_cxr_record(r, target):
     if want_coherent:
         r["spec_coherent"] = spec_coherent
     r["E_grid"] = target
-    # A windowed (#101) target has no triple form; keep its exact coordinates.
-    c["E_grid_line"] = (
-        (float(target[0]), float(target[-1]), len(target))
-        if is_uniform_grid(target)
-        else encode_energy_grid(target)
-    )
+    # Match the runner's (start, exclusive stop, step) or exact-node encoding.
+    c["E_grid_line"] = encode_energy_grid(target)
     # Recompute pins explicit coordinates, which outrank any automatic
     # case-local policy the record was built under (issue #101). Drop the
     # policy so the stored case does not claim a resolution it no longer has.

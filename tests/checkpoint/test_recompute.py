@@ -721,6 +721,16 @@ def test_rebrem_profile_defaults_match_for_explicit_materials_and_all(monkeypatc
     assert {kwargs["profile_defaults"] for _, kwargs in calls} == {True}
 
 
+@pytest.mark.parametrize(
+    ("channel", "driver"), [("brem", "rebrem_checkpoints"), ("cxr", "recxr_checkpoints")]
+)
+def test_recompute_cli_does_not_return_results_to_sys_exit(channel, driver, monkeypatch):
+    from pyrite.cli import main
+
+    monkeypatch.setattr(recompute, driver, lambda **kw: {"sio2": {"case": {}}})
+    assert main(["checkpoint", "recompute", channel, "sio2"]) is None
+
+
 def test_rebrem_cli_requires_materials_xor_all(monkeypatch):
     """`pyrite checkpoint recompute brem` refuses no-selection and materials+--all;
     accepts either alone."""
@@ -999,6 +1009,7 @@ def test_repair_line_spec_refreshes_both_spec_and_spec_coherent(monkeypatch):
 
 
 def test_repair_line_spec_persists_profile_and_explicit_bounds(monkeypatch):
+    from pyrite._energy_grid_encoding import decode_energy_grid
     from pyrite.runs import run
 
     monkeypatch.setattr(
@@ -1026,6 +1037,9 @@ def test_repair_line_spec_persists_profile_and_explicit_bounds(monkeypatch):
 
     assert n == 1
     np.testing.assert_array_equal(record["E_grid"], [500.0, 700.0, 900.0])
+    np.testing.assert_array_equal(
+        decode_energy_grid(record["case"]["E_grid_line"]), record["E_grid"]
+    )
     assert record["case"]["Ne"] == 60
     assert record["case"]["line_profile"] == "full"
 

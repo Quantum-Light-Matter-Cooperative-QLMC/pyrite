@@ -202,6 +202,17 @@ For the API capture, `pyrite trajectories score disk.h5` writes
 on `optical_energy_eV` and the pulse in `metadata["optical"]["optical_detected"]`
 after parsing the JSON metadata.
 
+To regenerate **only the X-ray components** in place, use the same stem
+without a catalog profile. Each command uses the recorded grid and history
+count. The optical score stays unchanged. To change the number of primaries,
+edit the JSON request and run the complete campaign.
+
+```bash
+pyrite checkpoint recompute brem STEM --redo-all
+pyrite checkpoint recompute cxr STEM --redo-all
+pyrite checkpoint cherenkov STEM
+```
+
 For a [configured remote target](../repo-design/cli/cli-reference-remote.md),
 pin a clean checkout and use its 12-character revision in place of `SHA12`.
 Choose a CPU target or one NVIDIA GPU.

@@ -141,6 +141,36 @@ def test_explicit_defaults_and_remote_json_refused_before_read(tmp_path):
     assert "remote" in _json(_invoke(*args, "--remote"), code=2)
 
 
+def test_checkpoint_repairs_keep_the_recorded_optical_measurement(tmp_path, disk):
+    from pyrite.results import records
+    from pyrite.storage import load_checkpoint
+
+    run = _json(_run(tmp_path, dict(disk, beam_energy_keV=[175]), "-o", "json"))
+    stem = run["stem"]
+    root = tmp_path / "out"
+    target = [stem, "--checkpoint-dir", root]
+    (original,) = records(load_checkpoint(stem, checkpoint_dir=root))
+    for channel in ("brem", "cxr"):
+        args = ["checkpoint", "recompute", channel, *target, "--redo-all"]
+        repaired = _invoke(*args)
+        assert repaired.exit_code == 0, repaired.output
+        inspected = _json(
+            _invoke("checkpoint", "cherenkov", *target, "-o", "json"), "cxr.checkpoint.cherenkov"
+        )
+        assert inspected["records"] == run["records"]
+        (record,) = records(load_checkpoint(stem, checkpoint_dir=root))
+        assert record["case"]["Ne"] == record["case"]["Ne_brem"] == 1
+        for key in ("E_grid", "E_grid_brem", "spec", "spec_characteristic", "brem_wide"):
+            np.testing.assert_allclose(record[key], original[key], rtol=1e-12, atol=0)
+        bad = _invoke(*args, f"--{channel}-histories", "2")
+        assert bad.exit_code != 0 and "optical" in bad.output, bad.output
+        profile = _invoke(*args, "--profile", "standard")
+        assert profile.exit_code != 0 and "profile" in profile.output, profile.output
+    resumed = _json(_run(tmp_path, dict(disk, beam_energy_keV=[175]), "-o", "json"))
+    assert resumed["computed"] == 0
+    assert resumed["records"] == run["records"]
+
+
 @pytest.mark.slow
 def test_run_resume_and_inspect(tmp_path, disk):
     from pyrite.montecarlo.trajectories import read_trajectory_artifact
