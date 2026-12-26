@@ -82,10 +82,10 @@ def test_empty_emission_preserves_denominator_and_validates_aperture():
         )
 
 
-def _silica_pass(thickness_mm, n_incident, *, seed=11):
+def _silica_pass(thickness_mm, n_incident, *, seed=11, energy_keV=230.0):
     medium = fused_silica_cherenkov_medium((1.5, 3.0))
     segments = _simulate_trajectories(
-        E0_keV=230.0,
+        E0_keV=energy_keV,
         Ne=n_incident,
         thickness_ang=thickness_mm * 1e7,
         composition=list(medium.transport_composition),

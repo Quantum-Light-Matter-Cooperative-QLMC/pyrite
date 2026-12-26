@@ -130,7 +130,18 @@ def _mode(u, w, weight, radius, m, index, tails, current, z, D):
 
 
 def _bent_disk(
-    energy, index, legs, betas, *, radius=2, order=40, cut=4, mmax=4, window=24, track_order=20
+    energy,
+    index,
+    legs,
+    betas,
+    *,
+    radius=2,
+    order=40,
+    cut=4,
+    mmax=4,
+    window=24,
+    track_order=20,
+    azimuths=32,
 ):
     """Return two signed plane spectra and both hemisphere energies.
 
@@ -153,7 +164,12 @@ def _bent_disk(
         raise ValueError("invalid mode cutoff or speed")
     point, clock = np.zeros(3), 0.0
     for v, x, t, length, dt in legs:
-        if not (v[2] >= 0.99 and np.linalg.norm(x[:2]) <= 0.0001 and dt >= length > 0):
+        if not (
+            v[2] > 0
+            and np.linalg.norm(v[:2]) <= 0.4
+            and np.linalg.norm(x[:2]) <= 0.00025
+            and dt >= length > 0
+        ):
             raise ValueError("expected near-normal forward study path")
         if not (
             np.allclose(point + length * v, x, rtol=0, atol=1e-14)
@@ -171,7 +187,9 @@ def _bent_disk(
     weight = np.r_[w * dw, t * dt]
     w = np.r_[w, 1j * t]
     u = np.sqrt(1 - w**2).real
-    az = 2 * np.pi * np.arange(32) / 32
+    if azimuths < 32:
+        raise ValueError("expected at least 32 incident azimuths")
+    az = 2 * np.pi * np.arange(azimuths) / azimuths
     tails, current, z = _current(legs, betas, u, w, k, track_order, az)
     # Smooth the source cutoff beyond all propagating material waves.
     taper = np.exp(-(np.maximum((u - 1.65) / (cut - 1.65), 0) ** 6) * 30)

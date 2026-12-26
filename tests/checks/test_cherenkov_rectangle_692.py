@@ -602,3 +602,27 @@ def test_endpoint_window_extrema(index, primary, energy, prediction, reference):
     # differences, well below the 0.1% numerical allowance of the 25654 pin.
     np.testing.assert_allclose([joint[1], disk[1]], [prediction, reference], rtol=1e-6, atol=0)
     np.testing.assert_allclose(joint, disk, rtol=0.05, atol=0)
+
+
+def test_deflection_probe_samples_both_sides_of_threshold(monkeypatch):
+    def joint(medium, energy, nodes, padding, *, batch):
+        return [energy, 2 * energy]
+
+    def disk(e, n, legs, betas, **settings):
+        assert n == pytest.approx(1.46)
+        assert settings["mmax"] in (8, 10)
+        return [e, 2 * e], [1.0, 1.0]
+
+    monkeypatch.setattr(study, "_propagating", joint)
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    for task in (0, len(study._WIDE_PATHS) - 1):
+        result = list(study._wide_passage(task))
+        header, fft, base, refined = json.loads(json.dumps(result))
+        assert header["kinetic_eV"] == (175000 if task == 0 else 230000)
+        assert 0 < header["transverse"] <= 0.4
+        assert 0 < header["radius_um"] <= 0.23
+        assert header["electron_id"] == study._WIDE_PATHS[task][1]
+        np.testing.assert_array_equal(
+            study._verified_row(fft, study._GRID), study._verified_row(base, study._GRID)
+        )
+        assert len(study._verified_row(refined, study._GRID[::2])) == 17

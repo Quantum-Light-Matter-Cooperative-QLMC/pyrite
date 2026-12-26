@@ -7,6 +7,7 @@ The Maxwell comparison covers one crossing. No calibration or production verdict
 Use --refine remotely for the 65-energy study at 128 and 160 cells/µm.
 Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
+Use --wide-passage TASK remotely for 175 and 230 keV deflection controls (0–27).
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
@@ -41,7 +42,7 @@ from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import (
     _lossless_disk_bound_eV,
     _screened_disk_passages,
 )
-from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
+from pyrite.montecarlo.spectrum._cherenkov_field import _crossing, _joint_slab_field
 from pyrite.montecarlo.spectrum._cherenkov_guided import _guided_spectrum
 from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
 from tests.montecarlo.spectrum.test_cherenkov_bent_disk import _bent_disk
@@ -267,6 +268,74 @@ def _bent_study(primary, *, constant=False, endpoint=None):
             settings=settings,
             hemispheres_eV_per_eV=hemispheres.tolist(),
             radiated_eV=np.trapezoid(hemispheres, grid, axis=0).tolist(),
+        )
+
+
+# The first six IDs are a prespecified contiguous sample. The remaining
+# eight per energy stress transverse direction and displacement separately.
+# Never combine those extremes with the sample to estimate a population mean.
+_WIDE_PATHS = [
+    (energy, primary)
+    for energy, extremes in (
+        (175, (156, 200, 184, 87, 194, 98, 100, 158)),
+        (230, (114, 105, 36, 16, 108, 76, 51, 79)),
+    )
+    for primary in (*range(6), *extremes)
+]
+
+
+def _wide_inputs(task):
+    energy, primary = _WIDE_PATHS[task]
+    medium = _constant_disk()
+    _, segments = _silica_pass(0.001, 256, seed=29, energy_keV=energy)
+    batch = _passage_rows(segments, segments["electron_id"] == primary)
+    rows, order, upstream = _crossing(batch, 0.001)
+    if upstream:
+        raise ValueError("expected a forward crossing")
+    legs = _history_legs(rows, order, 2)
+    endpoints = [rows.kinetic_start_keV[order[0]], rows.kinetic_end_keV[order[-1]]]
+    betas = np.sqrt(1 - (1 + np.asarray(endpoints) * 1e3 / M_E_EV) ** -2)
+    header = _header(medium, _GRID, np.sqrt(medium.response.epsilon(_GRID)))
+    header.update(
+        kinetic_eV=1000 * energy,
+        beta=betas[0],
+        electron_id=primary,
+        seed=29,
+        population=256,
+        transverse=float(np.linalg.norm(rows.direction[:, :2], axis=1).max()),
+        radius_um=float(max(np.linalg.norm(x[:2]) for _, x, *_ in legs) * 1000),
+        track={
+            k: batch[k].tolist() for k in ("r_mid", "v_hat", "L_ang", "E_start_keV", "E_end_keV")
+        },
+    )
+    return header, batch, legs, betas, medium
+
+
+def _wide_controls():
+    yield "disk", _GRID, dict(order=40, cut=4, mmax=8, window=24, track_order=20, azimuths=64)
+    yield (
+        "refined",
+        _GRID[::2],
+        dict(order=48, cut=5, mmax=10, window=32, track_order=28, azimuths=96),
+    )
+
+
+def _wide_passage(task):
+    """Match one transported path to the finite disk without assuming a feedback bound."""
+    header, batch, legs, betas, medium = _wide_inputs(task)
+    yield header
+    fft = [_propagating(medium, e, 128, 4, batch=batch) for e in _GRID]
+    film = _joint_face_spectrum(
+        batch, medium, _GRID, thickness_mm=0.001, subdivisions=2, n_cos=64, n_phi=24
+    )
+    yield _record(
+        _GRID, fft, method="joint", hemispheres_eV_per_eV=(film * _GRID[:, None]).tolist()
+    )
+    for name, grid, settings in _wide_controls():
+        spectra = [_bent_disk(e, 1.46, legs, betas, **settings) for e in grid]
+        windows, faces = np.asarray(spectra).transpose(1, 0, 2)
+        yield _record(
+            grid, windows, method=name, settings=settings, hemispheres_eV_per_eV=faces.tolist()
         )
 
 
@@ -867,6 +936,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sommerfeld", action="store_true")
+    mode.add_argument("--wide-passage", type=int, choices=range(len(_WIDE_PATHS)))
     mode.add_argument("--bent", type=int, choices=range(7))
     mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
     mode.add_argument("--constant-logs", type=Path, nargs=6, metavar="LOG")
@@ -888,7 +958,10 @@ if __name__ == "__main__":
         parser.error("--native requires --compare")
     if args.refinement and not args.compare:
         parser.error("--refinement requires --compare")
-    if args.bent is not None or args.constant_disk is not None:
+    if args.wide_passage is not None:
+        for record in _wide_passage(args.wide_passage):
+            print(json.dumps(record, allow_nan=False), flush=True)
+    elif args.bent is not None or args.constant_disk is not None:
         for record in _bent_study(
             args.constant_disk or args.bent,
             constant=bool(args.constant_disk),
