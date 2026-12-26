@@ -297,6 +297,66 @@ direction claim with this first-order interface kinematics, qualify
 contraction, and correct the Zhai equation citation. No human sign-off is
 implied.
 
+(cxr-mean-field-normalization)=
+## What the PXR numerator normalizes
+
+The Snell calculation fixes the wavevector. A separate question is how
+strongly the electron excites each Fourier component of the polarization.
+Write $\omega=E_\gamma/(\hbar c)$ in Å$^{-1}$, $\mathbf q=\mathbf k+\mathbf g$,
+$K^2=\varepsilon_0\omega^2$ and $\mathbf j=(\mathbf p_i+\mathbf p_f)/(E_i+E_f)$
+in $c=1$ units. The homogeneous Maxwell operator in the
+[polarization derivation](#source-check-for-the-polarization-extension)
+gives, in the scorer's overall sign convention,
+
+$$
+-\omega^2 M(\mathbf q)^{-1}\mathbf j =
+\frac{(\mathbf j\cdot\mathbf q)\mathbf q-K^2\mathbf j}
+     {\varepsilon_0(q^2-K^2)} .
+$$
+
+The drive is $\omega^2\chi_{\mathbf g}$, even though propagation uses
+$K^2$. One factor $1/\varepsilon_0$ therefore multiplies the **whole**
+coded PXR term when $|\mathbf k|^2=K^2$. It does not multiply the direct
+CBS current. For real $n=1-\delta$ this equality holds to first order
+on an affine Snell piece. The omitted $\delta^2|\nabla L|^2$ contribution
+to the dispersion identity need not be small near grazing exit.
+A complex response for the charge field and attenuation of the outgoing
+wave describe different parts of the calculation. The real Snell vector
+alone cannot specify the complex response.
+
+{source}`tests/montecarlo/spectrum/test_quantum_cb_elements.py::test_pxr_normalization_against_maxwell`
+solves the three-component linear system for classical and recoil currents.
+It tests the ratio to the current scorer at $\delta=0.002$ and equality at
+$\delta=0$. The [slab check](../../research/physics/cxr-boundary-photon-source.md)
+also tests interference with a deflected charge.
+
+### Amplitude owners
+
+The line scorer uses $N_{\mathbf e}=(\mathbf j\cdot\mathbf q)
+(\mathbf q\cdot\mathbf e)-k^2(\mathbf j\cdot\mathbf e)$.
+Its three implementations all return the unscaled numerator. The emission
+tables supply $\chi_{-\mathbf g}^*$ in the code's Fourier convention, with
+no medium divisor.
+
+| Route | Numerator or field | Treatment |
+| --- | --- | --- |
+| NumPy and CuPy | {source}`src/pyrite/montecarlo/spectrum/cxr/_recoil.py::_quantum_line_projected` via `_quantum_line_factors` | `_per_hkl._reflection_lines` and `_batched._batched_coherent_block` form complex amplitudes. `_kernels._cxr_amp_sq_core` and `_line_amplitude._cxr_amp_sq_total_core` form real intensities, including CuPy fusion. |
+| Paired polarizations | {source}`src/pyrite/montecarlo/spectrum/cxr/_line_amplitude.py::_cxr_amp_sq_pair_core` | Calls the same projection twice with `_quantum_line_common`. `_batched._batched_incoherent_block` uses `_incoherent_amplitudes`. `_fused.py` supplies kinematics and projections only. |
+| Numba host | {source}`src/pyrite/montecarlo/spectrum/cxr/_host_lines.py::_amp_sq` | Inlined in the `_line_weights` route. |
+| CUDA coherent prologue | {source}`src/pyrite/montecarlo/spectrum/coherent_prologue_jit_kernel.py::_quantum_pxr_numerator` | Separate device expression for both polarizations in `_coherent_prologue_kernel`. |
+| Straight charge and interface fields | {source}`src/pyrite/montecarlo/spectrum/transition_radiation.py::_particular_field` | Includes complex $1/\varepsilon_0$ in `phi`. Used by `dtr.pxr_straight_amplitude`, `dtr_crossing_amplitudes` and the two-beam background. |
+| Two-beam and transported current | {source}`src/pyrite/montecarlo/spectrum/dtr_two_beam.py::_maxwell` and {source}`src/pyrite/montecarlo/spectrum/dtr_history.py::_drive` | Matrix inverse permittivity, including the longitudinal current. `_one_energy` also accounts for its jump from the background. No extra division. |
+
+{source}`src/pyrite/montecarlo/channeling/zone_pxr.py::photon_mode`
+and `brem_lattice_share._line_weights` use only the CBS result of the
+shared helper. The former builds its own vacuum PXR vertex and propagates
+the two modes. The `amplitudes_PXR_CBS_both`, `amplitudes_PXR_CBS_sweep`
+and `cxr_lines_fixed` reference calculations in
+{source}`src/pyrite/validation/feranchuk_spence.py` use vacuum numerators.
+{source}`checks/cxr_interface_411.py::current` divides PXR by $(1-\delta)^2$
+in its homogeneous comparison. Its `face_slopes` uses the corresponding
+linear intensity term. Neither is a second correction to production.
+
 ## Claim and source
 
 - Claim: CXR line kinematics closed on the in-medium photon dispersion `k = Re n(ω) ω n̂`: resonance `ω_res = v·g / (1 − Re n (v·n̂))`, `k·v = ω(1 − denom)`, `k·g = Re n ω (n̂·g)`, PXR detuning `|k+g|² − k² = g² + 2 k·g`, and PXR numerator `k² = (Re n ω)²`.
