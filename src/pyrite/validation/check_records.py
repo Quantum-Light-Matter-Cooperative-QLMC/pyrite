@@ -47,6 +47,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
         "cxr-internal-source-coarse-graining",
         "cxr-intrinsic-event-feedback",
     ),
+    "checks/cxr_medium_2185.py": ("cxr-nonresonant-multiwave",),
     "checks/cxr_filter_first_collision_411.py": (),  # #411 research diagnostic, no physics claim
     "checks/cleo/precision-timing/pruned_scene.py": (),  # #1041 timing only
     "checks/geant4_performance/absorbing_accuracy.py": (),  # #1601 accuracy reference, no claim

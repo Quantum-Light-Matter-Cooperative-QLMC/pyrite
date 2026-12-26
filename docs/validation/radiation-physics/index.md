@@ -52,6 +52,7 @@ cbs-amplitude
 cxr-stokes-output
 cxr-internal-source-coarse-graining
 cxr-intrinsic-event-feedback
+cxr-nonresonant-multiwave
 brem-lattice-coherent-fraction
 brem-lattice-share-isotropic
 characteristic-radiation

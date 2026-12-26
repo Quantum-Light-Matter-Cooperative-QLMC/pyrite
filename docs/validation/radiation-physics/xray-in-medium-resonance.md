@@ -353,7 +353,9 @@ and current drive to relative residual $3\times10^{-16}$.
 
 The planar vector kinematics remain `rederived`. The bulk factor is a
 separate result. This test does not validate the boundary conditions or
-justify changing the scorer in isolation.
+justify changing the scorer in isolation. The
+[nonresonant calculation](cxr-nonresonant-multiwave.md) treats the
+other terms at this order and gives the decision for the scorer.
 
 ### Amplitude owners
 

@@ -1073,30 +1073,36 @@ of at least $\hbar c|\mathbf g|/2$, which is 1861 eV for (002), the shortest
 allowed reflection. Waves scattered through other reflections without meeting
 a Bragg condition are different. They change the amplitude by terms such as
 $\chi_{\mathbf g'}\chi_{\mathbf g-\mathbf g'}/\chi_{\mathbf g}$, which are of the same
-order as the index terms kept here. A rough second-order estimate for the
-(002) line, made during validation with $f_0$ form factors, gives two results.
+order as the index terms kept here.
 
-- **Longitudinal PXR.** Interatomic terms reduce the $1/\varepsilon_0$
-  contribution from about +2150 to +1300 ppm at 846 eV and from +2580 to
-  +1400 ppm at 759 eV. The response of each atom to its own field is removed
-  first, on the assumption that the form factors already contain it. The
-  remaining fraction, 0.5 to 0.6, is close to the 2/3 of a Lorentz local field.
-- **Mixed terms in $\chi$ and $U$.** About −9000 ± 3000 ppm at 846 eV and
-  −2500 ± 2600 ppm at 759 eV, where the spread is over crystal azimuth. This is
-  an order of magnitude only. It depends on a cutoff for small
-  $\mathbf v\cdot\mathbf g$ and leaves out terms of second order in $U$.
+### Why the medium factor stays separate
 
-The totals above are therefore the homogeneous-medium part. The complete
-correction at this order could differ by a comparable or larger amount, and
-could have the opposite sign. The finite-distance term stays far smaller than each of these
-contributions, but the size and sign of the full correction are not
-established.
+The [nonresonant multiwave calculation](../../validation/radiation-physics/cxr-nonresonant-multiwave.md)
+for [#2185](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2185)
+supersedes the rough estimate that cut off small $\mathbf v\cdot\mathbf g$
+and omitted $UU$. It retains the recoil gaps for both electron legs and
+counts every placement of the two scatterings. It tests a smooth dielectric
+and a model in which isolated atoms already include their own optical response.
 
-No scorer default, source admission or validation status changes. Do not add
-$1/\varepsilon_0$ to the scorer on its own, because the interatomic terms
-probably cancel a large part of it.
-[#2185](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2185)
-tracks the combined derivation.
+For the 20 keV central ray, the h-BN (002) vacuum roots are 846.90 and
+760.32 eV at 119° and 165°. At 50.25° crystal roll the real mean term
+alone gives +2274 and +2865 ppm. Including virtual-field loss and the
+two optical scatterings gives +8621 and +10096 ppm for a smooth medium,
+or +1569 and +1912 ppm with the same atom removed. The atomic tables do
+not determine which continuation to use for virtual photons. These are
+line coefficients at fixed geometry, separate from the band averages above.
+
+The mixed and static terms can reverse the change. For example, the
+119° total in the isolated-site model changes from −23725 to +14291 ppm
+between 23° and 41.5° roll. At zero roll a single outgoing diffraction
+component exceeds the central component by a factor of 3.65. There the
+nondegenerate expansion cannot supply a total.
+
+Keep the medium-field comparison in {source}`checks/cxr_interface_411.py`.
+The scorer still omits the prefactor, so the comparison counts it once.
+A default change needs a matched atomic response, supported transverse
+displacements and a coupled treatment where recoil gaps are small.
+The finite-distance estimate above remains a separate effect.
 
 ### Sensitivity to a displaced image
 
