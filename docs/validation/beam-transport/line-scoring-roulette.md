@@ -317,6 +317,95 @@ and checks all targets after each seed from 16 onward. Repeated checks
 give no coverage guarantee. This outer benchmark leaves the production
 adaptive sampling restrictions in place.
 
+### How rare histories affect the basal widths
+
+The benchmark averages the RMS widths of individual 128-primary runs.
+To measure the width of the accumulated spectrum, pool the spectra first.
+Each run contributes its yield times the sum of its squared width and the
+squared distance of its centroid from the pooled centroid. Divide the sum
+by the total yield and take the square root. This retains the contribution
+of bright runs whose lines lie far from the pooled centroid.
+
+The table uses all seeds through each arm’s own stopping point in array
+25491. Each range spans four arms and three repeats. The jackknife
+recomputes the pooled width after omitting each seed in turn. The original
+thresholds apply only to the mean of the run widths.
+
+| Beam | Reflection | Mean run width (eV) | Pooled width (eV) | Pooled width jackknife SE (eV) |
+| --- | --- | ---: | ---: | ---: |
+| 30 keV | 002 | 242.9–255.1 | 244.1–256.6 | 2.5–4.1 |
+| 30 keV | 004 | 525.0–556.2 | 528.6–561.6 | 6.0–9.7 |
+| 300 keV | 002 | 142.2–165.4 | 183.0–202.7 | 12.5–29.5 |
+| 300 keV | 004 | 266.0–309.2 | 349.2–442.2 | 37.1–63.7 |
+
+At 30 keV the two widths differed by at most 1.2% within each comparison.
+At 300 keV the pooled width exceeded the mean run width by 19–34% for
+002 and 26–50% for 004. These descriptive errors cannot establish
+sequential coverage or a time advantage.
+
+Two selected 300 keV runs show how a low-energy contribution can dominate
+the squared deviations about a run’s centroid. In analog seed 524, primary
+92 supplied 14.8% of 004 yield and 84.5% of its second central moment.
+Its largest contribution to that moment was in the 560 eV bin. In split
+seed 273, copies of primary 40 alone supplied 74.8% of the 004 moment.
+The same parents dominated with roulette enabled. These examples identify
+individual contributions without estimating their frequency.
+
+Run `pixi run --locked python -m checks.orientation_widths_1535 STOP.json`
+on each saved joint benchmark file. For the two replays, add
+`--trace analog --seed 524` to the repeat starting at 401 or
+`--trace split --seed 273` to the repeat starting at 273. Use `roulette`
+and `combined` respectively to check the same seeds with thinning.
+The CPU replay checks each reflection’s yield, centroid and RMS width
+against the saved values after folding the exact bin integrals by primary.
+
+### Do the basal widths agree at equal counts?
+
+At 300 keV, cone splitting increased both mean run widths in two disjoint
+samples. The differences exceeded the benchmark’s standard error targets
+of 2.30 eV for 002 and 4.33 eV for 004. Those targets govern the precision
+of an arm’s mean. They are not tests for bias. In particular, matching
+expected intensities does not guarantee matching mean widths of finite runs.
+
+Each entry gives the split estimate minus analog in eV, with one paired
+standard error. Each seed supplies 128 incident primaries per arm. For the
+pooled widths the jackknife omits the same seed from both spectra before
+recomputing the difference.
+
+| Beam, seeds | Line | Mean run width difference | Pooled width difference |
+| --- | --- | ---: | ---: |
+| 30 keV, 1001–1256 | 002 | +0.27 ± 0.42 | +0.16 ± 0.42 |
+| 30 keV, 1001–1256 | 004 | +1.40 ± 1.00 | +1.11 ± 1.03 |
+| 300 keV, 145–528 | 002 | +8.78 ± 2.13 | +7.99 ± 5.13 |
+| 300 keV, 145–528 | 004 | +13.80 ± 5.04 | +22.66 ± 19.51 |
+| 300 keV, 1257–1384 | 002 | +7.48 ± 3.77 | +7.52 ± 4.17 |
+| 300 keV, 1257–1384 | 004 | +9.89 ± 7.41 | +13.78 ± 9.79 |
+
+An additive check weights each bin’s intensity by squared distance from
+a fixed energy and integrates over the full reflection band. The reference
+energies are the frozen window midpoints, 1050 and 2025 eV at 30 keV and
+2475 and 4925 eV at 300 keV for 002 and 004 respectively. This second
+moment has units of integrated yield times eV². At 300 keV the three largest
+squared deviations accounted for 62–93% of the paired variance for 002
+and 93–98% for 004. The split yield differences were within one paired
+standard error for both lines. These sparse tails leave the cause of the
+width differences unresolved.
+
+For example, at 300 keV the single copy of primary 69 in seed 1289
+supplied 91.0% of the split 002 second moment about its own run centroid.
+The width rose from 87.8 to 319.4 eV. In seed 1294, analog primary 26
+supplied 87.7% of that run’s 002 moment. The split run retained no copies
+and the width fell from 271.9 to 94.5 eV.
+
+Run `pixi run --locked python -m checks.orientation_widths_1535 --paired FILE ...`
+separately for each sample. Use all three 300 keV benchmark files from
+25491 (all arms reached the cap), or the four 30 keV or two 300 keV
+fixed-count `--lines` files from 25587 (revision `b7dabf08c`). The latter
+use joint roll and tilt with 64 seeds per file. Add `--trace split --seed 1289`
+to the last comparison to replay the copy. All seeds enter these retrospective
+comparisons, including the holdouts from the stopping study. None of these
+comparisons qualifies adaptive stopping or an equal-precision speedup.
+
 ## Independent verification
 
 Fresh-context verification at commit `b53e83fb9`, repeated at the fix commit `0ce844613`, scoped to selection and weighting. The per-history spectra are the production scorers and are not rederived here. The derivation in this section was written from the ledger row and the page above before the implementation bodies were read.
