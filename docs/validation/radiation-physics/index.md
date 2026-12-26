@@ -27,6 +27,7 @@ cherenkov-finite-disk
 cherenkov-disk-rectangle
 cherenkov-offset-disk
 cherenkov-disk-energy
+cherenkov-bent-disk
 cherenkov-tr-component-accounting
 brem-source-comparison
 fixed-w-forward-bremsstrahlung

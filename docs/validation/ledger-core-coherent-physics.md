@@ -130,6 +130,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
 - **Notes:** [Independent derivation](radiation-physics/cherenkov-disk-energy.md). No bound on numerical error or material heating.
 
+## `cherenkov-bent-disk`
+
+- **Claim:** Matching cylindrical Fourier harmonics of the tangential Maxwell fields at the faces of a finite dielectric disk gives signed downstream window spectra and both radiated hemisphere energy spectra for a bent crossing.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::_bent_disk`
+- **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [Weyl synthesis](radiation-physics/cherenkov-sommerfeld-plane.md).
+- **Status:** filtered
+- **Assumptions:** Real scalar index, nonmagnetic 1 µm disk in vacuum. Centered forward primary with straight exterior legs. Subtract the respective uniform charge field at each face.
+- **Checks:** Uniform vacuum cancellation, vacuum kink, mirror symmetry and straight crossing against the staggered Maxwell disk.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`.
+- **Notes:** [Mode matching](radiation-physics/cherenkov-bent-disk.md). Truncated numerical study, no bound on discretization error.
+
 ## `cherenkov-guided-spectrum`
 
 - **Claim:** The power-normalized projection of a complete electron passage onto the discrete guided branches gives TE and TM guided photon densities per eV after azimuth integration.
