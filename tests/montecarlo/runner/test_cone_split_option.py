@@ -894,6 +894,70 @@ def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking(weighted):
     )
 
 
+@host_backend_only("compare seeded host reductions across different adaptive block boundaries")
+@pytest.mark.parametrize(("seed", "multiple_weights"), [(163800, True), (163801, False)])
+def test_weighted_mosaic_stream_matches_retained_adaptive_prefix(
+    monkeypatch, seed, multiple_weights
+):
+    """Check global copy lineage across a mid-block brem freeze and a later CXR stop."""
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    # Relax the guards to force different realized prefixes on this tiny fixture.
+    settings = Precision(
+        target_rse=0.5,
+        min_histories=48,
+        max_histories=64,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.5,
+        brem_min_histories=24,
+        brem_max_histories=64,
+        max_history_share=1.0,
+        min_effective_histories=0.0,
+        max_variance_of_variance=1.0,
+        stability_checks=0,
+    )
+    case = {**_sampled_mosaic_split(64), "seed": seed, "adaptive_precision": settings.to_dict()}
+    score = runner._cxr_for_segments
+    weighted_rows = []
+
+    def record(rows, *args, **kwargs):
+        if "_cxr_copy_weights" in rows:
+            ids = rows["elec_id"]
+            parents = rows["_mosaic_copy_parents"][ids]
+            weighted_rows.extend(zip(parents, rows["_cxr_copy_weights"][ids], strict=True))
+        return score(rows, *args, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        retained = runner._spectrum_case(case, transport)
+        monkeypatch.setattr(runner, "_cxr_for_segments", record)
+        streamed = run_case_streamed(
+            {**case, "_shared_strata_lines": True, "_weighted_copy_lines": True},
+            16,
+            transport_core="per-electron",
+        )
+
+    expected = without_wall_clock(retained["adaptive_sampling"])
+    assert expected["stop_reason"] == "converged"
+    assert expected["realized_electrons_brem"] == 24
+    assert expected["realized_electrons"] == 48
+    assert without_wall_clock(streamed["adaptive_sampling"]) == expected
+    assert streamed["cone_split"] == retained["cone_split"]
+    split = transport["segs"]["cone_split"]
+    ids = split["copies"]["elec_id"]
+    assert (len(np.unique(split["weight"])) > 1) == multiple_weights
+    assert np.any(split["parent"] >= 24)
+    assert weighted_rows == list(zip(split["parent"][ids], split["weight"][ids], strict=True))
+    for key in ("E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(streamed[key], retained[key])
+    for key in ("spec", "spec_characteristic", "brem", "brem_wide"):
+        tolerance = FOURIER_RESIDUAL_TOL if key == "spec" else _fold_rtol(1e-10)
+        peak = float(np.max(np.abs(retained[key])))
+        np.testing.assert_allclose(streamed[key], retained[key], rtol=0, atol=tolerance * peak)
+
+
 def test_sampled_mosaic_split_monitor_is_chunk_invariant():
     case = _sampled_mosaic_split(48)
     one = _monitor(case, 48, 48)
