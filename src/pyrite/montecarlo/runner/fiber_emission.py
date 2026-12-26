@@ -330,11 +330,14 @@ def fiber_lines(
     truncation audit (line-grid resolution's collected population, or the
     spectrum phase's edge sums) is accumulated over every roll node and batch
     at the roll weight (1 basal, ``1/N`` otherwise), so it describes the
-    roll-averaged spectrum (#1489). Temporal profiles and coefficient capture
-    are refused.
+    roll-averaged spectrum (#1489). For fixed-count roulette the same
+    normalized average defines each primary's screening mass. Keeping all
+    primaries recovers the unthinned spectrum at those orientations.
+    Temporal profiles and coefficient capture are refused.
 
     Validation: cxr-fiber-intensity-average
     Validation: line-grid-resonance-bandwidth
+    Validation: line-scoring-roulette
     """
     import numpy as np
 

@@ -352,6 +352,15 @@ def _history_orientation_rows(st, c, s, *, xp):
 
 
 def _prepared_history_rows(st, route):
+    """Share one sector roll per global primary across screening and scoring.
+
+    For sampled rolls the seed and parent ID fix a uniform angle in
+    [0, pi/3) radians. Only the orientation follows the parent. Copy IDs
+    still index mass bins. Without splitting each primary is its own parent.
+    See the fixed-count derivation in line-scoring-roulette.md.
+
+    Validation: line-scoring-roulette
+    """
     from ._history_population import memo_population
     from ._mosaic_sampled import orientation_primary_ids
 

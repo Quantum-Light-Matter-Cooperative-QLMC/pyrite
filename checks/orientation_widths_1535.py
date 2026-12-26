@@ -8,6 +8,8 @@ Optionally replay one seed on CPU to locate the largest contribution
 to each reflection's second central moment on the original 10 eV grid.
 With --paired compare complete equal-budget runs to analog, retaining
 the same seed pairs for additive moments and nonlinear widths.
+Use --include-continuation with --paired to compare every recorded
+seed through the cap and holdout, including rows after an early stop.
 """
 
 import argparse
@@ -89,7 +91,12 @@ def paired_widths(arms, label, center):
     def measures(rows):
         y, c, w, parts, _, deleted = _width_components(rows, label)
         return (
-            {"yield": y, "second_moment": y * (w**2 + (c - center) ** 2), "mean_rms_eV": w},
+            {
+                "yield": y,
+                "first_moment": y * (c - center),
+                "second_moment": y * (w**2 + (c - center) ** 2),
+                "mean_rms_eV": w,
+            },
             float(np.sqrt(parts.sum())),
             deleted,
         )
@@ -120,7 +127,12 @@ def paired_widths(arms, label, center):
     return result
 
 
-def _complete_sample(data):
+def _complete_sample(data, *, include_continuation):
+    extra = 0
+    if include_continuation:
+        extra = data.get("holdout_seeds", 0)
+        if "config" in data or extra < 2:
+            raise ValueError("continuation requires a timed benchmark with a holdout")
     if "config" in data:
         config = data["config"]
         if not config.get("lines"):
@@ -128,27 +140,38 @@ def _complete_sample(data):
         rows, _ = _paired_samples(data, band_only=True)
         return config, rows
     # Never compare truncated prefixes or select a common minimum after stopping.
-    expected = list(range(data["first_seed"], data["first_seed"] + data["cap"]))
+    expected = list(range(data["first_seed"], data["first_seed"] + data["cap"] + extra))
     rows = []
     for arm in ARMS:
-        sample = data["arms"][arm]["rows"]
+        run = data["arms"][arm]
+        sample = run["rows"]
+        if include_continuation:
+            if not data["minimum"] <= len(sample) <= data["cap"] or (
+                len(sample) < data["cap"] and not run["reached"]
+            ):
+                raise ValueError(f"invalid {arm} stopping prefix")
+            sample = sample + run.get("continuation", {}).get("rows", [])
         if [r["seed"] for r in sample] != expected or any(r["arm"] != arm for r in sample):
-            raise ValueError("all arms must run to the cap with identical seeds")
+            raise ValueError(
+                "all arms must run to the cap and requested holdout with identical seeds"
+            )
         rows.extend(sample)
     return data, rows
 
 
-def paired_audit(files, *, trace_arm=None, seed=None):
+def paired_audit(files, *, trace_arm=None, seed=None, include_continuation=False):
     """Use disjoint repeats from one revision, energy and sampling design."""
     arms = {arm: [] for arm in ARMS}
     seen = set()
     cohort = None
     for data in files:
-        config, rows = _complete_sample(data)
+        config, rows = _complete_sample(data, include_continuation=include_continuation)
         energy = config["energy_keV"]
         if energy not in (30, 300) or config["route"] != "joint" or config["histories"] != 128:
             raise ValueError("expected joint HOPG with 128 histories")
         source = "fixed" if "config" in data else "capped"
+        if include_continuation:
+            source = "continuation"
         identity = (energy, source, config["sha"])
         if cohort is not None and identity != cohort:
             raise ValueError("expected the same energy, sampling design and revision")
@@ -297,16 +320,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("benchmarks", type=Path, nargs="+")
     parser.add_argument("--paired", action="store_true", help="Compare complete runs with analog")
+    parser.add_argument(
+        "--include-continuation",
+        action="store_true",
+        help="With --paired, include all later rows through the end of the holdout",
+    )
     parser.add_argument("--trace", choices=ARMS, help="Replay this arm with --seed")
     parser.add_argument("--seed", type=int)
     args = parser.parse_args()
     if (args.trace is None) != (args.seed is None):
         parser.error("supply --trace and --seed together")
+    if args.include_continuation and not args.paired:
+        parser.error("--include-continuation requires --paired")
     if args.paired:
         report = paired_audit(
             (json.loads(path.read_text()) for path in args.benchmarks),
             trace_arm=args.trace,
             seed=args.seed,
+            include_continuation=args.include_continuation,
         )
         report.update(sha256=[file_sha256(p) for p in args.benchmarks], revision=current_revision())
         print(json.dumps(report, allow_nan=False))

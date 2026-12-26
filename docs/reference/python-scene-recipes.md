@@ -327,8 +327,10 @@ split = pr.Numerics(
 # Use ELSEPA elastic scattering and inspect result.provenance["cone_split"].
 ```
 
-Every tally stays unbiased; each primary plus its weighted copies is one
-history. The option enters case identity, runs on the per-electron CPU core,
+At fixed counts, the weights preserve expected additive intensities.
+Each primary plus its weighted copies is one history. Nonlinear quantities
+such as the RMS width of a finite run can change. The option enters case
+identity, runs on the per-electron CPU core or the FP64 GPU core,
 warns below 3 MeV, and refuses cascades, coherent and temporal scoring,
 channeling and planar detectors. Measure the gain against a long analog
 reference, not a short one. See
@@ -337,8 +339,9 @@ reference, not a short one. See
 ### Check splitting and roulette together on HOPG
 
 Start with analog scoring. In the [CPU comparisons](../validation/beam-transport/line-scoring-roulette.md#measured-stopping-on-cpu),
-analog reached the precision targets fastest at 30 keV. At 300 keV every
-configuration missed two width targets. Use this small example to check
+analog reached the precision targets fastest at 30 keV. At 300 keV all
+four configurations missed two width targets at 128 seeds. Extending
+the comparison to 3,072 seeds showed no speedup. Use this example to check
 the settings and provenance. Expect a low-gain warning at this energy.
 
 ```python

@@ -127,6 +127,9 @@ def test_paired_widths_compare_bin_sums_and_delete_seeds_together():
     assert pair["mean_rms_eV"]["se"] == pytest.approx(differences.std(ddof=1) / np.sqrt(3))
     assert pair["yield"]["se"] == 0
     assert pair["yield"]["top_three_variance_share"] is None
+    first = (split - analog) @ (grid - 1050)
+    assert pair["first_moment"]["delta"] == pytest.approx(first.mean())
+    assert pair["first_moment"]["se"] == pytest.approx(first.std(ddof=1) / np.sqrt(3))
     additive = (split - analog) @ (grid - 1050) ** 2
     assert pair["second_moment"]["delta"] == pytest.approx(additive.mean())
     assert pair["second_moment"]["se"] == pytest.approx(additive.std(ddof=1) / np.sqrt(3))
@@ -205,3 +208,45 @@ def test_paired_cohort_requires_complete_disjoint_runs(tmp_path, monkeypatch, ca
     stop["arms"]["combined"]["rows"].pop()
     with pytest.raises(ValueError, match="cap"):
         paired_audit([stop])
+
+
+def test_paired_continuation_requires_every_seed_and_preserves_stops():
+    from checks.orientation_roulette_1535 import ARMS
+    from checks.orientation_widths_1535 import paired_audit
+
+    arms = {}
+    for arm in ARMS:
+        rows = []
+        for seed in range(145, 150):
+            row = dict(arm=arm, seed=seed)
+            for label in ("002", "004"):
+                row[label + "_yield"] = 1.0
+                row[label + "_centroid_eV"] = 2500.0
+                row[label + "_rms_eV"] = 50.0 + (arm == "split" and seed == 149) * 10
+            rows.append(row)
+        stop = 2 if arm == "analog" else 3
+        arms[arm] = dict(reached=stop == 2, rows=rows[:stop], continuation=dict(rows=rows[stop:]))
+    data = dict(
+        route="joint",
+        energy_keV=300,
+        histories=128,
+        first_seed=145,
+        minimum=2,
+        cap=3,
+        holdout_seeds=2,
+        sha="test",
+        arms=arms,
+    )
+    with pytest.raises(ValueError, match="cap"):
+        paired_audit([data])
+    result = paired_audit([data], include_continuation=True)
+    assert result["source"] == "continuation"
+    assert result["seeds"] == 5
+    assert result["groups"]["002"]["split"]["mean_rms_eV"]["delta"] == 2
+    assert len(arms["analog"]["rows"]) == 2
+    assert len(arms["split"]["rows"]) == 3
+    with pytest.raises(ValueError, match="holdout"):
+        paired_audit([{**data, "holdout_seeds": 0}], include_continuation=True)
+    arms["split"]["continuation"]["rows"].pop()
+    with pytest.raises(ValueError, match="identical seeds"):
+        paired_audit([data], include_continuation=True)

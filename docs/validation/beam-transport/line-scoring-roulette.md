@@ -327,6 +327,29 @@ a crossing. Only the H seeds after the cap enter the holdout mean.
 Drift is the holdout mean minus the stopped mean divided by the target
 standard error. It is undefined for an arm that missed the cap.
 
+In a longer 300 keV repeat, analog crossed first and then exceeded
+the error budget again at prefix lengths 2525–2626. It recovered at
+1901.76 s, still ahead of the first split crossing. All arms met all
+31 targets at the cap and at 4096 seeds. On the 1024 holdout seeds
+alone, every arm missed both width targets.
+
+| Arm | Seeds at first crossing | Active seconds | 002 drift (target units) | 004 drift (target units) |
+| --- | ---: | ---: | ---: | ---: |
+| Analog | 2509 | 1816.79 | −1.82 | −1.44 |
+| Split | 2645 | 1921.62 | −2.26 | −2.25 |
+| Roulette | 2654 | 2255.71 | −2.31 | −1.66 |
+| Combined | 2672 | 2291.13 | −2.30 | −2.03 |
+
+To reproduce job 25643 (revision `41184886085b`, two CPU threads), run
+`python -m checks.orientation_observables_1535 --benchmark 300 --first-seed 3001 --cap 3072 --holdout-seeds 1024 --sha "$CODE_SHA" --out run.json`.
+Only seeds 6073–7096 enter the holdout. These times and drifts give
+no reason to switch away from analog or relax adaptive restrictions.
+
+The thick control also lacked a reliable gain. In two 192-seed repeats
+on 1 mm of h-BN at 5 MeV (array 25587, seeds 1385–1768), no arm reached
+the band-yield standard error target of $10^{-8}$ between 64 and 128
+seeds. In each arm and repeat one seed supplied 37.8–48.1% of total yield.
+
 ### How rare histories affect the basal widths
 
 The benchmark averages the RMS widths of individual 128-primary runs.
@@ -393,6 +416,8 @@ recomputing the difference.
 | 300 keV, 1257–1384 | 004 | +9.89 ± 7.41 | +13.78 ± 9.79 |
 | 300 keV, 2001–2512 | 002 | +2.76 ± 1.76 | +0.76 ± 3.17 |
 | 300 keV, 2001–2512 | 004 | +2.80 ± 2.61 | +1.23 ± 4.73 |
+| 300 keV, 3001–7096 | 002 | +5.23 ± 1.11 | −1.81 ± 3.69 |
+| 300 keV, 3001–7096 | 004 | +7.67 ± 1.63 | +8.81 ± 5.86 |
 
 An additive check weights each bin’s intensity by squared distance from
 a fixed energy and integrates over the full reflection band. The reference
@@ -430,6 +455,87 @@ use all four joint 300 keV `--lines` files from 25638 (revision
 The first comparisons include the earlier stopping study’s holdouts.
 The 512-seed comparison used fresh seeds and a fixed count. None of
 these comparisons qualifies adaptive stopping or an equal-precision speedup.
+
+For the final two rows, run
+`pixi run --locked python -m checks.orientation_widths_1535 --paired --include-continuation run.json`
+on the output of 25643. This exploratory comparison reuses every seed,
+including the holdout. The shift in mean run widths persists. Pooling
+changes its sign for 002 and increases the uncertainty for both lines.
+As a check on the additive spectrum, the first moment about the same
+fixed energies (yield times centroid offset) changed by
+$(-2.35 \pm 0.80)\times 10^{-8}$ for 002 and
+$(-0.885 \pm 0.325)\times 10^{-8}$ for 004 in yield times eV.
+Three seeds supplied 40% and 61% of those paired variances respectively.
+Neither equivalence nor a systematic intensity bias follows from these
+tail-sensitive comparisons.
+
+## Independent verification of fixed-count orientations (#1535)
+
+Condition on transport, [cone splitting](detector-cone-variance-reduction.md)
+and the realized orientations. For incident primary $i$, let $c=0$ denote
+its original rows with $W_{i0}=1$ and $c>0$ its copies with transport
+weights $W_{ic}$. Let $L_{ic}(t,\phi)$ sum the incoherent line densities
+of those rows after roll $\phi$ then lab-frame tilt $t$. The
+[fiber average](../radiation-physics/cxr-fiber-intensity-average.md)
+gives basal rows unit roll weight and non-basal rows either equal sector
+midpoint weights or one uniform sector draw. Call this operation $A_i$.
+It is the identity without fiber averaging. Use normalized Gauss–Hermite
+weights $q_k$ or
+[sampled tilts](../materials/mosaic-mc-sampled.md) with $q_k=1/K$.
+The seed and global parent ID fix each draw across copies, batches and
+both passes.
+
+$$
+F_i = \sum_c W_{ic}\sum_k q_k A_i L_{ic}(t_{ik},\phi),
+\qquad
+M_i = \sum_c W_{ic}\sum_k q_k A_i
+      \sum_{\ell\in(i,c,t_{ik},\phi)} \frac{\pi w_\ell}{a_\ell}.
+$$
+
+The transport and orientation weights are dimensionless. $F_i$ and
+$w_\ell$ have units photons per eV per sr and $M_i$ photons per sr
+since $a_\ell$ is in inverse eV. With identical keep windows and
+nonnegative line masses, $M_i=0$ implies $F_i=0$.
+Apply {eq}`eq-roulette-probability` to $M_i$ once. For independent
+Bernoulli draws conditional on the above data, $B_i/p_i$ has mean one
+and variance $1/p_i-1$ on positive masses. Hence for bins $b,d$,
+
+$$
+\mathbb{E}_B[\hat S_b]=\frac{1}{N}\sum_i F_{ib},
+\qquad
+\operatorname{Cov}_B(\hat S_b,\hat S_d)
+=\frac{1}{N^2}\sum_{i:M_i>0}(1/p_i-1)F_{ib}F_{id}.
+$$
+
+The unnormalized mass variance uses $M_i^2$ without $N^{-2}$.
+Squaring after summing preserves cross terms between copies and
+orientations. The reference is the unthinned score at the same draws
+or quadrature order. Floor one removes roulette variance, zero tilt
+recovers the untilted crystal and removing copies leaves ordinary
+primary roulette.
+
+**Source comparison at `9a86ff4b8`.** The composition matches.
+`_prepared_history_rows` and `mosaic_orientations` look up global
+parents while retaining copy IDs for mass bins. `fiber_lines` applies
+the same roll weights to the audit and spectrum. `score_split_block`
+folds masses onto parents before selection. For a population normalized
+by $n_c$ copies, `_score_population` multiplies its selected density by
+$W n_c/(N p_i)$, leaving $W/(N p_i)$ per copy. `fiber_emission_tables`
+uses the complete fixed reflection set regardless of $B_i$.
+
+**Numerical check.** The split joint fixture in `test_fiber_roulette.py`
+at 30 keV, seed 1 and $N=16$ produced seven copies. With starting
+azimuth 0.31 rad, $K=3$ and floor $1/2$, independent scalar counter
+draws and explicit miscuts reproduced every selection. Maximum absolute
+differences divided by the respective peaks were $2.1\times10^{-14}$
+or less for primary masses and $5.0\times10^{-14}$ or less for the
+spectrum (CPU FP64, exact bin pairs). Enumerating all $2^{14}$ possible
+decisions on those scalar scores recovered the predicted bin covariance
+to $4\times10^{-16}$ of its peak. The recorded added mass variance
+agreed within $5\times10^{-15}$ relative. This verifies conditional
+weighting only. The default Fourier reduction has its own numerical
+residual. Transport variance, stopping precision and GPU parity remain
+outside this check.
 
 ## Independent verification
 
