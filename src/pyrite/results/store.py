@@ -402,6 +402,10 @@ RUN_RECORD_KEYS = (
 
 def store_result(results, case, out):
     """Post-process one finished case into ``results[name][E0]`` (in place)."""
+    if case.get("cherenkov") is not None or out.get("optical") is not None:
+        from ._optical import validate_optical
+
+        validate_optical(case, out.get("optical"))
     if case.get("photon_transport") is not None or out.get("photon_aperture") is not None:
         from .aperture import aperture_from_record
 
@@ -453,9 +457,11 @@ def store_result(results, case, out):
     # Axial fibre run diagnostics: fate counts and source SEM (#994).
     if out.get("channeling_diagnostics") is not None:
         results[name][E0]["channeling_diagnostics"] = out["channeling_diagnostics"]
-    # Opt-in line temporal intensity profile (#292); absent unless requested.
     if out.get("photon_aperture") is not None:
         results[name][E0]["photon_aperture"] = out["photon_aperture"]
+    if out.get("optical") is not None:
+        results[name][E0]["optical"] = out["optical"]
+    # Opt-in line temporal intensity profile (#292); absent unless requested.
     for key in TEMPORAL_RECORD_KEYS:
         if out.get(key) is not None:
             results[name][E0][key] = out[key]

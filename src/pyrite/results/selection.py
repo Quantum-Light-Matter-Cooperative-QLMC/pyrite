@@ -16,6 +16,7 @@ import numpy as np
 
 from .._spectral_components import cxr_spectrum
 from .._util.formatting import fmt_thickness
+from ._optical import require_matching_optical_case
 
 
 # ---- record selection --------------------------------------------------------
@@ -289,6 +290,13 @@ def merge_dataset(local, incoming, dataset, force=False):
     keys = {"line": CXR_RECORD_KEYS, "brem": BREM_RECORD_KEYS}.get(dataset)
     if keys is None:
         raise ValueError(f"dataset must be 'line' or 'brem', got {dataset!r}")
+    # Check every match before mutating the first record. Partial pulls retain
+    # the local optical output, which must still describe the same histories.
+    for name, by_energy in incoming.items():
+        for energy, record in by_energy.items():
+            previous = local.get(name, {}).get(energy)
+            if previous is not None:
+                require_matching_optical_case(previous.get("case", {}), record.get("case", {}))
     n_merged = n_skipped = 0
     for name, by_E in incoming.items():
         for E0, inc in by_E.items():
@@ -376,7 +384,7 @@ def slim_results(
     if case_names is not None:
         results = {name: by_E for name, by_E in results.items() if name in case_names}
     base = select_results(results, **constraints) if constraints else results
-    _refuse_photon_projection(base, fields)
+    _check_companion_projection(base, fields)
     drop = set(_WIDE_BREM_FIELDS) if (fields is None and drop_wide_brem) else set()
     keep_keys = (set(fields) | {"case"}) if fields is not None else None
     out = {}
@@ -402,14 +410,17 @@ def slim_results(
     return out
 
 
-def _refuse_photon_projection(results, fields) -> None:
-    """A selected aperture cannot survive a directional-only partial transfer."""
-    if fields is None or "photon_aperture" in fields:
+def _check_companion_projection(results, fields) -> None:
+    """Do not separate selected observations from their case on partial transfers."""
+    if fields is None:
         return
     for by_energy in results.values():
         for record in by_energy.values():
-            if record.get("case", {}).get("photon_transport") is not None:
+            case = record.get("case", {})
+            if case.get("photon_transport") is not None and "photon_aperture" not in fields:
                 raise ValueError("partial photon checkpoints must retain photon_aperture")
+            if case.get("cherenkov") is not None and "optical" not in fields:
+                raise ValueError("partial optical checkpoints must retain optical")
 
 
 def _peak(r):
@@ -453,6 +464,7 @@ _LABEL_FIELDS = ("thickness_ang", "tilt_deg", "tilt_azim_deg")
 # spectral-array set ``slim_results`` trims to, minus ``E_pk``/``hit_frac``/
 # ``eta`` which neither consumer reads.
 _BASKET_RECORD_FIELDS = (
+    "optical",
     "E_grid",
     "spec",
     "spec_characteristic",

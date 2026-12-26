@@ -24,9 +24,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 import numpy as np
 
+from .._optical_payload import OPTICAL_SPECTRA
 from .._util.hashing import file_sha256
 from ..montecarlo.case import refuse_axial_channeling
 from ..montecarlo.trajectories import (
@@ -35,6 +37,7 @@ from ..montecarlo.trajectories import (
     artifact_spectrum_inputs,
     read_trajectory_artifact,
 )
+from ..results._optical import require_matching_optical_case, validate_optical
 
 #: Records scored between checkpoint saves; an interrupted run resumes from the
 #: last save.
@@ -226,11 +229,13 @@ def score_stem(
     checkpoint_path = Path(checkpoint_dir) / plan.stem
     _check_target(plan, checkpoint_path)
     results: dict = _checkpoint_load(checkpoint_path) if _checkpoint_exists(checkpoint_path) else {}
-    todo = [
-        artifact
-        for artifact in plan.artifacts
-        if overwrite or artifact.case["E0_keV"] not in results.get(artifact.case["name"], {})
-    ]
+    todo = []
+    for artifact in plan.artifacts:
+        record = results.get(artifact.case["name"], {}).get(artifact.case["E0_keV"])
+        if overwrite or record is None:
+            todo.append(artifact)
+        else:
+            _check_optical_replay(artifact, record)
 
     def _save():
         _checkpoint_components_save(checkpoint_path, results)
@@ -262,6 +267,18 @@ def score_stem(
     )
 
 
+def _check_optical_replay(artifact: TrajectoryArtifact, record: dict) -> None:
+    """Do not skip scoring a different optical source under the same case name."""
+    try:
+        require_matching_optical_case(artifact.case, record["case"])
+        source = record.get("source_trajectory")
+        if artifact.case.get("cherenkov") is not None and source is not None:
+            if source.get("sha256") != file_sha256(artifact.path):
+                raise ValueError("optical checkpoint was scored from a different trajectory")
+    except ValueError as error:
+        raise TrajectoryArtifactError(str(error)) from error
+
+
 #: Result components written to a saved-artifact ``.npz``, as ``Result`` attribute paths.
 _RESULT_COMPONENTS = (
     "cxr.incoherent",
@@ -283,6 +300,38 @@ class SavedSummary:
     written: bool
 
 
+def _check_optical_export(artifact: TrajectoryArtifact, target: Path) -> None:
+    """Validate the independent score before keeping a previous replay."""
+    try:
+        with np.load(target, allow_pickle=False) as data:
+            metadata = json.loads(str(data["metadata"]))
+            if metadata["case"]["cherenkov"] != artifact.case["cherenkov"]:
+                raise ValueError("different optical settings")
+            if metadata["source_trajectory"]["sha256"] != file_sha256(artifact.path):
+                raise ValueError("different trajectory")
+            score = {**metadata["optical"], "energy_eV": data["optical_energy_eV"]}
+            score.update({key: data[key] for key in OPTICAL_SPECTRA})
+            validate_optical(artifact.case, score)
+    except (BadZipFile, OSError, EOFError, KeyError, TypeError, ValueError) as error:
+        raise TrajectoryArtifactError(
+            f"cannot reuse optical export {target}: {error}. Rescore with --overwrite."
+        ) from error
+
+
+def _export_optical(case, score, arrays, metadata):
+    validate_optical(case, score)
+    if score is None:
+        return
+    payload = dict(score)
+    arrays["optical_energy_eV"] = payload.pop("energy_eV")
+    for key in OPTICAL_SPECTRA:
+        arrays[key] = payload.pop(key)
+    metadata["case"]["cherenkov"] = case["cherenkov"]
+    metadata["optical"] = payload
+    metadata["units"]["optical_energy_eV"] = "eV"
+    metadata["units"].update(dict.fromkeys(OPTICAL_SPECTRA, "photons / incident primary / eV"))
+
+
 def score_saved(
     artifact: TrajectoryArtifact,
     target: str | os.PathLike[str],
@@ -299,6 +348,8 @@ def score_saved(
     ``Result`` path with ``.`` as ``_``, plus ``<name>_bin_edges_eV`` for
     bin-mean sampling), with a JSON ``metadata`` string carrying units, the
     case, the identity digest and the source artifact's path and SHA-256. An
+    optical score uses ``optical_energy_eV`` and per-primary densities, with
+    the pulse reading under ``metadata["optical"]["optical_detected"]``. An
     existing ``target`` is kept unless ``overwrite``; the write is atomic.
     """
     from ..campaign.trajectory_io import load_trajectories
@@ -306,6 +357,8 @@ def score_saved(
 
     target = Path(target)
     if target.exists() and not overwrite:
+        if artifact.case.get("cherenkov") is not None:
+            _check_optical_export(artifact, target)
         return SavedSummary(artifact.path, target, None, written=False)
     result = _score_recorded(
         load_trajectories(artifact.path, stream=True), None, max_segments=max_segments
@@ -336,6 +389,7 @@ def score_saved(
             "schema_version": artifact.schema_version,
         },
     }
+    _export_optical(artifact.case, getattr(result, "optical", None), arrays, metadata)
     arrays["metadata"] = np.array(json.dumps(metadata, sort_keys=True))
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".partial")

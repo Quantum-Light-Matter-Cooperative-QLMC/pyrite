@@ -6,6 +6,7 @@ import numpy as np
 
 from .._energy_grid_encoding import decode_energy_grid, encode_energy_grid
 from ..montecarlo.case import refuse_axial_channeling
+from ..results._optical import validate_optical
 
 #: Value of the ``line_profile``/``brem_profile`` case stamps a profile-aware
 #: recompute writes. Frozen legacy vocabulary (the retired tier name), kept so
@@ -164,6 +165,7 @@ def _plan_brem(results, request, only_nonfinite):
     for records in results.values():
         for record in records.values():
             refuse_axial_channeling(record["case"])
+            validate_optical(record["case"], record.get("optical"))
             if only_nonfinite and _brem_at_target(record, request):
                 skipped += 1
                 continue
@@ -260,6 +262,12 @@ def _plan_cxr(
         for record in records.values():
             case = record["case"]
             refuse_axial_channeling(case)
+            validate_optical(case, record.get("optical"))
+            if case.get("cherenkov") is not None and cxr_ne is not None and cxr_ne != case["Ne"]:
+                raise UnsupportedRelineError(
+                    "cannot reline with a different Ne for an optical case. "
+                    "Rerun the full case to score the new charged histories."
+                )
             target = _validate_grid(
                 _target_cxr_grid(
                     sweep,

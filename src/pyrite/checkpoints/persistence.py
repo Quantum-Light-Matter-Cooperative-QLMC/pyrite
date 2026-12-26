@@ -110,6 +110,7 @@ _CAS_OPTIONAL_PAYLOAD_KEYS = frozenset(
         "channeling_diagnostics",
         "spec_transition",
         "photon_aperture",
+        "optical",
         "temporal_t_fs",
         "temporal_intensity",
         "temporal_intensity_coherent",
@@ -135,6 +136,10 @@ def _cas_payload_from_record(record):
     """
     if not _CAS_PAYLOAD_KEYS <= record.keys():
         return None
+    if record.get("case", {}).get("cherenkov") is not None or record.get("optical") is not None:
+        from ..results._optical import validate_optical
+
+        validate_optical(record.get("case", {}), record.get("optical"))
     keys = _CAS_PAYLOAD_KEYS | _CAS_OPTIONAL_PAYLOAD_KEYS
     return {key: record[key] for key in keys if key in record}
 
@@ -172,7 +177,9 @@ def _checkpoint_exists(checkpoint_path):
 def _checkpoint_load(checkpoint_path):
     path = Path(checkpoint_path)
     if path.suffix == ".pkl":
-        return _checkpoint_io.load(str(path))
+        results = _checkpoint_io.load(str(path))
+        _checkpoint_store._validate_companions(results)
+        return results
     return _checkpoint_store.load(path.name, path.parent)
 
 
@@ -185,6 +192,7 @@ def _checkpoint_components_save(
     """Save component directory, retaining explicit legacy-file compatibility."""
     path = Path(checkpoint_path)
     if path.suffix == ".pkl":
+        _checkpoint_store._validate_companions(results)
         _checkpoint_save(str(path), results)
         return
     _checkpoint_store.save(path.name, path.parent, results, components=components)
@@ -345,6 +353,14 @@ def _manifest_for(results, dataset_identity=None, *, transport_realization=None)
             if (entry := _validity_manifest_entry(name, energy, record["case"])) is not None
         ],
     }
+    # A name/energy proof cannot verify optical payloads, even when the
+    # subsequent request has disabled optical scoring under the same name.
+    if any(
+        record["case"].get("cherenkov") is not None
+        for by_energy in results.values()
+        for record in by_energy.values()
+    ):
+        manifest["optical_required"] = True
     if dataset_identity is not None:
         from ..campaign.profiles import normalize_dataset_identity
 

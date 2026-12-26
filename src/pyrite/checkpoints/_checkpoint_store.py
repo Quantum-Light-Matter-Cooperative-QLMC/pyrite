@@ -3,7 +3,8 @@
 Active checkpoints live at ``<root>/<stem>/{line,brem,characteristic}.h5``,
 plus ``channeling.h5`` once any record carries ``spec_channeling`` (ADR-0018 P5)
 and ``transition.h5`` once any carries ``spec_transition`` (#103); stores
-also write ``photon.h5`` for selected ordinary-hit aperture observations.
+also write ``photon.h5`` for ordinary-hit aperture observations and ``optical.h5``
+for a selected Cherenkov score on its own optical grid.
 Stores without optional components keep the historical three-file layout. Callers keep
 using the historical merged ``{name: {E0: record}}`` in-memory shape; this
 module splits records on write and merges them on read.  A legacy
@@ -23,20 +24,22 @@ import numpy as np
 
 from . import _checkpoint_io
 
-COMPONENTS = ("line", "brem", "characteristic", "channeling", "transition", "photon")
-#: Components whose artifact is written only when non-empty or already present.
-OPTIONAL_COMPONENTS = frozenset({"channeling", "transition", "photon"})
 _HDF5_SUFFIX = ".h5"
 _LEGACY_SUFFIX = ".pkl"
 _BREM_KEYS = frozenset({"brem", "E_grid_brem", "brem_wide", "brem_lattice_share"})
 _BREM_CASE_KEYS = frozenset({"Ne_brem", "E_grid_brem", "brem_chunk", "brem_file"})
-#: Companion payload keys; the photon aperture retains its own histogram grid.
+#: Companion payload keys. Photon and optical observations own their grids.
 _LINE_COMPONENT_KEY = {
     "characteristic": "spec_characteristic",
     "channeling": "spec_channeling",
     "transition": "spec_transition",
     "photon": "photon_aperture",
+    "optical": "optical",
 }
+COMPONENTS = ("line", "brem", *_LINE_COMPONENT_KEY)
+#: Components whose artifact is written only when non-empty or already present.
+OPTIONAL_COMPONENTS = frozenset({"channeling", "transition", "photon", "optical"})
+_PUBLICATION_ORDER = ("brem", *_LINE_COMPONENT_KEY, "line")
 _SHARED_KEYS = frozenset(
     {
         "case",
@@ -129,10 +132,11 @@ def _component_store(results: dict, component: str) -> dict:
                 component_key = _LINE_COMPONENT_KEY[component]
                 if record.get(component_key) is None:
                     continue
+                shared = () if component == "optical" else _SHARED_KEYS
                 selected[energy] = {
                     key: value
                     for key, value in record.items()
-                    if key == component_key or key in _SHARED_KEYS
+                    if key == component_key or key in shared
                 }
             selected[energy]["case"] = copy.deepcopy(record["case"])
         if selected:
@@ -177,7 +181,7 @@ def save_part(
     Records never change once a config completes, so each shard is written
     exactly once -- the whole per-sweep write cost is O(N), not O(N^2).
     """
-    _validate_photon_components({name: record_map})
+    _validate_companions({name: record_map})
     _atomic_dump(_part_path(stem, root, name), {name: record_map})
 
 
@@ -189,7 +193,7 @@ def load_parts(stem: str, root: str | os.PathLike[str]) -> dict:
     merged: dict = {}
     for shard in _part_paths(directory):
         merged.update(_checkpoint_io.load(str(shard)))
-    _validate_photon_components(merged)
+    _validate_companions(merged)
     return merged
 
 
@@ -222,12 +226,14 @@ def _atomic_dump(path: Path, value: object) -> None:
     os.replace(tmp, path)
 
 
-def _validate_photon_components(results: dict) -> None:
+def _validate_companions(results: dict) -> None:
     """Check selected companions before replacing any checkpoint component."""
+    from ..results._optical import validate_optical
     from ..results.aperture import aperture_from_record
 
     for by_energy in results.values():
         for record in by_energy.values():
+            validate_optical(record.get("case", {}), record.get("optical"))
             if (
                 record.get("photon_aperture") is not None
                 or record.get("case", {}).get("photon_transport") is not None
@@ -244,13 +250,13 @@ def save(
 ) -> None:
     """Atomically replace selected component artifacts.
 
-    Components land in background, characteristic, channeling, transition, line order.
+    Components land in background, companions, line order.
     Since line is the authoritative record index, interruption cannot expose a
     new line record without its matching independently stored companions. An
     optional component (:data:`OPTIONAL_COMPONENTS`) is skipped while it is
     empty and absent on disk.
     """
-    _validate_photon_components(results)
+    _validate_companions(results)
     unknown = set(components) - set(COMPONENTS)
     if unknown:
         raise ValueError(f"unknown checkpoint component(s): {sorted(unknown)}")
@@ -264,13 +270,9 @@ def save(
             ):
                 legacy = _checkpoint_io.load(str(old)) if legacy is None else legacy
                 _dump_component(stem, root, component, _component_store(legacy, component))
-    order = tuple(
-        component
-        for component in ("brem", "characteristic", "channeling", "transition", "photon", "line")
-        if component in components
-    )
-    for component in order:
-        _dump_component(stem, root, component, _component_store(results, component))
+    for component in _PUBLICATION_ORDER:
+        if component in components:
+            _dump_component(stem, root, component, _component_store(results, component))
 
 
 def _dump_component(stem: str, root: str | os.PathLike[str], component: str, store: dict) -> None:
@@ -291,6 +293,12 @@ def _attach_line_component(
     """
     key = _LINE_COMPONENT_KEY[component]
     if record.get(key) is not None or stored is None:
+        return
+    if component == "optical":
+        from ..results._optical import require_matching_optical_case
+
+        require_matching_optical_case(record["case"], stored.get("case", {}))
+        record[key] = stored.get(key)
         return
     if component == "photon":
         from ..montecarlo.trajectories import case_digest
@@ -343,7 +351,7 @@ def _merge(cxr: dict, brem: dict, companions: dict[str, dict]) -> dict:
                     record, component, store.get(name, {}).get(energy), name=name, energy=energy
                 )
             merged[name][energy] = record
-    _validate_photon_components(merged)
+    _validate_companions(merged)
     return merged
 
 
@@ -361,7 +369,7 @@ def load(stem: str, root: str | os.PathLike[str]) -> dict:
         else:
             brem = {}
         companions = {}
-        for component in ("characteristic", "channeling", "transition", "photon"):
+        for component in _LINE_COMPONENT_KEY:
             path = component_read_path(stem, component, root)
             if path.is_file():
                 companions[component] = _checkpoint_io.load(str(path))
@@ -375,7 +383,9 @@ def load(stem: str, root: str | os.PathLike[str]) -> dict:
         return _overlay(merged, load_parts(stem, root))
     old = legacy_path(stem, root)
     if old.is_file():
-        return _overlay(_checkpoint_io.load(str(old)), load_parts(stem, root))
+        merged = _overlay(_checkpoint_io.load(str(old)), load_parts(stem, root))
+        _validate_companions(merged)
+        return merged
     if has_parts(stem, root):
         return load_parts(stem, root)
     raise FileNotFoundError(line_path)
@@ -527,14 +537,13 @@ def save_streaming(stem: str, root: str | os.PathLike[str], metadata: dict) -> N
     Shards remain recovery authority until the caller publishes its manifest.
     No source component is replaced while a staged component is still reading it.
     """
-    order = ("brem", "characteristic", "channeling", "transition", "line")
     staged = []
     directory = checkpoint_dir(stem, root)
     directory.mkdir(parents=True, exist_ok=True)
     try:
         with ExitStack() as stack:
             writers = {}
-            for component in order:
+            for component in _PUBLICATION_ORDER:
                 target = component_path(stem, component, root)
                 temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
                 staged.append((temporary, target, component))
