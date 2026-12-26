@@ -236,3 +236,47 @@ histories requires an independent calculation with the same paths.
 The [direct Sommerfeld comparison](cherenkov-sommerfeld-plane.md#matched-transported-passage)
 uses the same fourth primary to separate the effects of omitted modes
 and Fourier sampling in an extended film.
+
+### Testing mesh error against the direct film
+
+Use the **straight axial control** from the
+[Sommerfeld replay](cherenkov-sommerfeld-plane.md#broadband-comparison-protocol)
+and add the refinement log from job 25629. This compares a continuous
+angular integral with an extended Maxwell film on a spatial mesh. Both
+calculations include evanescent interference. The six scattered paths
+do not enter this comparison.
+
+For each energy and plane, test the hypothesis that the leading error
+in a Maxwell spectrum $M_m$ is proportional to $1/m^2$, where $m$ is the
+number of cells per µm. With $a<b$ cells per µm, eliminating that term
+gives the Richardson estimate
+
+$$
+M_* = M_b + \frac{a^2}{b^2-a^2}(M_b-M_a).
+$$
+
+Use only the common energy samples of the two meshes and the direct
+film. Keep the absorber thickness at 1 µm. Reject nonpositive or
+nonfinite estimates. Each entry compares band photons with the direct
+outgoing film, in percent, at 1 and 2 µm respectively.
+
+| Cells per µm | Energies | Fine mesh (%) | Extrapolated (%) |
+| --- | --- | --- | --- |
+| 64 and 96 | 17 | +2.0104 / +1.8481 | −0.04752 / −0.03691 |
+| 96 and 128 | 17 | +1.1257 / +1.0356 | −0.01175 / −0.00918 |
+| 128 and 160 | 17 | +0.7189 / +0.6616 | −0.00421 / −0.00330 |
+| 128 and 160 | 33 | +0.7184 / +0.6610 | −0.00421 / −0.00330 |
+
+At 33 energies the 256-node propagating Fourier prediction exceeded the
+direct outgoing film by 0.2125% and 0.0033%. The larger positive error
+of the finite mesh explains why the prediction fell below the raw Maxwell
+film at both distances.
+
+A sharp rim can change the convergence order. Apply the same extrapolation
+to the disks only as a sensitivity check. At 33 energies and 128 and 160
+cells per µm the 2 µm disk exceeded the extrapolated film by 0.2675%
+and 0.3368%. The 4 µm disk exceeded it by 0.0703% and 0.1662%. The
+corresponding changes on the uncorrected 160-cell mesh were 0.2655%
+and 0.3345% for the smaller disk and 0.0702% and 0.1658% for the larger.
+Agreement on the film does not certify a disk extrapolation or provide a
+clearance rule for a rectangular radiator.

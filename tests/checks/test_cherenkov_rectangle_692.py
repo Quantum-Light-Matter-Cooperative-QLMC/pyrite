@@ -205,12 +205,15 @@ def test_direct_study_pairs_each_path_before_averaging(monkeypatch):
     json.dumps(records, allow_nan=False)
 
 
-@pytest.mark.parametrize("energy", [1.5, 2.25, 3.0])
-def test_primary_four_against_full_plane_at_band_edges_and_center(energy):
+@pytest.mark.parametrize(
+    ("primary", "energy", "expected_rows"),
+    [(4, 1.5, 8), (4, 2.25, 8), (4, 3.0, 8), (5, 1.828125, 3), (5, 1.5, 3)],
+)
+def test_transported_planes_at_band_edges_and_spectral_extrema(primary, energy, expected_rows):
     medium, segments = study._silica_pass(0.001, 6, seed=11)
     rows, histories = study._slab_histories(segments, 6, 0.001)
-    order, speeds, upstream = histories[3]
-    assert len(order) == 8 and not upstream
+    order, speeds, upstream = histories[primary - 1]
+    assert len(order) == expected_rows and not upstream
     batch = {
         key: value[order]
         for key, value in segments.items()
@@ -230,6 +233,14 @@ def test_primary_four_against_full_plane_at_band_edges_and_center(energy):
     # Reserve 0.01% for the direct integration. Compare the propagating
     # prediction against the study target only at these resolved points.
     assert np.all(refined > 0)
+    if primary == 5:
+        # Job 25642, both planes at the two extrema over all six paths.
+        # Allow the same quadrature error as for the local refinement.
+        pinned = {
+            1.5: [0.000479927153288095, 0.0003258933549372842],
+            1.828125: [0.0005744548285242562, 0.000409521782723701],
+        }
+        np.testing.assert_allclose(refined, pinned[energy], rtol=1e-4, atol=0)
     np.testing.assert_allclose(outgoing, refined, rtol=1e-4, atol=0)
     np.testing.assert_allclose(joint, refined, rtol=0.05, atol=0)
 
@@ -255,9 +266,17 @@ def test_sommerfeld_replay_checks_pairs_and_refinements(tmp_path, monkeypatch):
 
     def replay(rows, revision=study._SOMMERFELD_REVISION):
         path.write_text(revision + "\n" + "\n".join(map(json.dumps, [header, *rows])))
-        return study._direct_report(path, native, straight)
+        samples = {
+            (radius, cells, 1): straight[::step]
+            for radius in study._RADII
+            for cells, step in ((64, 2), (96, 2), (128, 1))
+        }
+        samples["fft", 256, 4] = straight
+        return study._direct_report(path, native, samples, None)
 
     result = replay(records[::-1])
+    assert len(result["straight_mesh"]) == 2
+    assert result["straight_fft_over_outgoing"]["band_percent"] == [0, 0]
     ref = np.array(header["rows"])[:, None] * [3.0, 6.0]
     paired = result["fft_over_outgoing"]
     assert paired["reference_mean"] == pytest.approx(ref.mean(axis=0))
@@ -282,3 +301,43 @@ def test_sommerfeld_replay_checks_pairs_and_refinements(tmp_path, monkeypatch):
     changed = study._record(study._GRID, 2 * straight)
     with pytest.raises(ValueError, match="FFT changed"):
         replay([dict(records[0], **changed), *records[1:]])
+
+
+def test_axial_mesh_comparison_separates_grid_bias_and_rim():
+    # Quadratic spectra give different integrals with 17 and 33 points.
+    # The film's 1/m² error has opposite signs on the two planes.
+    energy = study._GRID
+    film = np.column_stack((energy**2, 1 / energy))
+    bias = np.array([32.0, -16.0])
+    samples = {("fft", 256, 4): film * 1.05}
+    fine = {}
+    for radius, scale in [(None, 1.0), (2, 1.25), (4, 0.9)]:
+        for cells in (64, 96, 128):
+            stride = 1 if cells == 128 else 2
+            samples[radius, cells, 1] = (scale * film + bias / cells**2)[::stride]
+        # Off-grid energies must not enter the 33-sample reference comparison.
+        values = np.full((65, 2), 1000.0)
+        values[::2] = scale * film + bias / 160**2
+        fine[radius, 160, 1] = values
+
+    base = study._axial_mesh(samples, None, film)
+    assert [r["cells_per_um"] for r in base] == [[64, 96], [96, 128]]
+    levels = study._axial_mesh(samples, fine, film)
+    assert levels[:2] == base
+    assert [r["film_over_outgoing"]["energies"] for r in levels] == [17, 17, 17, 33]
+    for row in levels:
+        raw = row["film_over_outgoing"]["band_percent"]
+        assert raw[0] > 0 > raw[1]
+        np.testing.assert_allclose(
+            row["extrapolated_film_over_outgoing"]["peak_percent"], 0, atol=1e-12
+        )
+        for radius, scale in [(2, 1.25), (4, 0.9)]:
+            disk = row["extrapolated_disks"][radius]
+            np.testing.assert_allclose(disk["disk_over_film"]["band_percent"], 100 * (scale - 1))
+            np.testing.assert_allclose(
+                disk["fft_over_disk"]["band_percent"], 100 * (1.05 / scale - 1)
+            )
+    # A positive finite-grid signal can extrapolate through zero.
+    samples[2, 64, 1] *= 10
+    with pytest.raises(ValueError, match="extrapolat"):
+        study._axial_mesh(samples, fine, film)

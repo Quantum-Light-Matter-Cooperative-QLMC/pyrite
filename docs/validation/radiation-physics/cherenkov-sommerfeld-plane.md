@@ -206,3 +206,45 @@ from all sample means. On primary 4 vary the contour, tail cutoff,
 axial order, azimuth and window separately. The axial control compares
 with the extended film at 128 cells/µm. Synthetic response projections
 have no measured calibration.
+
+### Broadband results for six transported paths
+
+Job 25642 completed on one CPU in 9 min 53 s with a peak batch RSS of
+4,764,928 KiB. All 26 spectra were positive. For the six transported
+primaries the 396 repeated Fourier samples agreed with job 25622 to
+within $4.45\times10^{-16}$ relative. The table uses 33 energies over
+1.5–3 eV. Each uncertainty is one standard error across six primaries.
+The difference uses the paired band integrals for each primary.
+
+| Distance (µm) | Outgoing $F$ (photon equivalents/primary) | $J-F$ (photon equivalents/primary) | $100(J/F-1)$ (%) |
+| --- | --- | --- | --- |
+| 1 | 0.00100733 ± 0.00001151 | $(2.120 \pm 0.178)\times10^{-6}$ | +0.21048 |
+| 2 | 0.00075735 ± 0.00000254 | $(5.877 \pm 0.975)\times10^{-8}$ | +0.00776 |
+
+The relative differences use ratios of means. At 1 µm, the direct
+propagating yield exceeded the outgoing reference by 0.19614%, while
+the Fourier result exceeded the direct propagating yield by 0.01431%.
+At 2 µm these differences were +0.01570% and −0.00794%. Partial
+cancellation makes the combined difference smaller at the farther plane.
+
+The largest band difference for any primary was +0.2528%. Primary 5
+gave the largest absolute spectral differences on both planes, +0.6803%
+at 1.828125 eV near the film and −0.2400% at 1.5 eV farther away. The
+regressions reconstruct both samples and check the refined outgoing field
+against job 25642. Primary 4, which showed the strongest sensitivity to
+replacing the transported path with a straight line, gave band differences
+of +0.1382% and +0.0018% when both methods used its actual path.
+
+Changing from 17 to 33 energies shifted the two mean band discrepancies
+by less than 0.00062 percentage points. For primary 4, varying the
+direct integration settings individually changed the full outgoing
+spectrum by less than $8.2\times10^{-11}$ relative on the sampled grid.
+These changes measure numerical sensitivity separately from sampling
+uncertainty. At 33 energies the two synthetic detector projections gave
+mean absorbed energy differences of +0.1644% and −0.0025% for the ramp,
+and +0.2195% and +0.0447% for the triangle.
+
+The six matched histories meet the 5% study target for these windows
+on a laterally infinite film. The [straight disk comparison](cherenkov-disk-rectangle.md#testing-mesh-error-against-the-direct-film)
+cannot establish the effect of a sidewall on those histories. Neither
+study bounds the total radiation energy needed for a feedback check.

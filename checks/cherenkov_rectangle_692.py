@@ -312,8 +312,7 @@ def _paired_rim(samples, radius, *, refine=False):
     return dict(disk_over_film=levels, changes=changes)
 
 
-def _refinement(samples, path):
-    refined = _verified_spectra(path, refine=True)
+def _refinement(samples, refined):
     for key in samples.keys() & refined.keys():
         if not np.allclose(refined[key][::2], samples[key], rtol=1e-12, atol=0):
             raise ValueError(f"shared spectrum changed for {key}")
@@ -377,7 +376,56 @@ def _paired_bands(predictions, references):
     )
 
 
-def _direct_report(path, native, straight):
+def _axial_mesh(samples, refined, outgoing):
+    """Test quadratic mesh convergence against the independent axial film.
+
+    Treat a leading error proportional to pitch squared as a hypothesis.
+    Keep only shared energies, with identical absorber and plane geometry.
+    The film has a direct reference. The disk extrapolations measure
+    sensitivity to the hypothesis and cannot establish an edge bound.
+    """
+    # Compare all meshes on the same 17 energies first. On the finest
+    # pair, repeat on the 33 common energies to isolate band quadrature.
+    pairs = [(64, 96, samples, 2), (96, 128, samples, 2)]
+    if refined is not None:
+        pairs.extend((128, 160, refined, step) for step in (2, 1))
+    levels = []
+    for coarse, fine, source, step in pairs:
+        grid = _GRID[::step]
+        fft = samples["fft", 256, 4][::step]
+
+        def shared(spectrum, grid=grid):
+            # All source grids are verified nested grids with both endpoints.
+            stride = (len(spectrum) - 1) // (len(grid) - 1)
+            return spectrum[::stride]
+
+        high = {r: shared(source[r, fine, 1]) for r in _RADII}
+        estimate = {}
+        for radius, values in high.items():
+            low = shared(samples[radius, coarse, 1])
+            correction = (values - low) * (coarse**2 / (fine**2 - coarse**2))
+            limit = values + correction
+            if not np.all(np.isfinite(limit) & (limit > 0)):
+                raise ValueError("expected positive finite extrapolated spectra")
+            estimate[radius] = limit
+        levels.append(
+            dict(
+                cells_per_um=[coarse, fine],
+                film_over_outgoing=_compare(grid, high[None], outgoing[::step]),
+                extrapolated_film_over_outgoing=_compare(grid, estimate[None], outgoing[::step]),
+                extrapolated_disks={
+                    radius: dict(
+                        disk_over_film=_compare(grid, estimate[radius], estimate[None]),
+                        fft_over_disk=_compare(grid, fft, estimate[radius]),
+                    )
+                    for radius in (2, 4)
+                },
+            )
+        )
+    return levels
+
+
+def _direct_report(path, native, samples, refined):
     rows = _records(path, _SOMMERFELD_REVISION)
     controls = {
         (p, name): dict(settings=settings)
@@ -417,7 +465,11 @@ def _direct_report(path, native, straight):
             _compare(_GRID[::step], joint.mean(axis=0)[::step], full.mean(axis=0)[::step])
             for step in (4, 2, 1)
         ],
-        straight_maxwell_over_outgoing=_compare(_GRID, straight, spectra[0, "outgoing"]),
+        straight_maxwell_over_outgoing=_compare(
+            _GRID, samples[None, 128, 1], spectra[0, "outgoing"]
+        ),
+        straight_fft_over_outgoing=_compare(_GRID, samples["fft", 256, 4], spectra[0, "outgoing"]),
+        straight_mesh=_axial_mesh(samples, refined, spectra[0, "outgoing"]),
         primary_4_refinement={
             name: _compare(
                 _GRID,
@@ -456,14 +508,16 @@ def compare(path, *, refinement=None, native=None, direct=None):
         )
         if radius is not None:
             result["maxwell"][name]["paired_rim"] = _paired_rim(samples, radius)
+    refined = None
     if refinement is not None:
-        result["refinement"] = _refinement(samples, refinement)
+        refined = _verified_spectra(refinement, refine=True)
+        result["refinement"] = _refinement(samples, refined)
     if native is not None:
         result["transported_over_straight"] = _path_sensitivity(samples, native)
     if direct is not None:
         if native is None:
             raise ValueError("direct comparison requires the native run")
-        result["sommerfeld"] = _direct_report(direct, native, film)
+        result["sommerfeld"] = _direct_report(direct, native, samples, refined)
     return result
 
 
