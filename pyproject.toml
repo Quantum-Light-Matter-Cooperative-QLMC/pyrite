@@ -932,6 +932,9 @@ platforms = ["linux-64"]
 [tool.pixi.feature.memray.pypi-dependencies]
 memray = ">=1.21,<2"
 
+[tool.pixi.feature.memray.tasks]
+memray-test = { cmd = "pyrite-dev test -p no:xdist -p tests.helpers.native_allocations", env = { PYRITE_TEST_BACKEND = "cpu", OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1" }, description = "Record native host allocations for one test call with --memray-output FILE NODE_ID" }
+
 [tool.pixi.feature.inference]
 platforms = ["linux-64"]
 

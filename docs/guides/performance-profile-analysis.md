@@ -291,6 +291,39 @@ raises unless the scorer reached the named launch inside the window. On CUDA, pa
 Instrumented timings diagnose phases; production speedups still come from
 uninstrumented paired runs.
 
+## Find the allocations behind a CPU test peak
+
+From a Linux x86-64 checkout, choose **one test node**. This small coherent
+grid example uses synthetic inputs and needs no table downloads.
+
+<!-- verify: skip (Pixi task and Memray CLI, exercised by the native allocation smoke test) -->
+```bash
+mkdir -p scratch
+pixi run --locked -e memray memray-test --memray-output scratch/grid.bin \
+  tests/energy-grid/test_coherent_windowed_line_grid.py::test_default_coherent_step_resolves_a_straight_track_half_maximum
+pixi run --locked -e memray memray flamegraph -o scratch/grid.html scratch/grid.bin
+pixi run --locked -e memray memray stats scratch/grid.bin
+```
+
+Open `scratch/grid.html` to inspect the Python and native stacks that held
+memory at the allocation peak. Generate the report on the **capture host**
+while its libraries are still available for symbol resolution. Use fresh
+output names on each run. A skipped test produces no trace.
+
+`memray-test` disables xdist, selects the CPU backend and limits the common
+BLAS and OpenMP pools to one thread. Recording starts after fixture setup
+and ends before teardown. It covers allocations in the test process only.
+Already resident arrays, other workers and GPU device memory sit outside
+this measurement. Compare process RSS separately. Measure throughput without
+the profiler and keep inputs, thread limits and JIT cache state fixed.
+
+For the [multi-GiB windowed-grid case](../repo-design/compute/slow-test-audit.md#other-memory-candidates),
+use a pinned remote CPU allocation with a memory limit and the reference
+tables installed. Select the same file with
+`::test_windowed_auto_matches_a_fine_explicit_grid_on_identical_trajectories`.
+Naming the node enables that slow test. Prime the JIT cache with the same
+node before capturing a warm run.
+
 ## Understand memory recovery
 
 When a profile slows down after an OOM or changes its effective chunks,
