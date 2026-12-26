@@ -342,6 +342,8 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `intel` | linux-64 | PyPI `intel` extra (`dpnp`, `dpctl`); same groups as `amd` |
 | `svml` | linux-64 | Intel SVML Numba from Anaconda `pkgs/main`; `test` only. Separate terms: [`LICENSE-SVML.md`](../development/licenses/LICENSE-SVML.md) |
 | `viz` | linux-64 | One-off research viewers and digitizers (conda-forge `vtk-base`, `pyvista`, `pymupdf`, `scikit-image`) |
+| `memray` | linux-64 | Python 3.13, CPU tests and native host allocation profiling |
+| `inference` | linux-64 | Python 3.13, CPU tests and the optional PyMC detector-count example |
 | `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
 | `runtime-amd` | linux-64 | Core, Dask, optimization, ROCm CuPy source build; shares the `amd` solve |
@@ -349,6 +351,11 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `rocm-wheel-gfx1151` | linux-64 | ROCm 7.14.1 wheel SDK and CuPy-HIP wheel build tools for gfx1151 |
 | `rocm-profiler` | linux-64 | ROCm Compute Profiler 3.7.0 from AMD's ROCm 7.14.1 wheel, with its own Python 3.12 and NumPy 1.26.4 solve |
 | `runtime-intel` | linux-64 | Core, Dask, optimization, Intel SYCL; shares the `intel` solve |
+
+The `test` group includes Hypothesis for generated numerical cases. The
+`oracle` group includes QuTiP for finite quantum systems, SymPy for exact
+derivations and Trimesh for mesh comparisons. Use `default`, `py314` or
+`test-physics` to exercise all three references.
 
 Production environments omit test, lint, documentation, notebook, browser and
 oracle groups and the `apps`, `plots` and `openpmd` extras. The optional

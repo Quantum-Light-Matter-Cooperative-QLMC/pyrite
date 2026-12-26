@@ -148,3 +148,31 @@ must preserve that exact test result in the anchor evidence.
   passing analytic oracles, anchored. Do not change the physical axial source
   or handoff claim status; completeness, actual material jumps and photon units
   remain outside this verdict. Human sign-off is not applied.
+
+## QuTiP comparison
+
+The optional `test_ordered_three_level_correlations_match_qutip` checks the
+full complex correlation of two dimensionless currents at four depths.
+The three-level Hamiltonian mixes the levels, one jump transfers population
+into a coherent superposition, and another dephases the levels. The initial
+density evolves with depth and has trace $3/4$ per incident particle.
+
+[QuTiP's two-time solver](https://qutip.readthedocs.io/en/stable/guide/guide-correlation.html)
+uses the earlier coordinate and a nonnegative delay. Supply depth in angstroms,
+$H/h_v$ in inverse angstroms and the original $L_\mu$ in inverse square-root
+angstroms. Disable normalization to retain the incident weight. With
+$A=J_b^\dagger$ and $B=J_a$, the default ordering gives
+$G_{ab}(z,z+\tau)$ and `reverse=True` gives $G_{ab}(z+\tau,z)$ for delay
+$\tau$. This checks both triangles independently, including the equal-depth
+cross terms.
+
+QuTiP integrates the master equation with DOP853 at absolute and relative
+tolerances of $10^{-12}$. For order-one inputs and at most 1.5 angstroms of
+evolution per compared pair, the absolute comparison tolerance of
+$2\times10^{-10}$ allows for accumulated local error in both integrations
+and contraction over three levels. An absolute test also covers correlations
+near zero. This comparison concerns the supplied finite generator only.
+
+```bash
+pixi run --locked test tests/montecarlo/quantum/test_channeling_quantum_regression.py --durations=0
+```

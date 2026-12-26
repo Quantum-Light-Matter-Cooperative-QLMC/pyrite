@@ -54,6 +54,17 @@ grazing contacts. Work per ray scans every triangle. Saved CPU triangle filters 
 
 ## Fixture comparisons
 
+Run the optional Trimesh comparison in a contributor checkout with
+`pixi run --locked test tests/campaign/test_stl.py -k trimesh`.
+The fixture scales a tetrahedron by 2 mm per STL unit, cycles its axes
+and moves its origin to (10, 20, 30) mm. An independently placed lab
+mesh supplies the bounds and volume (8 mm³). Cutting it at z = 31 mm
+and then y = 20.5 mm gives the probe chord from x = 10 to 13 mm.
+Trimesh processing and repair are disabled. Reversing one face leaves
+the shell watertight but breaks its winding, which PyRITE rejects.
+These transverse cuts leave edge ownership and transport admission
+to PyRITE.
+
 The two-copy STEP fixture was also read directly with Open CASCADE 7.9.2
 `STEPControl_Reader`. Intersecting the original shapes at lab z = 3 mm
 with `BRepAlgoAPI_Section` yielded rectangles spanning x = 0 to 2 and

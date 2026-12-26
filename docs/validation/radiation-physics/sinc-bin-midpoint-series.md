@@ -41,6 +41,21 @@ At $|x| = 1.95$, the smallest $|x|$ in a window bin, the sum is $1.148\times10^{
 
 ## Numeric checks
 
+Run the symbolic and quadrature regressions together in the contributor environment.
+
+```bash
+pixi run --locked test tests/montecarlo/spectrum/test_sinc_bin_integration.py -k midpoint_series
+```
+
+`test_midpoint_series_symbolic_reference` integrates the Taylor basis on
+$[-1/2,1/2]$ with SymPy through order eight. It checks the remainder bound at
+$|x_c|=2$, $\Delta=0.1$ using $\pi < 22/7$ to keep the arithmetic rational.
+It also differentiates the squared sinc directly and evaluates the sixth-order
+series to 40 digits at four centres, including a zero and a negative argument.
+The FP64 mirror comparison allows $32\epsilon(1+\pi|x_c|)e(x_c)$ for arithmetic
+and phase rounding. The quadrature test below separately checks truncation
+against the integral and runs even when SymPy is absent.
+
 Host mirror against `mpmath` adaptive quadrature (40 digits), 400 random window bins with $\Delta$ from $10^{-7}$ to $0.1$, including $\Delta = 0.1$ and bins centred on zeros: maximum $|\bar f_{\rm series} - \bar f|/e = 2.6\times10^{-10}$. The FP64 two-tail evaluation reaches $2.6\times10^{-7}$ on the same bins, because $R(x_1) - R(x_0)$ cancels when $\Delta \ll 1$. The series has the smaller worst case over the window, but not on every bin set: its truncation error near $\Delta = 0.1$ is larger than the two-tail error on bins of comparable width, and both are far below float32 rounding. Regressions: `test_midpoint_series_matches_the_bin_integral_inside_its_window` (host, `scipy` quadrature), `test_device_midpoint_series_matches_the_host_mirror` and `test_series_dispatch_takes_only_window_bins` (CUDA).
 
 ## Independent verification

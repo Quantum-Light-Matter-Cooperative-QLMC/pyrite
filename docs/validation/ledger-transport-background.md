@@ -1521,7 +1521,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Limiting cases:** A coplanar face diagonal struck transversely counts once. Touching volumes exchange owners directly. A bore permits repeated visits to the same path.
 - **Status:** anchored
 - **Checks:** Rotated STEP instances, refined polygonal annulus, face and vertex ties, origin ownership, overlap, winding and gap resolution.
-- **Anchor:** `tests/campaign/test_geometry_photons.py::test_many_plane_bore_keeps_direct_photon_flights`, `tests/campaign/test_assembly_photon.py::test_triangle_shell_checkpoint`, `tests/campaign/test_mesh_navigation.py`, `tests/campaign/test_cad.py::test_two_instances`.
+- **Anchor:** `tests/campaign/test_geometry_photons.py::test_many_plane_bore_keeps_direct_photon_flights`, `tests/campaign/test_assembly_photon.py::test_triangle_shell_checkpoint`, `tests/campaign/test_mesh_navigation.py`, `tests/campaign/test_cad.py::test_two_instances`, `tests/campaign/test_stl.py::test_trimesh_placed_bounds_volume_and_chord`.
 - **Notes:** Independent review rederived the signed triangle projection for resolved CPU open pieces. Independent signed-area derivation agrees. Annulus convergence, shared-face ownership and the hybrid foil fixture pass. No global shell certification, transport preparation or acceleration claim.
 
 ## `bounded-quadric-navigation`
