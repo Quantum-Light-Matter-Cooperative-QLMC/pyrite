@@ -39,11 +39,12 @@ impl Layer<'_> {
         &self,
         energy: f64,
         hint: &mut usize,
+        moment_hint: &mut usize,
         rates: &mut [f64],
     ) -> Result<f64, Error> {
         let (soft, _) = self
             .radiative
-            .moments(energy * 1e3, rates, || (energy * 1e3).ln())?;
+            .moments(energy * 1e3, rates, moment_hint, || (energy * 1e3).ln())?;
         Ok(self.stopping(energy, hint) - soft * 1e-3)
     }
 }
@@ -291,11 +292,12 @@ impl Radiative<'_> {
         &self,
         energy_ev: f64,
         rates: &mut [f64],
+        hint: &mut usize,
         log_ev: impl FnOnce() -> f64,
     ) -> Result<(f64, f64), Error> {
         if let Some(table) = self.prepared_moments {
             let [soft, hard] = table
-                .lookup_log(energy_ev, log_ev)
+                .lookup_log(energy_ev, log_ev, Some(hint))
                 .map_err(Error::RadiativeMoments)?;
             return Ok((soft, hard));
         }

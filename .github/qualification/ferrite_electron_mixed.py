@@ -46,7 +46,7 @@ def _bremslib_tables():
     return tables
 
 
-def _case(compound, straggling, histories):
+def _case(compound, straggling, histories, moments):
     composition = (
         [("C", 0.1136), ("Si", 0.075)] if compound else CATALOG.crystal("silicon").composition
     )
@@ -69,7 +69,7 @@ def _case(compound, straggling, histories):
         inelastic_materials=["silicon"],
         secondary_threshold_eV=1_000.0,
         radiative_model="bremslib-soft-hard",
-        radiative_moments="exact",
+        radiative_moments=moments,
         radiative_cutoff_eV=1_000.0,
         bremslib_tables=_bremslib_tables(),
         per_electron_config=PerElectronTransportConfig(seg_capacity=512),
@@ -89,11 +89,15 @@ def _run(kwargs, native):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--histories", type=int, default=400)
+    parser.add_argument("--moments", choices=("table", "exact"), default="table")
     args = parser.parse_args()
-    print(f"load {os.getloadavg()[0]:.2f}, {args.histories} histories at 30 keV, seed 11")
+    print(
+        f"load {os.getloadavg()[0]:.2f}, {args.histories} histories at 30 keV, seed 11, "
+        f"{args.moments} moments"
+    )
     for straggling in (False, True):
         for compound in (False, True):
-            kwargs = _case(compound, straggling, args.histories)
+            kwargs = _case(compound, straggling, args.histories, args.moments)
             timings = {}
             for native in (False, True, False, True):  # interleaved; keep the warm run
                 timings[native] = _run(kwargs, native)

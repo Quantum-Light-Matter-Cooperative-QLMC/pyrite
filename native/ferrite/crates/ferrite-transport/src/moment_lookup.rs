@@ -2,6 +2,8 @@
 //! (crates/pyrite-transport/src/moment_lookup.rs).
 //! Validation: radiative-moment-interpolation
 
+use crate::energy_bracket::bracket;
+
 const MALFORMED: &str = "malformed packed radiative moment table";
 const SHORT: &str = "radiative moment table has fewer than two nodes";
 const COVERAGE: &str = "radiative moment query outside prepared energy coverage";
@@ -23,13 +25,15 @@ fn header_index(value: f64) -> Result<usize, &'static str> {
 
 impl<'a> MomentTable<'a> {
     pub fn lookup(&self, energy_ev: f64) -> Result<[f64; 2], &'static str> {
-        self.lookup_log(energy_ev, || energy_ev.ln())
+        self.lookup_log(energy_ev, || energy_ev.ln(), None)
     }
 
+    /// `hint` only speeds up the search: any value gives the same bracket.
     pub(crate) fn lookup_log(
         &self,
         energy_ev: f64,
         log_ev: impl FnOnce() -> f64,
+        hint: Option<&mut usize>,
     ) -> Result<[f64; 2], &'static str> {
         let last = self.energy.len() - 1;
         if !(energy_ev.is_finite() && self.energy[0] <= energy_ev && energy_ev <= self.energy[last])
@@ -45,15 +49,8 @@ impl<'a> MomentTable<'a> {
         }
 
         let x = log_ev();
-        let (mut lo, mut hi) = (0, last);
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if self.log_energy[mid] <= x {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = bracket::<true>(self.log_energy, x, hint);
+        let hi = lo + 1;
         let f = ((x - self.log_energy[lo]) / (self.log_energy[hi] - self.log_energy[lo]))
             .clamp(0.0, 1.0);
         Ok([0, 1].map(|col| (1.0 - f) * self.values[lo][col] + f * self.values[hi][col]))
@@ -108,4 +105,47 @@ pub fn table_moments_batch(
         out.extend_from_slice(&table.lookup(energy_ev)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two layers with different node counts, so one layer's hint can be out
+    /// of range in the other.
+    fn packed() -> Vec<f64> {
+        let layers: [&[f64]; 2] = [
+            &[1.0, 1.5, 2.0, 4.0, 8.0, 16.0, 40.0, 100.0],
+            &[2.0, 3.0, 50.0],
+        ];
+        let energy: Vec<f64> = layers.concat();
+        let mut plasma = vec![0.0, 0.0, 0.0, 8.0, 8.0, 3.0];
+        plasma.extend(&energy);
+        plasma.extend(energy.iter().map(|value| value.ln()));
+        plasma.extend(
+            energy
+                .iter()
+                .flat_map(|value| [value.sqrt(), 1.0 / value, 0.0]),
+        );
+        plasma
+    }
+
+    #[test]
+    fn hinted_lookup_matches_the_full_search() {
+        let plasma = packed();
+        let tables = layer_tables(&plasma, 2).unwrap();
+        let mut carried = usize::MAX;
+        for energy in [99.0, 40.0, 39.9, 7.5, 3.0, 2.0, 60.0, 2.5, 100.0, 4.0] {
+            for table in &tables {
+                let expected = table.lookup(energy);
+                for mut hint in (0..10).chain([usize::MAX]) {
+                    let actual = table.lookup_log(energy, || energy.ln(), Some(&mut hint));
+                    assert_eq!(actual, expected, "energy {energy}, hint {hint}");
+                }
+                let actual = table.lookup_log(energy, || energy.ln(), Some(&mut carried));
+                assert_eq!(actual, expected, "energy {energy}, carried hint");
+            }
+        }
+        assert_eq!(tables[1].lookup(60.0), Err(COVERAGE));
+    }
 }

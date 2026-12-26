@@ -1,6 +1,7 @@
 //! Exact per-electron SBETHE shell and BremsLib transport with ELSEPA,
 //! screened-Rutherford or Mott elastic scattering, and opt-in mixed (class II)
-//! ELSEPA transport with a random hinge.
+//! ELSEPA transport with a random hinge. Opt-in detector-cone splitting
+//! copies ELSEPA elastic events into the detector cone.
 //!
 //! Flight ordering follows the archived specialization at Ferrite
 //! 56dc57a7607bb6fc78db136081ed79a12fab8113, transport_core/mod.rs and inputs.rs.
@@ -12,6 +13,7 @@
 //! Validation: bremslib-radiative-partition
 //! Validation: mixed-elastic-split
 //! Validation: mixed-elastic-hinge
+//! Validation: detector-cone-variance-reduction
 
 mod models;
 
@@ -20,6 +22,7 @@ pub use models::{BremsElement, ChannelTable, Elastic, Layer, Mixed, Radiative, S
 use ferrite_rng::counter::stream_uniform;
 
 use crate::{
+    cone_split::{cone_split_event, event_key},
     cutoff_bound::cutoff_solve_idle,
     elsepa::Cursor,
     geometry::{Z_MAX, Z_MIN, prism_exit, rotate},
@@ -76,6 +79,9 @@ pub enum Exit {
     Side = 3,
     StepLimited = 4,
     NotEntered = 5,
+    /// The analog outcome of an elastic event entered the detector cone
+    /// (`cone_split.EXIT_CONE_SPLIT`).
+    ConeSplit = 6,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,6 +120,8 @@ pub struct Outcome {
     pub exit: Exit,
     pub straggling_loss: f64,
     pub counters: [u64; 3],
+    /// Detector-cone copies made, including any the caller did not keep.
+    pub copies: usize,
 }
 
 pub struct Entrance {
@@ -121,6 +129,29 @@ pub struct Entrance {
     pub alive: bool,
     pub cutoff: f64,
     pub keys: [u64; 3],
+    /// Detector-cone split key (`cone_split.split_stream_keys`); unused without a cone.
+    pub split_key: u64,
+}
+
+/// Detector-cone splitting request: the unit axis, `cos` and `sin` of the
+/// half-angle and the `[target_weight, E_min, u_ref]` policy.
+pub struct Cone {
+    pub axis: [f64; 3],
+    pub cos_c: f64,
+    pub sin_c: f64,
+    pub policy: [f64; 3],
+}
+
+/// One weighted in-cone copy of an elastic event, at the event's position,
+/// energy and clock, with the flight it ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitCopy {
+    pub position: [f64; 3],
+    pub direction: [f64; 3],
+    pub energy: f64,
+    pub clock: f64,
+    pub weight: f64,
+    pub flight: u64,
 }
 
 pub struct Stack<'a> {
@@ -135,6 +166,7 @@ pub struct Control {
     pub max_de_frac: f64,
     pub secondaries: bool,
     pub straggling: bool,
+    pub cone: Option<Cone>,
 }
 
 /// The per-flight clocks are independent and keyed by their original stream.
@@ -238,6 +270,7 @@ impl MixedStep {
 }
 
 struct History {
+    split_key: u64,
     streams: [Stream; 3],
     mixed: MixedStep,
     state: State,
@@ -247,6 +280,7 @@ struct History {
     elastic_cursor: Cursor,
     shell_hint: usize,
     stopping_hint: usize,
+    moment_hint: usize,
 }
 
 impl History {
@@ -413,8 +447,12 @@ fn end_energy(
         cutoff,
         step.length,
     ) {
-        let rate =
-            layer.midpoint_stopping(0.5 * (initial + cutoff), &mut h.stopping_hint, rad_scratch)?;
+        let rate = layer.midpoint_stopping(
+            0.5 * (initial + cutoff),
+            &mut h.stopping_hint,
+            &mut h.moment_hint,
+            rad_scratch,
+        )?;
         let distance = (cutoff - initial) / rate;
         if distance < step.length || (distance == step.length && !step.geometry()) {
             *step = Step {
@@ -426,7 +464,12 @@ fn end_energy(
     }
     step.cap_energy_loss(control.max_de_frac, initial, stopping);
     let midpoint = 0.5 * (initial + (initial + stopping * step.length));
-    let rate = layer.midpoint_stopping(midpoint, &mut h.stopping_hint, rad_scratch)?;
+    let rate = layer.midpoint_stopping(
+        midpoint,
+        &mut h.stopping_hint,
+        &mut h.moment_hint,
+        rad_scratch,
+    )?;
     Ok(initial + step.length * rate)
 }
 
@@ -438,7 +481,7 @@ fn elastic_direction(
     chosen: Option<usize>,
     cursor: &mut Cursor,
     stream: &mut Stream,
-) -> Result<[f64; 3], Error> {
+) -> Result<([f64; 3], usize), Error> {
     let count = layer.elastic.len();
     if count == 0 {
         return Err(Error::ElasticTable);
@@ -461,7 +504,52 @@ fn elastic_direction(
     let uniform = stream.uniform();
     let azimuth = std::f64::consts::TAU * stream.uniform();
     let cosine = layer.elastic_cosine(index, end_energy, uniform, cursor)?;
-    Ok(rotate(state.direction, cosine, azimuth))
+    Ok((rotate(state.direction, cosine, azimuth), index))
+}
+
+/// What a detector cone did at one elastic event.
+#[derive(Default)]
+struct ConeEvent {
+    copy: Option<([f64; 3], f64)>,
+    killed: bool,
+}
+
+/// Partition an ELSEPA elastic event at the detector cone (`cone_split_event`):
+/// an in-cone copy from the incident direction, and the primary ends when its
+/// analog outcome lies in the cone. Draws use the event key, never the
+/// transport streams; events below `E_min` stay analog.
+fn split_at_cone(
+    cone: &Cone,
+    element: &Elastic<'_>,
+    [incident, outgoing]: [[f64; 3]; 2],
+    energy: f64,
+    key: u64,
+) -> Result<ConeEvent, Error> {
+    let Elastic::Elsepa(element) = element else {
+        return Ok(ConeEvent::default());
+    };
+    if energy < cone.policy[1] {
+        return Ok(ConeEvent::default());
+    }
+    let (made, ox, oy, oz, weight) = cone_split_event(
+        incident,
+        cone.axis,
+        cone.cos_c,
+        cone.sin_c,
+        cone.policy,
+        key,
+        energy,
+        element.log_energy,
+        &element.angles.cone_tables(),
+        0,
+        element.log_energy.len(),
+    )
+    .ok_or(Error::ElasticTable)?;
+    let [nx, ny, nz] = cone.axis;
+    Ok(ConeEvent {
+        copy: made.then_some(([ox, oy, oz], weight)),
+        killed: outgoing[0] * nx + outgoing[1] * ny + outgoing[2] * nz >= cone.cos_c,
+    })
 }
 
 /// Plan a mixed step at its hazard bounds over the step's energy window
@@ -479,9 +567,12 @@ fn plan_mixed(
     let low = mixed_elastic::window_low(energy, mixed.c2, cutoff);
     let elastic = layer.hard_bound(low, energy)?;
     let inelastic = models::shell_bound(&layer.shell, low.ln(), energy.ln())?;
-    let (_, radiative_low) = layer
-        .radiative
-        .moments(low * 1e3, rad_scratch, || (low * 1e3).ln())?;
+    let (_, radiative_low) =
+        layer
+            .radiative
+            .moments(low * 1e3, rad_scratch, &mut h.moment_hint, || {
+                (low * 1e3).ln()
+            })?;
     let radiative = if radiative_low > hard_radiative {
         radiative_low
     } else {
@@ -521,7 +612,7 @@ fn material_row(
     stack: &Stack<'_>,
     scratch: &mut Scratch,
     cutoff: f64,
-) -> Result<(Row, [f64; 3]), Error> {
+) -> Result<(Row, [f64; 3], ConeEvent), Error> {
     let state = h.state;
     let layer_id = stack
         .interfaces
@@ -529,12 +620,12 @@ fn material_row(
     let layer = stack.layers.get(layer_id).ok_or(Error::Layer)?;
     let shell = layer.shell.rates(state.energy, &mut h.shell_hint)?;
     // Prepared soft and hard moments share the row's ELSEPA log and search.
-    let (soft_radiative, hard_radiative) =
-        layer
-            .radiative
-            .moments(state.energy * 1e3, &mut scratch.radiative, || {
-                h.elastic_cursor.log_ev(state.energy)
-            })?;
+    let (soft_radiative, hard_radiative) = layer.radiative.moments(
+        state.energy * 1e3,
+        &mut scratch.radiative,
+        &mut h.moment_hint,
+        || h.elastic_cursor.log_ev(state.energy),
+    )?;
     // Draw all three clocks before the hinge, including on a resumed step.
     let elastic_depth = h.streams[0].depth();
     let hard_depth = h.streams[1].depth();
@@ -628,6 +719,7 @@ fn material_row(
         }
     }
     let mut direction = state.direction;
+    let mut cone = ConeEvent::default();
     match row.event {
         Event::Shell => {
             // A thinned proposal samples at the row's end, where it is accepted.
@@ -672,7 +764,8 @@ fn material_row(
             }
         },
         Event::Elastic => {
-            direction = elastic_direction(
+            let index;
+            (direction, index) = elastic_direction(
                 state,
                 end,
                 layer,
@@ -681,6 +774,15 @@ fn material_row(
                 &mut h.elastic_cursor,
                 &mut h.streams[0],
             )?;
+            if let Some(policy) = &control.cone {
+                cone = split_at_cone(
+                    policy,
+                    &layer.elastic[index],
+                    [state.direction, direction],
+                    end,
+                    event_key(h.split_key, h.flight),
+                )?;
+            }
         }
         Event::Hinge => {
             let soft = layer.soft_rates(end)?;
@@ -701,7 +803,7 @@ fn material_row(
         }
     }
     row.counters = h.counts();
-    Ok((row, direction))
+    Ok((row, direction, cone))
 }
 
 /// Run one history. Record the prefix that fits and count every row for replay.
@@ -713,8 +815,10 @@ pub fn run(
     scratch: &mut Scratch,
     capacity: usize,
     mut write_row: impl FnMut(usize, Row),
+    mut write_copy: impl FnMut(SplitCopy),
 ) -> Result<Outcome, Error> {
     let mut h = History {
+        split_key: entrance.split_key,
         streams: entrance.keys.map(Stream::new),
         mixed: MixedStep::IDLE,
         state: entrance.state,
@@ -724,17 +828,35 @@ pub fn run(
         elastic_cursor: Cursor::default(),
         shell_hint: usize::MAX,
         stopping_hint: usize::MAX,
+        moment_hint: usize::MAX,
     };
     let mut count = 0;
+    let mut copies = 0;
     let mut exit = Exit::NotEntered;
     if entrance.alive {
         exit = Exit::StepLimited;
         for index in 0..control.max_steps {
-            let (row, recoil) = material_row(&mut h, control, stack, scratch, entrance.cutoff)?;
+            let (row, recoil, cone) =
+                material_row(&mut h, control, stack, scratch, entrance.cutoff)?;
             h.advance(&row, recoil, stack.layers[row.layer].mixed.is_some());
             count += 1;
             if index < capacity {
                 write_row(index, row);
+            }
+            if let Some((direction, weight)) = cone.copy {
+                copies += 1;
+                write_copy(SplitCopy {
+                    position: h.state.position,
+                    direction,
+                    energy: h.state.energy,
+                    clock: h.state.clock,
+                    weight,
+                    flight: row.flight,
+                });
+            }
+            if cone.killed {
+                exit = Exit::ConeSplit;
+                break;
             }
             if let Some(code) = row.event.exit() {
                 exit = code;
@@ -748,5 +870,6 @@ pub fn run(
         exit,
         straggling_loss: h.straggling_loss,
         counters: h.counts(),
+        copies,
     })
 }

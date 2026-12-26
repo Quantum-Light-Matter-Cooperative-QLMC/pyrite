@@ -829,6 +829,103 @@ def test_native_copy_producer_preserves_cascade_lineage(
     assert abs(energy["residual_keV"]) <= 1e-9 * energy["incident_keV"]
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("compound", "moments", "owned"),
+    [(False, "exact", "0"), (True, "table", "1"), (False, "table", "accounted")],
+)
+def test_native_cone_split_matches_numba_copies_and_kills(
+    native_flight, monkeypatch, compound, moments, owned
+):
+    from dataclasses import replace
+
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo import shell_configuration
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from pyrite.montecarlo.transport.cone_split import ConeSplit
+    from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    if not shell_configuration._default_path().is_file():
+        pytest.skip("pinned SBETHE reference data have not been fetched")
+
+    native = load_native_cpu(force=True)
+    run_batch = native.transport_electron_batch
+    launches = []
+
+    def record(*args, **kwargs):
+        launches.append("cone_split" in kwargs)
+        return run_batch(*args, **kwargs)
+
+    tables = {}
+    for z, symbol in ((14, "Si"), (6, "C")):
+        table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=z)
+        energies = np.r_[1.0, table.incident_energy_keV[1:-1], 200.0]
+        tables[symbol] = replace(table, incident_energy_keV=energies)
+    composition = (
+        [("C", 0.1136), ("Si", 0.075)] if compound else CATALOG.crystal("silicon").composition
+    )
+    kwargs = dict(
+        E0_keV=30.0,
+        E_cut_keV=5.0,
+        thickness_ang=40_000.0,
+        Ne=24,
+        seed=11,
+        max_steps=20_000,
+        transport_core="per-electron",
+        energy_model="midpoint",
+        elastic_model="elsepa",
+        composition=composition,
+        stopping_tables=[resolve_catalog_table("silicon").arrays()],
+        inelastic_model="shell-soft-hard",
+        inelastic_cutoff_eV=50.0,
+        inelastic_materials=["silicon"],
+        radiative_model="bremslib-soft-hard",
+        radiative_moments=moments,
+        radiative_cutoff_eV=1_000.0,
+        bremslib_tables=tables,
+        # A small u_ref exercises the angle-scaled roulette.
+        _cone_split=ConeSplit((1.0, 0.0, 0.0), 0.4, 0.05, 4096, angle_scale=1.0),
+    )
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "per-electron")
+    monkeypatch.delenv("PYRITE_FERRITE_TRANSPORT", raising=False)
+    expected = simulate(**kwargs, per_electron_config=PerElectronTransportConfig(seg_capacity=512))
+    monkeypatch.setenv("PYRITE_FERRITE_TRANSPORT", "1")
+    monkeypatch.setenv("PYRITE_FERRITE_TRANSPORT_OWNED", owned)
+    monkeypatch.setattr(native, "transport_electron_batch", record)
+    actual = simulate(
+        **kwargs,
+        per_electron_config=PerElectronTransportConfig(
+            seg_capacity=1, max_batch=3, probe_electrons=0
+        ),
+    )
+    # Primaries split; their copies are a launched generation without splitting.
+    assert True in launches and False in launches
+    want, got = expected["cone_split"], actual["cone_split"]
+    assert want["parent"].size > 0 and want["killed"].any()
+    for field in ("parent", "flight", "stream_keys", "killed"):
+        np.testing.assert_array_equal(got[field], want[field], err_msg=field)
+    for field in ("r_ang", "E_keV", "t_ang"):
+        np.testing.assert_allclose(got[field], want[field], rtol=RTOL, atol=2e-11, err_msg=field)
+    # The budget test_ferrite_cone_split.py gives cone_split_event across libms.
+    for field in ("v_hat", "weight"):
+        np.testing.assert_allclose(got[field], want[field], rtol=2e-12, atol=5e-15, err_msg=field)
+    # Copies' flights amplify that budget: moving Numba's launch directions by
+    # 2e-12 moved these rows by up to 6.4e-7 Å, 6.5e-12 and 7.5e-11 keV.
+    primary = dict(r_mid=2e-11, L_ang=2e-11, v_hat=DIRECTION_ATOL, E_end_keV=2e-11)
+    copied = dict(r_mid=1e-6, L_ang=1e-6, v_hat=1e-11, E_end_keV=1e-10)
+    for result, reference, budgets in (
+        (actual, expected, primary),
+        (got["copies"], want["copies"], copied),
+    ):
+        for field in ("electron_id", "flight_id", "substep_id", "event_kind", "hard_channel"):
+            np.testing.assert_array_equal(result[field], reference[field], err_msg=field)
+        for field, atol in budgets.items():
+            np.testing.assert_allclose(
+                result[field], reference[field], rtol=RTOL, atol=atol, err_msg=field
+            )
+
+
 def test_bind_core_requires_wheel_elastic_model_support(monkeypatch):
     from types import SimpleNamespace
 
@@ -845,6 +942,10 @@ def test_bind_core_requires_wheel_elastic_model_support(monkeypatch):
     )
     assert callable(_bind_core(newer, False, "mott"))
     with pytest.raises(RuntimeError, match="mixed elastic"):
-        _bind_core(newer, False, "elsepa", mixed=True)
+        _bind_core(newer, False, "elsepa", split="mixed")
     mixed = SimpleNamespace(**vars(newer), transport_electron_mixed_elastic=True)
-    assert callable(_bind_core(mixed, False, "elsepa", mixed=True))
+    assert callable(_bind_core(mixed, False, "elsepa", split="mixed"))
+    with pytest.raises(RuntimeError, match="detector-cone splitting"):
+        _bind_core(mixed, False, "elsepa", split="cone")
+    cone = SimpleNamespace(**vars(mixed), transport_electron_cone_split=True)
+    assert callable(_bind_core(cone, False, "elsepa", split="cone"))
