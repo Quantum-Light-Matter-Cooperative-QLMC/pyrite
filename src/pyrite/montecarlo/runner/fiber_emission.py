@@ -68,8 +68,6 @@ def _refusal(case: Mapping[str, Any]) -> str | None:
         (case.get("reflection_selection") is not None, "owns its reflection domain"),
         (case.get("line_quadrature") != "bin-mean", "scores bin-mean lines"),
         ((case.get("line_grid_policy") or {}).get("windows"), "does not support feature windows"),
-        (case.get("line_roulette") is not None, "does not support line roulette"),
-        (case.get("cone_split") is not None, "does not support cone splitting"),
         (case.get("channeling") not in (None, "off"), "requires ordinary Born-line transport"),
         (case.get("transport_mode") == "mixed", "requires ordinary Born-line transport"),
         (case.get("transition_radiation") is not None, "does not support transition radiation"),
@@ -145,6 +143,10 @@ def validate_fiber_case(case: Mapping[str, Any]) -> None:
         return
     if (reason := _refusal(case)) is not None:
         raise ValueError(f"full-fiber CXR {reason} (#1483)")
+    if case.get("cone_split") is not None or case.get("line_roulette") is not None:
+        from ..._line_roulette import validate_fiber_reduction
+
+        validate_fiber_reduction(case)
     model = FiberCXRModel.from_case_record(case[FIBER_CASE_KEY], reflection_batch_size=batch)
     if model.numerics.roll_sampling == "history":
         _validate_history_case(case)
@@ -357,6 +359,10 @@ def fiber_lines(
     tables = _fiber_tables(table_cache)
     if domain.model.numerics.roll_sampling == "history":
         _validate_history_case(case)
+        # The emission adapter scores copies separately at their stratum
+        # weight. Pass only this primary population to the native roll scorer.
+        if case.get("cone_split") is not None and segs.get("cone_split") is not None:
+            segs = {k: v for k, v in segs.items() if k != "cone_split"}
         return _history_lines(
             segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables, audit
         )

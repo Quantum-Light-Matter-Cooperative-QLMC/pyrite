@@ -429,6 +429,8 @@ class Precision:
         """Reject routes whose samples do not satisfy the block-driver contract."""
         from ._line_roulette import adaptive_roulette_floor
 
+        if case.get("cxr_fiber") is not None and case.get("cone_split") is not None:
+            raise ValueError("full-fiber cone splitting requires fixed counts")
         adaptive_roulette_floor(case, self)
         if self.spectral_bands_eV is not None:
             from ._spectral_precision import validate_spectral_case

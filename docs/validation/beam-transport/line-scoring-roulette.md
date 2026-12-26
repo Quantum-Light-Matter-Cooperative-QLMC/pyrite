@@ -131,7 +131,56 @@ primary mass, not from independently squared copies. The unthinned audit
 retains the transport weights; continuum and characteristic scoring do not
 use the line-roulette decisions. The model is opt-in and has no measured
 FOM qualification yet. Artifact streaming, windowed grids,
-reflection selection, mosaic, full fiber and multilayer routes remain refused.
+reflection selection, analytic mosaic broadening and multilayer routes remain refused.
+
+For fixed counts on an explicit grid, the combined model also accepts
+`mosaic_route="mc"` and `mosaic_route="mc-sampled"` with fixed reflections.
+The former sums the Gauss–Hermite product rule before selection. The latter
+reuses each incident primary’s seeded tilt draws across reflections, copies,
+the mass screen and the selected rows. Copy IDs address weight and mass bins
+only. Adaptive stopping, automatic grids and durable block restart remain
+unqualified for this combination.
+
+`tests/montecarlo/runner/test_split_mosaic_roulette.py` reconstructs basal
+and non-basal HOPG lines with explicit miscuts and individual copy weights.
+It checks conditional moments over 2,048 roulette seeds at fixed transport
+and orientation. This does not measure between-transport variance.
+
+Full-fiber HOPG supports fixed counts and explicit bin-mean grids.
+Use the default roulette model without splitting and the split-primary
+model with splitting. The screen counts basal rows once per tilt. For
+non-basal rows, quadrature uses every sector midpoint at weight
+$1/N_{\rm roll}$. With `FiberAverage(cutoff_invang=4, roll_sampling="history")`, one
+sector roll per incident primary applies to every non-basal reflection and
+copy. Either roll rule accepts deterministic tilt quadrature. Only history
+roll accepts `mosaic_route="mc-sampled"` here. All $K$ sampled tilts have
+weight $1/K$ and share the primary's roll. The case records the roll RNG
+version in `cxr_fiber.roll_rng`. BremsLib lattice subtraction always uses
+the full reflection domain, even for discarded histories.
+
+`tests/montecarlo/runner/test_fiber_roulette.py` checks the weighted screen
+against separate basal and non-basal calls and reconstructs history spectra
+from explicit azimuths, miscuts and copy weights. The 30 keV CPU checks
+cover all four arms. At roulette floor one the result must reproduce the
+unthinned spectrum on the same transport. At floor one half the tests
+check the conditional mass moments over 2,048 draw seeds.
+
+The [joint HOPG example](../../reference/python-scene-recipes.md#check-splitting-and-roulette-together-on-hopg)
+uses the public simulation API. In the same test module,
+`test_joint_public_identity_and_provenance` checks distinct case identities
+for the four arms and identical identities for omitted and disabled policies.
+It checks the parent crystallite marker in the resolved physics, the common
+incident count in both sampling records and the reflection count in the
+continuum correction.
+
+The CPU tests cover all seven HOPG orientation routes. With splitting
+and roulette enabled, they check copy renumbering and live block retry.
+Split-only scoring can resume from a committed block. Line roulette
+refuses durable block restart. Retained and streamed trajectory replay
+with roulette exclude splitting because capture omits split copies.
+Adaptive stopping, automatic grids, grouped flights and cascades are
+outside this fiber combination. These checks alone cannot establish
+equal-precision gains or resolved-feature precision.
 
 For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
 and no extra reference pass. For `resonance-population`, the invariant
