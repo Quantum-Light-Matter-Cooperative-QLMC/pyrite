@@ -130,6 +130,7 @@ only-include = [
 
 [dependency-groups]
 test = [
+    "hypothesis>=6.116,<7",
     "pytest>=9.1.0",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
@@ -167,13 +168,15 @@ docs = [
     "sphinx-design>=0.6.1",
 ]
 
-# Independent validation oracles (crystallography, relaxation cascade, frozen-
-# phonon multislice for channeling). Validation-only; never imported by the
-# production package unless an explicit oracle check is requested.
+# Independent validation oracles for physics and geometry. Only explicit
+# oracle checks may import them in the production package.
 oracle = [
     "abtem==1.0.10",
     "Dans-Diffraction==3.4.0",
     "mp-api>=0.46.4",
+    "qutip>=5.4,<6",
+    "sympy>=1.12,<2",
+    "trimesh>=5.2,<6",
     "xraylib==4.3.0",
 ]
 
@@ -922,6 +925,22 @@ pyvista = "*"
 scikit-image = "*"
 pymupdf = "*"
 
+# Opt-in developer workflows, independent of the runtime and CI environments.
+[tool.pixi.feature.memray]
+platforms = ["linux-64"]
+
+[tool.pixi.feature.memray.pypi-dependencies]
+memray = ">=1.21,<2"
+
+[tool.pixi.feature.inference]
+platforms = ["linux-64"]
+
+[tool.pixi.feature.inference.dependencies]
+matplotlib-base = ">=3.11.0"
+
+[tool.pixi.feature.inference.pypi-dependencies]
+pymc = ">=6.5,<7"
+
 # CUDA 13 from conda-forge: CuPy and cuFINUFFT link one toolkit pinned by
 # `cuda-version`, replacing the CUDA 13 CuPy wheel plus CUDA 12 runtime wheels
 # of the PyPI `nvidia` extra. Never combine with that extra (CuPy twice).
@@ -1061,3 +1080,5 @@ rocm-profiler = { features = ["rocm-profiler"], no-default-feature = true }
 runtime-intel = { features = ["py313", "gpu-stack", "intel", "dask", "optimization"], solve-group = "gpu-intel" }
 svml = { features = ["py313", "svml", "test"] }
 viz = { features = ["py313", "test", "notebooks", "viz"], solve-group = "py313" }
+memray = { features = ["cpu", "py313", "test", "memray"], solve-group = "py313" }
+inference = { features = ["cpu", "py313", "test", "inference"], solve-group = "py313" }
