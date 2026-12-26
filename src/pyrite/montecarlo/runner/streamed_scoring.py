@@ -94,19 +94,15 @@ def _streaming_case(case: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _split_streaming_refusal(case: Mapping[str, Any], *, live: bool) -> str | None:
-    """Validate combined split-primary roulette streaming admission."""
-    if case.get("cone_split") is not None and case.get("line_roulette") is not None:
-        from ..._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+    """Validate fiber and split-primary roulette streaming admission."""
+    from .transport_options import validate_orientation_reduction
 
-        try:
-            policy = LineRoulette.from_dict(case["line_roulette"])
-            if policy.model != SPLIT_ROULETTE_MODEL:
-                return "cone_split requires split-primary line roulette"
-            policy.validate_case(case)
-        except (TypeError, ValueError) as error:
-            return str(error)
-        if not live:
-            return "split-primary line roulette: artifact replay is not qualified"
+    try:
+        validate_orientation_reduction(case)
+    except (TypeError, ValueError) as error:
+        return str(error)
+    if not live and case.get("cone_split") is not None and case.get("line_roulette") is not None:
+        return "split-primary line roulette: artifact replay is not qualified"
     return None
 
 

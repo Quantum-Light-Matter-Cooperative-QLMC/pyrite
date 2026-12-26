@@ -268,6 +268,30 @@ def split_transport_kwargs(case) -> dict[str, Any]:
     return {"_cone_split": ConeSplit(tuple(n_hat), **policy.transport_parameters(case["E0_keV"]))}
 
 
+def validate_orientation_reduction(case) -> None:
+    """Apply the same fiber and combined policy checks to runner mappings as to Case.
+
+    Check before splitting the work into blocks or resolving an automatic
+    grid. Those steps can remove the keys that made the request unsupported.
+    """
+    split, roulette = case.get("cone_split"), case.get("line_roulette")
+    if split is None and roulette is None:
+        return
+    if case.get("cxr_fiber") is not None:
+        from .fiber_emission import validate_fiber_case
+
+        validate_fiber_case(case)
+    elif split is None or roulette is None:
+        return
+    if split is not None:
+        # ConeSplitting also checks the combined split-primary roulette policy.
+        ConeSplitting.from_dict(split).validate_case(case)
+    else:
+        from ..._line_roulette import LineRoulette
+
+        LineRoulette.from_dict(roulette).validate_case(case)
+
+
 def _check_opt_in_transport(
     case,
     trajectory_capture,
@@ -295,6 +319,7 @@ def _check_opt_in_transport(
             raise ValueError("photon transport does not support block/adaptive transport")
         prepare_photon_case(case, transport_core)
 
+    validate_orientation_reduction(case)
     admit_axial_channeling(case)
     if case.get("cone_split") is not None and trajectory_capture is not None:
         raise ValueError("trajectory capture does not record detector-cone split copies (#379)")
