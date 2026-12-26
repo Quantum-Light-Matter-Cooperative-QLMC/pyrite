@@ -49,13 +49,16 @@ def _validate_projections(case, optical, detector):
         raise ValueError("optical_detected disagrees with the calibrated optical response")
 
 
-def validate_optical(case, optical) -> None:
+def validate_optical(case, optical, *, components=None) -> None:
     """Require a complete, compatible score exactly when the case selects it."""
     config = case.get("cherenkov")
     if config is None and optical is None:
         return
     if not isinstance(config, dict) or not isinstance(optical, dict):
         raise ValueError("optical output and case cherenkov settings must both be present")
+    from ..montecarlo.spectrum._cherenkov_accounting import require_optical_ownership
+
+    require_optical_ownership(case, components)
     try:
         digest = Cherenkov.from_record(config).digest
         _, detector = optical_inputs(config)

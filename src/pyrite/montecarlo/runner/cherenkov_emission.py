@@ -8,22 +8,14 @@ from dataclasses import asdict
 import numpy as np
 
 from ..._cherenkov_config import OPTICAL_GRID_EV, Cherenkov, optical_inputs
-from ..._energy_grid_encoding import decode_energy_grid
 from ..._optical_payload import JOINT_DOMAIN, OPTICAL_UNITS, optical_content_sha256
-from ..spectrum._cherenkov_accounting import _require_joint_ownership
+from ..spectrum._cherenkov_accounting import require_optical_ownership
 from ..spectrum._cherenkov_disk_feedback import _screened_disk_passages
 from ..spectrum._cherenkov_field import _crossing
 from ..spectrum._cherenkov_plane import _joint_downstream_spectrum, _joint_window_spectrum
 from ..spectrum.cherenkov import gated_refractive_index
 from ..spectrum.cherenkov_tracks import row_cherenkov_yield
 from ..spectrum.coherent_population import physical_bunch_electrons
-
-
-def _support(case, key):
-    grid = decode_energy_grid(case[key])
-    if grid.ndim != 1 or grid.size < 2 or not np.isfinite(grid).all() or np.any(np.diff(grid) <= 0):
-        raise ValueError(f"optical_joint requires resolved increasing {key}")
-    return float(grid[0]), float(grid[-1])
 
 
 def validate_optical_case(case):
@@ -36,15 +28,7 @@ def validate_optical_case(case):
     record = case["cherenkov"]
     Cherenkov.from_record(record)
     medium, _ = optical_inputs(record)
-    _require_joint_ownership(
-        transition_radiation="none" if case.get("transition_radiation") is None else "enabled",
-        radiative_model=case.get("radiative_model", "uncoupled"),
-        band_eV=medium.band_eV,
-        other_bands_eV={
-            "characteristic": _support(case, "E_grid_line"),
-            "bremsstrahlung": _support(case, "E_grid_brem"),
-        },
-    )
+    require_optical_ownership(case, require_grids=True)
     if (
         case["crystal"] != medium.transport_medium
         or tuple(map(tuple, case["composition"])) != medium.transport_composition

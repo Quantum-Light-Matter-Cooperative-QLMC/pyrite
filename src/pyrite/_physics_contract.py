@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 CHERENKOV_MODEL = "joint-disk-window-v1"
+#: Identity of the track-integrated source: linear-gamma rows, closed form.
+CHERENKOV_TRACK_MODEL = "frank-tamm-track-linear-gamma-v1"
 
 
 def _strings(values: tuple[str, ...]) -> tuple[str, ...]:

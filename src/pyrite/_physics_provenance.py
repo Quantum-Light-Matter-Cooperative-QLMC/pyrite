@@ -17,6 +17,7 @@ from ._hard_loss_policy import hard_loss_markers
 from ._mixed_elastic_policy import mixed_provenance_markers
 from ._physics_contract import (
     BUILTIN_DESCRIPTORS,
+    CHERENKOV_TRACK_MODEL,
     ApplicabilityEvidence,
     BackendAvailability,
     ResolvedPhysicsView,
@@ -203,8 +204,6 @@ def optical_markers(case: Mapping[str, Any]) -> dict[str, str]:
     """Bind both optical models and calibration to captures and cache entries."""
     if (optical := case.get("cherenkov")) is None:
         return {}
-    from .montecarlo.spectrum.cherenkov_tracks import CHERENKOV_TRACK_MODEL
-
     return {
         "cherenkov_track_model": CHERENKOV_TRACK_MODEL,
         "optical_joint_model": optical["model"],

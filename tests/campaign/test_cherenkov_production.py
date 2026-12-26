@@ -47,6 +47,8 @@ def test_bound_configuration():
     record = json.loads(json.dumps(config.to_record()))
     assert Cherenkov.from_record(record) == config
     assert _configuration(1).digest != config.digest != _configuration(gain=2e8).digest
+    with pytest.raises(ValueError, match="model"):
+        Cherenkov.from_record({**record, "track_model": "stale"})
     record["detector"]["efficiency"][0] = 0.5
     with pytest.raises(ValueError, match="digest"):
         Cherenkov.from_record(record)
@@ -96,6 +98,8 @@ def test_simulate_separates_joint_and_calibrated_light(energy):
     np.testing.assert_allclose(reading["incident_joule_per_pulse"], incident, rtol=1e-12)
     np.testing.assert_allclose(reading["expected_voltage_v"], absorbed * 1e8, rtol=1e-12)
     assert result.transition is None
+    with pytest.raises(ValueError, match="already includes"):
+        replace(result, transition=result.cxr.incoherent)
     assert e[-1] < result.brem.photon_energy_eV[0]
 
 
@@ -125,6 +129,8 @@ def test_optical_refusal_precedes_transport(monkeypatch):
     for settings, match in [
         (dict(transition_radiation={"model": "planar-stack"}), "already includes"),
         (dict(E_grid_brem=np.array([2.0, 3.0])), "disjoint"),
+        (dict(E_grid=np.array([2.0, 3.0])), "disjoint"),
+        (dict(E_grid_line=np.array([3.0, 5.0])), "disjoint"),
         (dict(radiative_model="coupled"), "uncoupled"),
         (dict(Ne_brem=1), "equal fixed"),
     ]:
@@ -337,3 +343,30 @@ def test_unsupported_sensor_and_slab_combinations():
         pose = PlanarPose((0.00125, 0, 0.002 if pixels is None else 0.003))
         with pytest.raises(ValueError, match="unpixelated"):
             build_case(_scene(detector=PlanarDetector(pose, (0.002, 0.004), pixels=pixels)))
+
+
+@pytest.mark.slow
+def test_same_history_twice_normalizes_once_and_dark_pulses_stay_dark():
+    from pyrite.montecarlo.runner.cherenkov_emission import OpticalScorer
+    from tests.montecarlo.spectrum.test_cherenkov_plane import _passage
+
+    def score(count, *, charge=1.0, config=None):
+        case = build_case(_scene(count=count, config=config))
+        scorer = OpticalScorer({**case, "bunch_charge_pc": charge})
+        rows = _passage(230, scorer.medium)
+        for primary in range(count):
+            scorer.add({**rows, "electron_id": rows["electron_id"] + primary, "Ne": count})
+        return scorer.result()
+
+    single = score(1)
+    double = score(2)
+    dark = CalibratedPulseEnergyDetector(np.array([1.5, 3.0]), np.zeros(2), 1e8, "zero efficiency")
+    empty = score(1, charge=0.0)
+    blind = score(1, config=Cherenkov.silica(detector=dark, distance_um=2))
+    for other in (double, empty, blind):
+        for component in ("cherenkov_internal", "optical_joint", "collected"):
+            np.testing.assert_array_equal(other[component], single[component])
+    assert single["optical_detected"] == double["optical_detected"]
+    assert single["optical_detected"]["expected_voltage_v"] > 0
+    assert empty["optical_detected"]["expected_voltage_v"] == 0
+    assert blind["optical_detected"]["expected_voltage_v"] == 0

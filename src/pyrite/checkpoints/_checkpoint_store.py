@@ -233,7 +233,7 @@ def _validate_companions(results: dict) -> None:
 
     for by_energy in results.values():
         for record in by_energy.values():
-            validate_optical(record.get("case", {}), record.get("optical"))
+            validate_optical(record.get("case", {}), record.get("optical"), components=record)
             if (
                 record.get("photon_aperture") is not None
                 or record.get("case", {}).get("photon_transport") is not None

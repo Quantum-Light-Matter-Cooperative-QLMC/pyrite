@@ -22,6 +22,7 @@ from tests.helpers import fake_out
 
 def _inputs():
     case = _fake_case("film", 230.0)
+    case["E_grid_brem"] = (50.0, 500.0, 50.0)
     detector = CalibratedPulseEnergyDetector(
         np.array([1.5, 3.0]), np.array([0.3, 0.6]), 1e12, "synthetic"
     )
@@ -391,11 +392,70 @@ def test_replayed_optical_export_checks_the_source_and_keeps_detector(tmp_path, 
         assert metadata["case"]["cherenkov"] == case["cherenkov"]
         assert metadata["optical"]["optical_detected"] == output["optical"]["optical_detected"]
         assert metadata["optical"]["n_incident"] == case["Ne"]
+        assert metadata["case"]["Ne"] == case["Ne"]
+        assert metadata["case"]["bunch_charge_pc"] == case.get("bunch_charge_pc", 1.0)
+        assert metadata["case"]["rep_rate_hz"] == case.get("rep_rate_hz")
         np.testing.assert_array_equal(data["optical_energy_eV"], output["optical"]["energy_eV"])
         for key in ("optical_joint", "cherenkov_internal", "collected"):
             np.testing.assert_array_equal(data[key], output["optical"][key])
             assert metadata["units"][key] == "photons / incident primary / eV"
     assert not scoring.score_saved(artifact, target, max_segments=1).written
+    with np.load(target) as data:
+        arrays = dict(data)
+    np.savez(target, **arrays, transition_density=output["spec"])
+    with pytest.raises(scoring.TrajectoryArtifactError, match="standalone transition"):
+        scoring.score_saved(artifact, target, max_segments=1)
+    np.savez(target, **arrays)
     artifact.path.write_bytes(b"different track")
     with pytest.raises(scoring.TrajectoryArtifactError, match="optical"):
         scoring.score_saved(artifact, target, max_segments=1)
+
+
+@pytest.mark.parametrize("defect", ["selected", "component", "both", "line", "continuum"])
+def test_optical_ownership_survives_results_cas_and_checkpoints(tmp_path, defect):
+    case, raw = _inputs()
+    saved = _records()
+    record = saved["film"][230.0]
+    for payload, settings in ((raw, case), (record, record["case"])):
+        if defect in ("selected", "both"):
+            settings["transition_radiation"] = {"model": "planar-stack"}
+        if defect in ("component", "both"):
+            payload["spec_transition"] = np.ones_like(payload["spec"])
+        if defect in ("line", "continuum"):
+            grid = payload["E_grid" if defect == "line" else "E_grid_brem"]
+            grid[0] = 3.0  # Even a shared band endpoint is ambiguous.
+    results = {}
+    for operation in (
+        lambda: store_result(results, case, raw),
+        lambda: persistence._cas_payload_from_record(record),
+        lambda: store.save("hopg", tmp_path, saved),
+    ):
+        with pytest.raises(ValueError, match="optical_joint"):
+            operation()
+    assert results == {}
+    assert not (tmp_path / "hopg").exists()
+
+
+def test_injected_transition_companion_is_rejected_after_join(tmp_path):
+    records = _records()
+    store.save("hopg", tmp_path, records)
+    record = records["film"][230.0]
+    record["spec_transition"] = np.ones_like(record["spec"])
+    transition = store._component_store(records, "transition")
+    io.dump(transition, str(tmp_path / "hopg/transition.h5"))
+    with pytest.raises(ValueError, match="already includes"):
+        store.load("hopg", tmp_path)
+    with pytest.raises(ValueError, match="already includes"):
+        store.load_selected("hopg", tmp_path, {("film", 230.0)})
+
+
+def test_optical_repairs_refuse_overlap_before_any_scoring():
+    from pyrite.checkpoints._repair_planning import _BremRequest, _plan_brem, _plan_cxr
+
+    records = _records()
+    request = _BremRequest(None, None, None, None, np.array([2.0, 3.0]), False)
+    with pytest.raises(ValueError, match="disjoint"):
+        _plan_brem(records, request, False)
+    with pytest.raises(ValueError, match="disjoint"):
+        _plan_cxr(records, None, False, True, None, False, 0.5, False, 2.0, 3.0)
+    _check(records["film"][230.0])

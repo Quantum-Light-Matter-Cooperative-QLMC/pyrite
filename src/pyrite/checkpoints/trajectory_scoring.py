@@ -300,18 +300,41 @@ class SavedSummary:
     written: bool
 
 
+def _optical_case_metadata(case):
+    """Keep the physical population and repetition rate for recalibration."""
+    from ..results.store import DEFAULT_BUNCH_CHARGE_PC
+
+    return {
+        "cherenkov": case["cherenkov"],
+        "Ne": case["Ne"],
+        "bunch_charge_pc": case.get("bunch_charge_pc", DEFAULT_BUNCH_CHARGE_PC),
+        "rep_rate_hz": case.get("rep_rate_hz"),
+    }
+
+
 def _check_optical_export(artifact: TrajectoryArtifact, target: Path) -> None:
     """Validate the independent score before keeping a previous replay."""
     try:
         with np.load(target, allow_pickle=False) as data:
             metadata = json.loads(str(data["metadata"]))
-            if metadata["case"]["cherenkov"] != artifact.case["cherenkov"]:
+            expected = _optical_case_metadata(artifact.case)
+            if any(metadata["case"][key] != value for key, value in expected.items()):
                 raise ValueError("different optical settings")
             if metadata["source_trajectory"]["sha256"] != file_sha256(artifact.path):
                 raise ValueError("different trajectory")
             score = {**metadata["optical"], "energy_eV": data["optical_energy_eV"]}
             score.update({key: data[key] for key in OPTICAL_SPECTRA})
-            validate_optical(artifact.case, score)
+            if "transition" in metadata["components"] or "transition_density" in data:
+                raise ValueError("standalone transition radiation conflicts with optical_joint")
+            grids = {name: data[name + "_photon_energy_eV"] for name in metadata["components"]}
+            validate_optical(
+                artifact.case,
+                score,
+                components={
+                    "E_grid": grids.get("cxr_incoherent"),
+                    "E_grid_brem": grids.get("brem"),
+                },
+            )
     except (BadZipFile, OSError, EOFError, KeyError, TypeError, ValueError) as error:
         raise TrajectoryArtifactError(
             f"cannot reuse optical export {target}: {error}. Rescore with --overwrite."
@@ -326,7 +349,7 @@ def _export_optical(case, score, arrays, metadata):
     arrays["optical_energy_eV"] = payload.pop("energy_eV")
     for key in OPTICAL_SPECTRA:
         arrays[key] = payload.pop(key)
-    metadata["case"]["cherenkov"] = case["cherenkov"]
+    metadata["case"].update(_optical_case_metadata(case))
     metadata["optical"] = payload
     metadata["units"]["optical_energy_eV"] = "eV"
     metadata["units"].update(dict.fromkeys(OPTICAL_SPECTRA, "photons / incident primary / eV"))

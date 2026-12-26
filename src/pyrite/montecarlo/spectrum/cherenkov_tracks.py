@@ -57,6 +57,7 @@ from typing import Any
 
 import numpy as np
 
+from ..._physics_contract import CHERENKOV_TRACK_MODEL
 from ...materials.crystal import M_E_EV
 from ...materials.optical_media import CherenkovMedium
 from ..transport.events import EVENT_GROOVE_SURFACE
@@ -73,8 +74,6 @@ __all__ = [
     "row_cherenkov_yield",
 ]
 
-#: Identity of the track-integrated source: linear-gamma rows, closed form.
-CHERENKOV_TRACK_MODEL = "frank-tamm-track-linear-gamma-v1"
 #: Largest allowed in-band optical energy / soft loss of the scored rows.
 DEFAULT_MAX_ENERGY_FRACTION = 1e-2
 #: Largest allowed photon energy / smallest radiating kinetic energy.

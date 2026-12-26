@@ -462,7 +462,15 @@ class Result:
         if case.get("cherenkov") is not None or optical is not None:
             from ._optical import validate_optical
 
-            validate_optical(case, optical)
+            validate_optical(
+                case,
+                optical,
+                components={
+                    "spec_transition": transition,
+                    "E_grid": cxr.incoherent.photon_energy_eV,
+                    "E_grid_brem": brem.photon_energy_eV,
+                },
+            )
         for name, value in (
             ("cxr", cxr),
             ("brem", brem),

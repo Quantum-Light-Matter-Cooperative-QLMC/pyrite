@@ -48,7 +48,7 @@ def _validate_optical_reuse(cases, results, *, in_memory):
         # Checkpoint loaders already validate their payloads, including in
         # low-retention mode where only metadata reaches this function.
         if in_memory:
-            validate_optical(case, record.get("optical"))
+            validate_optical(case, record.get("optical"), components=record)
 
 
 def validate_sweep_request(cases, results, group_key):

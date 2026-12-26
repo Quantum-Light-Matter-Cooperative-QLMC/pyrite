@@ -139,7 +139,7 @@ def _cas_payload_from_record(record):
     if record.get("case", {}).get("cherenkov") is not None or record.get("optical") is not None:
         from ..results._optical import validate_optical
 
-        validate_optical(record.get("case", {}), record.get("optical"))
+        validate_optical(record.get("case", {}), record.get("optical"), components=record)
     keys = _CAS_PAYLOAD_KEYS | _CAS_OPTIONAL_PAYLOAD_KEYS
     return {key: record[key] for key in keys if key in record}
 

@@ -406,7 +406,7 @@ def store_result(results, case, out):
     if case.get("cherenkov") is not None or out.get("optical") is not None:
         from ._optical import validate_optical
 
-        validate_optical(case, out.get("optical"))
+        validate_optical(case, out.get("optical"), components=out)
     if case.get("photon_transport") is not None or out.get("photon_aperture") is not None:
         from .aperture import aperture_from_record
 

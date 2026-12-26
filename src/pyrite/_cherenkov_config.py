@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ._physics_contract import CHERENKOV_MODEL
+from ._physics_contract import CHERENKOV_MODEL, CHERENKOV_TRACK_MODEL
 
 if TYPE_CHECKING:
     from ._optical_energy import CalibratedPulseEnergyDetector
@@ -70,6 +70,7 @@ class Cherenkov:
             raise ValueError("in-band calibration breakpoints must lie on the 33 optical nodes")
         data = dict(
             model=CHERENKOV_MODEL,
+            track_model=CHERENKOV_TRACK_MODEL,
             medium=medium.to_record(),
             energy_eV=OPTICAL_GRID_EV.tolist(),
             thickness_um=1.0,

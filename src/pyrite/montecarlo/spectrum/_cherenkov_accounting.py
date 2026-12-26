@@ -11,6 +11,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ..._cherenkov_config import OPTICAL_GRID_EV
+from ..._energy_grid_encoding import decode_energy_grid
 from ...materials.crystal import ALPHA_FS, HC_EV_ANG, M_E_EV
 from ...materials.optical_media import CherenkovMedium
 from ._cherenkov_field import _crossing, _joint_slab_field
@@ -45,6 +47,43 @@ def _require_joint_ownership(
     for name, (lower, upper) in other_bands_eV.items():
         if not 0 < lower < upper < math.inf or (lower <= hi and upper >= lo):
             raise ValueError(f"{name} must have known support disjoint from optical_joint")
+
+
+def _grid_support(encoded, name):
+    grid = decode_energy_grid(encoded)
+    if grid.ndim != 1 or grid.size < 2 or not np.isfinite(grid).all() or np.any(np.diff(grid) <= 0):
+        raise ValueError(f"optical_joint requires resolved increasing {name}")
+    return float(grid[0]), float(grid[-1])
+
+
+def require_optical_ownership(case, components=None, *, require_grids=False):
+    """Enforce one source on declared and materialized grids, including repairs.
+
+    A joined checkpoint may have a transition companion even when the
+    authoritative line case never selected it. Inspect the arrays as well
+    as the configuration before accepting or reusing the score.
+
+    Validation: cherenkov-tr-component-accounting
+    """
+    if case.get("cherenkov") is None:
+        return
+    components = {} if components is None else components
+    transition = (
+        case.get("transition_radiation") is not None
+        or components.get("spec_transition") is not None
+    )
+    bands = {}
+    for key in ("E_grid_line", "E_grid_brem", "E_grid"):
+        if case.get(key) is not None or (require_grids and key != "E_grid"):
+            bands[key] = _grid_support(case.get(key), key)
+        if components.get(key) is not None:
+            bands[f"scored {key}"] = _grid_support(components[key], key)
+    _require_joint_ownership(
+        transition_radiation="enabled" if transition else "none",
+        radiative_model=case.get("radiative_model", "uncoupled"),
+        band_eV=(float(OPTICAL_GRID_EV[0]), float(OPTICAL_GRID_EV[-1])),
+        other_bands_eV=bands,
+    )
 
 
 def _joint_energy_bound_eV(
