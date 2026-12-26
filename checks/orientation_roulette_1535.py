@@ -143,7 +143,7 @@ def _family_replay(case, transport, full, *, resolved=False):
     return dict(family_peak_residual=residual, **metrics)
 
 
-def measure(base, arm, seed, *, families=False, lines=False):
+def pilot_case(base, arm, seed):
     case = {**base, "seed": seed}
     if arm in ("split", "combined"):
         thick = case["E0_keV"] == 5000
@@ -157,7 +157,11 @@ def measure(base, arm, seed, *, families=False, lines=False):
         case["line_roulette"] = policy.to_dict()
         if arm == "combined":
             case["line_roulette"]["model"] = SPLIT_ROULETTE_MODEL
-    request = Case(**case)
+    return Case(**case)
+
+
+def measure(base, arm, seed, *, families=False, lines=False):
+    request = pilot_case(base, arm, seed)
     start = perf_counter()
     if families or lines:
         transport = runner._transport_case(request, transport_core="per-electron")
@@ -173,7 +177,7 @@ def measure(base, arm, seed, *, families=False, lines=False):
     screen = result.get("line_roulette")
     audit = _family_replay(request, transport, result, resolved=lines) if families or lines else {}
     if screen is not None:
-        n = case["Ne"]
+        n = request["Ne"]
         audit.update(
             mass_error=(screen["line_mass_estimate"] - screen["line_mass_analog"]) / n,
             predicted_variance=screen["added_mass_variance"] / n**2,
