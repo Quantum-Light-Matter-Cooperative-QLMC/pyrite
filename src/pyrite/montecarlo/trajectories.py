@@ -433,6 +433,15 @@ def _write_rows(
     return dataset
 
 
+def _stored_integer(value: int) -> np.int64 | np.uint64:
+    """Preserve signed storage where possible and the full unsigned seed range."""
+    if -(2**63) <= value < 2**63:
+        return np.int64(value)
+    if 2**63 <= value < 2**64:
+        return np.uint64(value)
+    raise OverflowError("trajectory integer must fit a signed or unsigned 64-bit field")
+
+
 def _write_node(
     group,
     name: str,
@@ -489,7 +498,7 @@ def _write_node(
         dataset = group.create_dataset(name, data=np.bool_(value))
         dataset.attrs["pyrite_kind"] = "bool"
     elif isinstance(value, int):
-        dataset = group.create_dataset(name, data=np.int64(value))
+        dataset = group.create_dataset(name, data=_stored_integer(value))
         dataset.attrs["pyrite_kind"] = "int"
     elif isinstance(value, float):
         dataset = group.create_dataset(name, data=np.float64(value))

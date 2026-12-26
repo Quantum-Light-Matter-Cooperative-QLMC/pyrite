@@ -250,6 +250,25 @@ def test_nested_optional_fields_and_empty_arrays_round_trip(tmp_path):
     _assert_same_tree(artifact.transport, transport)
 
 
+@pytest.mark.parametrize("seed", [0, 2**63 - 1, 2**63, 2**64 - 1])
+def test_unsigned_seed_preserves_case_and_python_type(tmp_path, seed):
+    case = _case(seed=seed)
+    path = write_trajectory_artifact(tmp_path / "seed.h5", {}, case=case)
+    stored = read_trajectory_artifact(path, load_transport=False).case
+    assert type(stored["seed"]) is int
+    assert stored["seed"] == seed
+    assert traj.case_digest(stored) == traj.case_digest(case)
+    with h5py.File(path) as handle:
+        assert handle["case/payload/seed"].dtype == (np.int64 if seed < 2**63 else np.uint64)
+
+
+@pytest.mark.parametrize("value", [-(2**63) - 1, 2**64])
+def test_unrepresentable_integer_leaves_no_partial_artifact(tmp_path, value):
+    with pytest.raises(OverflowError, match="64-bit"):
+        write_trajectory_artifact(tmp_path / "seed.h5", {"n_layers": value}, case=_case())
+    assert not list(tmp_path.iterdir())
+
+
 def test_unsupported_values_fail_before_publishing(tmp_path):
     with pytest.raises(TypeError, match="unsupported type"):
         write_trajectory_artifact(tmp_path / "x.h5", {"bad": object()}, case=_case())
