@@ -283,9 +283,9 @@ def _check_opt_in_transport(
     detector-cone split case (#379), else none, so analog calls keep their shape.
     """
     if case.get("cherenkov") is not None:
-        from .cherenkov_emission import validate_optical_case
+        from .cherenkov_emission import validate_optical_execution
 
-        validate_optical_case(case)
+        validate_optical_execution(case)
         if block_consumer is not None or block_monitor is not None:
             raise ValueError("cherenkov needs complete joined histories")
     if case.get("photon_transport") is not None:

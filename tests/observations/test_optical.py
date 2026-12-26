@@ -55,7 +55,7 @@ def test_optical_window_keeps_native_factors_and_calibration(tmp_path, result):
     assert saved.digest == digest
     assert saved.provenance["backend"] == result.provenance.backend
     assert saved.bunch_charge_pc == result.scene.beam.bunch_charge_pc
-    assert saved.rep_rate_hz == result.case.get("rep_rate_hz")
+    assert saved.rep_rate_hz == result.case["rep_rate_hz"] == result.scene.beam.rep_rate_hz
     assert saved.cherenkov == result.scene.physics.cherenkov
     assert saved.response.response_sha256 == result.optical["optical_detected"]["response_sha256"]
     assert saved.optical.keys() == result.optical.keys()

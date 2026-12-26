@@ -7,6 +7,7 @@ from .._numerics import Numerics, Physics
 from .._sampling import FixedSampling
 from .._util.hashing import canonical_json_digest
 from ..detectors import Detector
+from ..results.store import DEFAULT_REP_RATE_HZ
 from .beam import Beam, PointBunch, PointSpot
 from .geometry import Footprint, Slab
 from .lowering import build_sweep_cases
@@ -20,7 +21,7 @@ def _validate_request(request):
         raise ValueError("expected a JSON object with " + ", ".join(sorted(_REQUIRED)))
     if missing := _REQUIRED - request.keys():
         raise ValueError("missing required optical fields: " + ", ".join(sorted(missing)))
-    if extra := request.keys() - _REQUIRED - {"parameter_sha256"}:
+    if extra := request.keys() - _REQUIRED - {"parameter_sha256", "rep_rate_hz"}:
         raise ValueError("unknown optical fields: " + ", ".join(sorted(extra)))
     energies = request["beam_energy_keV"]
     if (
@@ -36,9 +37,11 @@ def _validate_request(request):
         raise ValueError(
             "seed plus each zero-based energy index must fit an unsigned 64-bit integer"
         )
-    charge = request["bunch_charge_pc"]
-    if type(charge) not in (float, int) or not math.isfinite(charge) or charge < 0:
-        raise ValueError("bunch_charge_pc must be a finite nonnegative number in pC")
+    for key, unit in (("bunch_charge_pc", "pC"), ("rep_rate_hz", "Hz")):
+        if key in request:
+            value = request[key]
+            if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{key} must be a finite nonnegative number in {unit}")
 
 
 def cherenkov_cases(request):
@@ -51,6 +54,7 @@ def cherenkov_cases(request):
         beam=Beam(
             energy_keV=energies[0],
             bunch_charge_pc=request["bunch_charge_pc"],
+            rep_rate_hz=request.get("rep_rate_hz", DEFAULT_REP_RATE_HZ),
             transverse=PointSpot(),
             longitudinal=PointBunch(),
         ),

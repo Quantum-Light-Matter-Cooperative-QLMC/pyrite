@@ -53,6 +53,10 @@ def test_inspect_cherenkov_without_profile_or_transport(tmp_path, disk, monkeypa
     assert plan["cherenkov"] == disk["cherenkov"]
     assert [(r["beam_energy_keV"], r["seed"]) for r in plan["records"]] == [(175, 11), (230, 12)]
     assert all(r["histories"] == 1 and r["bunch_charge_pc"] == 2 for r in plan["records"])
+    assert all(r["rep_rate_hz"] == 5000.0 for r in plan["records"])
+    explicit = _json(_run(tmp_path, dict(disk, rep_rate_hz=500.0), "--dry-run", "-o", "json"))
+    assert explicit["stem"] != plan["stem"]
+    assert all(r["rep_rate_hz"] == 500.0 for r in explicit["records"])
     other = _json(_run(tmp_path, dict(disk, seed=0), "--dry-run", "-o", "json"))
     assert other["stem"] != plan["stem"]
     assert other["records"][0]["seed"] == 0
@@ -88,6 +92,8 @@ def test_invalid_checkpoint_stem_refused(tmp_path, stem):
         ({"seed": -1}, "seed"),
         ({"seed": 2**64 - 1}, "seed"),
         ({"bunch_charge_pc": False}, "bunch_charge_pc"),
+        ({"rep_rate_hz": -1}, "rep_rate_hz"),
+        ({"rep_rate_hz": False}, "rep_rate_hz"),
         ({"bunch_charge_pc": float("nan")}, "finite"),
         ({"cherenkov": {}}, "calibration"),
         ({"crystal": "silicon"}, "crystal"),

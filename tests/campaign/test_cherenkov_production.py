@@ -61,6 +61,8 @@ def test_opt_in_case_and_ownership():
     scene = _scene()
     case = build_case(scene)
     assert case["cherenkov"] == _configuration().to_record()
+    assert case["rep_rate_hz"] == scene.beam.rep_rate_hz == 5000.0
+    assert case["bunch_charge_pc"] == scene.beam.bunch_charge_pc == 1.0
     assert case["crystal"] == "sio2"
     assert case["hkl_list"] == []
     for mode in ("history", "bunch", "two-beam"):
@@ -97,6 +99,8 @@ def test_simulate_separates_joint_and_calibrated_light(energy):
     reading = score["optical_detected"]
     np.testing.assert_allclose(reading["incident_joule_per_pulse"], incident, rtol=1e-12)
     np.testing.assert_allclose(reading["expected_voltage_v"], absorbed * 1e8, rtol=1e-12)
+    np.testing.assert_allclose(reading["average_absorbed_power_w"], absorbed * 5000, rtol=1e-12)
+    np.testing.assert_allclose(reading["average_incident_power_w"], incident * 5000, rtol=1e-12)
     assert result.transition is None
     with pytest.raises(ValueError, match="already includes"):
         replace(result, transition=result.cxr.incoherent)
@@ -117,8 +121,23 @@ def test_response_and_population_participate_in_source_identity():
         build_case(_scene(config=_configuration(1))),
         build_case(_scene(config=_configuration(gain=3e8))),
         build_case(replace(scene, beam=replace(scene.beam, bunch_charge_pc=2))),
+        build_case(replace(scene, beam=replace(scene.beam, rep_rate_hz=0))),
     ]
     assert len(set(map(key, cases))) == len(cases)
+
+
+@pytest.mark.parametrize("backend", ["rocm", "sycl"])
+def test_unqualified_backend_refused_for_transport_and_replay(monkeypatch, backend):
+    from pyrite._backend import BACKEND
+    from pyrite.montecarlo.runner.cherenkov_emission import OpticalScorer
+    from pyrite.montecarlo.runner.transport_options import _check_opt_in_transport
+
+    case = build_case(_scene(count=1))
+    monkeypatch.setattr(BACKEND, "name", backend)
+    with pytest.raises(ValueError, match="CPU or CUDA"):
+        _check_opt_in_transport(case, None, None)
+    with pytest.raises(ValueError, match="CPU or CUDA"):
+        OpticalScorer(case)
 
 
 def test_optical_refusal_precedes_transport(monkeypatch):
@@ -139,6 +158,7 @@ def test_optical_refusal_precedes_transport(monkeypatch):
         (dict(E_grid=np.array([30.0, 100.0, 200.0])), "disjoint"),
         (dict(radiative_model="coupled"), "uncoupled"),
         (dict(Ne_brem=1), "equal fixed"),
+        (dict(_diagnostic_line_grid={"start_eV": 1.5, "stop_eV": 3.0}), "_diagnostic_line_grid"),
     ]:
         with pytest.raises(ValueError, match=match):
             runner.run_case({**case, **settings})
@@ -332,6 +352,26 @@ def test_geometry_qualification_refuses_outliers(defect, match):
         path["event_kind"][-1] = EVENT_ELASTIC
     with pytest.raises(ValueError, match=match):
         scorer.add(path)
+
+
+def test_filter_assembly_cannot_bypass_the_vacuum_path():
+    from pyrite.campaign.lowering import build_sweep_cases
+    from pyrite.detectors import PlanarDetector, PlanarPose
+    from pyrite.geometry import Assembly, Box, Placement, SubstanceRef
+
+    plane = PlanarDetector(PlanarPose((0.00125, 0, 0.003)), (0.002, 0.004))
+    foil = Placement(
+        "foil",
+        Box((0.005, 0.005, 0.0001)),
+        PlanarPose((0, 0, 0.002)),
+        substance=SubstanceRef("crystal", "silicon"),
+        role="filter",
+    )
+    scene = replace(_scene(detector=plane), assembly=Assembly((foil,)))
+    with pytest.raises(ValueError, match="assemblies"):
+        build_case(scene)
+    with pytest.raises(ValueError, match="assemblies"):
+        build_sweep_cases(pr.Sweep(scene, {"beam.energy_keV": (230,)}))
 
 
 def test_unsupported_sensor_and_slab_combinations():

@@ -57,8 +57,13 @@ def optical_record(scene, physics):
 
     record = physics.cherenkov.to_record()
     detector = scene.detector
-    if scene.filters or scene.acquisition is not None or scene.channeling is not None:
-        raise ValueError("cherenkov does not support filters, X-ray acquisition or channeling")
+    if (
+        scene.filters
+        or scene.assembly is not None
+        or scene.acquisition is not None
+        or scene.channeling is not None
+    ):
+        raise ValueError("cherenkov excludes filters, assemblies, X-ray acquisition and channeling")
     if isinstance(detector, PlanarDetector):
         z = (1 + record["distance_um"]) * 1e-3
         if (

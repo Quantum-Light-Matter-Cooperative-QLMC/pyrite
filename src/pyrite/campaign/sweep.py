@@ -1135,7 +1135,7 @@ def build_cases(
     dtheta, domega = _detector_acceptance(sweep.detector)
     orientation = _sweep_orientation(sweep, cp)
     beam_uvw, surface_hkl = orientation.beam_uvw, orientation.surface_hkl
-    beam_case = beam_case_keys(sweep, gdf)
+    beam_case = beam_case_keys(sweep, gdf, include_pulse=cherenkov is not None)
     # Case names are persisted: they key the results dict and feed `_case_key`,
     # which `pyrite checkpoint gc` compares against. So they are built from the
     # stable catalog key, never from the display label -- a label is display

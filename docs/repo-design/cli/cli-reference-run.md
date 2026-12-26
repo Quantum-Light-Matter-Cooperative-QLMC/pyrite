@@ -39,8 +39,9 @@ Options:
                                   nonnegative seed (incremented in order),
                                   bunch_charge_pc and cherenkov (Cherenkov.to_record()
                                   including calibration and distance 1 or 2 µm).
-                                  Optional parameter_sha256 pins the resolved campaign.
-                                  Writes resumable checkpoints.
+                                  Optional rep_rate_hz (default 5000) sets average
+                                  power. Optional parameter_sha256 pins the resolved
+                                  campaign. Writes resumable checkpoints.
   --ephemeral                     Run one local physical scene without
                                   checkpoint/cache/observation I/O; requires -m and
                                   singleton grids.

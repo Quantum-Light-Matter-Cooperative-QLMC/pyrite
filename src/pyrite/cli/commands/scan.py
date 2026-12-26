@@ -102,6 +102,7 @@ def _trajectories_dir(ctx, param, value):
         "Opt in with JSON fields beam_energy_keV (array of 175, 230 or both), "
         "positive histories per energy, nonnegative seed (incremented in order), bunch_charge_pc and "
         "cherenkov (Cherenkov.to_record() including calibration and distance 1 or 2 µm). "
+        "Optional rep_rate_hz (default 5000) sets average power. "
         "Optional parameter_sha256 pins the resolved campaign. Writes resumable checkpoints."
     ),
 )

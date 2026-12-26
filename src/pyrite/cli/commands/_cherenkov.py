@@ -118,6 +118,7 @@ def _case_row(case):
         seed=case["seed"],
         histories=case["Ne"],
         bunch_charge_pc=case.get("bunch_charge_pc", 1.0),
+        rep_rate_hz=case.get("rep_rate_hz"),
     )
 
 
@@ -260,6 +261,8 @@ def _show(schema, payload, json_output):
             f"{row['beam_energy_keV']:g} keV · histories {row['histories']} · "
             f"seed {row['seed']} · {row['bunch_charge_pc']:g} pC"
         )
+        if row["rep_rate_hz"] is not None:
+            emit_result(f"  Repetition rate  {row['rep_rate_hz']:g} Hz")
         if "optical" in row:
             score = row["optical"]
             for name, domain in (

@@ -68,6 +68,7 @@ def validate_optical_case(case):
         "straggling",
         "inelastic_model",
         "line_grid_policy",
+        "_diagnostic_line_grid",
         "coherent_emission",
         "temporal_profile",
     ):
@@ -76,6 +77,17 @@ def validate_optical_case(case):
                 f"unsupported cherenkov setting {key}, use a centered continuous-loss primary"
             )
     physical_bunch_electrons(case)
+
+
+def validate_optical_execution(case):
+    """Check the active executor for live or stored rows, independent of lowering."""
+    from ..._backend import BACKEND
+    from ..._physics_contract import BUILTIN_DESCRIPTORS, CHERENKOV_MODEL
+
+    validate_optical_case(case)
+    model = BUILTIN_DESCRIPTORS.get("emission.optical", CHERENKOV_MODEL)
+    if BACKEND.name not in model.implementations:
+        raise ValueError(f"cherenkov requires a CPU or CUDA backend, got {BACKEND.name}")
 
 
 def _require_window_path(path, energy_keV):
@@ -140,7 +152,7 @@ def cached_optical(case, transport):
     """Score once for all scalar and directional views of this transport."""
     if case.get("cherenkov") is None:
         return None
-    validate_optical_case(case)
+    validate_optical_execution(case)
     if "_optical" not in transport:
         scorer = OpticalScorer(case)
         scorer.add(transport["segs"])
@@ -169,7 +181,7 @@ class OpticalScorer:
     def __init__(self, case):
         from ..._backend import xp
 
-        validate_optical_case(case)
+        validate_optical_execution(case)
         self.case = case
         self.medium, self.detector = optical_inputs(case["cherenkov"])
         self.count = 0
