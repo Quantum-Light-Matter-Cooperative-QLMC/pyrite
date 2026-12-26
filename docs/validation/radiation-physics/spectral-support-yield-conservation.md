@@ -239,6 +239,17 @@ bin-mean route. The characteristic kernel writes `weights / bin_widths`
 Result: **matches**, symbolically and dimensionally. Masses carry
 photons / incident electron / sr (density per eV times eV).
 
+## Generated grid regression
+
+Run `pixi run --locked test tests/results/test_spectral_support.py -k generated`
+to exercise both sampling conventions. Hypothesis generates signed spectra
+and independent native and target grids. On each overlap of a native interval
+with a target bin or tail, the midpoint rule integrates a constant or linear
+density exactly. The test compares these masses with the cumulative method,
+checks the uncovered width and unavailable bin means, and integrates the
+converted density in keV. It scales the absolute tolerance by a bound on
+the unsigned integral so cancellation near zero is admissible.
+
 ## Numerical spot check
 
 The script was run from the worktree with `uv run python -I`, against the worktree

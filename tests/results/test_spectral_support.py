@@ -8,6 +8,8 @@ Validation: spectral-support-yield-conservation
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from pyrite.api import _line_sampling
 from pyrite.instrument import PixelGrid, PlanarDetector, PlanarPose
@@ -34,6 +36,63 @@ from pyrite.results.spectral_support import (
 from pyrite.units import ureg
 
 CASE = {"domega_sr": 0.01, "bunch_charge_pc": 2.0, "rep_rate_hz": 1.0e4}
+
+
+@st.composite
+def _spectral_grids(draw):
+    # Integer ticks keep endpoints and coincidences exact while shrinking.
+    native = sorted(draw(st.sets(st.integers(8, 96), min_size=2, max_size=9)))
+    target = sorted(draw(st.sets(st.integers(0, 112), min_size=2, max_size=9)))
+    values = draw(st.lists(st.integers(-16, 16), min_size=len(native), max_size=len(native)))
+    tick = draw(st.sampled_from([1.0, 0.125, 256.0]))
+    return np.array(native) * tick, np.array(target) * tick, np.array(values, dtype=float)
+
+
+@pytest.mark.parametrize("sampling", ["nodes", "bin-mean"])
+@settings(max_examples=100, derandomize=True, deadline=None)
+@given(grids=_spectral_grids())
+def test_generated_rebinning_conserves_signed_yields(sampling, grids):
+    native, target, values = grids
+    if sampling == "nodes":
+        spectrum = SpectralDensity(native, values)
+    else:
+        centers = (native[:-1] + native[1:]) / 2
+        spectrum = SpectralDensity(centers, values[:-1], sampling=sampling, bin_edges_eV=native)
+
+    # Intersect each target bin and both tails with every native interval.
+    # The midpoint rule is exact on each linear or constant overlap. This
+    # reference forms a small dense matrix, independent of cumulative sums.
+    cuts = np.r_[-np.inf, target, np.inf]
+    left = np.maximum(cuts[:-1, None], native[:-1])
+    right = np.minimum(cuts[1:, None], native[1:])
+    widths = np.maximum(right - left, 0)
+    heights = np.interp((left + right) / 2, native, values) if sampling == "nodes" else values[:-1]
+    masses = (widths * heights).sum(axis=1)
+    covered = widths[1:-1].sum(axis=1)
+    # Signed inputs may cancel. Scale absolute error by a bound on the
+    # integral of |density|, allowing rounding across at most eight intervals.
+    atol = 64 * np.finfo(float).eps * np.ptp(native) * np.max(np.abs(values))
+    bins = spectrum.rebin(target, boundary="clip")
+    np.testing.assert_allclose(np.r_[bins.below, bins.mass, bins.above], masses, rtol=0, atol=atol)
+    np.testing.assert_array_equal(bins.supported_width_eV, covered)
+    np.testing.assert_array_equal(np.isnan(bins.mean_density), covered < np.diff(target))
+
+    window = spectrum.integrate((target[0], target[-1]))
+    np.testing.assert_allclose(
+        [window.below, window.inside, window.above, bins.total],
+        [masses[0], masses[1:-1].sum(), masses[-1], masses.sum()],
+        rtol=0,
+        atol=atol,
+    )
+    missing = sum(hi - lo for lo, hi in window.uncovered_eV)
+    assert missing == np.ptp(target) - covered.sum()
+
+    kev = spectrum.quantify().to_energy("keV")
+    if sampling == "nodes":
+        total = np.trapezoid(kev.density.magnitude, kev.photon_energy.magnitude)
+    else:
+        total = kev.density.magnitude @ np.diff(kev.photon_energy_edges.magnitude)
+    assert total == pytest.approx(masses.sum(), abs=atol)
 
 
 def _fixture() -> Result:
