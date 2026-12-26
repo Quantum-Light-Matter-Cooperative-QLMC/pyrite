@@ -397,6 +397,8 @@ class Result:
     """Planar channeling radiation on the CXR grid (ADR-0018), or ``None`` when off."""
     transition: SpectralDensity | None
     """Planar-stack transition radiation on the CXR grid (#103), or ``None`` when off."""
+    optical: dict[str, Any] | None
+    """Independent optical grid, three photon densities and calibrated pulse readout."""
     finite_screen: TransportedPlaneConvergence | None
     """Experimental transient PEC band and refinement report, excluded from spectral sums."""
     temporal: TemporalIntensity | None
@@ -424,6 +426,7 @@ class Result:
         provenance: Mapping[str, Any],
         spatial: SpatialResult | None = None,
         aperture: ApertureResult | None = None,
+        optical: dict[str, Any] | None = None,
         finite_screen: TransportedPlaneConvergence | None = None,
     ) -> None:
         if not isinstance(cxr, CxrSpectra) or not isinstance(brem, SpectralDensity):
@@ -455,6 +458,10 @@ class Result:
         _validate_collected_observations(aperture, finite_screen, transition)
         if case is None or provenance is None:
             raise TypeError("Result requires case and provenance")
+        if case.get("cherenkov") is not None or optical is not None:
+            from ._optical import validate_optical
+
+            validate_optical(case, optical)
         for name, value in (
             ("cxr", cxr),
             ("brem", brem),
@@ -470,6 +477,7 @@ class Result:
             ("spatial", spatial),
             ("aperture", aperture),
             ("finite_screen", finite_screen),
+            ("optical", optical),
         ):
             object.__setattr__(self, name, value)
 

@@ -77,6 +77,7 @@ from .bremsstrahlung_cases import (
     require_coupled_radiative,
     resolve_auto_bremsstrahlung,
 )
+from .cherenkov_cases import attach_optical, material_params
 from .cost import (  # noqa: F401  (re-exported: pyrite.campaign.sweep is the stable import path)
     _COST_E_CUT_KEV,
     _csda_profile,
@@ -675,15 +676,13 @@ class Sweep:
         self.detector = base
 
 
-def sweep_crystal_params(sweep: Sweep) -> dict[str, Any]:
+def sweep_crystal_params(sweep: Sweep, *, cherenkov=None) -> dict[str, Any]:
     """The crystallography mapping a sweep's cases are built from.
 
-    :func:`build_cases` and the reline path (:mod:`pyrite.checkpoints.recompute`)
-    must agree on this, since it is the ``cp`` argument
-    :func:`_cxr_grid_for_energy` resolves a line grid against.
+    Shared by :func:`build_cases` and reline for :func:`_cxr_grid_for_energy`.
     """
     assert sweep.target is not None  # Sweep.__post_init__ always resolves one
-    cp = crystal_params(sweep.target.material, sweep.n_families or 4)
+    cp = material_params(sweep, cherenkov)
     if sweep.max_reflections is not None:
         cp["hkl_list"] = cp["hkl_list"][: sweep.max_reflections]
     return cp
@@ -1080,18 +1079,16 @@ def build_cases(
     precision: Precision | None = None,
     check_kinematic_validity: bool = True,
     cxr_source: str = "mc",
+    cherenkov: dict[str, Any] | None = None,
 ):
     """Expand a :class:`Sweep` into a list of :class:`montecarlo.Case` records (the Cartesian
     product over the swept thickness / tilt / azimuth / footprint, each
     crossed with every beam energy). ``crystal_width_mm`` and
     ``crystal_height_mm`` are full dimensions: both ``None`` recovers the
     infinite slab, otherwise both must be positive (default: a finite
-    5x5 mm footprint). Each case also carries the beam phase-space fields from
-    ``sweep.beam`` (:class:`BeamSpec`): ``beam_fwhm_mm`` (x-plane FWHM; default a
-    1 mm Gaussian spot, ``None`` recovers the legacy point source), the
-    elliptical ``beam_fwhm_y_mm`` and either the legacy longitudinal
-    ``bunch_length_fs`` / ``long_shape`` / ``long_offsets_fs`` keys or one
-    resolved ``longitudinal_distribution`` record. Declarative policies resolve
+    5x5 mm footprint). Cases carry :class:`BeamSpec` phase space, including
+    elliptical or point spots and legacy or resolved longitudinal profiles.
+    Declarative policies resolve
     only after material, energy, geometry, and catalog reflection provenance are
     known; sampled offsets never enter case identity. Optional ``n_electrons`` /
     ``n_electrons_brem`` sweep grids (catalog profile settings) cross
@@ -1124,7 +1121,7 @@ def build_cases(
         radiative_model, radiative_cutoff_eV, energy_model, straggling, bremsstrahlung_model, *pair
     )
     target = sweep.target
-    cp = sweep_crystal_params(sweep)
+    cp = sweep_crystal_params(sweep, cherenkov=cherenkov)
     gdf = sweep.beam.gdf_beam()
     if gdf is not None and coherent_emission:
         raise ValueError("gpt_gdf currently supports incoherent emission only")
@@ -1236,7 +1233,7 @@ def build_cases(
                         **selection_keys,
                     )
                 )
-    return _resolve_case_models(
+    resolved = _resolve_case_models(
         cxr_source_cases(cxr_source, sweep, cases),
         inelastic_model=inelastic_model,
         inelastic_cutoff_eV=inelastic_cutoff_eV,
@@ -1247,3 +1244,4 @@ def build_cases(
         radiative_model=radiative_model,
         check_kinematic_validity=check_kinematic_validity,
     )
+    return attach_optical(resolved, cherenkov)

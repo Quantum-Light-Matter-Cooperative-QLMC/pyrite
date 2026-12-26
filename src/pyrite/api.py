@@ -563,6 +563,7 @@ def _case_result(
     transition = output.get("spec_transition")
     cxr_sampling, line_sampling = _line_sampling(case, output["E_grid"])
     return Result(
+        optical=output.get("optical"),
         cxr=CxrSpectra(
             SpectralDensity(output["E_grid"], output["spec"], **cxr_sampling),
             None if coherent is None else SpectralDensity(output["E_grid"], coherent),
@@ -814,6 +815,7 @@ def _simulate_planar(
     )
     cxr_sampling, line_sampling = _line_sampling(case, energy)
     return Result(
+        optical=output.get("optical"),
         cxr=CxrSpectra(
             SpectralDensity(
                 energy, spatial.average_density("cxr"), "observation-average", **cxr_sampling

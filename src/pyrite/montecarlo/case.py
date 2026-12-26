@@ -121,6 +121,7 @@ _CASE_KEY_ORDER = (
     "channeling_source",
     "transition_radiation",
     "photon_transport",
+    "cherenkov",
     "beam_uvw",
     "surface_hkl",
     "mosaic_fwhm_rad",
@@ -466,7 +467,7 @@ class Case(Mapping[str, Any]):
     line_roulette: dict[str, object] | _Absent = _ABSENT
     # Append: frozen-scene pickles retain all historical positional offsets.
     node_support_cutoff: float | Literal["auto"] | _Absent | None = _ABSENT
-    # Opt-in measured reflection selection (#1173), appended for pickle offsets.
+    # Opt-in measured reflection selection (#1173).
     reflection_selection: dict[str, object] | _Absent = _ABSENT
     # Opt-out of line scoring (#1327), appended for pickle offsets.
     cxr_source: Literal["none"] | _Absent = _ABSENT
@@ -483,11 +484,9 @@ class Case(Mapping[str, Any]):
     # is the catalog's basal-only domain, so existing case keys stay valid.
     cxr_fiber: dict[str, object] | _Absent = _ABSENT
     cxr_fiber_batch_size: int | _Absent = _ABSENT
-    # Opt-in final-continuum absorption pruning (#1568), appended for pickle
-    # offsets; absent is analog scoring, so existing case keys stay valid.
+    # Opt-in final-continuum absorption pruning (#1568), otherwise analog.
     absorption_pruning: dict[str, object] | _Absent = _ABSENT
-    # Opt-in scrambled Sobol entrance (#1898), appended for pickle offsets;
-    # absent is the IID entrance, so existing case keys stay valid.
+    # Opt-in scrambled Sobol entrance (#1898), otherwise IID.
     entry_sampling: dict[str, object] | _Absent = _ABSENT
     cxr_stokes: Literal[True] | _Absent = _ABSENT
     """Request intrinsic kinematic PXR + CBS Stokes densities on the line grid."""
@@ -495,13 +494,14 @@ class Case(Mapping[str, Any]):
     photon_reflection_isolation: dict[str, Any] | _Absent = _ABSENT
     """Resolved isolation decision for a joint multi-reflection request."""
 
+    cherenkov: dict[str, Any] | _Absent = _ABSENT
+    """Portable calibrated disk measurement, absent when disabled."""
+
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Only photon_reflection_isolation, cxr_stokes, entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
-        # characteristic_chunk, cone_split and transport_realization postdate
-        # the legacy layout.
-        for _ in range(10):
+        # Fields starting at transport_realization postdate the legacy layout.
+        for _ in range(11):
             if state[-1] is not _ABSENT:
                 break
             state.pop()
@@ -951,6 +951,10 @@ class Case(Mapping[str, Any]):
         LineRoulette.from_dict(self.line_roulette).validate_case(self)
 
     def _validate_transition_radiation(self) -> None:
+        if self.cherenkov is not _ABSENT:
+            from .runner.cherenkov_emission import validate_optical_case
+
+            validate_optical_case(self)
         record = self.transition_radiation
         if record is _ABSENT:
             return

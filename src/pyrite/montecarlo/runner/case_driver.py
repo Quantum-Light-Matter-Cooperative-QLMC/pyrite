@@ -5,12 +5,9 @@ trajectories) and ``_spectrum_case`` (lines, characteristic, bremsstrahlung).
 ``runner/__init__.py`` re-exports every name here and keeps ``__module__`` on the package so
 pickled references stay ``pyrite.montecarlo.runner.<name>``.
 
-Patch seam: a test that replaces a name this module imports or defines
-(``simulate_trajectories``, ``_spectrum_case_impl``, ...) patches
-``pyrite.montecarlo.runner.case_driver``. The names ``_TIMING``, ``_is_gpu_oom``,
-``_nsys_range``, ``_case_transport_core`` and ``_transport_case`` are also read through the
-package by sibling runner modules and external callers, so this module reads them late as
-``_pkg.<name>`` and their patch target stays ``pyrite.montecarlo.runner``.
+Patch imports and definitions here, except late ``_pkg.<name>`` reads
+(``_TIMING``, ``_is_gpu_oom``, ``_nsys_range``, ``_case_transport_core`` and
+``_transport_case``) which retain the package-level patch target.
 
 Validation: blazed-groove-geometry
 Validation: surface-hkl-orientation
@@ -61,6 +58,7 @@ from .case_tables import (
     _case_radiative_kwargs,
     _case_stopping_tables,
 )
+from .cherenkov_emission import cached_optical
 from .chunking import _RESOURCE_POLICY
 from .cutoffs import electron_cutoffs
 from .cxr_grid import coherent_flat_omission_limit as _coherent_flat_omission_limit
@@ -987,6 +985,8 @@ def _spectrum_case(case, tp, record_timing=False):
         from .photon_aperture import cached_photon_aperture
 
         out["photon_aperture"] = cached_photon_aperture(case, tp)
+    if (optical := cached_optical(case, tp)) is not None:
+        out["optical"] = optical
     if (isolation := case.get("photon_reflection_isolation")) is not None:
         out["photon_reflection_isolation"] = isolation
     out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})

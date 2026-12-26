@@ -454,6 +454,7 @@ AxialPropagationResult = { target = "pyrite.montecarlo.channeling.axial_propagat
 propagate_axial = { target = "pyrite.montecarlo.channeling.axial_propagation:propagate_axial", status = "experimental" }
 
 [package_exports."pyrite.config"]
+Cherenkov = { target = "pyrite._cherenkov_config:Cherenkov", status = "experimental" }
 # #1568: final BremsLib continuum approximation; admitted FP64 GPU workloads only.
 AbsorptionPruning = { target = "pyrite._absorption_pruning:AbsorptionPruning", status = "experimental" }
 AdaptiveSampling = { target = "pyrite._sampling:AdaptiveSampling", status = "advanced-stable" }

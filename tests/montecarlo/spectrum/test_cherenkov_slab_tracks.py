@@ -260,10 +260,10 @@ def test_native_local_cones_against_reciprocal_far_field(
     ]
     assert ray[0] == pytest.approx(ray[1], rel=0.01)
     np.testing.assert_allclose(field[0], field[1], rtol=3e-4)
-    record_property("rays_photons_per_eV_primary", ray[-1])
+    record_property("rays_photons_per_eV_primary", float(ray[-1]))
     direct, complete = field[-1]
-    record_property("direct_photons_per_eV_primary", direct)
-    record_property("complete_photons_per_eV_primary", complete)
+    record_property("direct_photons_per_eV_primary", float(direct))
+    record_property("complete_photons_per_eV_primary", float(complete))
     # The 1% regression tolerance allows for numerical aperture sampling.
     np.testing.assert_allclose(ray[-1] / field[-1], expected_ratios, rtol=0.01)
 
@@ -312,9 +312,9 @@ def test_native_wide_aperture_against_reciprocal_field_over_optical_band(
         bands.append(np.trapezoid(densities, energies, axis=0))
     np.testing.assert_allclose(*bands, rtol=field_tolerance, atol=0)
     rays, direct, complete = bands[-1]
-    record_property("band_rays_photons_per_primary", rays)
-    record_property("band_direct_photons_per_primary", direct)
-    record_property("band_complete_photons_per_primary", complete)
+    record_property("band_rays_photons_per_primary", float(rays))
+    record_property("band_direct_photons_per_primary", float(direct))
+    record_property("band_complete_photons_per_primary", float(complete))
     # The direct field agrees at 5%, while the full crossing exceeds that bias.
     np.testing.assert_allclose(rays / bands[-1][1:], expected_ratios, atol=5e-4, rtol=0)
 
@@ -367,8 +367,8 @@ def test_native_history_against_finite_plane_propagating_field(record_property):
     for nodes, field in ((256, joint), (384, complete), (576, complete)):
         collected.append(_rectangle_photons(field, energy, distance, nodes, (xlo, xhi, ylo, yhi)))
     assert collected[1] == pytest.approx(collected[2], rel=5e-4)
-    record_property("joint_plane_photons_per_eV", collected[0])
-    record_property("reference_plane_photons_per_eV", collected[-1])
+    record_property("joint_plane_photons_per_eV", float(collected[0]))
+    record_property("reference_plane_photons_per_eV", float(collected[-1]))
     # Reserve one tenth of the 5% target for this mesh comparison alone.
     assert collected[0] == pytest.approx(collected[-1], rel=0.005)
 
@@ -389,7 +389,7 @@ def test_native_history_against_finite_plane_propagating_field(record_property):
         for n in (97, 145)
     ]
     assert far[0] == pytest.approx(far[1], rel=0.005)
-    record_property("far_to_plane_ratio", far[-1] / collected[-1])
+    record_property("far_to_plane_ratio", float(far[-1] / collected[-1]))
     assert abs(far[-1] / collected[-1] - 1) > 0.05
 
     rays = []
@@ -406,7 +406,9 @@ def test_native_history_against_finite_plane_propagating_field(record_property):
         )
         rays.append(tally.aperture[-1])
     assert rays[0] == pytest.approx(rays[1], rel=0.004)
-    record_property("finite_plane_rays_to_complete_propagating_ratio", rays[-1] / collected[-1])
+    record_property(
+        "finite_plane_rays_to_complete_propagating_ratio", float(rays[-1] / collected[-1])
+    )
     assert rays[-1] / collected[-1] == pytest.approx(1.051, abs=0.004)
 
 

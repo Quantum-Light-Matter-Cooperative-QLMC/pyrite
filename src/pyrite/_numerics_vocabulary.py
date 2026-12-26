@@ -72,6 +72,7 @@ PHYSICS_FIELDS = (
     "mixed_c2",
     "mixed_max_step_um",
     "cxr_source",
+    "cherenkov",
 )
 #: Channeling selectors shown and edited with the physics controls; the
 #: remaining channeling fields are zone numerics. Both live in the profile's

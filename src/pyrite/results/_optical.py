@@ -6,12 +6,10 @@ from numbers import Real
 
 import numpy as np
 
+from .._cherenkov_config import OPTICAL_GRID_EV
 from .._optical_payload import OPTICAL_SPECTRA, optical_content_sha256
 from .._util.hashing import canonical_json_digest
 from ..detectors.optical_energy import OpticalPulseReading
-
-OPTICAL_GRID_EV = np.linspace(1.5, 3.0, 33)
-OPTICAL_GRID_EV.setflags(write=False)
 
 _READING_FIELDS = {field.name for field in fields(OpticalPulseReading)}
 _OPTIONAL_VALUES = {

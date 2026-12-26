@@ -282,6 +282,12 @@ def _check_opt_in_transport(
     Returns the opt-in transport keywords: ``{"_cone_split": request}`` for a
     detector-cone split case (#379), else none, so analog calls keep their shape.
     """
+    if case.get("cherenkov") is not None:
+        from .cherenkov_emission import validate_optical_case
+
+        validate_optical_case(case)
+        if block_consumer is not None or block_monitor is not None:
+            raise ValueError("cherenkov needs complete joined histories")
     if case.get("photon_transport") is not None:
         from .photon_aperture import prepare_photon_case
 

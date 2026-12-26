@@ -111,6 +111,8 @@ def _split_streaming_refusal(case: Mapping[str, Any], *, live: bool) -> str | No
 
 def streaming_refusal(case: Mapping[str, Any], *, live: bool = False) -> str | None:
     """Why ``case`` cannot be scored in whole-electron blocks, or ``None``."""
+    if case.get("cherenkov") is not None:
+        return "cherenkov needs complete joined histories"
     if (reason := _split_streaming_refusal(case, live=live)) is not None:
         return reason
     if case.get("reflection_selection") is not None and case.get("line_roulette") is not None:

@@ -109,7 +109,7 @@ bulk and trajectory contributions.
 
 ## Implementation comparison
 
-In `montecarlo/spectrum/_cherenkov_field.py::_joint_slab_field`,
+In `montecarlo/spectrum/_cherenkov_field.py::_joint_modes`,
 `rho`, `q` and `g` denote $u,w,q$ respectively. The implementation
 restricts $\operatorname{Re}\epsilon\ge1$. Its `forward` and `backward`
 are $B$ and $rPB$. Tangential continuity yields `transmitted` directly
@@ -253,3 +253,105 @@ was 0.112% or less. Agreement on a common propagating grid cannot bound
 the effects of near fields and lateral boundaries. The
 [rectangular aperture on a disk](cherenkov-disk-rectangle.md) provides a
 separate Maxwell comparison for a prescribed straight passage only.
+
+## Independent check of the propagated window spectrum
+
+[Chi et al., Eq. (2)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11882952/)
+uses a charge moving toward decreasing $z$, so $-z/v$ is the traversal
+time. With the same positive Fourier phase on a general path, a linear
+cell of length $L$ contributes a scalar weight to each reciprocal wave.
+Let $\phi$ be the initial phase and $\delta$ the total phase change,
+including both the clock and spatial terms. Direct integration gives
+
+$$
+W = L\int_0^1 e^{i(\phi+t\delta)}\,dt
+= L e^{i(\phi+\delta/2)}\frac{\sin(\delta/2)}{\delta/2}.
+$$
+
+For a real phase, the sine ratio is real and even. The weight has units
+of mm, approaches $L e^{i\phi}$ at phase matching and vanishes at each
+nonzero integer multiple of $2\pi$ in $\delta$. Splitting an affine cell
+leaves the coherent sum unchanged. A complex phase in an absorbing film
+requires the analytic continuation of the integral.
+
+For an outgoing vacuum wave let $\mathbf{u}=(n_x,n_y)$,
+$w=\sqrt{1-\lvert\mathbf{u}\rvert^2}>0$ and
+$\hat{\mathbf{n}}=(\mathbf{u},w)$. With radial unit vector
+$\hat{\mathbf{r}}$, take $\hat{\mathbf{s}}=\hat{\mathbf{z}}\times\hat{\mathbf{r}}$
+and $\hat{\mathbf{p}}=w\hat{\mathbf{r}}-\lvert\mathbf{u}\rvert\hat{\mathbf{z}}$.
+The electric amplitude and impedance-scaled magnetic amplitude are
+
+$$
+\mathbf{a} = A_s\hat{\mathbf{s}}+A_p\hat{\mathbf{p}},\qquad
+\mathbf{b} = \hat{\mathbf{n}}\times\mathbf{a}
+= A_p\hat{\mathbf{s}}-A_s\hat{\mathbf{p}}.
+$$
+
+Here $\lvert A_j\rvert^2$ counts photons per eV per sr per passage.
+At distance $Z$ downstream, transform each tangential component by
+
+$$
+T[f](\mathbf{x})=\frac{1}{\lambda}
+\int_{\lvert\mathbf{u}\rvert<1}\frac{d^2\mathbf{u}}{w}\,
+f(\mathbf{u})e^{ik(\mathbf{u}\cdot\mathbf{x}+wZ)},\qquad
+k=\frac{2\pi}{\lambda}.
+$$
+
+Jackson, *Classical Electrodynamics*, 3rd ed., §6.7, gives the normal
+Poynting flux. In the positive-frequency photon normalization the signed
+spectrum through a window $B$ is
+
+$$
+\frac{dN_B}{dE}=\int_B
+\operatorname{Re}\!\left(T[a_x]T[b_y]^*-T[a_y]T[b_x]^*\right)d^2\mathbf{x}.
+$$
+
+A full plane fixes the normalization. Integration over $\mathbf{x}$ gives
+$\lambda^2\delta^{(2)}(\mathbf{u}-\mathbf{u}')$, and the diagonal cross
+product has normal component $w(\lvert A_s\rvert^2+\lvert A_p\rvert^2)$.
+This leaves exactly $d^2\mathbf{u}/w=d\Omega$ and cancels the propagation
+phase. Local interference can reverse the sign on a finite patch.
+Clipping it would spoil this check.
+
+For direction spacing $h$ and padded transform length $M$, the spatial
+pitch is $\lambda/(Mh)$. A normalized two-dimensional inverse transform
+needs a factor $M^2h^2/\lambda$ after the division by $w$. The flux
+density in photons per eV per mm² is weighted by the intersected area of
+each pixel in mm². Wavelength, offsets, window edges and distance must all
+use the same length unit. Only propagating modes of the infinite film
+enter this calculation.
+
+### Comparison at `ee08c4a93`
+
+`_cell_weight` passes $\delta/(2\pi)$ to the normalized sinc.
+For real spans from $-80$ to $44$ radians, including zero and $2\pi$,
+the maximum absolute difference from 96-point Gauss integration divided
+by $L$ was below $4\times10^{-15}$ on CPU.
+
+`_joint_window_spectrum` uses `q` for $w$. Its four components are the
+tangential parts of $\mathbf{a}/w$ and $\mathbf{b}/w$ with the positive
+propagation phase. `_window_fields` uses signed frequency indices and
+separate inverse transforms in $x$ and $y$. With $h=2/128$ and $M=512$,
+the field factor is $64/\lambda$ and the pitch is $\lambda/8$.
+`_pixel_widths` computes overlaps in mm for each energy separately.
+
+For an independent CPU check, turn a vacuum electron at $\beta=0.8$
+from $+\hat{\mathbf{z}}$ to $(0.36,-0.48,0.8)$ halfway through 1 µm.
+Project the difference of $\hat{\mathbf{v}}/(1/\beta-\hat{\mathbf{n}}\cdot\hat{\mathbf{v}})$
+before and after the turn onto the transverse plane. Use the turn's
+arrival phase and evaluate the Cartesian Fourier sum directly on the
+same mesh. At 1.5, 2.25 and 3 eV the two window spectra agreed within
+$2\times10^{-15}$ relative. At 2.25 eV the 1 and 2 µm windows gave
+$1.42071374\times10^{-4}$ and $1.25391048\times10^{-4}$ photons/eV.
+
+A second check injected two s waves with $n_x=62/64,63/64$ and $n_y=0$.
+At 1.5 eV their electric contributions at the window center were $1$
+and $-1.2$ in the transformed photon units. The signed integral was
+$-4.9196070\times10^{-8}$ photons/eV, agreeing with a direct sum of the
+two-wave interference pattern within $3\times10^{-15}$ relative.
+
+**Verdict.** Rederived for the propagating field and signed window
+integral. These comparisons test the discrete transform and normalization.
+They do not bound angular discretization, missing modes or finite-rim
+effects. See the [batching check](cherenkov-joint-face-energy.md#independent-check-of-the-downstream-photon-spectrum)
+for the shared field evaluation.

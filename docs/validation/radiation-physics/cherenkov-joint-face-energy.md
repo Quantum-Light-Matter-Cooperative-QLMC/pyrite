@@ -66,7 +66,7 @@ $$
 
 ## Implementation comparison
 
-In `_joint_slab_field`, upstream observation swaps the launch planes
+In `_joint_modes`, upstream observation swaps the launch planes
 and negates both axial factors while preserving the passive propagation
 factor. This changes the longitudinal projection and phase together.
 The incident and reflected waves enter the initial primitive only for
@@ -76,11 +76,11 @@ path rules above. The oblique vacuum return in `test_upstream_return_vacuum_kink
 uses the same p convention since the upstream direction crossed with
 the s vector has positive transverse projection.
 
-In `_joint_face_energy`, the mapped Gauss weights sum to one in polar
+In `_joint_face_spectrum`, the mapped Gauss weights sum to one in polar
 cosine and the uniform azimuth weights sum to $2\pi$. The code squares
-each polarization separately, sums, integrates over solid angle and
-applies a trapezoid rule to the energy-weighted density over the full
-band. It returns downstream then upstream. The independent stack test
+each polarization separately, sums and integrates over solid angle.
+`_joint_face_energy` applies a trapezoid rule to the energy-weighted
+density over the full band. It returns downstream then upstream. The independent stack test
 instead uses $\sin\theta\,d\theta$ and Gaussian energy nodes. Its 0.5%
 comparison tolerance is a numerical study allowance. Refinement on one
 trajectory cannot guarantee that accuracy for arbitrary passages.
@@ -140,3 +140,57 @@ still supplies the feedback screen.
 These data support the sampled downstream comparison only. They rule
 out using the film's backward hemisphere as the disk's backward output.
 They give no error bound for a rectangular rim or unseen trajectories.
+
+## Independent check of the downstream photon spectrum
+
+Let $I_j$ denote the path integral of the unit reciprocal field in
+polarization $j$, in units of length. With the Fourier transform
+$\int dt\,e^{i\omega t}$, [Chi et al., Eq. (2)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11882952/)
+gives the far-field modulus $\mu_0 e\omega\lvert I_j\rvert/(4\pi R)$
+at radius $R$. Integrating the vacuum Poynting vector in time gives
+$R^2/(\pi Z_0)$ times the squared modulus per positive angular frequency
+and solid angle, where $Z_0=\mu_0 c$. With photon energy $E=\hbar\omega$,
+divide by $E$ for photon number and use $d\omega=dE/\hbar$. This yields
+
+$$
+\frac{d^2N_j}{dE\,d\Omega}
+=\frac{\alpha k^2}{4\pi^2 E}\lvert I_j\rvert^2=\lvert A_j\rvert^2.
+$$
+
+For $w=\cos\theta$ on the outgoing hemisphere,
+$d\Omega=\sin\theta\,d\theta\,d\varphi$ gives
+
+$$
+\frac{dN_{\rm down}}{dE} =
+\int_0^{2\pi}d\varphi\int_0^1dw\,
+\left(\lvert A_s\rvert^2+\lvert A_p\rvert^2\right).
+$$
+
+A constant unit angular density integrates to $2\pi$. An additional
+projection cosine would halve that value. Independent energies return
+one photon density per eV per passage at each node. Only the subsequent
+band energy integral multiplies by $E\,dE$. Uniform vacuum motion gives
+zero at every direction because the two exterior legs cancel the
+intervening track amplitude.
+
+At `ee08c4a93`, `_joint_downstream_spectrum` sums the squared moduli
+over the last axis of `_joint_modes` and applies 64 mapped Gauss nodes
+in $w$ and 24 uniform azimuths. The weights sum to $2\pi$. On CPU the
+normal vacuum reversal at $\beta=0.8$ halfway through a 1 µm slab gave
+$0.00193902030$, $0.00129268020$ and $0.00096951015$ photons/eV at
+1.5, 2.25 and 3 eV. The largest relative difference from the analytic
+reversal spectrum above was $3.2\times10^{-15}$ or less. Uniform motion
+at the same speed gave less than $7\times10^{-33}$ photons/eV.
+
+For $B$ energies and $K$ directions the field shape is $(B,K,2)$.
+The energy axis broadcasts against directions. A constant permittivity
+shares a single row of optical coefficients, while dispersive media
+use one row per energy. A NumPy proxy exercised the larger batch sizes
+used on CUDA at 11 energies over 1.5–3 eV. For constant, dispersive
+and weakly absorbing media, the hemisphere and 1 µm window spectra
+agreed with individual CPU calls within $9\times10^{-16}$ relative.
+This tests array indexing and reduction order only.
+
+**Verdict.** Rederived for the downstream photon density on the
+propagating hemisphere. The CPU comparison establishes neither CUDA
+hardware parity nor an accuracy bound for arbitrary paths.

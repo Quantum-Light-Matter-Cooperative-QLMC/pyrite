@@ -244,6 +244,7 @@ class Settings:
     # numerics.math config key, then "reproducible". Joins dataset identity
     # only as "fast" (divergence-only), so reproducible stems never move.
     math: Literal["fast", "reproducible"] | None = None
+    cherenkov: dict[str, object] | None = None
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Keep omitted historical model selectors on their original auto policies."""

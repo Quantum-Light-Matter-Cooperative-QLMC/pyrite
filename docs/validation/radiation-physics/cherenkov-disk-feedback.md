@@ -22,8 +22,9 @@ not apply to a dispersive silica table.
 
 Use Poynting balance {cite:p}`jackson1999classical` (§6.7) and the full
 weighted Maxwell evolution of {cite:t}`denittis2018` (arXiv version,
-Eqs. 3.8–3.11). Write $M$ for the self-adjoint generator in the $\tau$
-coordinate, $F$ for a compact current packet with the inverse material
+Eqs. 3.8–3.12, including the unrestricted auxiliary operator).
+Write $M$ for the self-adjoint generator in the $\tau$ coordinate,
+$F$ for a compact current packet with the inverse material
 weight and clock conversion included, and use the field energy for the
 squared norm. Evolving the driven field back to a common time gives,
 up to sign, $X=\int e^{iM\tau}F(\tau)\,d\tau$. For a real time filter
@@ -288,6 +289,46 @@ the inequalities. At normal incidence all TE terms vanish if evaluated
 with $t=0$. Restricting to a sub-band preserves the bound, which need
 not vanish with bandwidth since the filters stay fixed.
 
+## Independent enclosure for the wider crossing angles
+
+A second derivation uses different packet lengths and a weaker estimate
+for the exterior phase. Set $s_j=1.14(1.7)^j$ in µm. Keep the exterior
+filter and take $T=1.82$ with coefficients
+$(0.345,0.951,1.012,1.064,0.658)$ inside. The three return margins
+$2a-b_+Ld-T$, $a+\sqrt{a^2-2ats_1+s_1^2}-b_+s_1-0.78$ and
+$(s_0+s_2)/L-b_+(s_2-s_0)-0.78$ exceed 0.021, 0.050 and 0.009 µm.
+On a grid in $k$ from 7.60 to 15.21 in steps of 0.001 inverse µm,
+the sinc sums exceed 1.006 inside and 1.024 outside. The same reduced
+sinc series bounds the node errors by $10^{-6}$, and the derivative
+bound $(T/2)\sum_j\lvert a_j\rvert$ costs less than 0.002 between nodes.
+Parseval gives $A<12.472$, $B<1723.662$, $H<19.494$ and $C<0.187764$.
+
+Put $\eta=p^2/2$ and $Y=2/(3n_0^2)$. At fixed depth, the mean squared
+TE projection is at most $\eta$. Either TM plane wave gives at most
+$u^2/n^2+\eta(1-u^2/n^2)$ after azimuthal averaging. Convexity preserves
+this bound for their sum since the absolute amplitudes sum to at most
+one. For guided TM, averaging after Cauchy–Schwarz in depth gives the
+factor $(\kappa^2+\eta h^2)/(n^2k^2)\le1$ after using the core norm.
+This tightens the propagating part of the interior estimate to give
+
+$$
+U_{\rm in}\le P\left[\frac{d^2 B}{\pi}(Y+(2-Y)\eta)
++d(1+\eta)\left(\sqrt{AB}+\frac{dV}{\pi}B\right)\right]<1.542\,\mathrm{eV}.
+$$
+
+On each exterior leg drop the decay term in $\lvert\lambda\rvert^2$.
+Averaging $(b-y\rho\cos\phi)^{-2}$ gives
+$b/(b^2-y^2\rho^2)^{3/2}$. The guided estimate therefore still holds
+with $D=b-Nt=0.782$ and $W=b/(b^2-N^2t^2)^{3/2}<0.72309$. Evaluating
+these expressions gives less than 0.09287 eV guided and 0.03893 eV
+propagating per near leg. Each sum of hat norms is below
+$0.084\,\sqrt{\mathrm{eV}}$. Even with arbitrary relative phases,
+
+$$
+U_{\rm disk}\le
+[\sqrt{1.542}+2(\sqrt{0.132}+0.084)]^2\,\mathrm{eV}<4.565\,\mathrm{eV}.
+$$
+
 ## Comparison with the implementation
 
 `_require_constant_disk` checks explicit losslessness and equal real
@@ -319,7 +360,12 @@ inverse speeds are approximately 1.49885 and 1.50021, above both
 endpoint indices. The same bound holds below the bulk threshold,
 including the radiation from the interfaces. The packet regression
 reconstructs all three margins and the sum from the rounded moments.
-No measured yield or hardware parity enters the comparison.
+The first enclosure gives 4.39434 eV after rounding the three
+components upwards. The independent enclosure also lies below the
+4.60 eV passed to the screen. No measured yield or hardware parity
+enters the comparison.
+
+**Verdict** — rederived for the stated disk, crossing and band.
 
 ## Six crossings at constant index
 
@@ -443,9 +489,9 @@ above cannot establish detector accuracy for these populations.
 `_screened_disk_passages` requires all local incident IDs and applies
 the bound to each complete primary before returning any paths for
 scoring. It refuses the entire batch on a failure, identifying the
-offending ID. Both 256-electron batches fail. Averaging the losses first could hide an unsupported
-passage. Dropping failed paths would change the sampled population.
-An out-of-domain path has unknown emitted energy, even if the other
-paths pass. Reproduce the population check with
+offending ID. Both 256-electron batches fail. Averaging the losses first
+could hide an unsupported passage. Dropping failed paths would change
+the sampled population. An out-of-domain path has unknown emitted
+energy, even if the other paths pass. Reproduce the population check with
 `test_screen_refuses_population_with_unsupported_deflections` in
 `tests/montecarlo/spectrum/test_cherenkov_disk_feedback.py`.

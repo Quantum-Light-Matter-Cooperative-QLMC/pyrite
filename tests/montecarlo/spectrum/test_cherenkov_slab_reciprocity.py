@@ -544,7 +544,7 @@ def test_local_cones_against_piecewise_velocity_field(thickness_mm, record_prope
         for beta, _, dz in steps
     )
     excess = local / field[-1] - 1
-    record_property("local_cone_excess", excess)
+    record_property("local_cone_excess", float(excess))
     if thickness_mm == 0.02:
         assert excess > 0.05
     else:
@@ -620,8 +620,8 @@ def test_local_rays_against_finite_distance_propagating_fields(
         index=complex(index), beta=beta, energy_eV=2.0, thickness_mm=thickness_mm
     )
     excess = local / field[-1] - 1
-    record_property("direct_field_local_cone_excess", excess[0])
-    record_property("complete_propagating_field_local_cone_excess", excess[1])
+    record_property("direct_field_local_cone_excess", float(excess[0]))
+    record_property("complete_propagating_field_local_cone_excess", float(excess[1]))
     np.testing.assert_allclose(excess, expected_excess, atol=5e-4, rtol=0)
 
 
@@ -745,5 +745,5 @@ def test_local_cones_against_bent_track_in_far_field_rectangle(record_property):
         local.append(total)
     np.testing.assert_allclose(*local, rtol=2e-3)
     excess = local[-1] / field[-1].sum() - 1
-    record_property("local_cone_excess", excess)
+    record_property("local_cone_excess", float(excess))
     assert excess > 0.05
