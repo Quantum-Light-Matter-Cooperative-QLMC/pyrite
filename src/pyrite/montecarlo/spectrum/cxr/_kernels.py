@@ -642,8 +642,9 @@ def _cxr_kin_core(vx, vy, vz, gx, gy, gz, denom, g2, n_dot_g, r_num=0.0, r_den=0
 
     The caller passes the in-medium ``denom`` and ``n_dot_g`` (the latter
     carrying the Snell correction ``delta grad L.g``), both per (segment, g) rather than hoisted.
-    Every identity above survives that substitution unchanged -- see
-    ``_in_medium_kinematics``.
+    In the medium the detuning is ``|k+g|^2 - |k|^2``. Subtract the same
+    refracted squared norm used in the numerator, so it still reduces to
+    ``g^2 + 2*k.g``. See ``_in_medium_kinematics``.
 
     Under exact recoil ``denom`` is the exact denominator and ``r_num``/``r_den``
     the terms of ``_line_recoil_terms``: the root is ``(v.g - r_num)/denom``

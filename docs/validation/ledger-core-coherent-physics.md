@@ -769,7 +769,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** rederived
 - **Checks:** units, extinct/high-energy limits, sign, Debye--Waller placement, and every prefactor independently checked; LiF (200) at 3890 eV agrees to `6.78e-21` absolute
 - **Anchor:** —
-- **Notes:** independent derivation matches; [validation write-up](radiation-physics/pxr-amplitude.md)
+- **Notes:** Fresh-context review (#2185) rederived the cell susceptibility, including its sign and vacuum wavelength, and checked the anomalous LiF (200) sum at 3890 eV. The [electron field normalization](radiation-physics/xray-in-medium-resonance.md#cxr-mean-field-normalization) is separate from `chi_g`. [Validation write-up](radiation-physics/pxr-amplitude.md)
 
 ## `cbs-amplitude`
 
