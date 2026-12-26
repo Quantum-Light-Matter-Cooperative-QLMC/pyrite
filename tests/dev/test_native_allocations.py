@@ -47,8 +47,10 @@ def test_native_capture_records_the_selected_test(tmp_path):
     with memray.FileReader(path) as reader:
         assert reader.metadata.has_native_traces
         assert reader.metadata.peak_memory > 0
+        peak = list(reader.get_high_watermark_allocation_records())
+        assert any(name == case for a in peak for name, _, _ in a.stack_trace())
         assert any(
-            name == case
-            for allocation in reader.get_high_watermark_allocation_records()
-            for name, _, _ in allocation.stack_trace()
+            "/src/pyrite/" in filename and a.native_stack_trace()
+            for a in peak
+            for _, filename, _ in a.stack_trace()
         )

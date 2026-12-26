@@ -308,7 +308,7 @@ pixi run --locked -e memray memray stats scratch/grid.bin
 Open `scratch/grid.html` to inspect the Python and native stacks that held
 memory at the allocation peak. Generate the report on the **capture host**
 while its libraries are still available for symbol resolution. Use fresh
-output names on each run. A skipped test produces no trace.
+output names on each run. A test skipped before its call produces no trace.
 
 `memray-test` disables xdist, selects the CPU backend and limits the common
 BLAS and OpenMP pools to one thread. Recording starts after fixture setup
