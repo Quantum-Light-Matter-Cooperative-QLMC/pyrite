@@ -314,3 +314,56 @@ These six paths meet the 5% study target. The energy argument does not
 bound the error of the propagating approximation for other paths or
 apertures. Applying the constant-index ceiling to the earlier dispersive
 silica calculation would require a separate proof.
+
+## Index endpoints on six further crossings
+
+Job 25660 used revision `fdd31c44b844` and seed 29. The two index
+settings use identical midpoint positions, directions, lengths and
+kinetic endpoints. Each log includes these arrays for comparison
+against regenerated rows before replay. The six paths have 3–5 rows
+and a largest transverse direction cosine magnitude of 0.03593 or
+less. They sample only part of the 0.07 feedback limit.
+
+Use the same geometry, energy grid and controls as job 25654. Add
+`--endpoint 1.45` or `--endpoint 1.47` to `--constant-disk PRIMARY`
+for primaries 1–6. Replay each group in numerical task order.
+
+```bash
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --endpoint 1.45 --constant-logs slurm-25660_[1-6].out
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --endpoint 1.47 --constant-logs slurm-25660_[7-9].out slurm-25660_1[0-2].out
+```
+
+The windows span 0.25–2.25 µm in x and ±2 µm in y. Yields are in
+millionths of a photon per incident electron over 1.5–3 eV. Report
+the standard error across six histories after pairing the solvers.
+The two distances are alternatives for the same emitted field.
+
+| Index | Distance from exit | Disk mean ± SEM | Joint minus disk ± SEM | Relative difference |
+| ---: | ---: | ---: | ---: | ---: |
+| 1.45 | 1 µm | 920.80 ± 2.33 | −0.472 ± 0.049 | −0.051% |
+| 1.45 | 2 µm | 698.94 ± 1.37 | −2.049 ± 0.013 | −0.293% |
+| 1.47 | 1 µm | 1094.96 ± 2.52 | −0.352 ± 0.064 | −0.032% |
+| 1.47 | 2 µm | 805.00 ± 1.68 | −2.800 ± 0.020 | −0.348% |
+
+The largest individual band difference was 0.351% in magnitude.
+At index 1.45 the largest sampled spectral difference was −1.951%
+on primary 3 at 1.5 eV. At 1.47 it was −2.372% on primary 1 at
+1.875 eV. Both occurred at 2 µm and are pinned by
+`test_endpoint_window_extrema`. The 17→33 energy refinement moved
+mean band comparisons by less than 0.025 percentage points. Combined
+disk refinement changed window spectra by less than 0.027% on shared
+energies. Individual absorbed-energy differences stayed below 0.336%
+for the synthetic ramp and triangle responses. Neither response
+represents measured hardware.
+
+The [hemisphere comparison](cherenkov-joint-face-energy.md#hemisphere-comparison-with-a-finite-rim)
+gave mean photon differences of −2.065% downstream and −57.372%
+upstream at index 1.45, and −1.799% and −63.343% at 1.47.
+The film faces plus guided energy differed from total disk energy by
++0.011% and +0.033% respectively. The disk estimates spanned
+0.006281–0.007573 eV. Only the 4.60 eV analytic bound enters the
+feedback check. Endpoint agreement in these windows gives no
+interpolation guarantee for a resonant field, other path populations
+or rectangular sidewalls.

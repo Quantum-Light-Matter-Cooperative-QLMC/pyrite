@@ -466,7 +466,13 @@ def test_screened_constant_disk_against_bent_maxwell(record_property):
         np.testing.assert_allclose(prediction, reference, rtol=0.05, atol=0)
 
 
-def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, tmp_path):
+@pytest.mark.parametrize("endpoint", [None, 1.45, 1.47])
+def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, tmp_path, endpoint):
+    revision = study._CONSTANT_REVISION if endpoint is None else study._ENDPOINT_REVISION
+
+    def replay(paths):
+        return study.constant_disk_report(paths, endpoint=endpoint)
+
     def disk(e, n, legs, betas, **settings):
         return [e, 2 * e], [0.001, 0.002]
 
@@ -485,16 +491,16 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
     monkeypatch.setattr(study, "_guided_spectrum", guided)
 
     def write(path, rows):
-        path.write_text(study._CONSTANT_REVISION + "\n" + "\n".join(map(json.dumps, rows)))
+        path.write_text(revision + "\n" + "\n".join(map(json.dumps, rows)))
 
     paths = []
     for primary in range(1, 7):
         path = tmp_path / f"constant{primary}.out"
-        records = list(study._bent_study(primary, constant=True))
+        records = list(study._bent_study(primary, constant=True, endpoint=endpoint))
         write(path, records)
         paths.append(path)
 
-    report = study.constant_disk_report(paths)
+    report = replay(paths)
     np.testing.assert_allclose(report["joint_over_disk"]["mean_percent"], [1, -1])
     comparison = report["hemispheres"]
     assert comparison["columns"] == ["downstream", "upstream"]
@@ -509,19 +515,25 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
     assert report["passages"][3]["disk_estimate_eV"] == pytest.approx(0.0045)
     assert len(report["passages"][3]["controls"]) == 6
     with pytest.raises(ValueError, match="passage"):
-        study.constant_disk_report(paths[::-1])
+        replay(paths[::-1])
     write(path, records[:-1])
     with pytest.raises(ValueError, match="complete"):
-        study.constant_disk_report(paths)
+        replay(paths)
     # A correctly integrated spectrum can still contradict the analytic ceiling.
     excessive = dict(records[2], hemispheres_eV_per_eV=[[2, 2]] * 33, radiated_eV=[3, 3])
     write(path, [*records[:2], excessive, *records[3:]])
     with pytest.raises(ValueError, match="continuum ceiling"):
-        study.constant_disk_report(paths)
+        replay(paths)
+    if endpoint is not None:
+        records[0]["track"]["v_hat"][-1][0] += 0.001
+        write(path, records)
+        with pytest.raises(ValueError, match="passage"):
+            replay(paths)
+        records[0] = next(study._bent_study(6, constant=True, endpoint=endpoint))
     for field in ("disk_bound_eV", "medium_digest"):
         write(path, [dict(records[0], **{field: None}), *records[1:]])
         with pytest.raises(ValueError, match="passage"):
-            study.constant_disk_report(paths)
+            replay(paths)
 
 
 @pytest.mark.parametrize(
@@ -557,3 +569,29 @@ def test_constant_disk_endpoint_paths_are_matched():
         next(study._bent_study(1, endpoint=1.45))
     with pytest.raises(ValueError, match="index endpoint"):
         next(study._bent_study(1, constant=True, endpoint=1.46))
+
+
+@pytest.mark.parametrize(
+    ("index", "primary", "energy", "prediction", "reference"),
+    [
+        (1.45, 3, 1.5, 0.000318175458264, 0.000324504933881),
+        (1.47, 1, 1.875, 0.000464439121412, 0.000475724800915),
+    ],
+)
+def test_endpoint_window_extrema(index, primary, energy, prediction, reference):
+    # Job 25660 tasks 3 and 7 at fdd31c44b844. Largest sampled relative
+    # difference at each index, both on the 2 µm plane. Pin absolute
+    # photons/eV too, so a common scaling error cannot preserve the ratio.
+    seed, medium = study._constant_inputs(index)
+    _, segments = study._silica_pass(0.001, 6, seed=seed)
+    rows, histories = study._slab_histories(segments, 6, 0.001)
+    order, betas, upstream = histories[primary - 1]
+    assert not upstream
+    path = study._passage_rows(segments, order)
+    assert study._lossless_disk_bound_eV(path, medium, thickness_mm=0.001, radius_mm=0.002) == 4.60
+    joint = study._propagating(medium, energy, 128, 4, batch=path)
+    disk, _ = study._bent_disk(energy, index, study._history_legs(rows, order, 2), betas)
+    # Same discretizations as the logged solves. Allow 1 ppm for platform
+    # differences, well below the 0.1% numerical allowance of the 25654 pin.
+    np.testing.assert_allclose([joint[1], disk[1]], [prediction, reference], rtol=1e-6, atol=0)
+    np.testing.assert_allclose(joint, disk, rtol=0.05, atol=0)

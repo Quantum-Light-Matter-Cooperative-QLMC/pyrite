@@ -10,7 +10,7 @@ Add --refinement LOG for the matching study from f82ee5bea401.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
-Add --endpoint 1.45 or 1.47 to --constant-disk for six seed-29 paths at
+Add --endpoint 1.45 or 1.47 to either command for six seed-29 paths at
 each index limit of the feedback screen.
 Use --sommerfeld remotely to match the six transported paths by direct quadrature.
 Add --native LOG for transported-path sensitivity from fad8670afa44.
@@ -638,6 +638,7 @@ def _passage_report(primary, loss, joint, log):
     )
 
 
+_ENDPOINT_REVISION = "fdd31c44b844214a3de4cdcaacda29d9bd161772"
 _CONSTANT_REVISION = "b13cc0dc7a03a2cc578752cd9b9fae134a9c0d6a"
 
 
@@ -669,10 +670,9 @@ def _budget_comparison(grid, film, guided, disk):
     )
 
 
-def _constant_faces(logs):
+def _constant_faces(logs, seed, medium):
     """Reconstruct the same six complete crossings as the pinned Maxwell logs."""
-    medium = _constant_disk()
-    _, segments = _silica_pass(0.001, 6, seed=11)
+    _, segments = _silica_pass(0.001, 6, seed=seed)
 
     paths = [_passage_rows(segments, segments["electron_id"] == i) for i in range(6)]
 
@@ -716,14 +716,16 @@ def _constant_faces(logs):
     )
 
 
-def constant_disk_report(paths):
+def constant_disk_report(paths, *, endpoint=None):
     """Compare the screened constant-index passages, independent of silica logs."""
     if len(paths) != 6:
         raise ValueError("expected six constant-index disk logs")
+    seed, medium = _constant_inputs(endpoint)
+    revision = _CONSTANT_REVISION if endpoint is None else _ENDPOINT_REVISION
     joint, passages, logs = [], [], []
     for primary, path in enumerate(paths, 1):
-        rows = _records(path, _CONSTANT_REVISION)
-        header = next(_bent_study(primary, constant=True))
+        rows = _records(path, revision)
+        header = next(_bent_study(primary, constant=True, endpoint=endpoint))
         if not rows or rows[0] != json.loads(json.dumps(header)):
             raise ValueError("unexpected constant disk passage, response or bound")
         expected = dict(method="joint", nodes=128, fft_padding=4)
@@ -739,8 +741,10 @@ def constant_disk_report(paths):
         logs.append(spectra)
     predictions, references = np.stack(joint), np.stack([log["disk"][0] for log in logs])
     return dict(
-        revision=_CONSTANT_REVISION,
-        hemispheres=_constant_faces(logs),
+        revision=revision,
+        seed=seed,
+        medium_digest=medium.digest,
+        hemispheres=_constant_faces(logs, seed, medium),
         passages=passages,
         joint_over_disk=_paired_bands(predictions, references),
         mean_spectra=[
@@ -869,8 +873,8 @@ if __name__ == "__main__":
     parser.add_argument("--direct", type=Path, metavar="LOG")
     parser.add_argument("--disks", type=Path, nargs=7, metavar="LOG")
     args = parser.parse_args()
-    if args.endpoint and not args.constant_disk:
-        parser.error("--endpoint requires --constant-disk")
+    if args.endpoint and not (args.constant_disk or args.constant_logs):
+        parser.error("--endpoint requires --constant-disk or --constant-logs")
     if args.disks and not args.direct:
         parser.error("--disks requires --direct")
     if args.direct and not args.native:
@@ -887,7 +891,13 @@ if __name__ == "__main__":
         ):
             print(json.dumps(record, allow_nan=False), flush=True)
     elif args.constant_logs:
-        print(json.dumps(constant_disk_report(args.constant_logs), indent=2, allow_nan=False))
+        print(
+            json.dumps(
+                constant_disk_report(args.constant_logs, endpoint=args.endpoint),
+                indent=2,
+                allow_nan=False,
+            )
+        )
     elif args.compare:
         print(
             json.dumps(
