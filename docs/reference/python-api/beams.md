@@ -22,6 +22,54 @@ Use `pyrite.beams.Beam` with these transverse and longitudinal descriptions. Its
    pyrite.beams.GdfSource
 ```
 
+(openpmd-beams)=
+## Import an accelerator bunch
+
+Install `pyrite-mc[openpmd]` for the [BeamPhysics particle format](https://christophermayes.github.io/openPMD-beamphysics/api/particles/).
+When a beamline model returns a `beamphysics.ParticleGroup`, pass that
+object directly. To reuse a saved bunch, load its BeamPhysics HDF5 file.
+
+```python
+from pyrite import Beam
+
+# The target origin in this example is 0.1 m along the input lab z axis.
+beam = Beam.from_particle_group(particles, z_origin_m=0.1, rep_rate_hz=1e6)
+saved = Beam.from_openpmd("beam.h5", z_origin_m=0.1, rep_rate_hz=1e6)
+```
+
+Use either beam in [a scalar simulation](../../guides/python-api-workflow.md).
+For a file with multiple particle groups, add e.g.
+`group="/particles/screen_1/electron"` to select one. The reader expects
+explicit status and weight records, SI conversion factors and compatible unit
+dimensions. It applies position and momentum offsets and retains relative
+timing across time offsets. General particle-in-cell series are outside this
+interface.
+
+Check the input before transporting it.
+
+- Supply lab coordinates aligned with PyRITE. The target tilt is applied
+  during entrance projection. There is no automatic centering or tracking
+  through upstream optics.
+- Only live electrons (`status == 1`) enter the distribution. They must
+  share one time or one z coordinate. If both vary, first obtain a
+  simultaneous snapshot or a screen from the upstream model.
+- With the default `source_charge`, a retained 1 pC at 1 MHz gives 1 µA.
+  Set the **repetition rate** explicitly for your experiment. The
+  ParticleGroup current over the bunch duration is a different quantity.
+  To supply your own charge, pass `normalization="pyrite_current"` and
+  `bunch_charge_pc=...`. Both modes sample whole rows in proportion to
+  their weights without a second multiplier.
+- Both factories snapshot the selected data in memory. Reload after editing
+  a file or particle group. Saved trajectories record a compact source
+  digest and selection. They can be rescored without the original beam.
+  Supply the original beam to rebind a scene or launch a new transport.
+
+The first release supports local simulation without an explicit executor,
+fixed history counts, flat entrances and incoherent emission, within the usual
+[transport energy limits](../../physics/capabilities.md#beam-energy-validity).
+See the [injection derivation](../../validation/beam-transport/openpmd-beam-injection.md)
+and the separate [native GPT/GDF workflow](../../guides/gpt-gdf-beams.md).
+
 ## Advanced saved diagnostics
 
 Use the advanced-stable domain alias below. The existing concrete path remains a supported same-object alias; other beam-metrics leaf exports are not promoted.

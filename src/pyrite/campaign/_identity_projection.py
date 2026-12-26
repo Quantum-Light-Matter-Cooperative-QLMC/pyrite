@@ -157,8 +157,10 @@ def _project_beam(sweep_payload: dict[str, Any], sweep: Sweep) -> dict[str, Any]
     like ``n_electrons`` and ``catalog_profile`` (decision 6).
     """
     beam_payload = sweep_payload.pop("beam")
-    gdf = sweep.beam.gdf_beam()
-    if gdf is not None:
+    gdf = sweep.beam.imported_beam()
+    if sweep.beam.openpmd is not None:
+        sweep_payload["openpmd_source"] = beam_payload["openpmd"]
+    elif gdf is not None:
         from ..montecarlo.gdf import GDF_FIELDS
 
         sweep_payload["gdf_source"] = {key: beam_payload[key] for key in GDF_FIELDS}

@@ -64,6 +64,7 @@ from .._precision import Precision
 from ..detectors import Detector
 from ..materials import CATALOG, LayerSpec
 from ..materials.crystal import reciprocal_g_vector
+from ..montecarlo._openpmd import OpenPMDSource
 from ..montecarlo.bunch_front import BunchFrontTilt, resolve_front_tilt
 from ..montecarlo.case import Case
 from ..montecarlo.transverse import TransverseDistribution, resolve_transverse_distribution
@@ -71,7 +72,12 @@ from ._continuum_case_grid import (
     case_brem_resolver,
     floored_brem_case_grid,
 )
-from .beam_cases import beam_case_keys, beam_distribution_keys
+from .beam_cases import (
+    beam_case_keys,
+    beam_distribution_keys,
+    check_imported_phase_space,
+    check_no_gdf_settings,
+)
 from .bremsstrahlung_cases import (
     radiative_case_keys,
     require_coupled_radiative,
@@ -138,6 +144,7 @@ MATERIAL_LABELS = {key: material.label for key, material in CATALOG.materials.it
 C_ANG_PER_FS = 2997.924580
 
 if TYPE_CHECKING:
+    from ..montecarlo._particle_beam import ParticleBeam
     from ..montecarlo.gdf import GDFBeam
 
 _UNSET = object()
@@ -222,9 +229,24 @@ class BeamSpec:
     gdf_screen_tolerance_m: float = 1e-9
     gdf_normalization: str = "pyrite_current"
     gdf_z_origin_m: float | None = None
+    openpmd: OpenPMDSource | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "bunch_front_tilt", resolve_front_tilt(self.bunch_front_tilt))
+
+    def imported_beam(self) -> ParticleBeam | None:
+        """Resolve either external format before case construction."""
+        if self.source != "openpmd":
+            if self.openpmd is not None:
+                raise ValueError("openPMD records require source='openpmd'")
+            return self.gdf_beam()
+
+        if not isinstance(self.openpmd, OpenPMDSource):
+            raise ValueError("openPMD requires a snapshot from a Beam factory")
+        check_no_gdf_settings(self)
+        check_imported_phase_space(self)
+        self.openpmd.validated_scalars(self.energy_keV, self.rep_rate_hz, self.bunch_charge_pc)
+        return self.openpmd.records()
 
     def gdf_beam(self) -> GDFBeam | None:
         """Validate source settings and load a GPT snapshot when selected."""
@@ -233,17 +255,7 @@ class BeamSpec:
         if self.source not in {"analytic", "gpt_gdf"}:
             raise ValueError("beam source must be analytic or gpt_gdf")
         if self.source == "analytic":
-            if (
-                self.gdf_shape_only
-                or self.gdf_path is not None
-                or self.gdf_time_s is not None
-                or self.gdf_screen_position_m is not None
-                or self.gdf_screen_tolerance_m != 1e-9
-                or self.gdf_z_origin_m is not None
-                or self.gdf_normalization != "pyrite_current"
-                or self.gdf_time_tolerance_s != 1e-15
-            ):
-                raise ValueError("GDF settings require source='gpt_gdf'")
+            check_no_gdf_settings(self)
             return None
         if not self.gdf_path:
             raise ValueError("gpt_gdf requires gdf_path")
@@ -251,20 +263,7 @@ class BeamSpec:
             raise ValueError(
                 "gpt_gdf requires explicit finite gdf_z_origin_m (target origin in GPT lab coordinates)"
             )
-        if (
-            self.transverse is not None
-            or self.longitudinal is not None
-            or self.bunch_length_fs is not None
-            or self.long_offsets_fs is not None
-            or self.energy_spread_frac is not None
-            or self.long_shape != "gaussian"
-            or self.transverse_fwhm_x_mm is not None
-            or self.transverse_fwhm_y_mm is not None
-            or self.bunch_front_tilt is not None
-        ):
-            raise ValueError(
-                "gpt_gdf is incompatible with analytic phase-space fields; clear both spot FWHMs"
-            )
+        check_imported_phase_space(self)
         rate = self.rep_rate_hz
         if self.gdf_normalization == "gdf_charge":
             if rate is None or not np.isfinite(rate) or rate <= 0:
@@ -889,8 +888,8 @@ def _electron_budget(
     return precision.max_histories, precision.max_histories
 
 
-def _case_energies(sweep: Sweep, gdf: GDFBeam | None) -> np.ndarray:
-    """Beam energies the product crosses; a non-shape-only GDF run uses its maximum."""
+def _case_energies(sweep: Sweep, gdf: ParticleBeam | None) -> np.ndarray:
+    """Beam energies the product crosses; a non-shape-only import uses its maximum."""
     if gdf is None or sweep.beam.gdf_shape_only:
         return _seq(sweep.beam.energy_keV)
     return np.array([gdf.energy_keV.max()])
@@ -1122,9 +1121,9 @@ def build_cases(
     )
     target = sweep.target
     cp = sweep_crystal_params(sweep, cherenkov=cherenkov)
-    gdf = sweep.beam.gdf_beam()
+    gdf = sweep.beam.imported_beam()
     if gdf is not None and coherent_emission:
-        raise ValueError("gpt_gdf currently supports incoherent emission only")
+        raise ValueError(f"{sweep.beam.source} currently supports incoherent emission only")
     energies = _case_energies(sweep, gdf)
     # line grid: fine + narrow (per-material default or detector mapping/fixed
     # binning). brem grid: coarse + wide -- each case spans up to that case's
@@ -1166,7 +1165,7 @@ def build_cases(
     )
     grooved = any(g.case_keys().get("groove_spacing_ang") is not None for g in geometries)
     if gdf is not None and grooved:
-        raise ValueError("gpt_gdf currently requires a flat entrance face")
+        raise ValueError(f"{sweep.beam.source} currently requires a flat entrance face")
     model_keys = _model_case_keys(
         coherent_emission=coherent_emission,
         temporal_profile=temporal_profile,

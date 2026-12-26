@@ -42,6 +42,7 @@ from .batching import (
 )
 from .beam_entry import (
     analytic_primary_entry,
+    imported_entry,
     initial_beam_positions,
     resolve_bunch_times,
     table_energy_range,
@@ -488,7 +489,7 @@ def _sample_entry(p, c, stack, launch, electron_start):
     )
     gdf_t0 = None
     if p.gdf_source is not None:
-        pos, dirs, E_keV, gdf_t0 = _gdf_entry(p)
+        pos, dirs, E_keV, gdf_t0 = imported_entry(p)
     elif launch is not None:
         pos, dirs, E_keV = launch.r_ang.copy(), launch.v_hat.copy(), launch.E_keV.copy()
     E_cut = c.E_cut
@@ -563,42 +564,6 @@ def _beam_upper_keV(p, launch):
     if p.gdf_source is not None or launch is not None:
         return None
     return upper_beam_energy_keV(p.E0_keV, p.energy_spread_frac)
-
-
-def _gdf_entry(p):
-    """GPT/GDF records replacing the analytic entrance state."""
-    from ..gdf import load_gdf_beam
-
-    if (
-        p.groove is not None
-        or p.beam_fwhm_mm
-        or p.beam_fwhm_y_mm
-        or p.transverse_distribution is not None
-        or p.energy_spread_frac
-        or p.bunch_length_fs is not None
-        or p.long_offsets_fs is not None
-        or p.longitudinal_distribution is not None
-    ):
-        raise ValueError("gpt_gdf requires a flat entrance and no analytic phase-space settings")
-    source = p.gdf_source
-    gdf = load_gdf_beam(
-        source["path"],
-        source["time_s"],
-        source["tolerance_s"],
-        source["normalization"],
-        screen_position_m=source.get("screen_position_m"),
-        screen_tolerance_m=source.get("screen_tolerance_m", 1e-9),
-    )
-    if gdf.sha256 != source["sha256"]:
-        raise ValueError("GDF file changed after case construction; rebuild the run")
-    return gdf.sample(
-        p.Ne,
-        p.seed,
-        source["z_origin_m"],
-        p.tilt_polar_rad,
-        p.tilt_azim_rad,
-        energy_keV=float(p.E0_keV) if source.get("shape_only", False) else None,
-    )
 
 
 def _check_table_coverage(p, c, stack, table_hi):

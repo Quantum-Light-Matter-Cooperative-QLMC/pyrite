@@ -248,8 +248,9 @@ class Case(Mapping[str, Any]):
     longitudinal_distribution, transverse_distribution
         Resolved declarative phase-space policies.
     gdf_source
-        Optional GPT file path, content hash, selected time, normalization mode,
-        and explicit lab-z origin. Absent for analytic beams.
+        Historical imported-beam slot. Holds GPT file selection or a live
+        BeamPhysics snapshot with compact provenance, normalization and
+        explicit lab-z origin. Absent for analytic beams.
     groove_spacing_ang
         Optional blazed-groove period in angstroms.
     line_quadrature
@@ -402,7 +403,7 @@ class Case(Mapping[str, Any]):
     long_offsets_fs: tuple[float, ...] | _Absent = _ABSENT
     longitudinal_distribution: dict[str, object] | _Absent = _ABSENT
     transverse_distribution: dict[str, object] | _Absent = _ABSENT
-    gdf_source: dict[str, object] | _Absent = _ABSENT
+    gdf_source: Mapping[str, object] | _Absent = _ABSENT
     # Automatic case-local line-grid policy (issue #101). Absent means the
     # coordinates in ``E_grid_line`` are final -- an explicit user grid or a
     # stored catalog row. Present means ``E_grid_line`` is the coarsest

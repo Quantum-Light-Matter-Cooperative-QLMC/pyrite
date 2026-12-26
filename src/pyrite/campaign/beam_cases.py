@@ -8,6 +8,7 @@ checkpoint matching stay bit-for-bit.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -17,13 +18,46 @@ from ..montecarlo.transverse import resolve_transverse_distribution
 from .longitudinal import resolve_longitudinal_distribution
 
 if TYPE_CHECKING:
-    from ..montecarlo.gdf import GDFBeam
+    from ..montecarlo._particle_beam import ParticleBeam
     from .geometry import LoweredTarget, ResolvedCut
     from .sweep import BeamSpec, Sweep
 
 
-def _gdf_source_keys(beam: BeamSpec, gdf: GDFBeam) -> dict[str, Any]:
-    """The case's GPT source record: path, selection, normalization and content hash."""
+def check_no_gdf_settings(beam: BeamSpec) -> None:
+    if (
+        beam.gdf_shape_only
+        or beam.gdf_path is not None
+        or beam.gdf_time_s is not None
+        or beam.gdf_screen_position_m is not None
+        or beam.gdf_screen_tolerance_m != 1e-9
+        or beam.gdf_z_origin_m is not None
+        or beam.gdf_normalization != "pyrite_current"
+        or beam.gdf_time_tolerance_s != 1e-15
+    ):
+        raise ValueError("GDF settings require source='gpt_gdf'")
+
+
+def check_imported_phase_space(beam: BeamSpec) -> None:
+    if (
+        beam.transverse is not None
+        or beam.longitudinal is not None
+        or beam.bunch_length_fs is not None
+        or beam.long_offsets_fs is not None
+        or beam.energy_spread_frac is not None
+        or beam.long_shape != "gaussian"
+        or beam.transverse_fwhm_x_mm is not None
+        or beam.transverse_fwhm_y_mm is not None
+        or beam.bunch_front_tilt is not None
+    ):
+        raise ValueError(
+            f"{beam.source} is incompatible with analytic phase-space fields; clear both spot FWHMs"
+        )
+
+
+def _imported_source(beam: BeamSpec, gdf: ParticleBeam) -> Mapping[str, Any]:
+    """Preserve native GDF keys and keep BeamPhysics snapshot bytes out of metadata."""
+    if beam.openpmd is not None:
+        return beam.openpmd
     return {
         "path": str(beam.gdf_path),
         "time_s": gdf.time_s,
@@ -67,7 +101,9 @@ def _reject_mixed_beam_policies(b: BeamSpec) -> None:
         )
 
 
-def beam_case_keys(sweep: Sweep, gdf: GDFBeam | None, *, include_pulse=False) -> dict[str, Any]:
+def beam_case_keys(
+    sweep: Sweep, gdf: ParticleBeam | None, *, include_pulse=False
+) -> dict[str, Any]:
     """Beam phase-space fields threaded onto every case (constant across the product).
 
     The legacy ``beam_fwhm_mm`` key stays == the x-plane FWHM so a default
@@ -94,8 +130,14 @@ def beam_case_keys(sweep: Sweep, gdf: GDFBeam | None, *, include_pulse=False) ->
     if front is not None:
         beam_case["bunch_front_tilt"] = asdict(front)
     if gdf is not None:
-        beam_case["gdf_source"] = _gdf_source_keys(b, gdf)
-    if include_pulse or b.bunch_charge_pc != 1.0 or b.rep_rate_hz != 5000.0:
+        # Retain the historical case slot so every external-source guard applies.
+        beam_case["gdf_source"] = _imported_source(b, gdf)
+    if (
+        include_pulse
+        or b.openpmd is not None
+        or b.bunch_charge_pc != 1.0
+        or b.rep_rate_hz != 5000.0
+    ):
         beam_case["bunch_charge_pc"] = float(b.bunch_charge_pc)
         beam_case["rep_rate_hz"] = float(b.rep_rate_hz)
     if gdf is not None and b.gdf_normalization == "gdf_charge":

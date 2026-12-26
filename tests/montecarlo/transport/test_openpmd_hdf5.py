@@ -118,3 +118,19 @@ def test_missing_dimension_is_ambiguous(tmp_path, particles):
         del file["particles/electron/weight"].attrs["unitDimension"]
     with pytest.raises(ValueError, match="unitDimension"):
         read_openpmd(path, None)
+
+
+def test_float32_offset_cannot_turn_a_bunch_into_a_screen(tmp_path, particles):
+    from pyrite import Beam
+
+    particles.status = 1
+    path = tmp_path / "precise.h5"
+    particles.write(path)
+    with h5py.File(path, "r+") as file:
+        group = file["particles/electron"]
+        group.move("position/z", "positionOffset/z")
+        z = group.create_dataset("position/z", data=np.array([-1e-10, 1e-10], dtype=np.float32))
+        for name in ("unitSI", "unitDimension"):
+            z.attrs[name] = group["positionOffset/z"].attrs[name]
+    with pytest.raises(ValueError, match="common time"):
+        Beam.from_openpmd(path, z_origin_m=0.1)

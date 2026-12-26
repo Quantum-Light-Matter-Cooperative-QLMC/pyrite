@@ -176,3 +176,20 @@ def test_quantity_timing_preserves_cases_and_nested_sweep_replacement():
     assert [s.beam.longitudinal for _, s in sweep.expand()] == timings
     retimed = replace(scene.beam, longitudinal=offsets.with_arrival_offsets(Q_([0, 125], "fs")))
     assert retimed.to_spec().long_offsets_fs == (0.0, 125.0)
+
+
+def test_openpmd_optional_dependency(monkeypatch):
+    from pyrite._util import extras
+
+    monkeypatch.setattr(extras, "find_spec", lambda name: None)
+    for factory, arg in [
+        (pr.Beam.from_openpmd, "missing.h5"),
+        (pr.Beam.from_particle_group, object()),
+    ]:
+        with pytest.raises(extras.MissingExtraError, match=r"pyrite-mc\[openpmd\]"):
+            factory(arg, z_origin_m=0.0)
+    assert pr.Beam.from_gdf("beam.gdf", z_origin_m=0.0).to_spec().source == "gpt_gdf"
+    assert (
+        pr.Beam(30.0, transverse=PointSpot(), longitudinal=PointBunch()).to_spec().source
+        == "analytic"
+    )

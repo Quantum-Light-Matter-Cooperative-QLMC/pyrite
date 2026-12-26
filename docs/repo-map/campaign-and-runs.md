@@ -108,7 +108,7 @@ and adaptive consumers use the same selections; see
 
 ### `campaign/beam.py`
 
-Public `Beam`: one sub-object per kind of property (`Spot`/`Point`/`TransverseDistribution`, `PointBunch`/`Offsets`/`LongitudinalDistribution`, optional `GdfSource` via `Beam.from_gdf`). `Beam.to_spec()` lowers to the flat `campaign.sweep.BeamSpec`, the internal record behind case payloads and profile files; `Beam.from_spec` is the inverse. `Scene` accepts either and stores a `Beam`.
+Public `Beam`: one sub-object per kind of property (`Spot`/`Point`/`TransverseDistribution`, `PointBunch`/`Offsets`/`LongitudinalDistribution`, optional `GdfSource` via `Beam.from_gdf` or an immutable source via `Beam.from_particle_group` and `Beam.from_openpmd`). `Beam.to_spec()` lowers to the flat `campaign.sweep.BeamSpec`, the internal record behind case payloads and profile files; `Beam.from_spec` is the inverse. `Scene` accepts either and stores a `Beam`.
 
 - Public: root-lazy `Beam`, `Spot`, `Point`, `PointBunch`, `Offsets`, `GdfSource`.
 - Deps: `campaign.sweep.BeamSpec`, `campaign.longitudinal`, `montecarlo.transverse`.
@@ -171,7 +171,7 @@ Turn `Sweep` definition into Cartesian product of `run_case` dicts.
 - Deps: `campaign.geometry`, `campaign.beam_cases`, `campaign.bremsstrahlung_cases`, `detectors` (`Detector`, `EnergyBins`), `materials` (`CATALOG`, `LayerSpec`), `materials.crystal`.
 
 ### `campaign/beam_cases.py`
-Beam phase-space case keys for `build_cases`: `beam_case_keys` validates the bunch-front source and refuses declarative transverse/longitudinal policies mixed with legacy fields, then returns the flat beam keys that join a case only where they diverge from defaults (plus the GPT `gdf_source` record); `beam_distribution_keys` resolves the declarative policies at one geometry and beam energy.
+Beam phase-space case keys for `build_cases`: `beam_case_keys` validates the bunch-front source and refuses declarative transverse/longitudinal policies mixed with legacy fields, then returns the flat beam keys that join a case only where they diverge from defaults (plus the shared imported-beam `gdf_source` record); `beam_distribution_keys` resolves the declarative policies at one geometry and beam energy.
 - Deps: `materials` (`CATALOG`), `montecarlo.bunch_front`, `montecarlo.transverse`, `campaign.longitudinal`.
 
 ### `campaign/_continuum_case_grid.py`

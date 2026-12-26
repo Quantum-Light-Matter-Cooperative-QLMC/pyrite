@@ -818,7 +818,7 @@ def profile_run_settings(
     writes. A profile's ``precision`` table applies as written; without one,
     :data:`~pyrite._precision.DEFAULT_PRECISION` applies unless
     :func:`profile_precision_source` names a reason to keep fixed counts.
-    ``sweep`` adds the per-material checks (count overrides, GDF beam, grooves).
+    ``sweep`` adds the per-material checks (count overrides, imported beam, grooves).
 
     Validation: coherent-emission
     """
@@ -861,17 +861,19 @@ def profile_precision_source(
         return explicit, "profile"
     profile_numerics = catalog.profile_numerics(catalog_profile) or {}
     fixed_counts = any(key in profile_numerics for key in SAMPLING_KEYS)
-    gdf_beam = grooved = False
+    imported_source = None
+    grooved = False
     if sweep is not None:
         fixed_counts = fixed_counts or (
             sweep.n_electrons is not None or sweep.n_electrons_brem is not None
         )
-        gdf_beam = sweep.beam.gdf_beam() is not None
+        if sweep.beam.imported_beam() is not None:
+            imported_source = sweep.beam.source
         grooved = getattr(sweep.target, "entrance_face", None) is not None
     reason = default_precision_fallback(
         fixed_counts=fixed_counts,
         emission=settings.emission,
-        gdf_beam=gdf_beam,
+        imported_source=imported_source,
         grooved=grooved,
     )
     if reason is None:

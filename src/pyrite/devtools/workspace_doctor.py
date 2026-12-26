@@ -25,9 +25,10 @@ def manifest_errors(manifest: dict) -> list[str]:
     for name in ("oracle", "docs", "notebooks"):
         if "matplotlib-base" not in features.get(name, {}).get("dependencies", {}):
             errors.append(f"Declare matplotlib-base in [tool.pixi.feature.{name}.dependencies].")
+    developer_only = set(manifest["dependency-groups"]) | {"apps", "plots", "openpmd"}
     for name, env in pixi["environments"].items():
         if name.startswith("runtime-"):
-            extras = set(env["features"]) & (set(manifest["dependency-groups"]) | {"apps", "plots"})
+            extras = set(env["features"]) & developer_only
             if extras:
                 errors.append(f"{name}: developer-only features {', '.join(sorted(extras))}")
     return errors
