@@ -300,6 +300,19 @@ def test_copy_strata_fold_weights_copies_over_primaries():
     assert sorted(scale for scale, _, _ in copy_strata(segments, 4)) == [0.125, 0.25, 0.5]
     assert fold_copies({"Ne": 2}, 2, score) == 0.0
 
+    def weighted(rows, n):
+        w = to_host(rows["_cxr_copy_weights"])[rows["elec_id"]]
+        return np.dot(w, rows["L_ang"]) / n
+
+    # Retain the original copy IDs for non-contiguous parent selections.
+    assert fold_copies(segments, 4, weighted, weighted_lines=True) == expected
+    segments["cone_split"]["parent_range"] = (3, 5)
+    assert (
+        fold_copies(segments, 4, weighted, weighted_lines=True)
+        == (weight[1] * per_copy[1] + weight[3] * per_copy[3]) / 4
+    )
+    assert fold_copies(segments, 3, weighted, weighted_lines=True) == 0.0
+
 
 def test_pool_workers_run_split_cases_on_the_per_electron_core(monkeypatch):
     """The pool's automatic lockstep pin (``_worker_init``) yields to a split case."""
@@ -806,16 +819,103 @@ def _orientation_split(n, mode):
     return {**case, "cxr_fiber": domain.case_record(), "cxr_fiber_batch_size": 8}
 
 
-def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
+def test_weighted_copy_lines_score_once_and_preserve_audits(monkeypatch):
+    """The selector, edge audit and parent samples see the same weights as the spectrum."""
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch, select_emission
+    from pyrite.montecarlo.runner.reflection_cutoff import _band_evaluator, axis_band_eV
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    case = _sampled_mosaic_split(96)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        tp = runner._transport_case(case, transport_core="per-electron")
+    segs = tp["segs"]
+    split = segs["cone_split"]
+    grid = tp["E_grid"]
+    band = axis_band_eV(grid, "bin-mean")
+    emission = select_emission(case)
+    calls = []
+    score = runner._cxr_for_segments
+
+    def record(rows, *args, **kwargs):
+        if "_mosaic_copy_parents" in rows:
+            calls.append(to_host(rows["elec_id"]))
+        return score(rows, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "_cxr_for_segments", record)
+
+    def evaluate(current):
+        calls.clear()
+        audit = dict(start_eV=band[0], stop_eV=band[1], n_electrons=case["Ne"], band_eV=band)
+        batch = EmissionBatch(segs, grid, current, tp["n_hat"], truncation_audit=audit)
+        spec = emission.cxr.evaluate(batch, "spec").values
+        count = len(calls)
+        _, mass = _band_evaluator(emission, batch, case["Ne"])(current, grid, band)
+        assert len(calls) == 2 * count
+        return to_host(spec), audit, mass, count
+
+    ref, expected, band_mass, strata = evaluate(case)
+    assert strata > 1 and band_mass > 0
+    spec, audit, mass, count = evaluate({**case, "_weighted_copy_lines": True})
+    assert count == 1
+    for ids in calls:
+        np.testing.assert_array_equal(ids, to_host(split["copies"]["elec_id"]))
+    assert mass == pytest.approx(band_mass, rel=_fold_rtol(1e-12), abs=0)
+    for key in ("line_mass", "mass_above", "mass_below", "band_mass", "electron_mass"):
+        np.testing.assert_allclose(
+            to_host(audit[key]), to_host(expected[key]), rtol=_fold_rtol(1e-12)
+        )
+    np.testing.assert_allclose(spec, ref, rtol=0, atol=FOURIER_RESIDUAL_TOL * np.max(ref))
+
+
+@host_backend_only("bitwise comparison of the original host copy strata")
+@pytest.mark.parametrize("mode,roulette", [("joint", False), ("mc-sampled", True)])
+def test_weighted_copy_trial_keeps_fiber_and_roulette_strata(monkeypatch, mode, roulette):
+    """The #1638 trial must leave #1535's own copy and draw accounting intact."""
+    from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+    case = _orientation_split(16, mode)
+    if roulette:
+        case["line_roulette"] = LineRoulette(
+            floor=0.5, pilot_histories=2, model=SPLIT_ROULETTE_MODEL
+        ).to_dict()
+    score = runner._cxr_for_segments
+    copies = []
+
+    def record(rows, *args, **kwargs):
+        assert "_cxr_copy_weights" not in rows
+        if "_mosaic_copy_parents" in rows:
+            copies.append(len(rows["elec_id"]))
+        return score(rows, *args, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        reference = runner._spectrum_case(case, transport)
+        monkeypatch.setattr(runner, "_cxr_for_segments", record)
+        trial = runner._spectrum_case({**case, "_weighted_copy_lines": True}, transport)
+    assert copies and reference["cone_split"]["copies"] > 0
+    np.testing.assert_array_equal(trial["spec"], reference["spec"])
+    assert trial["cone_split"] == reference["cone_split"]
+    if roulette:
+        assert trial["line_roulette"] == reference["line_roulette"]
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking(weighted):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
-    case = _sampled_mosaic_split(24)
+    case = _sampled_mosaic_split(48 if weighted else 24)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         transport = runner._transport_case(case, transport_core="per-electron")
         retained = runner._spectrum_case(case, transport)
-        streamed = run_case_streamed(case, 8, transport_core="per-electron")
+        streamed = run_case_streamed(
+            {**case, "_weighted_copy_lines": True} if weighted else case,
+            8,
+            transport_core="per-electron",
+        )
 
     split = transport["segs"]["cone_split"]
     assert np.any(split["parent"] >= 8)
@@ -825,6 +925,70 @@ def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
     np.testing.assert_allclose(
         streamed["spec"], retained["spec"], rtol=0.0, atol=FOURIER_RESIDUAL_TOL * peak
     )
+
+
+@host_backend_only("compare seeded host reductions across different adaptive block boundaries")
+@pytest.mark.parametrize(("seed", "multiple_weights"), [(163800, True), (163801, False)])
+def test_weighted_mosaic_stream_matches_retained_adaptive_prefix(
+    monkeypatch, seed, multiple_weights
+):
+    """Check global copy lineage across a mid-block brem freeze and a later CXR stop."""
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    # Relax the guards to force different realized prefixes on this tiny fixture.
+    settings = Precision(
+        target_rse=0.5,
+        min_histories=48,
+        max_histories=64,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.5,
+        brem_min_histories=24,
+        brem_max_histories=64,
+        max_history_share=1.0,
+        min_effective_histories=0.0,
+        max_variance_of_variance=1.0,
+        stability_checks=0,
+    )
+    case = {**_sampled_mosaic_split(64), "seed": seed, "adaptive_precision": settings.to_dict()}
+    score = runner._cxr_for_segments
+    weighted_rows = []
+
+    def record(rows, *args, **kwargs):
+        if "_cxr_copy_weights" in rows:
+            ids = rows["elec_id"]
+            parents = rows["_mosaic_copy_parents"][ids]
+            weighted_rows.extend(zip(parents, rows["_cxr_copy_weights"][ids], strict=True))
+        return score(rows, *args, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        retained = runner._spectrum_case(case, transport)
+        monkeypatch.setattr(runner, "_cxr_for_segments", record)
+        streamed = run_case_streamed(
+            {**case, "_shared_strata_lines": True, "_weighted_copy_lines": True},
+            16,
+            transport_core="per-electron",
+        )
+
+    expected = without_wall_clock(retained["adaptive_sampling"])
+    assert expected["stop_reason"] == "converged"
+    assert expected["realized_electrons_brem"] == 24
+    assert expected["realized_electrons"] == 48
+    assert without_wall_clock(streamed["adaptive_sampling"]) == expected
+    assert streamed["cone_split"] == retained["cone_split"]
+    split = transport["segs"]["cone_split"]
+    ids = split["copies"]["elec_id"]
+    assert (len(np.unique(split["weight"])) > 1) == multiple_weights
+    assert np.any(split["parent"] >= 24)
+    assert weighted_rows == list(zip(split["parent"][ids], split["weight"][ids], strict=True))
+    for key in ("E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(streamed[key], retained[key])
+    for key in ("spec", "spec_characteristic", "brem", "brem_wide"):
+        tolerance = FOURIER_RESIDUAL_TOL if key == "spec" else _fold_rtol(1e-10)
+        peak = float(np.max(np.abs(retained[key])))
+        np.testing.assert_allclose(streamed[key], retained[key], rtol=0, atol=tolerance * peak)
 
 
 def test_sampled_mosaic_split_monitor_is_chunk_invariant():
@@ -1012,13 +1176,17 @@ def test_shared_strata_preserve_sampled_mosaic_realizations(monkeypatch, streame
 
 
 @host_backend_only("shared Fourier queues require the NumPy backend")
-def test_shared_strata_preserve_adaptive_uncertainty():
+@pytest.mark.parametrize("weighted", [False, True], ids=["shared", "weighted-mosaic"])
+def test_shared_strata_preserve_adaptive_uncertainty(weighted):
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
+    # At 48 histories the sampled fixture includes multiple copy weights.
+    # Relaxed stopping exercises the realized prefix, not interval coverage.
+    minimum, maximum = (48, 64) if weighted else (24, 32)
     settings = Precision(
         target_rse=0.5,
-        min_histories=24,
-        max_histories=32,
+        min_histories=minimum,
+        max_histories=maximum,
         observables=("cxr",),
         batch_means_band_eV=(200.0, 3000.0),
         max_history_share=1.0,
@@ -1026,12 +1194,15 @@ def test_shared_strata_preserve_adaptive_uncertainty():
         max_variance_of_variance=1.0,
         stability_checks=0,
     )
-    case = {**_fourier_split(32), "adaptive_precision": settings.to_dict()}
+    case = _sampled_mosaic_split(maximum) if weighted else _fourier_split(maximum)
+    case["adaptive_precision"] = settings.to_dict()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         results = []
         for shared in (False, True):
             current = {**case, "_shared_strata_lines": shared}
+            if weighted and shared:
+                current["_weighted_copy_lines"] = True
             results.append(runner._spectrum_case(current, runner._transport_case(current)))
 
     reference, shared = results
@@ -1039,6 +1210,9 @@ def test_shared_strata_preserve_adaptive_uncertainty():
     assert shared["cone_split"] == reference["cone_split"]
     ref_sampling = without_wall_clock(reference["adaptive_sampling"])
     sampling = without_wall_clock(shared["adaptive_sampling"])
+    if weighted:
+        assert sampling["realized_electrons"] == minimum
+        assert len(shared["cone_split"]["copy_weight_strata"]) > 1
     ref_batches, batches = ref_sampling.pop("batch_means"), sampling.pop("batch_means")
     assert sampling == ref_sampling
     assert batches["n_batches"] == ref_batches["n_batches"] > 1

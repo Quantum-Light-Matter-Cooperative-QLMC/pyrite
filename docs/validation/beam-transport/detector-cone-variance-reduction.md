@@ -839,3 +839,186 @@ The GPU blocked-continuum discrepancy is resolved.
   Both conclusions rest on inspection.
 
 **Verdict:** `rederived` for the strata claim. The ladder stays `rederived`.
+
+## Independent verification of weighted sampled CXR (#1638)
+
+Fix the transported copies, selected reflections and grid. Let $C$ contain
+the copies whose parents are in the scored range. Average the spectrum
+of copy $c$ over its parent's $K$ [sampled crystallite orientations](../../physics/materials/crystal-mosaicity.md)
+as $F_c(E)=K^{-1}\sum_k F_{ck}(E)$, where each $F_{ck}$ is an incoherent
+line spectrum in photons per eV per sr. Filtering or regrouping must preserve
+the global primary draw key and row-to-copy map. From the primary tally
+above, the copy contribution per incident electron is
+
+$$
+\frac{1}{N}\sum_{c\in C} W_c F_c(E)
+=\sum_W \frac{W n_c}{N}
+  \frac{\sum_{c\in C:\,W_c=W} F_c(E)}{n_c}
+=\frac{n_c}{N}\frac{\sum_{c\in C} W_c F_c(E)}{n_c}.
+$$
+
+Here $n_c$ counts all copies in the block. The equality holds for each
+realization, even for a subset with gaps in its copy IDs. Dimensionless,
+positive $W_c$ multiplies each line coefficient once. Equal weights give one
+stratum and an empty subset contributes zero.
+
+For a line coefficient $b$ including the orientation factor and a width
+parameter $a$ in inverse eV, the [whole-line mass](line-scoring-roulette.md)
+is $m=b\pi/a$ in photons per sr. Each edge bound with tail fraction $t$
+gets $W_c m t$. Sum masses before forming fractions, without the spectrum
+normalization. For uncertainty, add $W_c m$ to the original parent's mass
+before taking the sample variance over primaries. If line roulette samples
+whole primary families, its inverse-probability multiplier must apply once
+to every selected family member while the screen counts all families.
+
+**Source comparison.** The verified routines are unchanged at
+`d2981ae88`. With `_weighted_copy_lines`, `copy_strata`
+keeps the original copy IDs. `commit_reflection_lines` gathers $W_c$ by
+those IDs before the audit and bin reduction. Thus `_fold_copy_audit`
+adds the masses at unit scale, grouping them by global parent.
+`_copy_strata` applies $n_c/N$ to the copy spectrum, including through
+the shared host queue when enabled. The adaptive monitor independently
+combines each family in `split_history_values`. Grid collection retains
+the original strata. Split-primary [line roulette](line-scoring-roulette.md)
+also keeps those strata, with a common draw per family.
+
+**CPU FP64 check.** The 30 keV HOPG fixture in
+`test_weighted_copy_lines_score_once_and_preserve_audits` gave 96 primaries,
+50 copies, four weights and two tilts per primary at seed 1. Applying the
+transport weights independently to 10,842 raw lines gave a whole mass of
+$5.91300526\times10^{-5}$ photons per sr. Both edges, extension stops at
+3000, 3600 and 4200 eV, the 180–2980 eV selection band and the parent
+mass vector agreed within $5\times10^{-16}$ of each reference
+maximum. An intermediate reciprocal overflowed for an out-of-band line.
+The bound selected unit tail fraction and all totals were finite.
+
+Reconstructing the shifts with scalar counters and a Gaussian quantile,
+then scoring each family at explicit miscuts with pairwise bin integration,
+gave a mass SE of $2.33336\times10^{-8}$ photons per sr per primary.
+Spectra agreed within $2\times10^{-15}$ of each reference peak for the
+full sample, parents $30\le i<85$ with permuted copy IDs, and a separate
+roulette run with floor $1/2$ (58 kept, no native weighted calls).
+
+**Verdict.** `rederived` for the private, incoherent, history-sampled
+bin-mean intensity route. This check excludes fiber, two-beam, temporal,
+Stokes and coherent scoring. It establishes conditional equivalence only.
+Device accuracy and coverage under adaptive stopping require separate evidence.
+
+### Matched scoring costs
+
+The [#1638 trial](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1638)
+used 4096 primaries through 1 µm of HOPG at 30° tilt, seed 1, with two
+history draws at 3.5° mosaic FWHM. There were 3574 copies in 11 weight
+strata at 30 keV and seven copies in three strata at 300 keV. Replaying
+the same rows in FP64 with automatic reflection selection reduced copy
+CXR calls from 55 to 5 and 18 to 6 respectively. The selected sets and
+tilt draws agreed.
+
+Each cell compares the shared host reduction with the same setting plus
+native line weights. Times are synchronized scoring seconds, median
+[minimum–maximum] of three rotating repeats after warm-up. They include
+selection and exclude transport and grid construction. The last two
+columns use separate runs, one marked replay per arm for CUDA launches
+or ROCm dispatches, and a fresh process per arm for allocator high-water.
+
+| Device, keV | Shared (s) | With native weights (s) | Launches or dispatches | Tracked peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| RTX 5080, 30 | 5.415 [5.366–5.734] | 1.901 [1.828–1.935] | 128700 → 45325 | 1905.5 → 1904.8 |
+| RTX 5080, 300 | 1.226 [1.192–1.393] | 0.903 [0.894–0.914] | 45577 → 31416 | 1516.9 → 1516.9 |
+| Radeon 8060S, 30 | 2.254 [2.195–2.256] | 1.057 [1.054–1.075] | 163682 → 54892 | 1614.9 → 1660.2 |
+| Radeon 8060S, 300 | 0.703 [0.700–0.705] | 0.550 [0.547–0.553] | 60157 → 40181 | 1351.0 → 1349.9 |
+| CPU, 30 | 5.828 [5.812–5.830] | 5.748 [5.676–5.762] | — | — |
+| CPU, 300 | 1.761 [1.748–1.789] | 1.724 [1.704–1.890] | — | — |
+
+Jobs 25619–25621 and 25623–25624 used revision `bd7af61dd4be`.
+The CPU shared a host with another job. GPU time fell in both workloads,
+while the tracked peak grew by 45 MiB on the Radeon at 30 keV. These
+measurements do not establish an advantage at equal precision. The
+weighted route stays private.
+
+### Retained and streamed adaptive scoring
+
+For a fresh adaptive comparison, run
+`python -m checks.weighted_mosaic_1638 --energy-keV 30 --seed 163800 --out report.json`
+on a pinned remote CPU or GPU target. Use 300 and seed 163900 for the
+second case. The check regenerates the histories with per-electron CPU
+transport and compares four scoring runs, retained and streamed with and
+without the trial. It verifies the realized orientation prefix, lineage,
+selection, axes, monitor and spectra. A statistics-limited run remains in
+the report. Agreement between routes alone cannot validate the stopping rule.
+
+Jobs 25738–25740 repeated this comparison at `36e28a1140d9`. Each row
+below covers four runs on each of CPU, RTX 5080 and Radeon 8060S, using
+4096-primary blocks and FP64 scoring. The two populations stop separately.
+The CXR count includes the bremsstrahlung prefix. Copies never increase
+either count.
+
+| Energy (keV) | Seed | CXR primaries | Bremsstrahlung primaries | Copies | Stop |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 30 | 163800 | 7620 | 267 | 6253 | Converged |
+| 30 | 164100 | 8382 | 267 | 7114 | Converged |
+| 300 | 163900 | 20000 | 267 | 24 | CXR cap |
+| 300 | 163917 | 20000 | 477 | 15 | CXR cap |
+| 300 | 164300 | 20000 | 267 | 26 | CXR cap |
+
+The tilt pairs, ordered parent IDs and copy weights, split counts, energy
+axes and selected reflections agreed across routes and devices for each
+seed. Within each device, the monitor records agreed exactly after removing
+timings. Only the native arms used the weighted CXR callback. Relative to
+each device's retained production peak, the largest CXR bin differences
+were $6.16\times10^{-12}$ on CPU, $8.60\times10^{-9}$ on CUDA and
+$1.29\times10^{-8}$ on ROCm, rounded up. All were below the Fourier
+tolerance of $10^{-6}$. Other spectra agreed within $2\times10^{-16}$ of
+peak. All spectra were finite. The CPU reciprocal overflow recurred, and
+the HIP runtime reported one leaked signal at process exit for each seed.
+
+### Independent stopping study
+
+CPU array 25741 used the same setup and the default 5% relative SE target
+for each scalar, with 200 to 20,000 incident primaries. At 30 keV, seeds
+164100–164163 used adaptive stopping and 164164–164195 used a fixed
+20,000 primaries. At 300 keV the corresponding ranges were 164300–164427
+and 164428–164491. Recomputing the checks from the saved primary scores
+reproduced every stop. The measurements below include capped runs.
+
+The difference is the adaptive mean minus the fixed mean, in percent
+of the fixed mean. The uncertainty combines the two across-seed SEs in
+quadrature, in the same units. The last column divides the adaptive
+estimates' sample standard deviation by the root mean square of their
+reported SEs.
+
+| Energy (keV) | Monitor | Converged | Median primaries | Difference ± one SE (%) | SD / RMS SE |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 30 | CXR | 64/64 | 7620 | −0.061 ± 0.076 | 0.876 |
+| 30 | Bremsstrahlung | 64/64 | 267 | +0.189 ± 0.371 | 0.931 |
+| 300 | CXR | 1/128 | 20000 | +0.054 ± 0.074 | 1.056 |
+| 300 | Bremsstrahlung | 128/128 | 267 | +0.038 ± 0.061 | 1.176 |
+
+At 300 keV every CXR run met the relative SE target. The variance guard
+alone blocked 127 runs. The only pass, seed 164316, stopped at 1026
+primaries without a copy. Its measured bandwidth failed independently.
+All four scoring routes refused the 12,300 eV upper edge because the
+bound on the missing yield was $8.31\times10^{-4}$ against $10^{-4}$.
+On a separate explicit grid from 50 to 300,000 eV in 10 eV steps, the
+four spectra agreed within $1.64\times10^{-13}$ of peak. This control
+does not qualify the original bandwidth.
+
+For bremsstrahlung at 300 keV, 31 of 128 estimates fell more than two
+combined SEs below the fixed reference and none exceeded it by that
+much. Combine each run's reported SE with the SE of the fixed reference
+mean in quadrature. All 31 stopped at 267 primaries and 26 had no copies.
+The asymmetry also appeared in fixed runs. Divide each into 74 disjoint
+blocks of 267 primaries and compare each block with the mean of the other
+63 runs. Of 4736 blocks, 1077 were low and one was high. These comparisons
+share reference data and cannot establish coverage or bias.
+
+Jobs 25748–25750 checked the bandwidth refusal and repeated the monitor
+on both CPU hosts. For seed 164100, six derived CXR statistics differed
+by one to three units in the last place between hosts. Means and stopping
+decisions agreed. The four scoring routes and the independent monitor
+agreed exactly on each host.
+
+**Decision.** Keep native copy weighting disabled. The device timings
+and route comparisons support the fixed-population calculation. They
+leave adaptive uncertainty and equal-precision performance unqualified.
+The production monitor and the bremsstrahlung scorer are unchanged.
