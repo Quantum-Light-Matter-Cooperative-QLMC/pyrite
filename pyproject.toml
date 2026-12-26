@@ -59,6 +59,7 @@ ferrite = ["pyrite-ferrite==0.1.0"]
 units = []
 dask = ["distributed>=2025.1", "dask-jobqueue>=0.9"]
 optimization = ["optuna>=5.0,<6"]
+openpmd = ["openpmd-beamphysics>=0.18,<0.19"]
 external-db = ["mp-api>=0.46"]
 nvidia = [
     "cupy-cuda13x[ctk]>=14.1.1",
@@ -424,6 +425,9 @@ allowed-unresolved-imports = [
     "dask_jobqueue",
     # Optuna is an optional optimization backend.
     "optuna",
+    # The BeamPhysics reader is only installed in full contributor environments.
+    "beamphysics",
+    "beamphysics.*",
     # The Python 3.13 zstd backport is intentionally absent on Python 3.14+.
     "backports",
     "backports.zstd",
@@ -1028,8 +1032,8 @@ intel-cmplr-lib-rt = "*"
 
 [tool.pixi.environments]
 # Contributor default: every dependency group plus the pure-Python extras.
-default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization"], solve-group = "py313" }
-py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization"], solve-group = "py314" }
+default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py313" }
+py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py314" }
 py314t = { features = ["py314t", "gpu-stack"] }
 docs = { features = ["cpu", "py313", "docs"], solve-group = "py313" }
 # Focused developer environments: full default/py314 remain the CI reference.
