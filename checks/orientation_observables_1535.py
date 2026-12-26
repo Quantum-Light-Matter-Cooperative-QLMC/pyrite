@@ -10,6 +10,8 @@ line spectrum includes diffracted bremsstrahlung where enabled.
 With --stopping-targets, replay early stopping on independent fixed-budget
 pilots. Width targets apply to means of run widths. Holdout drift is a
 signed difference in target units, without a coverage interpretation.
+With --benchmark and --holdout-seeds, continue every arm through the
+cap and a disjoint holdout without revising any stopping decision.
 """
 
 import argparse
@@ -104,12 +106,15 @@ def _sample(base, arm, seed):
 
 
 def _precision(rows, targets):
+    return _column_precision({k: np.array([r[k] for r in rows]) for k in targets})
+
+
+def _column_precision(columns):
     report = {}
-    for key in targets:
-        values = np.array([row[key] for row in rows])
+    for key, values in columns.items():
         report[key] = dict(
             mean=float(values.mean()),
-            se=0.0 if np.ptp(values) == 0 else float(values.std(ddof=1) / np.sqrt(len(rows))),
+            se=0.0 if np.ptp(values) == 0 else float(values.std(ddof=1) / np.sqrt(len(values))),
         )
     return report
 
@@ -159,31 +164,80 @@ def stopping_audit(rows, targets, minimum):
     )
 
 
-def benchmark(base, first, cap, targets, minimum):
+def _continuation(result, cap, targets, first_loss):
+    """Separate the timed decision prefix from all later measurements."""
+    rows = result["rows"]
+    stop = result.pop("stop")
+    holdout = _precision(rows[cap:], targets)
+    drift = None
+    if result["reached"]:
+        drift = {
+            k: (holdout[k]["mean"] - result["metrics"][k]["mean"]) / t for k, t in targets.items()
+        }
+    result["rows"] = rows[:stop]
+    result["continuation"] = dict(
+        rows=rows[stop:],
+        first_loss=first_loss,
+        drift=drift,
+        cap_seconds=sum(r["end_to_end_seconds"] for r in rows[:cap]),
+        full_seconds=sum(r["end_to_end_seconds"] for r in rows),
+        cap_metrics=_precision(rows[:cap], targets),
+        holdout_metrics=holdout,
+        full_metrics=_precision(rows, targets),
+    )
+
+
+def benchmark(base, first, cap, targets, minimum, *, holdout_seeds=0):
     """Stop each arm independently at the first simultaneous SE crossing.
 
     The independent unit is one fixed-population seed. A zero sample variance
     cannot certify a rare signal. Repeated looks give no coverage guarantee.
+    With a holdout, keep measuring to cap + holdout_seeds. Only the final
+    holdout_seeds enter the independent comparison with the stopped mean.
     """
+    if not 2 <= minimum <= cap:
+        raise ValueError("need a minimum of at least two seeds within the cap")
+    if holdout_seeds < 0 or holdout_seeds == 1:
+        raise ValueError("holdout requires at least two seeds or zero to disable")
     arms = {arm: dict(rows=[], seconds=0.0, reached=False) for arm in ARMS}
-    for seed in range(first, first + cap):
+    # Keep contiguous columns so long runs can reuse the original sample SE
+    # calculation without rebuilding every prefix from Python dictionaries.
+    total = cap + holdout_seeds
+    values = {arm: {key: np.empty(total) for key in targets} for arm in ARMS}
+    losses = dict.fromkeys(ARMS)
+    for seed in range(first, first + total):
         for arm in np.roll(ARMS, seed % len(ARMS)).tolist():
             result = arms[arm]
-            if result["reached"]:
+            if result["reached"] and not holdout_seeds:
                 continue
             start = perf_counter()
             rows = result["rows"]
             rows.append(_sample(base, arm, seed))
-            if len(rows) >= minimum:
-                metrics = _precision(rows, targets)
-                result["metrics"] = metrics
-                result["reached"] = _meets(metrics, targets)
+            n = len(rows)
+            deciding = not result["reached"] and n <= cap
+            for key, column in values[arm].items():
+                column[n - 1] = rows[-1][key]
+            if n >= minimum:
+                metrics = _column_precision({k: v[:n] for k, v in values[arm].items()})
+                passed = _meets(metrics, targets)
+                if deciding:
+                    result.update(metrics=metrics, reached=passed)
+                    if holdout_seeds:
+                        result["stop"] = n
+                elif result["reached"] and not passed and losses[arm] is None:
+                    losses[arm] = n
             rows[-1]["end_to_end_seconds"] = perf_counter() - start
-            result["seconds"] += rows[-1]["end_to_end_seconds"]
+            if deciding:
+                result["seconds"] += rows[-1]["end_to_end_seconds"]
         print("completed seed", seed, flush=True)
-        if all(a["reached"] for a in arms.values()):
+        if not holdout_seeds and all(a["reached"] for a in arms.values()):
             break
-    return dict(arms=arms, targets=targets, first_seed=first, minimum=minimum, cap=cap)
+    data = dict(arms=arms, targets=targets, first_seed=first, minimum=minimum, cap=cap)
+    if holdout_seeds:
+        data["holdout_seeds"] = holdout_seeds
+        for arm, result in arms.items():
+            _continuation(result, cap, targets, losses[arm])
+    return data
 
 
 def _targets(calibration):
@@ -251,7 +305,14 @@ def _run_benchmark(args):
         _sample(base, arm, 0)
     calibration = [] if thick else [_sample(base, "analog", seed) for seed in range(81, 89)]
     targets = _targets(calibration)
-    data = benchmark(base, args.first_seed, args.cap, targets, 64 if thick else 16)
+    data = benchmark(
+        base,
+        args.first_seed,
+        args.cap,
+        targets,
+        64 if thick else 16,
+        holdout_seeds=args.holdout_seeds,
+    )
     data.update(
         energy_keV=args.benchmark,
         route=route,
@@ -261,7 +322,8 @@ def _run_benchmark(args):
         calibration=calibration,
         max_rss_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
     )
-    args.out.write_text(json.dumps(data, allow_nan=False))
+    with args.out.open("w") as stream:
+        json.dump(data, stream, allow_nan=False)
     for arm, result in data["arms"].items():
         print(arm, len(result["rows"]), result["reached"], result["seconds"])
 
@@ -283,7 +345,15 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--first-seed", type=int, default=145)
     parser.add_argument("--cap", type=int, default=128)
+    parser.add_argument(
+        "--holdout-seeds",
+        type=int,
+        default=0,
+        help="Continue all arms through the cap and this many additional seeds",
+    )
     args = parser.parse_args()
+    if args.holdout_seeds and (not args.benchmark or args.holdout_seeds < 2):
+        parser.error("--holdout-seeds requires --benchmark and at least two additional seeds")
     if args.benchmark:
         if args.pilots or not args.sha or not args.out:
             parser.error("benchmark requires --sha and --out without pilot files")

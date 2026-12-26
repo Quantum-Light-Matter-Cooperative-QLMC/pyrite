@@ -70,8 +70,8 @@ def test_stop_uses_common_targets_and_censors_unresolved_arms(monkeypatch):
         assert result["seconds"] > 0
 
 
-@pytest.mark.parametrize("energy,minimum", [(30, 16), (5000, 64)])
-def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, minimum):
+@pytest.mark.parametrize("energy,minimum,holdout", [(30, 16, 0), (5000, 64, 0), (5000, 64, 3)])
+def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, minimum, holdout):
     import json
     import sys
 
@@ -109,6 +109,7 @@ def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, min
             str(out),
             "--cap",
             str(minimum + 1),
+            *(["--holdout-seeds", str(holdout)] if holdout else []),
         ],
     )
     obs.main()
@@ -127,6 +128,14 @@ def test_benchmark_seed_exclusion_and_targets(monkeypatch, tmp_path, energy, min
         assert [r["seed"] for r in result["rows"]] == list(
             range(145, 145 + minimum + (energy == 30))
         )
+        if holdout:
+            extra = result["continuation"]["rows"]
+            assert [r["seed"] for r in extra] == list(range(209, 213))
+            assert result["continuation"]["holdout_metrics"] == obs._precision(
+                extra[-holdout:], data["targets"]
+            )
+        else:
+            assert "continuation" not in result
 
 
 def test_disjoint_confirmation_and_holdout():
@@ -242,3 +251,50 @@ def test_replay_frozen_targets_on_paired_fixed_pilot(
     reference["targets"]["yield_band"] *= 2
     with pytest.raises(ValueError, match="calibration"):
         obs.audit_pilot(pilot, reference)
+
+
+def test_timed_holdout_preserves_first_decision_and_exposes_later_loss(monkeypatch):
+    from itertools import count
+
+    from checks import orientation_observables_1535 as obs
+
+    histories = {
+        "analog": [1, 2, 1, 2, 11, 12],  # first loss in the holdout
+        "roulette": [1, 2, 8, 2, 1, 2],  # loss before the cap
+        "split": [1, 1, 1, 1, 2, 1],  # zero SE at cap, first pass too late
+        "combined": [1, 3, 2, 2, 1, 3],  # first crossing exactly at the cap
+    }
+
+    def sample(base, arm, seed):
+        return dict(seed=seed, arm=arm, x=histories[arm][seed - 145], y=seed % 2)
+
+    monkeypatch.setattr(obs, "_sample", sample)
+    monkeypatch.setattr(obs, "perf_counter", count().__next__)
+    targets = dict(x=0.5, y=0.5)
+    run = obs.benchmark({}, 145, 4, targets, 2, holdout_seeds=2)
+    assert run["holdout_seeds"] == 2
+    for arm, result in run["arms"].items():
+        audit = result["continuation"]
+        rows = result["rows"] + audit["rows"]
+        assert [row["seed"] for row in rows] == list(range(145, 151))
+        assert [row["x"] for row in rows] == histories[arm]
+        assert result["metrics"] == obs._precision(result["rows"], targets)
+        assert audit["cap_metrics"] == obs._precision(rows[:4], targets)
+        assert audit["holdout_metrics"] == obs._precision(rows[4:], targets)
+        assert audit["full_metrics"] == obs._precision(rows, targets)
+        assert result["seconds"] == len(result["rows"])
+        assert audit["cap_seconds"] == 4
+        assert audit["full_seconds"] == 6
+    arms = run["arms"]
+    assert arms["analog"]["seconds"] == 2
+    assert arms["analog"]["continuation"]["first_loss"] == 5
+    assert arms["analog"]["continuation"]["drift"]["x"] == 20
+    assert arms["roulette"]["continuation"]["first_loss"] == 3
+    assert not arms["split"]["reached"]
+    assert arms["split"]["continuation"]["first_loss"] is None
+    assert arms["split"]["continuation"]["drift"] is None
+    assert arms["combined"]["seconds"] == 4
+    assert arms["combined"]["reached"]
+    assert arms["combined"]["continuation"]["first_loss"] is None
+    with pytest.raises(ValueError, match="holdout"):
+        obs.benchmark({}, 145, 4, targets, 2, holdout_seeds=1)

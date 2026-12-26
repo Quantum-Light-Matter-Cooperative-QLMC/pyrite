@@ -317,6 +317,16 @@ and checks all targets after each seed from 16 onward. Repeated checks
 give no coverage guarantee. This outer benchmark leaves the production
 adaptive sampling restrictions in place.
 
+For a timed check of what happens after stopping, add
+`--holdout-seeds H` with at least two extra seeds. Every arm runs through
+the cap and then another H seeds. The reported time and metrics still
+end at the first qualifying prefix or the cap. A crossing after the cap
+cannot turn a miss into a success. The `continuation` record includes
+all later rows and the first prefix length that lost precision after
+a crossing. Only the H seeds after the cap enter the holdout mean.
+Drift is the holdout mean minus the stopped mean divided by the target
+standard error. It is undefined for an arm that missed the cap.
+
 ### How rare histories affect the basal widths
 
 The benchmark averages the RMS widths of individual 128-primary runs.
@@ -361,11 +371,12 @@ against the saved values after folding the exact bin integrals by primary.
 
 ### Do the basal widths agree at equal counts?
 
-At 300 keV, cone splitting increased both mean run widths in two disjoint
-samples. The differences exceeded the benchmark’s standard error targets
-of 2.30 eV for 002 and 4.33 eV for 004. Those targets govern the precision
-of an arm’s mean. They are not tests for bias. In particular, matching
-expected intensities does not guarantee matching mean widths of finite runs.
+At 300 keV, the first two samples showed a 7–9 eV increase in mean 002
+run width with cone splitting. A separate 512-seed comparison found a
+smaller difference. The benchmark targets of 2.30 eV for 002 and 4.33 eV
+for 004 govern the standard error of each arm’s mean. They cannot test
+for bias. Matching expected intensities does not guarantee matching mean
+widths of finite runs.
 
 Each entry gives the split estimate minus analog in eV, with one paired
 standard error. Each seed supplies 128 incident primaries per arm. For the
@@ -380,6 +391,8 @@ recomputing the difference.
 | 300 keV, 145–528 | 004 | +13.80 ± 5.04 | +22.66 ± 19.51 |
 | 300 keV, 1257–1384 | 002 | +7.48 ± 3.77 | +7.52 ± 4.17 |
 | 300 keV, 1257–1384 | 004 | +9.89 ± 7.41 | +13.78 ± 9.79 |
+| 300 keV, 2001–2512 | 002 | +2.76 ± 1.76 | +0.76 ± 3.17 |
+| 300 keV, 2001–2512 | 004 | +2.80 ± 2.61 | +1.23 ± 4.73 |
 
 An additive check weights each bin’s intensity by squared distance from
 a fixed energy and integrates over the full reflection band. The reference
@@ -387,9 +400,18 @@ energies are the frozen window midpoints, 1050 and 2025 eV at 30 keV and
 2475 and 4925 eV at 300 keV for 002 and 004 respectively. This second
 moment has units of integrated yield times eV². At 300 keV the three largest
 squared deviations accounted for 62–93% of the paired variance for 002
-and 93–98% for 004. The split yield differences were within one paired
-standard error for both lines. These sparse tails leave the cause of the
-width differences unresolved.
+and 93–98% for 004. In the 512-seed comparison, split minus analog
+002 yield was (7.24 ± 3.62) × 10⁻¹² in the pilot’s yield units.
+Three seeds supplied 84% of its paired variance. These sparse tails
+leave the cause of the width differences unresolved.
+
+Seed 2270 made the largest contribution to the paired 002 width variance
+in that comparison. Analog primary 116 supplied 48.2% of the second
+moment about the analog run centroid. The single copy of primary 109
+supplied 60.2% about the split run centroid. The 002 width fell from
+708.6 to 163.1 eV. Across all 512 seeds, every arm met the other 29
+targets. Standard errors for the mean run widths were 4.41–4.56 eV for
+002 and 9.78–9.90 eV for 004.
 
 For example, at 300 keV the single copy of primary 69 in seed 1289
 supplied 91.0% of the split 002 second moment about its own run centroid.
@@ -402,9 +424,12 @@ separately for each sample. Use all three 300 keV benchmark files from
 25491 (all arms reached the cap), or the four 30 keV or two 300 keV
 fixed-count `--lines` files from 25587 (revision `b7dabf08c`). The latter
 use joint roll and tilt with 64 seeds per file. Add `--trace split --seed 1289`
-to the last comparison to replay the copy. All seeds enter these retrospective
-comparisons, including the holdouts from the stopping study. None of these
-comparisons qualifies adaptive stopping or an equal-precision speedup.
+to the 300 keV files from 25587 to replay the copy. For seeds 2001–2512,
+use all four joint 300 keV `--lines` files from 25638 (revision
+`cc481b324`, 128 seeds per file) and change the trace seed to 2270.
+The first comparisons include the earlier stopping study’s holdouts.
+The 512-seed comparison used fresh seeds and a fixed count. None of
+these comparisons qualifies adaptive stopping or an equal-precision speedup.
 
 ## Independent verification
 
