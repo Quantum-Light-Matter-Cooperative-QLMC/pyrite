@@ -3,12 +3,14 @@
 Use the silica response, band and downstream windows of job 25622 with
 one prescribed, straight 230 keV electron crossing at constant speed.
 The rim is circular. The extended-film control includes evanescent waves.
-The Maxwell comparison covers one crossing. No calibration or production verdict.
+The Maxwell comparison covers one crossing. Synthetic calibration only.
 Use --refine remotely for the 65-energy study at 128 and 160 cells/µm.
 Use --compare LOG locally with the complete pinned run from 1402f1adee38.
 Add --refinement LOG for the matching study from f82ee5bea401.
 Use --wide-passage TASK remotely for 175 and 230 keV deflection controls (0–27).
 Replay job 25672 with --wide-logs slurm-25672_*.out in any order.
+Run --production-passage TASK remotely for single-electron ELSEPA cases.
+Tasks 0–3 and 4–7 use seeds 11–14 at 175 and 230 keV respectively.
 Use --bent PRIMARY remotely for disk spectra (1–6) and the axial control (0).
 Use --constant-disk PRIMARY (1–6) for a matched n=1.46 feedback control.
 Replay these six logs in primary order with --constant-logs LOG1 ... LOG6.
@@ -284,6 +286,7 @@ _WIDE_PATHS = [
     )
     for primary in (*range(6), *extremes)
 ]
+_PRODUCTION_PATHS = [(e, seed) for e in (175, 230) for seed in range(11, 15)]
 
 
 def _wide_inputs(task, *, segments=None):
@@ -292,6 +295,11 @@ def _wide_inputs(task, *, segments=None):
     if segments is None:
         _, segments = _silica_pass(0.001, 256, seed=29, energy_keV=energy)
     batch = _passage_rows(segments, segments["electron_id"] == primary)
+    return _disk_inputs(batch, medium, energy, primary=primary, seed=29, population=256)
+
+
+def _disk_inputs(batch, medium, energy, *, primary, seed, population):
+    """Build Maxwell inputs and a traceable header from the same transport rows."""
     rows, order, upstream = _crossing(batch, 0.001)
     if upstream:
         raise ValueError("expected a forward crossing")
@@ -303,8 +311,8 @@ def _wide_inputs(task, *, segments=None):
         kinetic_eV=1000 * energy,
         beta=betas[0],
         electron_id=primary,
-        seed=29,
-        population=256,
+        seed=seed,
+        population=population,
         transverse=float(np.linalg.norm(rows.direction[:, :2], axis=1).max()),
         radius_um=float(max(np.linalg.norm(x[:2]) for _, x, *_ in legs) * 1000),
         track={
@@ -334,12 +342,179 @@ def _wide_passage(task):
     yield _record(
         _GRID, fft, method="joint", hemispheres_eV_per_eV=(film * _GRID[:, None]).tolist()
     )
-    for name, grid, settings in _wide_controls():
-        spectra = [_bent_disk(e, 1.46, legs, betas, **settings) for e in grid]
-        windows, faces = np.asarray(spectra).transpose(1, 0, 2)
+    for name, grid, settings, windows, faces in _disk_solves(legs, betas):
         yield _record(
             grid, windows, method=name, settings=settings, hemispheres_eV_per_eV=faces.tolist()
         )
+
+
+def _disk_solves(legs, betas):
+    for name, grid, settings in _wide_controls():
+        spectra = [_bent_disk(e, 1.46, legs, betas, **settings) for e in grid]
+        windows, faces = np.asarray(spectra).transpose(1, 0, 2)
+        yield name, grid, settings, windows, faces
+
+
+def _production_capture(energy, seed, distance):
+    """Use the public campaign example, keeping the production transport for Maxwell."""
+    import pyrite as pr
+    from pyrite.transport import simulate_trajectories
+    from tests.campaign.test_cherenkov_production import _configuration, _scene
+
+    scene = _scene(energy, count=1, seed=seed, config=_configuration(distance))
+    capture = simulate_trajectories(
+        scene.beam,
+        scene.target,
+        physics=scene.physics,
+        numerics=scene.numerics,
+        detector=scene.detector,
+    )
+    result = pr.score_spectra(capture)
+    live = pr.simulate(scene)
+    if (
+        capture.case["elastic_model"] != "elsepa"
+        or capture.case["seed"] != seed
+        or capture.case["cherenkov"]["distance_um"] != distance
+        or result.provenance.identity_digest != live.provenance.identity_digest
+        or result.optical["content_sha256"] != live.optical["content_sha256"]
+        or not np.array_equal(result.optical["energy_eV"], _GRID)
+        or result.optical["n_incident"] != 1
+    ):
+        raise ValueError("expected identical live and replayed single-electron ELSEPA scores")
+    return capture, result
+
+
+def _production_integrals(grid, windows):
+    """Independent one-pC pulse check for a single incident primary.
+
+    The bunch population Q/e cancels e joules per eV. Integrate E times
+    photon density with the example's linear 25–75% absorption, then
+    apply 1e8 V/J once. A dark window yields zero for each observable.
+
+    Validation: optical-instrument-observable
+    """
+    energy = grid[:, None]
+    flux = 1e-12 * energy * windows
+    absorbed = np.trapezoid(flux * (0.25 + (energy - 1.5) / 3), grid, axis=0)
+    photons = np.trapezoid(windows, grid, axis=0)
+    return dict(
+        photons=photons.tolist(),
+        incident_photons_per_pulse=(photons * (1e-12 / 1.602176634e-19)).tolist(),
+        incident_joule_per_pulse=np.trapezoid(flux, grid, axis=0).tolist(),
+        absorbed_joule_per_pulse=absorbed.tolist(),
+        expected_voltage_v=(1e8 * absorbed).tolist(),
+    )
+
+
+def _production_comparison(scores, disk, refined, faces):
+    """Keep the downstream film estimate outside the accepted-photon gate."""
+    collected = np.column_stack([s["collected"] for s in scores])
+    production = _production_integrals(_GRID, collected)
+    for key in production.keys() - {"photons"}:
+        actual = [s["optical_detected"][key] for s in scores]
+        if not _same_pair(actual, production[key]):
+            raise ValueError(f"production pulse mismatch for {key}")
+    if not np.all(np.isfinite(collected) & (collected > 0)):
+        raise ValueError("unresolved production window")
+    reference = _production_integrals(_GRID, disk)
+    if not np.allclose(production["photons"], reference["photons"], rtol=0.05, atol=0):
+        raise ValueError(
+            f"accepted photon error exceeds 5%: {_percent(production['photons'], reference['photons'])}"
+        )
+    coarse = _production_integrals(_GRID[::2], disk[::2])
+    fine = _production_integrals(_GRID[::2], refined)
+    joint = np.trapezoid(scores[0]["optical_joint"], _GRID)
+    downstream = np.trapezoid(faces[:, 0] / _GRID, _GRID)
+
+    def compare(first, second):
+        return {key: _percent(first[key], second[key]).tolist() for key in first}
+
+    return dict(
+        production=production,
+        disk=reference,
+        **_spectral_peaks(_GRID, collected, disk),
+        production_over_disk_percent=compare(production, reference),
+        production_17_over_33_percent=compare(
+            _production_integrals(_GRID[::2], collected[::2]), production
+        ),
+        disk_17_over_33_percent=compare(coarse, reference),
+        disk_over_refined_percent=compare(coarse, fine),
+        joint_downstream_photons=float(joint),
+        disk_downstream_photons=float(downstream),
+        joint_downstream_over_disk_percent=float(_percent(joint, downstream)),
+    )
+
+
+def _production_passage(task):
+    """Pair both production planes with the same one-electron Maxwell solution."""
+    from pyrite._cherenkov_config import optical_inputs
+    from pyrite.montecarlo.runner.cherenkov_emission import _host_rows
+    from tests.montecarlo.spectrum.test_cherenkov_tracks import _quadrature
+
+    energy, seed = _PRODUCTION_PATHS[task]
+    captures, results = zip(
+        *(_production_capture(energy, seed, d) for d in _DISTANCES_UM), strict=True
+    )
+    scores = [r.optical for r in results]
+    identities = [r.provenance.identity_digest for r in results]
+    if (
+        captures[0].fingerprint != captures[1].fingerprint
+        or identities[0] == identities[1]
+        or not np.array_equal(scores[0]["optical_joint"], scores[1]["optical_joint"])
+    ):
+        raise ValueError("expected distinct observations of the same ELSEPA passage")
+    capture = captures[0]
+    config = capture.case["cherenkov"]
+    medium, _ = optical_inputs(config)
+    batch = _host_rows(capture.segments)
+    header, _, legs, betas, _ = _disk_inputs(
+        batch, medium, energy, primary=0, seed=seed, population=1
+    )
+    ceiling = _lossless_disk_bound_eV(batch, medium, thickness_mm=0.001, radius_mm=0.002)
+    # A constant index gives a flat internal spectrum. Use direct path
+    # quadrature as in the threshold regression, including zero below it.
+    internal = sum(
+        _quadrature(a * 1e3, b * 1e3, length * 1e-10, np.array([1.46]), points=1025)[0]
+        for a, b, length in zip(
+            batch["E_start_keV"], batch["E_end_keV"], batch["L_ang"], strict=True
+        )
+    )
+    if any(not np.allclose(s["cherenkov_internal"], internal, rtol=1e-8, atol=0) for s in scores):
+        raise ValueError("production internal spectrum differs from Frank–Tamm quadrature")
+    yield dict(
+        header,
+        task=task,
+        revision=results[0].provenance.git_sha,
+        elastic_model=capture.case["elastic_model"],
+        fingerprint=capture.fingerprint,
+        backend=results[0].provenance.backend,
+        source_identity=identities,
+        detector=config["detector"],
+        model=config["model"],
+        disk_radius_um=config["radius_um"],
+        internal_reference_per_eV=float(internal),
+        scores=[
+            {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in s.items()}
+            for s in scores
+        ],
+    )
+    solves = {}
+    for name, grid, settings, windows, faces in _disk_solves(legs, betas):
+        if not all(np.all(np.isfinite(s) & (s > 0)) for s in (windows, faces)):
+            raise ValueError("unresolved disk spectra")
+        if np.trapezoid(faces.sum(axis=1), grid) > ceiling:
+            raise ValueError("disk estimate exceeds the continuum ceiling")
+        solves[name] = windows, faces
+        yield dict(
+            method=name,
+            settings=settings,
+            energy_eV=grid.tolist(),
+            photons_per_eV=windows.tolist(),
+            hemispheres_eV_per_eV=faces.tolist(),
+        )
+    disk, faces = solves["disk"]
+    report = _production_comparison(scores, disk, solves["refined"][0], faces)
+    yield dict(method="comparison", disk_bound_eV=ceiling, **report)
 
 
 def study(*, refine=False):
@@ -448,19 +623,21 @@ def _percent(first, second):
     return 100 * (np.asarray(first) / np.asarray(second) - 1)
 
 
-def _compare(grid, first, second):
-    """Signed percentages at both distances, always relative to the second spectrum."""
-
+def _spectral_peaks(grid, first, second):
     error = _percent(first, second)
     peak = np.argmax(np.abs(error), axis=0)
+    return dict(peak_percent=error[peak, np.arange(2)].tolist(), peak_eV=grid[peak].tolist())
+
+
+def _compare(grid, first, second):
+    """Signed percentages at both distances, always relative to the second spectrum."""
     a, b = (_readout(grid, s, native=True) for s in (first, second))
     return dict(
         energies=len(grid),
         band_percent=_percent(
             np.trapezoid(first, grid, axis=0), np.trapezoid(second, grid, axis=0)
         ).tolist(),
-        peak_percent=error[peak, np.arange(2)].tolist(),
-        peak_eV=grid[peak].tolist(),
+        **_spectral_peaks(grid, first, second),
         absorbed_percent={
             name: _percent(a[name]["absorbed_J"], b[name]["absorbed_J"]).tolist() for name in a
         },
@@ -1085,6 +1262,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sommerfeld", action="store_true")
     mode.add_argument("--wide-passage", type=int, choices=range(len(_WIDE_PATHS)))
+    mode.add_argument("--production-passage", type=int, choices=range(len(_PRODUCTION_PATHS)))
     mode.add_argument("--wide-logs", type=Path, nargs=len(_WIDE_PATHS), metavar="LOG")
     mode.add_argument("--bent", type=int, choices=range(7))
     mode.add_argument("--constant-disk", type=int, choices=range(1, 7))
@@ -1107,7 +1285,10 @@ if __name__ == "__main__":
         parser.error("--native requires --compare")
     if args.refinement and not args.compare:
         parser.error("--refinement requires --compare")
-    if args.wide_passage is not None:
+    if args.production_passage is not None:
+        for record in _production_passage(args.production_passage):
+            print(json.dumps(record, allow_nan=False), flush=True)
+    elif args.wide_passage is not None:
         for record in _wide_passage(args.wide_passage):
             print(json.dumps(record, allow_nan=False), flush=True)
     elif args.wide_logs:

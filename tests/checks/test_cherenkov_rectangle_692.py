@@ -765,3 +765,80 @@ def test_wide_window_extrema_against_finite_disk(task, prediction, reference, do
     # Allow one ppm for platform variation of the same film quadrature.
     np.testing.assert_allclose(windows, prediction, rtol=1e-6, atol=0)
     np.testing.assert_allclose(windows, reference, rtol=0.05, atol=0)
+
+
+def test_production_passages_keep_all_preselected_seeds():
+    assert study._PRODUCTION_PATHS == [(e, s) for e in (175, 230) for s in range(11, 15)]
+
+
+def test_production_pulse_converts_charge_and_integrates_the_ramp_once():
+    # A flat spectrum has integral 1.5, energy integral 3.375 and
+    # absorbed energy integral 1.78125 under the 25% to 75% ramp.
+    # The quadratic integrand adds trapezoid bias width * step² / 18.
+    grid = np.linspace(1.5, 3, 33)
+    scales = np.array([1.0, 2.0])
+    values = study._production_integrals(grid, np.tile(scales, (33, 1)))
+    expected = (1.78125 + 1.5 * (1.5 / 32) ** 2 / 18) * scales
+    np.testing.assert_allclose(values["photons"], 1.5 * scales)
+    np.testing.assert_allclose(
+        values["incident_photons_per_pulse"], 1.5e-12 / 1.602176634e-19 * scales
+    )
+    np.testing.assert_allclose(values["incident_joule_per_pulse"], 3.375e-12 * scales)
+    np.testing.assert_allclose(values["absorbed_joule_per_pulse"], 1e-12 * expected)
+    np.testing.assert_allclose(values["expected_voltage_v"], 1e-4 * expected)
+
+
+def test_production_gate_refuses_bad_pulse_or_either_window_but_reports_film_bias():
+    windows = np.ones((33, 2))
+    readings = study._production_integrals(study._GRID, windows)
+    scores = [
+        dict(
+            collected=windows[:, i],
+            optical_joint=np.full(33, 2.0),
+            optical_detected={k: v[i] for k, v in readings.items() if k != "photons"},
+        )
+        for i in range(2)
+    ]
+    faces = study._GRID[:, None] * np.ones((1, 2)) * 4
+    report = study._production_comparison(scores, windows, windows[::2], faces)
+    assert report["joint_downstream_over_disk_percent"] == pytest.approx(-50)
+    for scale in ([0.94, 1], [1, 1.06]):
+        with pytest.raises(ValueError, match="exceeds 5%"):
+            study._production_comparison(scores, windows / scale, windows[::2], faces)
+    scores[1]["optical_detected"]["expected_voltage_v"] *= 2
+    with pytest.raises(ValueError, match="pulse mismatch"):
+        study._production_comparison(scores, windows, windows[::2], faces)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("task", [0, 4])
+def test_production_replay_checks_both_windows_without_a_maxwell_sweep(monkeypatch, task):
+    # Run the actual ELSEPA recipe and both public scoring paths.
+    # Replace only the independent, remote-only disk solves.
+    records = study._production_passage(task)
+    header = next(records)
+    assert header["seed"] == 11 and header["elastic_model"] == "elsepa"
+    assert len(set(header["source_identity"])) == 2
+    scores = header["scores"]
+    assert len(scores) == 2
+    internal = np.array(scores[0]["cherenkov_internal"])
+    if task == 0:
+        assert np.all(internal == 0)
+    else:
+        assert np.all(internal > 0)
+    windows = np.column_stack([s["collected"] for s in scores])
+
+    def disk(e, n, legs, betas, **settings):
+        assert n == 1.46 and len(legs) == 2 * len(header["track"]["L_ang"])
+        index = np.searchsorted(study._GRID, e)
+        factor = 1 if settings["order"] == 40 else 1.01
+        return factor * windows[index] / [1.01, 0.98], [0.001 * e, 0.001 * e]
+
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    base, fine, report = list(records)
+    json.dumps([header, base, fine, report], allow_nan=False)
+    assert [len(r["energy_eV"]) for r in (base, fine)] == [33, 17]
+    for key in ("photons", "absorbed_joule_per_pulse", "expected_voltage_v"):
+        assert report["production_over_disk_percent"][key] == pytest.approx([1, -2])
+        assert report["disk_over_refined_percent"][key] == pytest.approx([-100 / 101] * 2)
+    assert report["disk_bound_eV"] == 4.60
