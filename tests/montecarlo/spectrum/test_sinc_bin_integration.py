@@ -407,6 +407,49 @@ def test_far_envelope_never_claims_the_core_of_a_sub_mev_width_line():
     assert np.abs(hybrid - exact).max() <= 1.0 / (np.pi**2 * 64.0**2)
 
 
+# SymPy 1.12 calls this deprecated mpmath 1.4 helper for every evalf.
+@pytest.mark.filterwarnings(
+    "ignore:bitcount function is deprecated:DeprecationWarning:mpmath.libmp.libintmath"
+)
+def test_midpoint_series_symbolic_reference():
+    """Validation: sinc-bin-midpoint-series. Derive the weights and check the FP64 mirror."""
+    sp = pytest.importorskip("sympy")
+    x, width, u = sp.symbols("x width u")
+    # Integrate the Taylor basis with u = (x - xc) / width. The Jacobian
+    # cancels the division by width in the bin mean.
+    half = sp.Rational(1, 2)
+    moments = [sp.integrate(u**k / sp.factorial(k), (u, -half, half)) for k in range(9)]
+    assert moments[1::2] == [0] * 4
+    assert moments[::2] == [sp.Rational(1, d) for d in (1, 24, 1920, 322560, 92897280)]
+
+    # Bound the omitted Taylor remainder at the closest admissible edge.
+    # Use pi < 22/7 so the Leibniz bound stays rational throughout.
+    max_width = sp.Rational(1, 10)
+    assert (bq._SERIES_MIN_X, bq._SERIES_MAX_DX) == (2, float(max_width))
+    edge = 2 - max_width / 2
+    omega = 2 * sp.Rational(22, 7)
+    bound = sum(
+        sp.binomial(8, j) * (omega ** (8 - j) if j < 8 else 2) * sp.factorial(j + 1) / edge**j
+        for j in range(9)
+    )
+    assert moments[8] * max_width**8 * bound * (2 / edge) ** 2 < sp.Rational(25, 10**10)
+
+    # Differentiate the squared sinc directly, without the mirror's trig identities.
+    f = (sp.sin(sp.pi * x) / (sp.pi * x)) ** 2
+    series = sum(moments[k] * sp.diff(f, x, k) * width**k for k in range(0, 7, 2))
+    for center in (2, sp.Rational(-17, 8), sp.Rational(5, 2), sp.Rational(255, 4)):
+        polynomial = series.subs(x, center)
+        xc = float(center)
+        envelope = 1 / (2 * np.pi**2 * xc**2)
+        # Allow for FP64 arithmetic and phase rounding growing as pi * |xc|.
+        # Scale by the envelope so the check also makes sense at sinc zeros.
+        tol = 32 * np.finfo(float).eps * (1 + np.pi * abs(xc)) * envelope
+        for dx in (max_width, sp.Rational(1, 32), sp.Rational(1, 2**20)):
+            reference = float(polynomial.subs(width, dx).evalf(40))
+            actual = bq.sincsq_midpoint_mean(xc, float(dx))
+            assert abs(actual - reference) <= tol, (center, dx)
+
+
 def test_midpoint_series_matches_the_bin_integral_inside_its_window():
     """Validation: sinc-bin-midpoint-series -- the series mean of a narrow bin
     agrees with the adaptive-quadrature bin integral to below 2.5e-9 of the
