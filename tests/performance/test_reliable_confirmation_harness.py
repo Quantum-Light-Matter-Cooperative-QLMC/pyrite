@@ -125,6 +125,38 @@ def file_bytes(directory):
     }
 
 
+def test_accuracy_uses_paired_output_and_requires_every_band(sealed):
+    root, bundle, runtime, _ = sealed
+    config = read_json(bundle / "config.json")
+    config["confirmation"] = dict(
+        alpha_per_bound=0.025, attainment_floor=0.90, conditional_accuracy_floor=0.95
+    )
+    config["observables"]["second"] = config["observables"]["yield"]
+    save(bundle / "config.json", config)
+    save(
+        bundle / "scales.json",
+        dict(observables=["yield", "second"], independent_scales=[2, 2], inputs_sha256="test"),
+    )
+    reference = read_json(bundle / "reference.json")
+    # The full and written centers are 1.5 and 1.6. Only the written center
+    # fits the first interval within 2. The second interval extends past 3.6.
+    reference["observations"] = {
+        "yield": {"interval": [3.5, 3.55]},
+        "second": {"interval": [3.5, 3.625]},
+    }
+    save(bundle / "reference.json", reference)
+    worker = SpectrumWorker()
+    seal = declare(worker, bundle, runtime)
+    save(root / "seal.json", seal)
+    run(worker, root, bundle, runtime, seal)
+    report = audit(root)["arms"]["test-arm"]
+    assert report["completion"]["outcome_counts"]["success"] == 3
+    for attempt in report["completion"]["attempts"]:
+        assert attempt["looks"][0]["reference_accuracy"] == {"yield": True, "second": False}
+    assert report["reference_accuracy"]["counts"]["missed"] == 3
+    assert report["confirmation_gates"]["conditional_reference_accuracy"]["lower_bound"] == 0
+
+
 def test_resume_keeps_completed_attempts_and_restarts_on_reserved_streams(sealed):
     root, bundle, runtime, seal = sealed
     first = SpectrumWorker(stop=31)

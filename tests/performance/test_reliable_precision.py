@@ -324,6 +324,86 @@ def test_confirmation_bounds_use_all_attempts_and_only_definite_reference_covera
     assert report["confirmation_gates"]["comparison_eligible"] is True
 
 
+_ACCURACY = dict(alpha_per_bound=0.025, attainment_floor=0.90, conditional_accuracy_floor=0.95)
+
+
+def test_accuracy_checks_the_farthest_reference_endpoint_against_the_absolute_allowance():
+    # The reference midpoint is 1 and its half-width is 1/32. A campaign
+    # displaced by 3/32 fits exactly, even with a much narrower own interval.
+    target = {
+        **_TARGET,
+        "absolute_target": 1 / 8,
+        "reference": {**_TARGET["reference"], "interval": [31 / 32, 33 / 32]},
+    }
+    names = ("left", "right", "outside", "refused")
+    contract = _contract(campaigns=names, target=target, confirmation=_ACCURACY)
+    attempts = [_attempt(contract, name) for name in names]
+    for attempt, center in zip(attempts[:3], [29 / 32, 35 / 32, 36 / 32], strict=True):
+        attempt["looks"][1]["statistics"]["yield"]["interval_center"] = center
+    attempts[-1].update(looks=[], status="refusal", reason="missing table")
+
+    report = analyze_reliable_precision(contract, attempts)
+    assert "reference_coverage" not in report
+    assert report["reference_accuracy"]["counts"] == dict(
+        accurate=2, missed=1, unresolved=0, no_usable_output=1, missing=0
+    )
+    for replay, expected in zip(
+        report["completion"]["attempts"][:3], [True, True, False], strict=True
+    ):
+        assert replay["first_passing_look"] == 1
+        assert replay["looks"][0]["reference_accuracy"] is None
+        assert replay["looks"][1]["reference_accuracy"] == {"yield": expected}
+        assert "reference_coverage" not in replay["looks"][1]
+    gates = report["confirmation_gates"]
+    assert gates["attainment"]["campaigns"] == 4
+    accuracy = gates["conditional_reference_accuracy"]
+    assert (accuracy["successes"], accuracy["campaigns"]) == (2, 3)
+    assert accuracy["lower_bound"] == pytest.approx(0.09429932405)
+    assert "conditional_reference_coverage" not in gates
+    assert gates["comparison_eligible"] is False
+
+    incomplete = analyze_reliable_precision(contract, attempts[:-1])["confirmation_gates"]
+    assert incomplete["conditional_reference_accuracy"]["lower_bound"] is None
+    assert incomplete["comparison_eligible"] is None
+
+
+def test_accuracy_and_enclosure_are_mutually_exclusive_frozen_choices():
+    with pytest.raises(ValueError, match="confirmation"):
+        _contract(confirmation={**_ACCURACY, "conditional_coverage_floor": 0.95})
+    with pytest.raises(ValueError, match="independent references"):
+        _contract(target={**_TARGET, "reference": None}, confirmation=_ACCURACY)
+    accuracy = _contract(confirmation=_ACCURACY)
+    coverage = _contract(
+        confirmation=dict(
+            alpha_per_bound=0.025, attainment_floor=0.9, conditional_coverage_floor=0.95
+        )
+    )
+    with pytest.raises(ValueError, match="frozen campaign"):
+        replay_reliable_precision(coverage, _attempt(accuracy))
+
+
+def test_hard_brem_confirmation_requires_115_usable_and_at_most_one_accuracy_miss():
+    # Invert the binomial upper tails at 0.025 for p=0.90 (n=120) and
+    # p=0.95 (n=115). The lower bounds cross the floors at 115 and 114.
+    contract = _contract(campaigns=tuple(map(str, range(120))), confirmation=_ACCURACY)
+    trials = [_attempt(contract, name) for name in contract["campaigns"]]
+    for trial in trials[115:]:
+        trial.update(looks=[], status="operational_failure", reason="failed write")
+    del trials[0]["looks"][1]["statistics"]["yield"]["interval_center"]
+
+    def gates():
+        return analyze_reliable_precision(contract, trials)["confirmation_gates"]
+
+    passed = gates()
+    assert passed["comparison_eligible"] is True
+    assert passed["attainment"]["successes"] == 115
+    assert passed["conditional_reference_accuracy"]["successes"] == 114
+    trials[114]["looks"][1]["statistics"]["yield"]["interval_center"] = 0.8
+    assert gates()["conditional_reference_accuracy"]["passed"] is False
+    trials[114].update(looks=[], status="refusal", reason="unavailable output")
+    assert gates()["attainment"]["passed"] is False
+
+
 @pytest.mark.parametrize(
     ("reason", "change"),
     [

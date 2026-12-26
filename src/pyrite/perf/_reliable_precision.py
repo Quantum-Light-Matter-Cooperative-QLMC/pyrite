@@ -7,6 +7,7 @@ observed completion, and procedure qualification have distinct evidence.
 import math
 from copy import deepcopy
 from statistics import mean, variance
+from typing import NamedTuple
 
 from .._util.hashing import canonical_json_digest
 from ..montecarlo.runner.adaptive_report import work_attribution
@@ -287,11 +288,26 @@ def freeze_reliable_precision(
     )
 
 
+class _ReferenceRule(NamedTuple):
+    floor: str
+    result: str
+    success: str
+
+
+_COVERAGE = _ReferenceRule("conditional_coverage_floor", "reference_coverage", "covered")
+_ACCURACY = _ReferenceRule("conditional_accuracy_floor", "reference_accuracy", "accurate")
+
+
+def _reference_rule(criteria):
+    """The two floor keys are mutually exclusive. Earlier seals use enclosure."""
+    return _ACCURACY if criteria and _ACCURACY.floor in criteria else _COVERAGE
+
+
 def _confirmation_contract_fields(criteria, observables):
     """Bind qualification criteria while preserving the digest of earlier contracts."""
     if criteria is None:
         return {}
-    fields = {"alpha_per_bound", "attainment_floor", "conditional_coverage_floor"}
+    fields = {"alpha_per_bound", "attainment_floor", _reference_rule(criteria).floor}
     if set(criteria) != fields or not all(0 < value < 1 for value in criteria.values()):
         raise ValueError("confirmation requires an alpha and both probability floors")
     if any(row.get("reference") is None for row in observables.values()):
@@ -382,7 +398,8 @@ def _look_observable(contract, name, target, row):
     )
 
 
-def _reference_coverage(target, statistic, requirement, *, paired_output=False):
+def _reference_result(target, statistic, requirement, *, paired_output, rule):
+    """Assess the delivered center against the entire independent reference interval."""
     reference = target.get("reference")
     certificate = requirement["numerical"]["certificate"]
     center = certificate["output_center"] if paired_output else statistic.get("interval_center")
@@ -391,6 +408,10 @@ def _reference_coverage(target, statistic, requirement, *, paired_output=False):
     if not math.isfinite(center):
         raise ValueError("invalid estimator interval center")
     low, high = reference["interval"]
+    if rule == _ACCURACY:
+        # The farther endpoint is |output - reference mean| + reference half-width.
+        # Campaign width and numerical debit already gate usable output.
+        return max(abs(center - low), abs(center - high)) <= target["absolute_target"]
     radius = requirement["uncertainty"] + certificate["bound"]
     if center - radius <= low and high <= center + radius:
         return True
@@ -419,25 +440,30 @@ def _evaluate_look(contract, index, look):
         and ratio <= 1
         and all(row["population_pass"] for row in requirements.values())
     )
-    return dict(
+    rule = _reference_rule(contract.get("confirmation"))
+    decision = dict(
         counts=look["counts"],
         elapsed_s=elapsed,
         passed=passed,
         work=work,
         statistics=look["statistics"],
         numerical={name: row["numerical"] for name, row in requirements.items()},
-        reference_coverage={
-            name: _reference_coverage(
+    )
+    decision[rule.result] = (
+        {
+            name: _reference_result(
                 target,
                 look["statistics"][name],
                 requirements[name],
                 paired_output="matched_sample_policy" in contract["request"],
+                rule=rule,
             )
             for name, target in targets.items()
         }
         if passed
-        else None,
+        else None
     )
+    return decision
 
 
 def evaluate_realization_look(contract, campaign_id, index, records, *, elapsed_s, certificates):
@@ -595,8 +621,10 @@ def analyze_reliable_precision(contract, attempts, *, one_time_costs_s=None):
         alpha=contract["summary_alpha"],
         one_time_costs_s=one_time_costs_s,
     )
-    reference_coverage = _coverage_summary(
+    rule = _reference_rule(contract.get("confirmation"))
+    reference = _reference_summary(
         observed,
+        rule=rule,
         target=contract["simultaneous_coverage"],
         confidence=completion["confidence_level"],
         missing=completion["outcome_counts"]["missing"],
@@ -604,22 +632,22 @@ def analyze_reliable_precision(contract, attempts, *, one_time_costs_s=None):
     report = {
         "contract_sha256": contract["sha256"],
         "procedure_qualification": "unresolved",
-        "reference_coverage": reference_coverage,
+        rule.result: reference,
         "completion": completion,
     }
     if "confirmation" in contract:
         report["confirmation_gates"] = _confirmation_gates(
-            contract["confirmation"], reference_coverage["counts"]
+            contract["confirmation"], reference["counts"], rule
         )
     return report
 
 
-def _confirmation_gates(criteria, counts):
+def _confirmation_gates(criteria, counts, rule):
     """Apply exact one-sided bounds after the full frozen inventory is observed."""
     from scipy.stats import binomtest
 
     alpha = criteria["alpha_per_bound"]
-    definite = counts["covered"]
+    definite = counts[rule.success]
     usable = definite + counts["missed"] + counts["unresolved"]
     attempted = usable + counts["no_usable_output"]
 
@@ -637,32 +665,34 @@ def _confirmation_gates(criteria, counts):
         )
 
     attainment = bound(usable, attempted, criteria["attainment_floor"])
-    coverage = bound(definite, usable, criteria["conditional_coverage_floor"])
-    return dict(
-        alpha_per_bound=alpha,
-        attainment=attainment,
-        conditional_reference_coverage=coverage,
-        comparison_eligible=(
+    conditional = bound(definite, usable, criteria[rule.floor])
+    return {
+        "alpha_per_bound": alpha,
+        "attainment": attainment,
+        f"conditional_{rule.result}": conditional,
+        "comparison_eligible": (
             None
             if counts["missing"]
-            else attainment["passed"] is True and coverage["passed"] is True
+            else attainment["passed"] is True and conditional["passed"] is True
         ),
-    )
+    }
 
 
-def _coverage_summary(attempts, *, target, confidence, missing):
-    counts = dict.fromkeys(("covered", "missed", "unresolved", "no_usable_output"), 0)
+def _reference_summary(attempts, *, rule, target, confidence, missing):
+    counts = dict.fromkeys((rule.success, "missed", "unresolved", "no_usable_output"), 0)
     for attempt in attempts:
         if attempt["status"] != "success":
             counts["no_usable_output"] += 1
             continue
-        rows = attempt["looks"][attempt["first_passing_look"]]["reference_coverage"]
+        rows = attempt["looks"][attempt["first_passing_look"]][rule.result]
         if False in rows.values():
             counts["missed"] += 1
         elif None in rows.values():
             counts["unresolved"] += 1
         else:
-            counts["covered"] += 1
+            counts[rule.success] += 1
+    if rule == _ACCURACY:
+        return dict(criterion="absolute_target", counts={**counts, "missing": missing})
     usable = len(attempts) - counts["no_usable_output"]
     definite = counts["covered"]
     possible = definite + counts["unresolved"]

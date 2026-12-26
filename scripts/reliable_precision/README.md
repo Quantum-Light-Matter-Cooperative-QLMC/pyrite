@@ -35,6 +35,33 @@ grid. The worker checks the configured full and output grids and reflections
 against the policy. Observable bands name a saved spectrum field, its energy
 grid, its integration method, and its pooled-readback tolerance.
 
+### Choose the confirmation criterion
+
+To evaluate held-out campaigns, set `confirmation.alpha_per_bound`,
+`confirmation.attainment_floor` and exactly one conditional floor in
+`config.json`. The seal binds the choice before acquisition. Both modes keep
+the same stopping checks, including the campaign half-width, numerical debit
+and whole-unit variance diagnostics.
+
+- `conditional_coverage_floor` tests whether the campaign interval, including
+  its numerical debit, encloses the independent reference interval. Partial
+  overlap is unresolved and contributes no success to the lower bound.
+- `conditional_accuracy_floor` tests the delivered estimate against the
+  absolute allowance. For each observable, both endpoints of the reference
+  interval must lie within `absolute_target` of the output center. For a
+  symmetric reference this is the absolute difference of the two estimates
+  plus the reference half-width. The harness sets the allowance to
+  `relative_target` times the independent calibration scale. The audit reports
+  `reference_accuracy` and `conditional_reference_accuracy`. These describe
+  agreement within the allowance and give no evidence of interval coverage.
+
+Attainment counts usable outputs among all attempts. Conditional success
+requires every observable to pass in the same usable output. Missing attempts
+withhold both exact one-sided lower bounds. For the hard-brem design, use a
+separate 99% reference, an allowance of 10% of each calibration scale and
+`{"alpha_per_bound": 0.025, "attainment_floor": 0.90, "conditional_accuracy_floor": 0.95}`
+as the confirmation object.
+
 ## Run and resume
 
 Run `pyrite remote sync --pin` from the committed harness checkout. Use the
