@@ -133,8 +133,10 @@ All audit keys that exist were enumerated from their writers
 (`_kernels.py::_accumulate_edge_truncation`, `_device_sizing.py::collect_lines`,
 `_attribution.py`). No audit field is a maximum, a count or a ratio. The
 remaining fields are `attribution`, which `_roll_audit` refuses, and
-`device_bytes`, which is device-side state and is not folded. Copying `mass_only`
-is harmless because line roulette is refused for fiber cases.
+`device_bytes`, which is device-side state and is not folded. The automatic grid
+route still refuses fiber roulette. On an explicit grid at fixed count,
+the [roulette screen](../beam-transport/line-scoring-roulette.md#combined-detector-cone-splitting-experimental)
+uses `mass_only` to fold every roll before selecting primaries.
 
 `device_bytes = None` on the caller is safe. Per-roll audits carry no budget,
 so their chunks are host arrays. The fold appends them directly to the

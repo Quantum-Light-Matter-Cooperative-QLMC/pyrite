@@ -80,6 +80,28 @@ class LineRoulette:
             validate_reference_roulette_case(case)
         if self.model == SPLIT_ROULETTE_MODEL:
             validate_split_roulette_case(case)
+        if case.get("cxr_fiber") is not None:
+            validate_fiber_reduction(case)
+
+
+def validate_fiber_reduction(case: Mapping[str, Any]) -> None:
+    """Only complete additive fiber domains at fixed count and bandwidth."""
+    domain = case["cxr_fiber"]
+    if not isinstance(domain, Mapping) or not domain.get("model"):
+        raise ValueError("variance reduction requires a resolved cxr_fiber domain")
+    roll = domain.get("roll_sampling", "quadrature")
+    if roll not in ("quadrature", "history"):
+        raise ValueError("full-fiber variance reduction requires quadrature or history roll")
+    if case.get("mosaic_mc_sampling") is not None and not (
+        roll == "history" and case["mosaic_mc_sampling"] == "history"
+    ):
+        raise ValueError("sampled fiber mosaic requires roll_sampling='history'")
+    if case.get("max_dE_frac") is not None or case.get("secondary_threshold_eV") is not None:
+        raise ValueError(
+            "full-fiber variance reduction requires ungrouped flights without cascades"
+        )
+    if case.get("adaptive_precision") is not None or case.get("line_grid_policy") is not None:
+        raise ValueError("full-fiber variance reduction requires fixed counts and an explicit grid")
 
 
 def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
@@ -96,16 +118,20 @@ def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
         )
     for key in (
         "reflection_selection",
-        "cxr_fiber",
-        "mosaic_mc_sampling",
         "transition_radiation",
         "layer_radiators",
     ):
         if case.get(key) is not None:
             raise ValueError(f"split-primary line roulette does not support {key}")
-    for key in ("mosaic_fwhm_rad", "mosaic_mc_fwhm_rad"):
-        if case.get(key):
-            raise ValueError(f"split-primary line roulette does not support {key}")
+    if case.get("mosaic_fwhm_rad"):
+        raise ValueError("split-primary line roulette does not support analytic mosaic_fwhm_rad")
+    sampling = case.get("mosaic_mc_sampling")
+    if sampling is not None and (sampling != "history" or not case.get("mosaic_mc_fwhm_rad")):
+        raise ValueError("split-primary mosaic_mc_sampling requires history and a mosaic width")
+    if case.get("mosaic_mc_fwhm_rad") and (
+        case.get("adaptive_precision") is not None or case.get("line_grid_policy") is not None
+    ):
+        raise ValueError("split-primary mosaic roulette requires fixed counts and an explicit grid")
     if case.get("cxr_source") == "none" or case.get("transport_mode") == "mixed":
         raise ValueError("split-primary line roulette requires native incoherent CXR")
 
@@ -162,10 +188,18 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
     if payload is None:
         return None
     policy = LineRoulette.from_dict(payload)
+    if case.get("cxr_fiber") is not None:
+        raise ValueError(
+            "adaptive line roulette requires a fixed non-fiber reflection domain; use fixed counts"
+        )
     policy.validate_case(case)
     if case.get("reflection_selection") is not None:
         raise ValueError("reflection selection with line roulette requires fixed counts")
     unsupported = (
+        (
+            policy.model == SPLIT_ROULETTE_MODEL and bool(case.get("mosaic_mc_fwhm_rad")),
+            "no split-primary mosaic",
+        ),
         (
             case.get("line_grid_policy") is not None and adaptive_roulette_grid_band(case) is None,
             "an explicit line grid, non-windowed kinematic-ceiling grid, or reference-band model",
@@ -174,7 +208,6 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
         (settings.batch_means_band_eV is not None, "no batch-means diagnostics"),
         ("cxr" not in settings.observables, "a CXR stopping observable"),
         (case.get("mosaic_mc_sampling") is not None, "deterministic orientations"),
-        (case.get("cxr_fiber") is not None, "a fixed non-fiber reflection domain"),
         (
             case.get("cone_split") is not None and policy.model != SPLIT_ROULETTE_MODEL,
             "analog transport or the split-primary line roulette model",

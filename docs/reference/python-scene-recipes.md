@@ -58,8 +58,9 @@ result = pr.simulate(
 
 Beam energy is in **keV**, target thickness in **Å**, lateral dimensions in
 **mm**, and scene angles in **degrees**. `Beam` needs both transverse and
-longitudinal descriptors; `Slab` needs an explicit footprint (`None` means
-laterally infinite). `simulate` returns a `Result` without creating checkpoints.
+longitudinal descriptors. Give `Slab` a footprint or dimensions. For a
+laterally infinite slab, use `width=None, height=None`. `simulate` returns
+a `Result` without creating checkpoints.
 
 For reusable numerical/physics settings, load a named preset with
 `pyrite.config.load_numerics("default")` or
@@ -323,7 +324,7 @@ from pyrite.config import ConeSplitting, VarianceReduction
 split = pr.Numerics(
     variance_reduction=VarianceReduction(cone_split=ConeSplitting())
 )  # #203 defaults
-# Transport needs the ELSEPA elastic model; inspect result.provenance.cone_split.
+# Use ELSEPA elastic scattering and inspect result.provenance["cone_split"].
 ```
 
 Every tally stays unbiased; each primary plus its weighted copies is one
@@ -332,6 +333,74 @@ warns below 3 MeV, and refuses cascades, coherent and temporal scoring,
 channeling and planar detectors. Measure the gain against a long analog
 reference, not a short one. See
 [Detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
+
+### Check splitting and roulette together on HOPG
+
+Start with analog scoring. In the [CPU comparisons](../validation/beam-transport/line-scoring-roulette.md#measured-stopping-on-cpu),
+analog reached the precision targets fastest at 30 keV. At 300 keV every
+configuration missed two width targets. Use this small example to check
+the settings and provenance. Expect a low-gain warning at this energy.
+
+```python
+import numpy as np
+import pyrite as pr
+from pyrite.beams import Beam, PointBunch, Spot
+from pyrite.config import (
+    ConeSplitting,
+    CxrReflections,
+    FiberAverage,
+    FixedSampling,
+    LineRoulette,
+    RadiationNumerics,
+    VarianceReduction,
+)
+from pyrite.detectors import EnergyBins
+from pyrite.geometry import Slab
+
+scene = pr.Scene(
+    Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
+    Slab("hopg", 10_000.0, tilt_deg=30.0, mosaic=True, width=None, height=None),
+    pr.Detector(),
+)
+numerics = pr.Numerics(
+    seed=1,
+    sampling=FixedSampling(cxr_histories=16, brem_histories=16),
+    radiation=RadiationNumerics(
+        cxr_reflections=CxrReflections(
+            fiber=FiberAverage(cutoff_invang=4, roll_sampling="history"),
+            mosaic_route="mc-sampled",
+            mosaic_nodes=2,
+        ),
+        energy_bins=EnergyBins(cxr=np.arange(200.0, 12_000.0, 10.0)),
+    ),
+    variance_reduction=VarianceReduction(
+        cone_split=ConeSplitting(cone_factor=1.0, target_weight=0.05, min_energy_fraction=0.0),
+        line_roulette=LineRoulette(
+            model="split-primary-two-stratum-v3", floor=0.5, pilot_histories=2
+        ),
+    ),
+)
+physics = pr.Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
+record = pr.simulate(scene, physics=physics, numerics=numerics).provenance
+print(record["cone_split"]["copies"], record.line_roulette["primaries_scored"])
+print(record.brem_lattice_share["layers"][0]["reflections"])
+```
+
+Each of the 16 incident primaries shares its roll, two tilt draws and
+roulette decision with all its copies. The last count covers the full
+reflection set used for continuum subtraction. For an analog comparison,
+omit `variance_reduction`. For roulette alone, omit `cone_split` and the
+`model` argument so that `LineRoulette` uses its default.
+
+Use fixed counts, an explicit bin-mean grid in eV and a scalar detector.
+For deterministic tilt quadrature, switch to `mosaic_route="mc"`.
+Sampled tilt with fiber requires history roll. For fixed reflections,
+replace `fiber=...` with `n_families=2`. Keep coherent emission, temporal
+profiles, channeling, cascades and grouped flights off. Durable block
+restart requires disabling roulette. Trajectory capture requires disabling
+splitting. The [orientation checks](../validation/beam-transport/line-scoring-roulette.md#combined-detector-cone-splitting-experimental)
+cover these CPU cases. They establish no GPU performance or turbostratic
+model support.
 
 ## Skip opaque continuum escape (experimental)
 

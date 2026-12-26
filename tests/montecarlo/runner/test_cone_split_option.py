@@ -784,6 +784,28 @@ def _sampled_mosaic_split(n):
     }
 
 
+ORIENTATION_ROUTES = ("mc", "mc-sampled", "quadrature", "fiber-mc", "roll", "roll-mc", "joint")
+
+
+def _orientation_split(n, mode):
+    from pyrite.config import FiberAverage
+    from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
+
+    assert mode in ORIENTATION_ROUTES
+    case = _sampled_mosaic_split(n)
+    if mode not in ("joint", "mc-sampled"):
+        case.pop("mosaic_mc_sampling")
+    if mode in ("roll", "quadrature"):
+        case["mosaic_mc_fwhm_rad"] = None
+    if mode in ("mc", "mc-sampled"):
+        return case
+    roll = "quadrature" if mode in ("quadrature", "fiber-mc") else "history"
+    domain = FiberCXRModel.from_numerics(
+        FiberAverage(cutoff_invang=4, azimuth_count=2, roll_sampling=roll)
+    )
+    return {**case, "cxr_fiber": domain.case_record(), "cxr_fiber_batch_size": 8}
+
+
 def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
@@ -814,7 +836,7 @@ def test_sampled_mosaic_split_monitor_is_chunk_invariant():
 
 def _assert_same_streamed_split(actual, reference):
     assert reference["cone_split"]["copies"] > 0
-    for key in ("cone_split", "n_segments"):
+    for key in ("cone_split", "n_segments", "brem_lattice_share"):
         assert actual[key] == reference[key]
     for key in ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem"):
         np.testing.assert_array_equal(actual[key], reference[key], err_msg=key)
@@ -822,17 +844,22 @@ def _assert_same_streamed_split(actual, reference):
 
 @host_backend_only("bitwise restart comparison uses deterministic host reductions")
 @pytest.mark.parametrize(
-    "phase_to_interrupt", ["scoring", pytest.param("stopping", marks=pytest.mark.slow), "grid"]
+    "phase_to_interrupt,mode",
+    [
+        *(("scoring", mode) for mode in ORIENTATION_ROUTES),
+        pytest.param("stopping", "mc-sampled", marks=pytest.mark.slow),
+        ("grid", "mc-sampled"),
+    ],
 )
-def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
-    monkeypatch, tmp_path, phase_to_interrupt
+def test_orientation_split_resumes_a_committed_streamed_prefix(
+    monkeypatch, tmp_path, phase_to_interrupt, mode
 ):
     from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
     from pyrite.montecarlo.runner import block_transport, cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 
     adaptive = phase_to_interrupt != "scoring"
-    case = _sampled_mosaic_split(24 if adaptive else 16)
+    case = _orientation_split(24 if adaptive else 16, mode)
     monkeypatch.delenv("PYRITE_STREAM_CHECKPOINT_DIR", raising=False)
     if adaptive:
         case["line_grid_policy"] = resolve_cxr_grid_policy(
@@ -894,11 +921,20 @@ def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
 
 
 @host_backend_only("bitwise retry comparison uses deterministic host reductions")
-def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
+@pytest.mark.parametrize(
+    "roulette,mode", [(False, "mc-sampled"), *((True, mode) for mode in ORIENTATION_ROUTES)]
+)
+def test_orientation_split_retries_a_nonzero_streamed_block(monkeypatch, roulette, mode):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.transport import TransportStepLimitError
 
-    case = _sampled_mosaic_split(24)
+    case = _orientation_split(24, mode)
+    if roulette:
+        from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+        case["line_roulette"] = LineRoulette(
+            floor=0.5, pilot_histories=2, model=SPLIT_ROULETTE_MODEL
+        ).to_dict()
     simulate = runner.case_driver.simulate_trajectories
     attempts = []
 
@@ -918,6 +954,9 @@ def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
 
     assert attempts == [(0, 1000), (8, 1000), (8, 2000), (16, 1000)]
     _assert_same_streamed_split(retried, reference)
+    if roulette:
+        assert reference["line_roulette"]["primaries_at_floor"] > 0
+        assert retried["line_roulette"] == reference["line_roulette"]
 
 
 @host_backend_only("shared Fourier queues require the NumPy backend")

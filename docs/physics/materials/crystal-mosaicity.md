@@ -38,6 +38,12 @@ Sweep(target=Slab("hopg", 5000.0, mosaic=True, footprint=...), mosaic_fwhm_deg=0
 
 For the experimental full-fiber model, the direct scorer (`FiberReflectionSet.spectrum`, `score_fiber_case`) accepts `mosaic_sampling="history"` with the deterministic roll quadrature (#1497). At 2 eV the Gauss–Hermite tilt rule is not converged (3² against 5² differs by 4–15 % at 0.8° and 5–33 % at 3.5°), while per-history sampling costs 1.3–1.7× the Bernal arm (#1485). Campaign fiber runs sample mosaic through the joint history roll (`FiberAverage(roll_sampling="history")` with `mosaic_route="mc-sampled"`, #1527); a campaign with quadrature rolls still requires `mosaic_route="mc"`.
 
+For fixed counts and an explicit bin-mean grid, detector-cone copies
+inherit the incident primary's roll and tilt draws. [Line-scoring
+roulette](../../validation/beam-transport/line-scoring-roulette.md)
+uses the same orientations to measure and score the whole primary.
+The full fiber domain still determines continuum subtraction.
+
 
 ---
 

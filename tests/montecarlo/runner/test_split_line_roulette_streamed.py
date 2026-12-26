@@ -174,7 +174,12 @@ def _assert_parity(streamed, retained):
         np.testing.assert_allclose(streamed[key], reference, rtol=SUM_RTOL, atol=atol, err_msg=key)
     assert streamed["cone_split"] == retained["cone_split"]
     assert streamed["cone_split"]["copies"] > 0
+    _assert_roulette_parity(streamed, retained)
+
+
+def _assert_roulette_parity(streamed, retained):
     actual, expected = streamed["line_roulette"], retained["line_roulette"]
+    assert actual.keys() == expected.keys()
     for key, value in expected.items():
         if isinstance(value, float):
             assert actual[key] == pytest.approx(value, rel=SUM_RTOL, abs=0), key
