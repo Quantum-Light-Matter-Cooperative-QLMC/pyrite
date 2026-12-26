@@ -9,7 +9,8 @@ import pytest
 from pyrite.campaign.stl import inspect_stl
 
 _POINTS = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]])
-_TETRA = _POINTS[[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]]
+_FACES = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+_TETRA = _POINTS[_FACES]
 
 
 def _binary(triangles):
@@ -108,3 +109,63 @@ def test_empty_or_misdeclared_binary_count(tmp_path):
         path.write_bytes(raw)
         with pytest.raises(ValueError, match="binary STL"):
             inspect_stl(path, mm_per_unit=1)
+
+
+def test_trimesh_placed_bounds_volume_and_chord(tmp_path):
+    """Compare a reviewed inspection with an independently placed tetrahedron."""
+    from pyrite.campaign import cad
+    from pyrite.materials.catalog import load_material_catalog
+
+    trimesh = pytest.importorskip("trimesh")
+    path = tmp_path / "part.stl"
+    raw = _binary(_TETRA)
+    path.write_bytes(raw)
+    data = cad.inspect_stl_part(path, mm_per_unit=2)
+    # Cycle the local axes onto lab y, z, x and translate the file origin.
+    data["nodes"]["/1"]["lab_mm"] = [[0, 0, 1, 10], [1, 0, 0, 20], [0, 1, 0, 30]]
+    reference = trimesh.Trimesh(
+        vertices=[[10, 20, 30], [10, 22, 30], [10, 20, 34], [16, 20, 30]],
+        faces=_FACES.copy(),
+        process=False,
+        validate=False,
+    )
+    assert reference.is_watertight and reference.is_winding_consistent
+    report = cad.inspection_report(data)["occurrences"]["/1"]
+    np.testing.assert_array_equal(report["bounds_mm"], reference.bounds)
+    assert report["volume_mm3"] == reference.volume == 8
+
+    bindings = cad.binding_template(data)
+    bindings["assignments"]["/1"] = {
+        "path": "/part",
+        "role": "transport",
+        "substance": {"kind": "medium", "key": "aluminum"},
+    }
+    catalog = load_material_catalog()
+    saved = cad.freeze_inspection(data, bindings, catalog=catalog)
+    origin = (9, 20.5, 31)
+    vacuum, body = cad.trace_inspection(saved, origin, (1, 0, 0), catalog=catalog)
+    assert (vacuum.paths, body.paths) == ((), ("/part",))
+
+    # Two transverse plane cuts give the x-line's hits without a ray index.
+    section = trimesh.intersections.mesh_plane(reference, (0, 0, 1), origin)
+    hits, _ = trimesh.intersections.plane_lines(origin, (0, 1, 0), section.swapaxes(0, 1))
+    # Allow roundoff in the well-conditioned binary64 section interpolation.
+    np.testing.assert_allclose(
+        [body.start_mm, body.end_mm], hits[hits[:, 0].argsort()], rtol=0, atol=32 * np.spacing(34.0)
+    )
+    assert saved["geometry"]["source_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert path.read_bytes() == raw
+
+
+def test_trimesh_closed_shell_with_one_reversed_face_is_rejected(tmp_path):
+    trimesh = pytest.importorskip("trimesh")
+    faces = _FACES.copy()
+    faces[0] = faces[0, ::-1]
+    path = tmp_path / "reversed.stl"
+    raw = _binary(_POINTS[faces])
+    path.write_bytes(raw)
+    reference = trimesh.Trimesh(vertices=_POINTS.copy(), faces=faces, process=False, validate=False)
+    assert reference.is_watertight and not reference.is_winding_consistent
+    with pytest.raises(ValueError, match="winding"):
+        inspect_stl(path, mm_per_unit=2)
+    assert path.read_bytes() == raw
