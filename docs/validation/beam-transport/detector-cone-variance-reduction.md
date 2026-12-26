@@ -936,6 +936,8 @@ while the tracked peak grew by 45 MiB on the Radeon at 30 keV. These
 measurements do not establish an advantage at equal precision. The
 weighted route stays private.
 
+### Retained and streamed adaptive scoring
+
 For a fresh adaptive comparison, run
 `python -m checks.weighted_mosaic_1638 --energy-keV 30 --seed 163800 --out report.json`
 on a pinned remote CPU or GPU target. Use 300 and seed 163900 for the
@@ -944,3 +946,79 @@ transport and compares four scoring runs, retained and streamed with and
 without the trial. It verifies the realized orientation prefix, lineage,
 selection, axes, monitor and spectra. A statistics-limited run remains in
 the report. Agreement between routes alone cannot validate the stopping rule.
+
+Jobs 25738–25740 repeated this comparison at `36e28a1140d9`. Each row
+below covers four runs on each of CPU, RTX 5080 and Radeon 8060S, using
+4096-primary blocks and FP64 scoring. The two populations stop separately.
+The CXR count includes the bremsstrahlung prefix. Copies never increase
+either count.
+
+| Energy (keV) | Seed | CXR primaries | Bremsstrahlung primaries | Copies | Stop |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 30 | 163800 | 7620 | 267 | 6253 | Converged |
+| 30 | 164100 | 8382 | 267 | 7114 | Converged |
+| 300 | 163900 | 20000 | 267 | 24 | CXR cap |
+| 300 | 163917 | 20000 | 477 | 15 | CXR cap |
+| 300 | 164300 | 20000 | 267 | 26 | CXR cap |
+
+The tilt pairs, ordered parent IDs and copy weights, split counts, energy
+axes and selected reflections agreed across routes and devices for each
+seed. Within each device, the monitor records agreed exactly after removing
+timings. Only the native arms used the weighted CXR callback. Relative to
+each device's retained production peak, the largest CXR bin differences
+were $6.16\times10^{-12}$ on CPU, $8.60\times10^{-9}$ on CUDA and
+$1.29\times10^{-8}$ on ROCm, rounded up. All were below the Fourier
+tolerance of $10^{-6}$. Other spectra agreed within $2\times10^{-16}$ of
+peak. All spectra were finite. The CPU reciprocal overflow recurred, and
+the HIP runtime reported one leaked signal at process exit for each seed.
+
+### Independent stopping study
+
+CPU array 25741 used the same setup and the default 5% relative SE target
+for each scalar, with 200 to 20,000 incident primaries. At 30 keV, seeds
+164100–164163 used adaptive stopping and 164164–164195 used a fixed
+20,000 primaries. At 300 keV the corresponding ranges were 164300–164427
+and 164428–164491. Recomputing the checks from the saved primary scores
+reproduced every stop. The measurements below include capped runs.
+
+The difference is the adaptive mean minus the fixed mean, in percent
+of the fixed mean. The uncertainty combines the two across-seed SEs in
+quadrature, in the same units. The last column divides the adaptive
+estimates' sample standard deviation by the root mean square of their
+reported SEs.
+
+| Energy (keV) | Monitor | Converged | Median primaries | Difference ± one SE (%) | SD / RMS SE |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 30 | CXR | 64/64 | 7620 | −0.061 ± 0.076 | 0.876 |
+| 30 | Bremsstrahlung | 64/64 | 267 | +0.189 ± 0.371 | 0.931 |
+| 300 | CXR | 1/128 | 20000 | +0.054 ± 0.074 | 1.056 |
+| 300 | Bremsstrahlung | 128/128 | 267 | +0.038 ± 0.061 | 1.176 |
+
+At 300 keV every CXR run met the relative SE target. The variance guard
+alone blocked 127 runs. The only pass, seed 164316, stopped at 1026
+primaries without a copy. Its measured bandwidth failed independently.
+All four scoring routes refused the 12,300 eV upper edge because the
+bound on the missing yield was $8.31\times10^{-4}$ against $10^{-4}$.
+On a separate explicit grid from 50 to 300,000 eV in 10 eV steps, the
+four spectra agreed within $1.64\times10^{-13}$ of peak. This control
+does not qualify the original bandwidth.
+
+For bremsstrahlung at 300 keV, 31 of 128 estimates fell more than two
+combined SEs below the fixed reference and none exceeded it by that
+much. Combine each run's reported SE with the SE of the fixed reference
+mean in quadrature. All 31 stopped at 267 primaries and 26 had no copies.
+The asymmetry also appeared in fixed runs. Divide each into 74 disjoint
+blocks of 267 primaries and compare each block with the mean of the other
+63 runs. Of 4736 blocks, 1077 were low and one was high. These comparisons
+share reference data and cannot establish coverage or bias.
+
+Jobs 25748–25750 checked the bandwidth refusal and repeated the monitor
+on both CPU hosts. For seed 164100, six derived CXR statistics differed
+by one to three units in the last place between hosts. Means and stopping
+decisions agreed. The four scoring routes and the independent monitor
+agreed exactly on each host.
+
+**Decision.** Keep native copy weighting disabled. The device timings
+and route comparisons support the fixed-population calculation. They
+leave adaptive uncertainty and equal-precision performance unqualified.
+The production monitor and the bremsstrahlung scorer are unchanged.
