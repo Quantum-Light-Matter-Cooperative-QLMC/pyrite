@@ -28,8 +28,7 @@ $$
 $$
 
 The longitudinal velocity cancels the delta function Jacobian.
-In the transverse basis $\hat{\mathbf u},\hat{\mathbf v}
-=\hat{\mathbf z}\times\hat{\mathbf u}$, set
+In the transverse basis $\hat{\mathbf u},\hat{\mathbf v}=\hat{\mathbf z}\times\hat{\mathbf u}$, set
 $\mathbf g=-\hat{\mathbf z}\times\mathbf H_t$. The normal curls give
 $H_z=u E_v$ and $D_z=-u g_u-i j_z$. Eliminating both gives
 
@@ -118,3 +117,155 @@ interference on a finite window, as in the
 [Weyl construction](cherenkov-sommerfeld-plane.md). An infinite film
 can also carry energy laterally in guided modes. A mirror reflection
 of both track and aperture leaves the flux unchanged.
+
+## Implementation comparison
+
+The angular integral of $\sin\phi\,e^{im\phi+iy\cos\phi}$ divided by
+$2\pi$ is $i^m m J_m(y)/y$. With this sign, the upper off-diagonal
+of the transverse permittivity is $i(\epsilon_{m+1}-\epsilon_{m-1})/2$
+by the Bessel recurrences, matching `_basis`. Reflecting the azimuthal
+component accounts for the reversal at negative order. The code uses
+square roots of radial quadrature weights on both sides of the kernel.
+For the axial component it projects $D_z=\epsilon E_z$ and solves for
+$E_z$. Inverting this finite matrix differs from projecting the
+pointwise reciprocal at finite cutoff. Both represent the same continuum
+constitutive law.
+
+In `_mode`, write the homogeneous equations as
+$\mathbf E_t'=iA\mathbf g$ and $\mathbf g'=iB\mathbf E_t$.
+For $ABV=Vq^2$ with diagonal $q$, the magnetic columns are
+$W=BVq^{-1}$. The modal coordinates are
+$(V^{-1}\mathbf E_t\pm W^{-1}\mathbf g)/2$. Projecting the electric
+and magnetic drives and integrating the backward equation in reverse
+gives $(G-H)/2$ and $(-G-H)/2$ in the code’s notation.
+The face combinations $Y\mathbf E_t\pm\mathbf g$ eliminate the
+unknown exterior wave at entry and exit respectively. Their matrices
+are $YV\pm W$, as used by the two solves. Adding both traces of
+`_vacuum` gives the particular electric field because
+$(b-w)(b+w)=K^2-1$. Subtracting it leaves the outgoing amplitudes.
+
+The factor $10^{-7}$ converts ångström to mm. The code's `D` is $k$
+times 1 µm, so it also scales the radius, detector coordinates and
+plane distances given in µm. The two polarization coefficients equal
+$-\sqrt{\alpha/E}(f_u,w f_v)/\pi$. The common minus sign drops out
+of flux. Using $u\,du=-w\,dw$ on the propagating branch recovers
+both hemisphere integrals. The window synthesis retains the evanescent
+branch with $w=it$ and $u\,du=t\,dt$.
+
+### Independent vacuum bend check
+
+For the 1.5 eV vacuum bend in
+{source}`tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::test_bent_vacuum_matches_direct_quadrature`,
+integrate each constant-velocity current to its endpoint at the bend.
+The common phase drops out. With $\hat{\mathbf n}$ the observation
+direction and $\boldsymbol\beta$ the velocity divided by $c$, the
+result per solid angle is
+
+$$
+\frac{d^2 U}{dE\,d\Omega}=
+\frac{\alpha}{4\pi^2}
+\left\|\Delta\frac{\hat{\mathbf n}\times\boldsymbol\beta}
+{1-\hat{\mathbf n}\cdot\boldsymbol\beta}\right\|^2 .
+$$
+
+The change is from axial motion at speed $0.72c$ to the same speed
+with transverse direction cosines $(-0.06,0.03)$. A 64-point Gauss
+rule in the absolute polar cosine and 128 uniform azimuths gives
+$6.126395895\times10^{-6}$ downstream and $1.377536392\times10^{-6}$
+upstream in eV/eV. At order 24, cutoff 3 and $\lvert m\rvert\le3$,
+the mode calculation differs by less than $10^{-9}$ relative in each
+hemisphere.
+
+The window regressions allow 0.5% against the vacuum bend quadrature
+and 1% against the [staggered disk](cherenkov-disk-rectangle.md) for
+an axial crossing. These allocate one tenth and one fifth of the 5%
+study target to numerical differences. Neither bounds errors for bent
+dielectric crossings. The source taper above $u=1.65$, quadratures
+and mode truncation all require refinement checks.
+
+**Verdict — rederived.** The signed window and radiated hemisphere
+expressions agree for the prescribed crossing.
+
+## Six transported crossings
+
+Job 25644 used revision `c7307778b112`. Each array task ran
+`python -m checks.cherenkov_rectangle_692 --bent PRIMARY` on a remote
+CPU. Task 0 used the straight axial control. Tasks 1–6 used the
+[Sommerfeld study](cherenkov-sommerfeld-plane.md) paths with seed 11,
+230 keV initial energy and two linear clock cells per row. The 1 µm
+silica disk had radius 2 µm. Each path started on axis. The largest
+exit tilt was 3.9°. For this lossless disk use the real part of the
+tabulated index. The film calculation retained its tabulated extinction,
+below $10^{-140}$ across the sampled 1.5–3 eV band.
+
+Replay with the pinned logs in one directory. The replay checks the
+primary order, row counts, loss, minimum kinetic energy, geometry,
+optical inputs, numerical controls and integrated spectra.
+
+```bash
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --compare slurm-25625.out --refinement slurm-25629.out \
+  --native slurm-25622.out --direct slurm-25642.out \
+  --disks slurm-25644_[0-6].out
+```
+
+The downstream window spans 0.25–2.25 µm in $x$ and ±2 µm in $y$.
+Compare the propagating joint prediction (128 Fourier nodes, padding
+factor 4) with the disk on 33 energies. Integrate each path before
+estimating the standard error of the mean (SEM). Ratios use the means.
+The first two columns of measurements below are in $10^{-6}$ photons
+per primary. The last column isolates the difference from the outgoing
+film with evanescent waves.
+
+| Distance beyond exit | Disk mean ± SEM | Joint minus disk ± SEM | Joint vs disk | Disk vs film |
+|---|---|---|---|---|
+| 1 µm | 1010.15 ± 11.50 | −0.696 ± 0.184 | −0.069% | +0.280% |
+| 2 µm | 759.92 ± 2.55 | −2.518 ± 0.019 | −0.331% | +0.340% |
+
+The largest absolute band discrepancy on any one path was 0.337%
+or less. The largest sampled spectral discrepancy was −1.992% for
+primary 5 at 1.875 eV on the farther plane. The two synthetic detector
+responses on the mean spectra differed by at most 0.320%. These samples
+meet the 5% study target. Six paired histories cannot determine a
+population tail or a clearance rule for off-axis incidence, rectangular
+sidewalls or different apertures.
+
+### Numerical sensitivity
+
+The base solve used 40 nodes in $w$, 104 in $t$ up to 4, orders
+$\lvert m\rvert\le4$, a 24 by 48 window rule and 20 nodes per clock cell.
+On 17 shared energies the finer solve used 48 and 156 nodes, cutoff
+5, orders through 6, a 32 by 64 window and 28 nodes per cell.
+The largest absolute changes in window spectra and integrated yields
+were 0.029% and 0.0011% respectively. On primary 4, varying one control
+at a time at nine energies isolated the largest shift to the cutoff,
+which also moves the smooth source taper. Going from 17 to 33 energies
+changed the mean joint-to-disk band comparisons by less than 0.033
+percentage points. The axial control differed from the
+[extrapolated Maxwell disk](cherenkov-sommerfeld-plane.md) by +0.0032%
+and −0.0005% in band yield. The extrapolation assumes quadratic mesh error.
+
+### Energy per passage
+
+Sum both complete hemisphere integrals once. This counts radiation
+leaving the rim as well as the faces. Adding the infinite film's guided
+modes or a detector projection would double count energy. The last
+column is a separate [lossless infinite-film ceiling](cherenkov-film-feedback.md)
+on the same trajectory.
+
+| Primary | Soft loss (eV) | Disk estimate (eV) | Film ceiling (eV) |
+|---|---|---|---|
+| 1 | 485.407 | 0.00702751 | 3.00857 |
+| 2 | 485.530 | 0.00702928 | 3.02185 |
+| 3 | 485.364 | 0.00702795 | 3.00017 |
+| 4 | 486.110 | 0.00705432 | 3.04369 |
+| 5 | 485.698 | 0.00704378 | 3.02786 |
+| 6 | 485.725 | 0.00703684 | 3.02921 |
+
+The disk estimates reach 0.001452% of continuous loss at most.
+The largest change in integrated energy was 0.046% on energy refinement
+and 0.0022% on solver refinement at 17 energies. These changes measure
+sensitivity. They cannot exclude an unresolved narrow resonance between
+samples. The analytic ceiling applies only to the laterally infinite
+model. The finite disk still requires an independent upper bound before
+using its energy for a feedback decision.

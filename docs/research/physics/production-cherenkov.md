@@ -170,8 +170,12 @@ full-band upstream and downstream outward energy over the complete faces
 in eV. Add a conservative bound on the remaining lateral, stored and
 dissipated energy and numerical error for the feedback check only. An
 aperture yield cannot supply the full-face terms. The private scorer integrates both
-faces of an infinite film. It lacks a remainder bound. A missing bound fails
-the check, even for transparent material. The provisional screens reuse
+faces of an infinite film. For an explicitly lossless infinite film, the
+[analytic envelope](../../validation/radiation-physics/cherenkov-film-feedback.md)
+bounds the complete in-band energy including guided modes without numerical
+face integrals. The [finite disk study](../../validation/radiation-physics/cherenkov-bent-disk.md)
+measures the effect of a rim on six transported paths. Its integrated
+energy estimates have no certified remainder. Missing bounds fail the check. The provisional screens reuse
 the internal study limits of 1% of continuous loss and photon energy at
 most 0.1% of the minimum passage kinetic energy. Passing them alone gives
 no production accuracy guarantee. These checks have no public selector.

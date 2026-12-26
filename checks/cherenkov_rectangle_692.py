@@ -12,7 +12,9 @@ Use --sommerfeld remotely to match the six transported paths by direct quadratur
 Add --native LOG for transported-path sensitivity from fad8670afa44.
 With --native add --direct LOG for the Sommerfeld study from 50efc10ee95a.
 
-Validation: cherenkov-bent-disk
+Add --disks LOG0 ... LOG6 to the direct replay for job 25644.
+
+Validation: cherenkov-bent-disk, cherenkov-film-feedback
 Validation: cherenkov-sommerfeld-plane
 Validation: cherenkov-disk-rectangle, cherenkov-finite-disk
 Validation: cherenkov-joint-slab-field, optical-instrument-observable
@@ -27,7 +29,9 @@ import numpy as np
 from checks.cherenkov_readout_692 import _PLANE_SHA, _readout, _records, plane_report
 from pyrite.materials.crystal import M_E_EV
 from pyrite.materials.optical_media import fused_silica_cherenkov_medium
+from pyrite.montecarlo.spectrum._cherenkov_accounting import _lossless_film_bound_eV
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
+from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
 from tests.montecarlo.spectrum.test_cherenkov_bent_disk import _bent_disk
 from tests.montecarlo.spectrum.test_cherenkov_disk import _normal_passage
 from tests.montecarlo.spectrum.test_cherenkov_disk_rectangle import (
@@ -483,7 +487,99 @@ def _axial_mesh(samples, refined, outgoing):
     return levels
 
 
-def _direct_report(path, native, samples, refined):
+_BENT_REVISION = "c7307778b11269ab3b2ec071f099a5196592c7f7"
+
+
+def _disk_log(path, primary):
+    rows = _records(path, _BENT_REVISION)
+    controls = list(_disk_controls(primary))
+    if len(rows) != 1 + len(controls):
+        raise ValueError("expected complete bent disk controls")
+    header = next(_bent_study(primary))
+    extra = {
+        key: header[key] for key in ("seed", "primary", "cells", "soft_loss_eV", "min_kinetic_eV")
+    }
+    _verify_header(rows[0], _GRID, **extra)
+    result = {}
+    for row, (name, grid, settings) in zip(rows[1:], controls, strict=True):
+        if row["method"] != name or row["settings"] != settings:
+            raise ValueError("unexpected bent disk control")
+        window = _verified_row(row, grid)
+        faces = np.asarray(row["hemispheres_eV_per_eV"])
+        if faces.shape != window.shape or not np.all(np.isfinite(faces) & (faces > 0)):
+            raise ValueError("invalid hemisphere spectra")
+        if not _same_pair(row["radiated_eV"], np.trapezoid(faces, grid, axis=0)):
+            raise ValueError("inconsistent radiated energy")
+        result[name] = window, faces.sum(axis=1)
+    return result
+
+
+def _disk_report(paths, joint, film, samples, refined):
+    """Compare identical primary pairs before averaging. Keep energy separate."""
+    if len(paths) != 7:
+        raise ValueError("expected axial control and six primary logs")
+    logs = [_disk_log(path, primary) for primary, path in enumerate(paths)]
+    windows = np.stack([log["disk"][0] for log in logs[1:]])
+    result = dict(
+        revision=_BENT_REVISION,
+        joint_over_disk=_paired_bands(joint, windows),
+        disk_over_film=_paired_bands(windows, film),
+        mean_spectra=[
+            _compare(_GRID[::step], joint.mean(axis=0)[::step], windows.mean(axis=0)[::step])
+            for step in (4, 2, 1)
+        ],
+    )
+    if refined is not None:
+        high = refined[2, 160, 1][::2]
+        limit = high + (high - samples[2, 128, 1]) * 128**2 / (160**2 - 128**2)
+        result["axial_over_extrapolated"] = _compare(_GRID, logs[0]["disk"][0], limit)
+
+    medium = _lossless_silica()
+    _, segments = _silica_pass(0.001, 6, seed=11)
+    reports = []
+    for primary, log in enumerate(logs[1:]):
+        mask = segments["electron_id"] == primary
+        path = {
+            key: value[mask]
+            for key, value in segments.items()
+            if getattr(value, "shape", ())[:1] == mask.shape
+        }
+        loss = float(np.sum(path["E_start_keV"] - path["E_end_keV"]) * 1000)
+        ceiling = _lossless_film_bound_eV(path, medium, thickness_mm=0.001)
+        window, total = log["disk"]
+        energy = float(np.trapezoid(total, _GRID))
+        controls = {}
+        for name, (other, other_total) in log.items():
+            if name == "disk":
+                continue
+            step = (len(_GRID) - 1) // (len(other) - 1)
+            grid = _GRID[::step]
+            controls[name] = dict(
+                window=_compare(grid, window[::step], other),
+                energy_percent=float(
+                    _percent(np.trapezoid(total[::step], grid), np.trapezoid(other_total, grid))
+                ),
+                energy_peak_abs_percent=float(np.max(abs(_percent(total[::step], other_total)))),
+            )
+        reports.append(
+            dict(
+                primary=primary + 1,
+                soft_loss_eV=loss,
+                film_bound_eV=ceiling,
+                disk_estimate_eV=energy,
+                disk_percent_loss=100 * energy / loss,
+                energy_17_over_33_percent=float(
+                    _percent(np.trapezoid(total[::2], _GRID[::2]), energy)
+                ),
+                joint_over_disk=_compare(_GRID, joint[primary], window),
+                disk_over_film=_compare(_GRID, window, film[primary]),
+                controls=controls,
+            )
+        )
+    return dict(result, passages=reports)
+
+
+def _direct_report(path, native, samples, refined, disks=None):
     rows = _records(path, _SOMMERFELD_REVISION)
     controls = {
         (p, name): dict(settings=settings)
@@ -513,7 +609,7 @@ def _direct_report(path, native, samples, refined):
     )
     if not np.allclose(joint, original["photons_per_eV"], rtol=1e-10, atol=0):
         raise ValueError("transported FFT changed since the native run")
-    return dict(
+    report = dict(
         revision=_SOMMERFELD_REVISION,
         fft_over_propagating=_paired_bands(joint, prop),
         propagating_over_outgoing=_paired_bands(prop, full),
@@ -539,9 +635,15 @@ def _direct_report(path, native, samples, refined):
         },
     )
 
+    if disks is not None:
+        report["bent"] = _disk_report(disks, joint, full, samples, refined)
+    return report
 
-def compare(path, *, refinement=None, native=None, direct=None):
+
+def compare(path, *, refinement=None, native=None, direct=None, disks=None):
     """Keep rim, mode truncation and numerical sensitivities separate."""
+    if disks is not None and direct is None:
+        raise ValueError("bent disk replay requires the direct comparison")
     samples = _verified_spectra(path)
     p = samples["fft", 256, 4]
     film = samples[None, 128, 1]
@@ -575,7 +677,7 @@ def compare(path, *, refinement=None, native=None, direct=None):
     if direct is not None:
         if native is None:
             raise ValueError("direct comparison requires the native run")
-        result["sommerfeld"] = _direct_report(direct, native, samples, refined)
+        result["sommerfeld"] = _direct_report(direct, native, samples, refined, disks)
     return result
 
 
@@ -589,7 +691,10 @@ if __name__ == "__main__":
     parser.add_argument("--refinement", type=Path, metavar="LOG")
     parser.add_argument("--native", type=Path, metavar="LOG")
     parser.add_argument("--direct", type=Path, metavar="LOG")
+    parser.add_argument("--disks", type=Path, nargs=7, metavar="LOG")
     args = parser.parse_args()
+    if args.disks and not args.direct:
+        parser.error("--disks requires --direct")
     if args.direct and not args.native:
         parser.error("--direct requires --native")
     if args.native and not args.compare:
@@ -603,7 +708,11 @@ if __name__ == "__main__":
         print(
             json.dumps(
                 compare(
-                    args.compare, refinement=args.refinement, native=args.native, direct=args.direct
+                    args.compare,
+                    refinement=args.refinement,
+                    native=args.native,
+                    direct=args.direct,
+                    disks=args.disks,
                 ),
                 indent=2,
                 allow_nan=False,

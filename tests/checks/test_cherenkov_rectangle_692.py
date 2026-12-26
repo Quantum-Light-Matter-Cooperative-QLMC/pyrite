@@ -341,3 +341,61 @@ def test_axial_mesh_comparison_separates_grid_bias_and_rim():
     samples[2, 64, 1] *= 10
     with pytest.raises(ValueError, match="extrapolat"):
         study._axial_mesh(samples, fine, film)
+
+
+def test_disk_replay_checks_passage_budget_and_controls(tmp_path, monkeypatch):
+    def disk(e, n, legs, betas, **settings):
+        assert np.isreal(n)
+        return [e, 2 * e], [e, e / 2]
+
+    monkeypatch.setattr(study, "_bent_disk", disk)
+    paths = []
+    for primary in range(7):
+        path = tmp_path / f"bent{primary}.out"
+        records = list(study._bent_study(primary))
+        path.write_text(study._BENT_REVISION + "\n" + "\n".join(map(json.dumps, records)))
+        paths.append(path)
+    windows = np.tile(study._GRID[:, None] * [1, 2], (6, 1, 1))
+    report = study._disk_report(paths, windows * 1.01, windows, {}, None)
+    np.testing.assert_allclose(report["joint_over_disk"]["mean_percent"], 1)
+    assert report["disk_over_film"]["mean_percent"] == [0, 0]
+    passage = report["passages"][3]
+    assert passage["disk_estimate_eV"] == pytest.approx(1.5 * 3.375)
+    assert 0 < passage["film_bound_eV"] < 0.01 * passage["soft_loss_eV"]
+    assert len(passage["controls"]) == 6
+    with pytest.raises(ValueError, match="geometry"):
+        study._disk_log(paths[5], 6)
+    with pytest.raises(ValueError, match="complete"):
+        study._disk_log(paths[4], 3)
+    records[-1]["radiated_eV"][0] *= 2
+    path.write_text(study._BENT_REVISION + "\n" + "\n".join(map(json.dumps, records)))
+    with pytest.raises(ValueError, match="radiated energy"):
+        study._disk_log(path, 6)
+
+
+def test_largest_sampled_bent_disk_discrepancy():
+    # Job 25644_5, far window at 1.875 eV. Reserve 0.1% for the
+    # independent lower-cost truncation, then test the 5% study target.
+    medium, segments = study._silica_pass(0.001, 6, seed=11)
+    rows, histories = study._slab_histories(segments, 6, 0.001)
+    order, speeds, upstream = histories[4]
+    assert not upstream
+    energy = 1.875
+    batch = {
+        key: value[order]
+        for key, value in segments.items()
+        if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+    }
+    joint = study._propagating(medium, energy, 128, 4, batch=batch)
+    windows, faces = study._bent_disk(
+        energy,
+        np.sqrt(medium.response.epsilon(energy)).real,
+        study._history_legs(rows, order, 2),
+        speeds,
+        order=32,
+        cut=4,
+        mmax=3,
+    )
+    np.testing.assert_allclose(windows, [0.0005998333334541219, 0.0004294299432717408], rtol=0.001)
+    np.testing.assert_allclose(faces, [0.003056470210150779, 0.00040215195533862186], rtol=0.001)
+    np.testing.assert_allclose(joint, windows, rtol=0.05)

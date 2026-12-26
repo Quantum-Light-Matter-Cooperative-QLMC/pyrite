@@ -135,10 +135,10 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Claim:** Matching cylindrical Fourier harmonics of the tangential Maxwell fields at the faces of a finite dielectric disk gives signed downstream window spectra and both radiated hemisphere energy spectra for a bent crossing.
 - **Code:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::_bent_disk`
 - **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [Weyl synthesis](radiation-physics/cherenkov-sommerfeld-plane.md).
-- **Status:** filtered
+- **Status:** anchored
 - **Assumptions:** Real scalar index, nonmagnetic 1 µm disk in vacuum. Centered forward primary with straight exterior legs. Subtract the respective uniform charge field at each face.
 - **Checks:** Uniform vacuum cancellation, vacuum kink, mirror symmetry and straight crossing against the staggered Maxwell disk.
-- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`.
+- **Anchor:** Vacuum bend endpoint energy and axial Maxwell window in `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`, transported extremum in `tests/checks/test_cherenkov_rectangle_692.py`.
 - **Notes:** [Mode matching](radiation-physics/cherenkov-bent-disk.md). Truncated numerical study, no bound on discretization error.
 
 ## `cherenkov-guided-spectrum`
@@ -163,6 +163,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** Analytic vacuum reversal and independent stack checks in `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`.
 - **Notes:** [Independent derivation](radiation-physics/cherenkov-joint-face-energy.md) at `c54baaefd`. [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
 
+## `cherenkov-film-feedback`
+
+- **Claim:** A phase-independent envelope bounds the total in-band energy of a prescribed crossing of a lossless infinite film, including both outgoing faces and both guided polarizations.
+- **Code:** `montecarlo/spectrum/_cherenkov_accounting.py::_lossless_film_bound_eV`
+- **Source:** [Reciprocal field](radiation-physics/cherenkov-joint-slab-field.md), [guided mode projection](radiation-physics/cherenkov-guided-spectrum.md) and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §6.7).
+- **Status:** anchored
+- **Assumptions:** Explicit lossless homogeneous nonmagnetic infinite film with real index at least unity throughout the band. One forward primary with exterior transverse velocity below the in-plane phase-speed limit.
+- **Checks:** Zero bandwidth limit, normal-incidence TE suppression, comparison with integrated face and guided spectra, positive extinction, excessive recoil and small soft-loss refusals.
+- **Anchor:** Independent inclined crossing in `tests/montecarlo/spectrum/test_cherenkov_accounting.py::test_inclined_feedback_envelope`.
+- **Notes:** [Analytic envelope](radiation-physics/cherenkov-film-feedback.md). Does not bound finite bodies or heating.
+
 ## `cherenkov-tr-component-accounting`
 
 - **Claim:** One coherent optical field owns the passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.
@@ -172,7 +183,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Assumptions:** One passage, complete disjoint outward energies and a separate conservative bound on the remainder in the same band. Uncoupled radiative transport.
 - **Checks:** Reject history, bunch and two-beam TR, overlapping source supports, missing residual energy bounds and excessive feedback or recoil. Zero radiation permits zero soft loss.
 - **Anchor:** Private policy tests in `tests/montecarlo/spectrum/test_cherenkov_accounting.py`.
-- **Notes:** [Independent derivation](radiation-physics/cherenkov-tr-component-accounting.md) at `c54baaefd`. [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). No validated residual bound or production call sites yet. The study cuts do not certify feedback accuracy.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-tr-component-accounting.md) at `c54baaefd`. [Accounting contract](../research/physics/production-cherenkov.md#tr-combination-policy). The [film envelope](radiation-physics/cherenkov-film-feedback.md) covers explicit lossless infinite films only. No production call sites. The study cuts do not certify feedback accuracy.
 
 ## `cherenkov-optical-escape`
 

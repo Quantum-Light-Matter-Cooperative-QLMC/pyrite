@@ -25,10 +25,7 @@ def _basis(u, weight, radius, m, index):
     size = len(u)
     eye = np.eye(size)
     U = np.diag(u)
-    if radius is None:
-        return np.vstack((U, np.zeros_like(U))) / index**2, np.eye(2 * size) * index**2
-    R = radius
-    x, w = _gauss(0, R, int(u.max() * R) + 20)
+    x, w = _gauss(0, radius, int(u.max() * radius) + 20)
 
     def block(harmonic):
         J = jv(harmonic, np.outer(u, x)) * np.sqrt(weight[:, None] * x * w)
@@ -139,7 +136,7 @@ def _bent_disk(
 
     Maxwell curls and positive-frequency Parseval (Jackson, Classical
     Electrodynamics, 3rd ed., §§6.3, 6.7). Lossless 1 µm thick disk
-    in vacuum, real scalar index, radius in µm or None for film control.
+    in vacuum, real scalar index, radius 2 µm as in the matched study.
     One forward electron from the origin, linear clock legs in mm.
     Subtract exterior particular fields. Uniform vacuum motion gives
     zero. Photons/eV at 1 and 2 µm, eV/eV downstream and upstream.
@@ -150,20 +147,23 @@ def _bent_disk(
     """
     if not np.isrealobj(index) or not 1 <= index <= 1.5 or not 1.5 <= energy <= 3:
         raise ValueError("expected lossless silica study parameters")
-    if radius is not None and not 0 < radius <= 4:
-        raise ValueError("expected positive disk radius up to 4 µm")
+    if radius != 2:
+        raise ValueError("expected the 2 µm study disk")
     if not 0 <= mmax <= 10 or cut < 3 or not all(0 < b <= 0.75 for b in betas):
         raise ValueError("invalid mode cutoff or speed")
-    if any(
-        v[2] < 0.99 or np.linalg.norm(x[:2]) > 0.0001 or dt < length or length <= 0
-        for v, x, _, length, dt in legs
-    ):
-        raise ValueError("expected near-normal forward study path")
-    if (
-        not np.allclose(legs[0][1] - legs[0][0] * legs[0][3], 0, atol=1e-14)
-        or abs(legs[-1][1][2] - 0.001) > 1e-14
-    ):
-        raise ValueError("expected centered entrance and 1 µm crossing")
+    point, clock = np.zeros(3), 0.0
+    for v, x, t, length, dt in legs:
+        if not (v[2] >= 0.99 and np.linalg.norm(x[:2]) <= 0.0001 and dt >= length > 0):
+            raise ValueError("expected near-normal forward study path")
+        if not (
+            np.allclose(point + length * v, x, rtol=0, atol=1e-14)
+            and abs(clock + dt - t) < 1e-14
+            and abs(np.linalg.norm(v) - 1) < 1e-12
+        ):
+            raise ValueError("expected continuous clock and path from the origin")
+        point, clock = x, t
+    if abs(point[2] - 0.001) > 1e-14:
+        raise ValueError("expected a 1 µm crossing")
     k = 2 * np.pi * energy / (HC_EV_ANG * 1e-7)
     D = k * 0.001
     w, dw = _gauss(0, 1, order)
@@ -185,9 +185,7 @@ def _bent_disk(
         tails[:, :, n:, -mmax:] *= -1
         current[n : 2 * n, :, -mmax:] *= -1
     for m in range(mmax + 1):
-        vals = _mode(
-            u, w, weight, None if radius is None else radius * D, m, index, tails, current, z, D
-        )
+        vals = _mode(u, w, weight, radius * D, m, index, tails, current, z, D)
         out[:, :, m] = vals[:, :, 0]
         out[:, :, -m] = vals[:, :, -1]
     p, s = np.split(out, 2, axis=1)
@@ -229,6 +227,10 @@ def test_vacuum_and_lossless_limits():
     legs, speeds = _axial()
     planes, energy = _bent_disk(1.5, 1, legs, speeds, order=12, cut=3, mmax=0)
     np.testing.assert_allclose([planes, energy], 0, atol=1e-22)
+    with pytest.raises(ValueError, match="study disk"):
+        _bent_disk(1.5, 1.46, legs, speeds, radius=None)
+    with pytest.raises(ValueError, match="continuous"):
+        _bent_disk(1.5, 1.46, legs * 2, speeds)
     with pytest.raises(ValueError, match="lossless"):
         _bent_disk(1.5, 1.46 + 1e-12j, legs, speeds)
 
@@ -259,11 +261,14 @@ def test_bent_vacuum_matches_direct_quadrature():
     ]
     speeds = (speed, speed)
     expected = _plane_spectrum(index=1, energy_eV=1.5, legs=legs, vacuum_betas=speeds)
-    actual, _ = _bent_disk(1.5, 1, legs, speeds, order=24, cut=3, mmax=3)
+    actual, energy = _bent_disk(1.5, 1, legs, speeds, order=24, cut=3, mmax=3)
     # Nonzero velocity-change radiation survives zero contrast. The
     # quadratures and truncations together get 1/10 of the study target.
     assert np.all(expected > 0)
     np.testing.assert_allclose(actual, expected, rtol=0.005)
+    # Independent endpoint angular integral in cherenkov-bent-disk.
+    # Allow 1 ppm for the finite angular order and quadrature.
+    np.testing.assert_allclose(energy, [6.126395895e-6, 1.377536392e-6], rtol=1e-6)
 
 
 def test_disk_reflection_preserves_window_and_energy():

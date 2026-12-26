@@ -11,8 +11,9 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ...materials.crystal import ALPHA_FS, HC_EV_ANG, M_E_EV
 from ...materials.optical_media import CherenkovMedium
-from ._cherenkov_field import _joint_slab_field
+from ._cherenkov_field import _crossing, _joint_slab_field
 from .cherenkov_tracks import DEFAULT_MAX_ENERGY_FRACTION, DEFAULT_MAX_RECOIL_FRACTION
 from .optical_transition_validity import hemisphere_directions
 
@@ -142,3 +143,77 @@ def _joint_face_energy(
     if not np.isfinite(result).all():
         raise ValueError("nonfinite joint face energy")
     return _FaceEnergy(float(result[0]), float(result[1]))
+
+
+def _lossless_film_bound_eV(
+    segments: Mapping[str, Any], medium: CherenkovMedium, *, thickness_mm: float
+) -> float:
+    """Screen one forward primary with an analytic in-band energy ceiling.
+
+    Chi et al. (2025), Eq. (2), DTU MFP thesis §4.2 Eq. (4.3) and
+    Poynting balance (Jackson §6.7). Infinite lossless nonmagnetic film
+    with n >= 1. Bound both vacuum hemispheres and TE/TM guided branches
+    without sampling phase. Use unit-flux exterior scattering, triangle
+    inequalities, mode counts and lower bounds on guided norms. The
+    ceiling vanishes with bandwidth. No sidewalls or dissipative loss.
+
+    Validation: cherenkov-film-feedback
+    """
+    if not 0 < thickness_mm < math.inf:
+        raise ValueError("expected positive finite film thickness")
+    eps = medium._band_epsilon()
+    if (
+        medium.absorption_basis != "assumed-lossless"
+        or np.any(eps.imag != 0)
+        or np.any(eps.real < 1)
+    ):
+        raise ValueError("feedback envelope requires explicit lossless index >= 1")
+    rows, order, upstream = _crossing(segments, thickness_mm)
+    if upstream:
+        raise ValueError("feedback envelope requires a forward crossing")
+    lo, hi = medium.band_eV
+    # Linear epsilon interpolation puts every in-band maximum at a knot
+    # or band endpoint. k is in inverse angstroms here.
+    maximum = float(eps.real.max())
+    n = math.sqrt(maximum)
+    v = math.sqrt(maximum - 1)
+    k = 2 * math.pi / HC_EV_ANG
+    length = float(rows.length_ang.sum())
+    transverse = np.linalg.norm(rows.direction[:, :2], axis=1)
+    lateral = float(transverse @ rows.length_ang)
+    endpoints = [order[0], order[-1]]
+    kinetic = np.array([rows.kinetic_start_keV[order[0]], rows.kinetic_end_keV[order[-1]]])
+    tau = kinetic * (1e3 / M_E_EV)
+    momentum = np.sqrt(tau * (2 + tau))
+    t = transverse[endpoints]
+    gap = (1 + tau) / momentum - n * t
+    if not np.all(gap > 0):
+        raise ValueError("exterior speed outside guided envelope")
+
+    def integral(distance, exterior):
+        # Exact integral of (k E distance + exterior)^2 across the band.
+        a = k * lo * distance + exterior
+        b = k * hi * distance + exterior
+        return (hi - lo) * (a * a + a * b + b * b) / 3
+
+    # Each vacuum primitive has norm <= beta gamma. A face sees
+    # incident and reflected fields on one leg and transmission on the other.
+    faces = integral(length, 3 * float(momentum.max())) / math.pi
+    guided = 0.0
+    if v > 0:
+        # N/D <= 1/D_min + v/pi for either polarization. Absorb the
+        # square root of the TM norm's epsilon factor into its overlap.
+        count = 1 / (k * lo * thickness_mm * 1e7) + v / math.pi
+        te = integral(lateral, float(np.sum(t / gap)))
+        tm = integral(length, n * float(np.sum(np.hypot(n, v * t) / gap)))
+        guided = 2 * count * (te + tm)
+    # The entire bound replaces the numerical face estimates. Do not
+    # add the faces a second time or assign the ceiling to escaped light.
+    return _joint_energy_bound_eV(
+        downstream_eV=0.0,
+        upstream_eV=0.0,
+        remainder_bound_eV=ALPHA_FS * (faces + guided),
+        soft_loss_eV=float(np.sum(rows.kinetic_start_keV - rows.kinetic_end_keV) * 1000),
+        min_kinetic_eV=float(rows.kinetic_end_keV.min() * 1000),
+        max_photon_eV=hi,
+    )
