@@ -421,3 +421,39 @@ def test_constant_index_study_uses_one_response_for_both_fields(monkeypatch):
     assert len(controls) == 6
     with pytest.raises(ValueError, match="transported"):
         next(study._bent_study(0, constant=True))
+
+
+def test_screened_constant_disk_against_bent_maxwell(record_property):
+    # Primary 5 gave the largest spectral discrepancy in the dispersive
+    # study. Keep its path and windows, change both fields to n=1.46.
+    _, segments = study._silica_pass(0.001, 6, seed=11)
+    rows, histories = study._slab_histories(segments, 6, 0.001)
+    order, speeds, upstream = histories[4]
+    assert not upstream
+    batch = {
+        key: value[order]
+        for key, value in segments.items()
+        if getattr(value, "shape", ())[:1] == rows.electron_id.shape
+    }
+    medium = study._constant_disk()
+    ceiling = study._lossless_disk_bound_eV(batch, medium, thickness_mm=0.001, radius_mm=0.002)
+    legs = study._history_legs(rows, order, 2)
+    grid = np.linspace(1.5, 3, 5)
+    disk, hemispheres = np.asarray(
+        [study._bent_disk(e, 1.46, legs, speeds, order=32, cut=4, mmax=3, window=24) for e in grid]
+    ).transpose(1, 0, 2)
+    joint = np.array([study._propagating(medium, e, 128, 4, batch=batch) for e in grid])
+    assert np.all(hemispheres > 0) and np.all(disk > 0)
+    estimate = np.trapezoid(hemispheres.sum(axis=1), grid)
+    record_property("disk_estimate_eV", float(estimate))
+    assert 0 < estimate < ceiling
+    # The ceiling constrains energy only. Independently apply the 5%
+    # study target to the signed window yields on each nested grid.
+    for step in (2, 1):
+        prediction, reference = (
+            np.trapezoid(values[::step], grid[::step], axis=0) for values in (joint, disk)
+        )
+        record_property(
+            f"error_{len(grid[::step])}_percent", study._percent(prediction, reference).tolist()
+        )
+        np.testing.assert_allclose(prediction, reference, rtol=0.05, atol=0)
