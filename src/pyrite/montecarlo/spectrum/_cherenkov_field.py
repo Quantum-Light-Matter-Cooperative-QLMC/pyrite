@@ -1,4 +1,4 @@
-"""Experimental CPU field for a complete primary in an infinite planar film.
+"""Joint field for a complete primary in an infinite planar film.
 
 One joint observable includes transition radiation, the Cherenkov pole and
 velocity changes. Never add a planar-stack spectrum or a Frank--Tamm tally
@@ -98,6 +98,18 @@ def _cells(rows: CherenkovTrackRows, order: np.ndarray, subdivisions: int):
             ct += delta
 
 
+def _joint_permittivity(medium: CherenkovMedium, energy_eV: np.ndarray) -> np.ndarray:
+    """Validate the host energy coordinates and weak-loss input before staging."""
+    lo, hi = medium.band_eV
+    if not np.all((lo <= energy_eV) & (energy_eV <= hi)):
+        raise ValueError("photon energy outside the bound band")
+    eps = medium.response.epsilon(energy_eV)
+    gated_refractive_index(energy_eV, eps, max_loss_tangent=medium.max_loss_tangent)
+    if np.any(eps.real < 1):
+        raise ValueError("prototype requires dielectric permittivity with real part >= 1")
+    return eps
+
+
 def _joint_slab_field(
     segments: Mapping[str, Any],
     medium: CherenkovMedium,
@@ -129,36 +141,84 @@ def _joint_slab_field(
         raise ValueError("expected positive finite slab thickness in mm")
     if isinstance(subdivisions, bool) or not isinstance(subdivisions, Integral) or subdivisions < 1:
         raise ValueError("expected positive integer subdivisions")
-    if not medium.band_eV[0] <= energy_eV <= medium.band_eV[1]:
-        raise ValueError("photon energy outside the bound band")
-    eps = complex(medium.response.epsilon(energy_eV))
-    gated_refractive_index(energy_eV, eps, max_loss_tangent=medium.max_loss_tangent)
-    if eps.real < 1:
-        raise ValueError("prototype requires dielectric permittivity with real part >= 1")
-    rows, order, upstream = _crossing(segments, thickness_mm)
+    energy = np.asarray(energy_eV, dtype=float)
+    eps = _joint_permittivity(medium, energy)
+    crossing = _crossing(segments, thickness_mm)
     nx, ny = np.broadcast_arrays(np.asarray(nx, float), np.asarray(ny, float))
-    rho = np.hypot(nx, ny)
-    if not np.all(rho < 1):
+    if not np.all(np.hypot(nx, ny) < 1):
         raise ValueError("expected propagating vacuum directions")
-    hx = np.divide(nx, rho, out=np.ones_like(rho), where=rho > 0)
-    hy = np.divide(ny, rho, out=np.zeros_like(rho), where=rho > 0)
+    return _joint_modes(
+        crossing,
+        nx,
+        ny,
+        energy,
+        eps,
+        thickness_mm=thickness_mm,
+        subdivisions=subdivisions,
+        observe_upstream=observe_upstream,
+        xp=np,
+    )
+
+
+def _polar_basis(nx, ny, xp):
+    """Transverse magnitude and radial unit vector, choosing +x on axis."""
+    rho = xp.hypot(nx, ny)
+    safe = xp.where(rho > 0, rho, 1.0)
+    return rho, xp.where(rho > 0, nx / safe, 1.0), ny / safe
+
+
+def _cell_weight(length, phase, span, xp):
+    """Cell length times the mean of exp(i*(phase + t*span)) on t in [0,1].
+
+    Validation: cherenkov-joint-slab-field
+    """
+    if span.dtype.kind == "f":
+        # Real phase: (exp(iD)-1)/(iD) = exp(iD/2) sinc(D/2).
+        # Avoid cancellation near the Cherenkov pole on either backend.
+        half = span / 2
+        return length * xp.exp(1j * (phase + half)) * xp.sinc(half / np.pi)
+    # For absorption, evaluate from the less attenuated end.
+    reverse = span.imag < 0
+    exponent = 1j * xp.where(reverse, -span, span)
+    avg = xp.expm1(exponent) / xp.where(exponent == 0, 1, exponent)
+    return (
+        length
+        * xp.exp(1j * xp.where(reverse, phase + span, phase))
+        * xp.where(exponent == 0, 1, avg)
+    )
+
+
+def _joint_modes(
+    crossing, nx, ny, energy_eV, eps, *, thickness_mm, subdivisions, observe_upstream=False, xp
+):
+    """Evaluate Chi et al. Eq. (2) for validated propagating modes on NumPy or CuPy.
+
+    Broadcast photon energies against directions, retaining the coherent
+    cell order of _joint_slab_field. The final axis holds s,p amplitudes.
+
+    Validation: cherenkov-joint-slab-field
+    Validation: cherenkov-joint-face-energy
+    """
+    rows, order, upstream = crossing
+    nx, ny, eps = xp.broadcast_arrays(nx, ny, eps)
+    rho, hx, hy = _polar_basis(nx, ny, xp)
     k = 2 * np.pi * energy_eV / (HC_EV_ANG * 1e-7)
-    q = np.sqrt(1 - rho**2)
-    g = np.sqrt(eps - rho**2)
+    q = xp.sqrt(1 - rho**2)
+    g = xp.sqrt(eps - rho**2)
     # Anchor each wave on its launch face to avoid exponential growth.
     # The admittances use the positive outward-frame direction cosine.
-    y = np.stack((q, 1 / q), axis=-1)
-    film = np.stack((g, eps / g), axis=-1)
+    y = xp.stack((q, 1 / q), axis=-1)
+    film = xp.stack((g, eps / g), axis=-1)
     r = (film - y) / (film + y)
-    transit = np.exp(1j * k * thickness_mm * g)[..., None]
-    incident = np.stack((np.ones_like(q), q), axis=-1)
+    transit = xp.exp(1j * k * thickness_mm * g)[..., None]
+    incident = xp.stack((xp.ones_like(q), q), axis=-1)
     forward = incident * (1 - r) / (1 - (r * transit) ** 2)
     backward = forward * r * transit
     transmitted = forward * transit + backward
     reflected = forward + backward * transit - incident
 
     def project(u, axial):
-        return np.stack(
+        return xp.stack(
             (hx * u[1] - hy * u[0], hx * u[0] + hy * u[1] - rho * u[2] / axial), axis=-1
         )
 
@@ -167,7 +227,7 @@ def _joint_slab_field(
         slowness = (1 + tau) / np.sqrt(tau * (tau + 2))
         phase = k * (clock - nx * point[0] - ny * point[1])
         slope = k * (slowness - nx * u[0] - ny * u[1] - axial * u[2])
-        return project(u, axial) * (np.exp(1j * phase) / (1j * slope))[..., None]
+        return project(u, axial) * (xp.exp(1j * phase) / (1j * slope))[..., None]
 
     near, far = (0.0, thickness_mm) if observe_upstream else (thickness_mm, 0.0)
     axial_vacuum, axial_film = (-q, -g) if observe_upstream else (q, g)
@@ -195,17 +255,9 @@ def _joint_slab_field(
         ):
             phase = k * (base + axial * distance)
             span = k * (change - axial * u[2] * length)
-            # Evaluate from the less attenuated end, including at phase match.
-            reverse = span.imag < 0
-            exponent = 1j * np.where(reverse, -span, span)
-            avg = np.expm1(exponent) / np.where(exponent == 0, 1, exponent)
-            weight = (
-                length
-                * np.exp(1j * np.where(reverse, phase + span, phase))
-                * np.where(exponent == 0, 1, avg)
-            )
+            weight = _cell_weight(length, phase, span, xp)
             amplitude += wave * project(u, axial) * weight[..., None]
     end = point + length * u
     kinetic = rows.kinetic_end_keV[last]
     amplitude -= endpoint(end, u, kinetic, ct + delta, upstream == observe_upstream)
-    return amplitude * (k / (2 * np.pi)) * np.sqrt(ALPHA_FS / energy_eV)
+    return amplitude * (k / (2 * np.pi))[..., None] * xp.sqrt(ALPHA_FS / energy_eV)[..., None]
