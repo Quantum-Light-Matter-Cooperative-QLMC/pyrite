@@ -216,6 +216,44 @@ def test_split_fiber_refuses_external_adaptive_settings():
         _settings().validate_case(_arm(True, None))
 
 
+@pytest.mark.parametrize(
+    "split,grid,changes,reason",
+    [
+        (True, None, {}, "explicit grid"),
+        (False, None, {}, "explicit grid"),
+        (
+            True,
+            GRID,
+            {"mosaic_mc_sampling": "history", "mosaic_mc_fwhm_rad": 0.02},
+            "roll_sampling",
+        ),
+        (True, GRID, {"elastic_model": "mott"}, "elsepa"),
+    ],
+)
+def test_mapping_refuses_unsupported_fiber_reduction_before_transport(
+    monkeypatch, split, grid, changes, reason
+):
+    from pyrite.montecarlo.runner.streamed_scoring import streaming_refusal
+
+    case = {**_case(grid), **changes}
+    if split:
+        case["cone_split"] = POLICY.to_dict()
+    else:
+        case["line_roulette"] = LineRoulette(floor=0.5).to_dict()
+
+    def unexpected_transport(*args, **kwargs):
+        pytest.fail("unsupported fiber mapping reached transport")
+
+    monkeypatch.setattr(runner.case_driver, "simulate_trajectories", unexpected_transport)
+    with pytest.raises(ValueError, match=reason):
+        Case(**case)
+    with pytest.raises(ValueError, match=reason):
+        runner.run_case(case, transport_core="per-electron")
+    assert reason in streaming_refusal(case, live=True)
+    with pytest.raises(ValueError, match=reason):
+        run_case_streamed(case, 4, transport_core="per-electron")
+
+
 def test_history_reduction_refuses_grouped_flights_and_cascades():
     with pytest.raises(ValueError, match="ungrouped flights"):
         Case(**{**_arm(True, None, "roll"), "max_dE_frac": 0.01})
