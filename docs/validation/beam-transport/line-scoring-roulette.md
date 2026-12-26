@@ -418,14 +418,18 @@ recomputing the difference.
 | 300 keV, 2001–2512 | 004 | +2.80 ± 2.61 | +1.23 ± 4.73 |
 | 300 keV, 3001–7096 | 002 | +5.23 ± 1.11 | −1.81 ± 3.69 |
 | 300 keV, 3001–7096 | 004 | +7.67 ± 1.63 | +8.81 ± 5.86 |
+| 300 keV, 7101–9148 | 002 | +6.79 ± 1.16 | −3.38 ± 11.29 |
+| 300 keV, 7101–9148 | 004 | +9.64 ± 2.13 | −12.07 ± 31.22 |
 
 An additive check weights each bin’s intensity by squared distance from
 a fixed energy and integrates over the full reflection band. The reference
 energies are the frozen window midpoints, 1050 and 2025 eV at 30 keV and
 2475 and 4925 eV at 300 keV for 002 and 004 respectively. This second
-moment has units of integrated yield times eV². At 300 keV the three largest
-squared deviations accounted for 62–93% of the paired variance for 002
-and 93–98% for 004. In the 512-seed comparison, split minus analog
+moment has units of integrated yield times eV². In the first two 300 keV
+samples, the three largest squared deviations accounted for 62–93% of
+the paired variance for 002 and 93–98% for 004. The corresponding shares
+were 54% and 62% for seeds 3001–7096 and 98% and 99% for 7101–9148.
+In the 512-seed comparison, split minus analog
 002 yield was (7.24 ± 3.62) × 10⁻¹² in the pilot’s yield units.
 Three seeds supplied 84% of its paired variance. These sparse tails
 leave the cause of the width differences unresolved.
@@ -456,7 +460,7 @@ The first comparisons include the earlier stopping study’s holdouts.
 The 512-seed comparison used fresh seeds and a fixed count. None of
 these comparisons qualifies adaptive stopping or an equal-precision speedup.
 
-For the final two rows, run
+For seeds 3001–7096, run
 `pixi run --locked python -m checks.orientation_widths_1535 --paired --include-continuation run.json`
 on the output of 25643. This exploratory comparison reuses every seed,
 including the holdout. The shift in mean run widths persists. Pooling
@@ -466,8 +470,27 @@ fixed energies (yield times centroid offset) changed by
 $(-2.35 \pm 0.80)\times 10^{-8}$ for 002 and
 $(-0.885 \pm 0.325)\times 10^{-8}$ for 004 in yield times eV.
 Three seeds supplied 40% and 61% of those paired variances respectively.
-Neither equivalence nor a systematic intensity bias follows from these
-tail-sensitive comparisons.
+
+The final two rows use a separate fixed sample of 2048 seeds. The mean
+run width differences persisted, while both first moment differences
+changed sign. At the same fixed energies, split minus analog gave
+$(+3.17 \pm 3.79)\times 10^{-8}$ for 002 and
+$(+1.17 \pm 1.77)\times 10^{-8}$ for 004 in yield times eV. Seed 7141
+alone contributed 98% and 97% of the paired first moment variances.
+In its analog run, primary 32 supplied 70.2% of 002 yield and 75.7% of
+004 yield. Splitting stopped this primary at the cone event and retained
+no copies in the run. The two widths fell from 917.8 to 88.5 eV and
+from 1736.1 to 158.1 eV. These tail-sensitive samples establish neither
+intensity equivalence nor systematic bias.
+
+To reproduce the fixed comparison, run
+`python -m checks.orientation_roulette_1535 --energy-keV 300 --route joint --lines --histories 128 --seeds 256 --first-seed F --sha SHA --out FILE`
+on a remote CPU. Job 25732 used revision `9b1a6776cc93`. Give each task
+its own file and the full commit hash. Start at 7101 and increase the
+first seed by 256 for each of eight tasks. Pass the eight files together
+to `checks.orientation_widths_1535 --paired`. Add `--trace analog --seed 7141` or
+`--trace split --seed 7141` for the two replays. All 2048 seeds enter
+the estimates, including the seed selected for inspection.
 
 ## Independent verification of fixed-count orientations (#1535)
 
