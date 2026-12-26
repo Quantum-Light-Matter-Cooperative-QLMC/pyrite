@@ -341,8 +341,12 @@ class CxrSpectra:
             object.__setattr__(self, key, array)
 
 
-def _validate_collected_observations(aperture, finite_screen, transition):
+def _validate_collected_observations(aperture, finite_screen, transition, optical, spatial):
     """Check the separate aperture tallies and optical bands outside the spectral grid."""
+    if spatial is not None and spatial.optical is not optical:
+        raise ValueError("spatial and scalar results must share a single optical score")
+    if optical is not None and (aperture is not None or finite_screen is not None):
+        raise ValueError("cherenkov requires a single optical observation")
     if finite_screen is not None:
         from ..montecarlo.runner.finite_screen_emission import TransportedPlaneConvergence
 
@@ -456,21 +460,13 @@ class Result:
             raise TypeError("spatial must be a SpatialResult or None")
         if temporal is not None and not isinstance(temporal, TemporalIntensity):
             raise TypeError("temporal must be a TemporalIntensity or None")
-        _validate_collected_observations(aperture, finite_screen, transition)
+        _validate_collected_observations(aperture, finite_screen, transition, optical, spatial)
         if case is None or provenance is None:
             raise TypeError("Result requires case and provenance")
         if case.get("cherenkov") is not None or optical is not None:
-            from ._optical import validate_optical
+            from ._optical import validate_optical_spectra
 
-            validate_optical(
-                case,
-                optical,
-                components={
-                    "spec_transition": transition,
-                    "E_grid": cxr.incoherent.photon_energy_eV,
-                    "E_grid_brem": brem.photon_energy_eV,
-                },
-            )
+            validate_optical_spectra(case, optical, cxr, brem, dict(extras))
         for name, value in (
             ("cxr", cxr),
             ("brem", brem),

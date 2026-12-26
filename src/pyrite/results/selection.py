@@ -16,7 +16,7 @@ import numpy as np
 
 from .._spectral_components import cxr_spectrum
 from .._util.formatting import fmt_thickness
-from ._optical import require_matching_optical_case
+from ._optical import require_matching_optical_case, validate_optical
 
 
 # ---- record selection --------------------------------------------------------
@@ -275,6 +275,17 @@ def project_dataset(results, dataset):
     return slim_results(results, fields=list(keys))
 
 
+def _check_optical_merge(previous, incoming, force):
+    """An X-ray update must preserve the source and disjoint radiation support."""
+    case = incoming.get("case", {})
+    if previous is not None:
+        stored = previous.get("case", {})
+        require_matching_optical_case(stored, case)
+        validate_optical(stored, previous.get("optical"), components=previous)
+    if previous is not None or force:
+        validate_optical(case, incoming.get("optical"), components=incoming)
+
+
 def merge_dataset(local, incoming, dataset, force=False):
     """Overwrite ONLY ``dataset``'s record keys in ``local`` from ``incoming``,
     matched by (config name, E0), leaving the other dataset's arrays intact.
@@ -294,9 +305,7 @@ def merge_dataset(local, incoming, dataset, force=False):
     # the local optical output, which must still describe the same histories.
     for name, by_energy in incoming.items():
         for energy, record in by_energy.items():
-            previous = local.get(name, {}).get(energy)
-            if previous is not None:
-                require_matching_optical_case(previous.get("case", {}), record.get("case", {}))
+            _check_optical_merge(local.get(name, {}).get(energy), record, force)
     n_merged = n_skipped = 0
     for name, by_E in incoming.items():
         for E0, inc in by_E.items():

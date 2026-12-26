@@ -101,6 +101,10 @@ def test_simulate_separates_joint_and_calibrated_light(energy):
     with pytest.raises(ValueError, match="already includes"):
         replace(result, transition=result.cxr.incoherent)
     assert e[-1] < result.brem.photon_energy_eV[0]
+    edges = result.characteristic.bin_edges_eV.copy()
+    edges[0] = 3.0
+    with pytest.raises(ValueError, match="disjoint"):
+        replace(result, characteristic=replace(result.characteristic, bin_edges_eV=edges))
 
 
 def test_response_and_population_participate_in_source_identity():
@@ -131,6 +135,8 @@ def test_optical_refusal_precedes_transport(monkeypatch):
         (dict(E_grid_brem=np.array([2.0, 3.0])), "disjoint"),
         (dict(E_grid=np.array([2.0, 3.0])), "disjoint"),
         (dict(E_grid_line=np.array([3.0, 5.0])), "disjoint"),
+        (dict(E_grid_line=np.array([4.0, 8.0, 12.0])), "disjoint"),
+        (dict(E_grid=np.array([30.0, 100.0, 200.0])), "disjoint"),
         (dict(radiative_model="coupled"), "uncoupled"),
         (dict(Ne_brem=1), "equal fixed"),
     ]:
@@ -221,8 +227,17 @@ def test_export_scores_whole_passages_in_one_row_blocks(tmp_path):
         metadata = json.loads(str(data["metadata"]))
         assert metadata["optical"]["content_sha256"] == reference.optical["content_sha256"]
         assert metadata["case"]["cherenkov"] == scene.physics.cherenkov.to_record()
+        arrays = dict(data)
         for name in ("cherenkov_internal", "optical_joint", "collected"):
             np.testing.assert_array_equal(data[name], reference.optical[name])
+    from pyrite.montecarlo.trajectories import TrajectoryArtifactError
+
+    for name in ("characteristic_photon_energy_eV", "characteristic_bin_edges_eV"):
+        changed = arrays[name].copy()
+        changed[0] = 3.0
+        np.savez(target, **{**arrays, name: changed})
+        with pytest.raises(TrajectoryArtifactError, match="disjoint"):
+            score_saved(artifact, target, max_segments=1)
 
 
 def test_configured_sweep_and_model_identifiers():

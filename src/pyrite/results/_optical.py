@@ -49,7 +49,7 @@ def _validate_projections(case, optical, detector):
         raise ValueError("optical_detected disagrees with the calibrated optical response")
 
 
-def validate_optical(case, optical, *, components=None) -> None:
+def validate_optical(case, optical, *, components=None, spectral_axes=None) -> None:
     """Require a complete, compatible score exactly when the case selects it."""
     config = case.get("cherenkov")
     if config is None and optical is None:
@@ -58,7 +58,7 @@ def validate_optical(case, optical, *, components=None) -> None:
         raise ValueError("optical output and case cherenkov settings must both be present")
     from ..montecarlo.spectrum._cherenkov_accounting import require_optical_ownership
 
-    require_optical_ownership(case, components)
+    require_optical_ownership(case, components, spectral_axes=spectral_axes)
     try:
         digest = Cherenkov.from_record(config).digest
         _, detector = optical_inputs(config)
@@ -77,6 +77,25 @@ def validate_optical(case, optical, *, components=None) -> None:
         raise ValueError("invalid optical score metadata") from exc
     if checksum != optical.get("content_sha256"):
         raise ValueError("optical content checksum mismatch")
+
+
+def validate_optical_spectra(case, optical, cxr, brem, extras):
+    """Check a typed result against both node coordinates and declared bin edges."""
+    spectra = {"incoherent": cxr.incoherent, "coherent": cxr.coherent, "brem": brem, **extras}
+    validate_optical(
+        case,
+        optical,
+        components={
+            "spec_transition": extras["transition"],
+            "E_grid": cxr.incoherent.photon_energy_eV,
+            "E_grid_brem": brem.photon_energy_eV,
+        },
+        spectral_axes={
+            label: spectrum.bin_edges_eV
+            for label, spectrum in spectra.items()
+            if spectrum is not None and spectrum.bin_edges_eV is not None
+        },
+    )
 
 
 def _validate_spectra(optical):

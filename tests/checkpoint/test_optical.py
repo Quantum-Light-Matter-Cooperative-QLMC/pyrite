@@ -458,4 +458,26 @@ def test_optical_repairs_refuse_overlap_before_any_scoring():
         _plan_brem(records, request, False)
     with pytest.raises(ValueError, match="disjoint"):
         _plan_cxr(records, None, False, True, None, False, 0.5, False, 2.0, 3.0)
+    with pytest.raises(ValueError, match="disjoint"):
+        _plan_cxr(records, None, False, True, None, False, 4.0, False, 4.0, 16.0)
     _check(records["film"][230.0])
+
+
+@pytest.mark.parametrize("dataset", ["line", "brem"])
+@pytest.mark.parametrize("force", [True, False])
+def test_optical_merge_rejects_conflicting_arrays_before_mutation(dataset, force):
+    from pyrite.results import merge_dataset
+
+    local = {} if force else _records()
+    incoming = _records()
+    record = incoming["film"][230.0]
+    if dataset == "line":
+        record["spec_transition"] = np.ones_like(record["spec"])
+    else:
+        record["E_grid_brem"][0] = 3.0
+    with pytest.raises(ValueError, match="optical_joint"):
+        merge_dataset(local, incoming, dataset, force=force)
+    if force:
+        assert not local
+    else:
+        np.testing.assert_equal(local, _records())

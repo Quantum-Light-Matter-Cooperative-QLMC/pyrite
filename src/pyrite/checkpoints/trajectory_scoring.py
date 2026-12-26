@@ -312,6 +312,20 @@ def _optical_case_metadata(case):
     }
 
 
+def _export_axes(data, components):
+    """Check all independent X-ray supports before keeping a scored archive."""
+    if "transition" in components or "transition_density" in data:
+        raise ValueError("standalone transition radiation conflicts with optical_joint")
+    axes = {}
+    for name, component in components.items():
+        key = name + "_photon_energy_eV"
+        axes[key] = data[key]
+        key = name + "_bin_edges_eV"
+        if component["sampling"] == "bin-mean" or key in data:
+            axes[key] = data[key]
+    return axes
+
+
 def _check_optical_export(artifact: TrajectoryArtifact, target: Path) -> None:
     """Validate the independent score before keeping a previous replay."""
     try:
@@ -324,16 +338,8 @@ def _check_optical_export(artifact: TrajectoryArtifact, target: Path) -> None:
                 raise ValueError("different trajectory")
             score = {**metadata["optical"], "energy_eV": data["optical_energy_eV"]}
             score.update({key: data[key] for key in OPTICAL_SPECTRA})
-            if "transition" in metadata["components"] or "transition_density" in data:
-                raise ValueError("standalone transition radiation conflicts with optical_joint")
-            grids = {name: data[name + "_photon_energy_eV"] for name in metadata["components"]}
             validate_optical(
-                artifact.case,
-                score,
-                components={
-                    "E_grid": grids.get("cxr_incoherent"),
-                    "E_grid_brem": grids.get("brem"),
-                },
+                artifact.case, score, spectral_axes=_export_axes(data, metadata["components"])
             )
     except (BadZipFile, OSError, EOFError, KeyError, TypeError, ValueError) as error:
         raise TrajectoryArtifactError(

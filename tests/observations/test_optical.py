@@ -27,6 +27,15 @@ def test_optical_window_keeps_native_factors_and_calibration(tmp_path, result):
         assert result.spatial is not None
         assert result.spatial.detector.pixels is None
         assert result.spatial.optical is result.optical
+        with pytest.raises(ValueError, match="already includes"):
+            replace(result.spatial, transition=result.spatial.cxr)
+        with pytest.raises(ValueError, match="single optical"):
+            replace(result, spatial=replace(result.spatial, optical=None))
+        characteristic = result.spatial.characteristic
+        edges = characteristic.bin_edges_eV.copy()
+        edges[0] = 2.0
+        with pytest.raises(ValueError, match="disjoint"):
+            replace(result.spatial, characteristic=replace(characteristic, bin_edges_eV=edges))
         with pytest.raises(ValueError, match="acquisition"):
             result.acquire(pixels=[(0, 0)])
     else:

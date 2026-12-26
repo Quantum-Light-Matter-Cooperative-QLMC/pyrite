@@ -129,7 +129,7 @@ def _readout(results):
     config = None
     for record in records(results):
         case, score = record["case"], record.get("optical")
-        validate_optical(case, score)
+        validate_optical(case, score, components=record)
         if score is None:
             raise ValueError("checkpoint does not contain an optical measurement")
         if config is None:

@@ -51,12 +51,18 @@ def _require_joint_ownership(
 
 def _grid_support(encoded, name):
     grid = decode_energy_grid(encoded)
+    if name in ("E_grid", "E_grid_line"):
+        # The characteristic source uses bin means, so its first bin can
+        # extend into the optical band even when every centre lies above it.
+        from ._characteristic_profiles import _energy_bin_edges_and_widths
+
+        grid, _ = _energy_bin_edges_and_widths(grid)
     if grid.ndim != 1 or grid.size < 2 or not np.isfinite(grid).all() or np.any(np.diff(grid) <= 0):
         raise ValueError(f"optical_joint requires resolved increasing {name}")
     return float(grid[0]), float(grid[-1])
 
 
-def require_optical_ownership(case, components=None, *, require_grids=False):
+def require_optical_ownership(case, components=None, *, require_grids=False, spectral_axes=None):
     """Enforce one source on declared and materialized grids, including repairs.
 
     A joined checkpoint may have a transition companion even when the
@@ -65,14 +71,12 @@ def require_optical_ownership(case, components=None, *, require_grids=False):
 
     Validation: cherenkov-tr-component-accounting
     """
-    if case.get("cherenkov") is None:
-        return
     components = {} if components is None else components
     transition = (
         case.get("transition_radiation") is not None
         or components.get("spec_transition") is not None
     )
-    bands = {}
+    bands = {name: _grid_support(axis, name) for name, axis in (spectral_axes or {}).items()}
     for key in ("E_grid_line", "E_grid_brem", "E_grid"):
         if case.get(key) is not None or (require_grids and key != "E_grid"):
             bands[key] = _grid_support(case.get(key), key)
