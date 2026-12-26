@@ -37,7 +37,10 @@ from pyrite.montecarlo.spectrum._cherenkov_accounting import (
     _joint_face_spectrum,
     _lossless_film_bound_eV,
 )
-from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import _lossless_disk_bound_eV
+from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import (
+    _lossless_disk_bound_eV,
+    _screened_disk_passages,
+)
 from pyrite.montecarlo.spectrum._cherenkov_field import _joint_slab_field
 from pyrite.montecarlo.spectrum._cherenkov_guided import _guided_spectrum
 from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
@@ -674,7 +677,9 @@ def _constant_faces(logs, seed, medium):
     """Reconstruct the same six complete crossings as the pinned Maxwell logs."""
     _, segments = _silica_pass(0.001, 6, seed=seed)
 
-    paths = [_passage_rows(segments, segments["electron_id"] == i) for i in range(6)]
+    paths = _screened_disk_passages(
+        segments, medium, n_incident=6, thickness_mm=0.001, radius_mm=0.002
+    )
 
     def spectrum(path, n_cos, n_phi):
         return _joint_face_spectrum(

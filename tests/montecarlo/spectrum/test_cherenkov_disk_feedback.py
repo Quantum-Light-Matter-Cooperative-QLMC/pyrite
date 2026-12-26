@@ -12,7 +12,10 @@ import numpy as np
 import pytest
 
 from pyrite.materials.crystal import HC_EV_ANG
-from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import _lossless_disk_bound_eV
+from pyrite.montecarlo.spectrum._cherenkov_disk_feedback import (
+    _lossless_disk_bound_eV,
+    _screened_disk_passages,
+)
 from pyrite.montecarlo.transport.events import EVENT_EXIT_BOTTOM
 from tests.montecarlo.spectrum.test_cherenkov_accounting import _lossless_silica
 from tests.montecarlo.spectrum.test_cherenkov_slab import _medium
@@ -139,3 +142,56 @@ def test_packet_filter_majorizes_every_in_band_frequency(duration, coefficients,
         assert 2 * pi / duration * (a @ a) < 11.631
         assert 2 * pi / duration * np.sum((h * a) ** 2) < 1612.62
     assert 2 * pi / duration * np.sum((a / h) ** 2) < (0.14277 if duration == 2 else 0.18777)
+
+
+def _screen_population(segments, count):
+    return _screened_disk_passages(
+        segments, _constant_disk(), n_incident=count, thickness_mm=0.001, radius_mm=0.002
+    )
+
+
+def test_batch_screen_preserves_complete_histories_before_scoring():
+    _, segments = _silica_pass(0.001, 6, seed=29)
+    count = len(segments["electron_id"])
+    shuffled = {
+        key: value[::-1] if getattr(value, "shape", ())[:1] == (count,) else value
+        for key, value in segments.items()
+    }
+    paths = _screen_population(shuffled, 6)
+    assert len(paths) == 6
+    for primary, path in enumerate(paths):
+        assert np.all(path["electron_id"] == primary)
+        expected = segments["t_start_ang"][segments["electron_id"] == primary]
+        np.testing.assert_array_equal(np.sort(path["t_start_ang"]), np.sort(expected))
+    for bad in (5, 7, True, 6.5):
+        with pytest.raises(ValueError, match="incident"):
+            _screen_population(segments, bad)
+    # Reordering or concatenating captures cannot hide unsupported rows.
+    malformed = dict(shuffled, E_end_keV=shuffled["E_end_keV"][:-1])
+    with pytest.raises(ValueError, match="E_end_keV"):
+        _screen_population(malformed, 6)
+    missing = dict(shuffled, electron_id=shuffled["electron_id"] % 5)
+    with pytest.raises(ValueError, match="incident"):
+        _screen_population(missing, 6)
+    with pytest.raises(ValueError, match="grooved"):
+        _screen_population(dict(shuffled, vacuum_elec_id=np.array([1])), 6)
+
+
+def test_batch_refuses_low_loss_even_when_average_would_pass():
+    # Mean continuous loss 500 eV would hide the 400 eV crossing.
+    first, last = _path(loss=0.6), _path(loss=0.4)
+    batch = {name: np.concatenate([first[name], last[name]]) for name in first}
+    batch["electron_id"][1] = 1
+    with pytest.raises(ValueError, match=r"electron_id=1: .*feedback"):
+        _screen_population(batch, 2)
+
+
+def test_screen_refuses_population_with_unsupported_deflections(record_property):
+    _, segments = _silica_pass(0.001, 256, seed=29)
+    assert segments["n_transmitted"] == 256
+    outside = np.linalg.norm(segments["v_hat"][:, :2], axis=1) > 0.07
+    refused = np.unique(segments["electron_id"][outside])
+    record_property("outside_direction_limit", len(refused))
+    assert 0 < len(refused) < 256
+    with pytest.raises(ValueError, match=rf"electron_id={refused[0]}: .*direction"):
+        _screen_population(segments, 256)

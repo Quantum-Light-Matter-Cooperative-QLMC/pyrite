@@ -86,3 +86,77 @@ def _lossless_disk_bound_eV(
         min_kinetic_eV=minimum,
         max_photon_eV=medium.band_eV[1],
     )
+
+
+def _screened_disk_passages(
+    segments: Mapping[str, Any],
+    medium: CherenkovMedium,
+    *,
+    n_incident: int,
+    thickness_mm: float,
+    radius_mm: float,
+) -> list[dict[str, np.ndarray]]:
+    """Check every primary before returning any CPU rows for optical scoring.
+
+    Apply the Poynting bound in _lossless_disk_bound_eV per passage.
+    Never discard an outlying path or offset it with another primary's
+    soft loss. Require local, zero-based history IDs in this batch.
+    Passing this energy screen gives no detector accuracy guarantee.
+
+    Validation: cherenkov-disk-feedback
+    """
+    ids = np.asarray(segments.get("electron_id"))
+    if (
+        isinstance(n_incident, bool)
+        or not isinstance(n_incident, (int, np.integer))
+        or ids.ndim != 1
+        or ids.dtype.kind not in "iu"
+        or not 0 < n_incident <= ids.size
+        or segments.get("Ne", n_incident) != n_incident
+    ):
+        raise ValueError("expected a positive incident count and integer electron_id rows")
+    order = np.argsort(ids, kind="stable")
+    sorted_ids = ids[order]
+    starts = np.flatnonzero(sorted_ids[1:] != sorted_ids[:-1]) + 1
+    if sorted_ids[0] != 0 or not np.array_equal(sorted_ids[starts], np.arange(1, n_incident)):
+        raise ValueError("expected every incident electron_id from zero through n_incident - 1")
+    vacuum = segments.get("vacuum_elec_id")
+    if vacuum is not None and np.size(vacuum):
+        raise ValueError("grooved transport is outside the disk contract")
+    if segments.get("secondary_tracks") is not None:
+        raise ValueError("disk feedback requires primary-only transport")
+
+    # Validate row shapes before slicing. A malformed field must never
+    # silently disappear just because its leading dimension differs.
+    fields = {}
+    for key in (
+        "electron_id",
+        "layer",
+        "event_kind",
+        "t_start_ang",
+        "r_mid",
+        "v_hat",
+        "L_ang",
+        "E_start_keV",
+        "E_end_keV",
+        "track_id",
+        "generation",
+        "channeling_zone",
+    ):
+        if key in ("track_id", "generation", "channeling_zone") and segments.get(key) is None:
+            continue
+        values = np.asarray(segments.get(key))
+        expected = (ids.size, 3) if key in ("r_mid", "v_hat") else ids.shape
+        if values.shape != expected:
+            raise ValueError(f"expected {key} rows of shape {expected}")
+        fields[key] = values
+
+    paths = []
+    for primary, indices in enumerate(np.split(order, starts)):
+        path = {key: values[indices] for key, values in fields.items()}
+        try:
+            _lossless_disk_bound_eV(path, medium, thickness_mm=thickness_mm, radius_mm=radius_mm)
+        except ValueError as exc:
+            raise ValueError(f"electron_id={primary}: {exc}") from exc
+        paths.append(path)
+    return paths

@@ -367,3 +367,23 @@ The film faces plus guided energy differed from total disk energy by
 feedback check. Endpoint agreement in these windows gives no
 interpolation guarantee for a resonant field, other path populations
 or rectangular sidewalls.
+
+## Population coverage
+
+A separate seed-29 CPU sample used 256 incident 230 keV electrons in
+1 µm of silica with the same screened Rutherford transport and FP64
+midpoint settings. All 256 crossed the slab. Of these, 85 had at least
+one row outside the transverse direction limit of 0.07. The other 171
+passed the energy screen at index 1.46. The transport draws depend on
+batch size, so the six-path comparisons above cannot establish coverage
+for this population.
+
+`_screened_disk_passages` requires all local incident IDs and applies
+the bound to each complete primary before returning any paths for
+scoring. It refuses the entire batch on a failure, identifying the
+offending ID. Averaging the losses first could hide an unsupported
+passage. Dropping failed paths would change the sampled population.
+An out-of-domain path has unknown emitted energy, even if the other
+paths pass. Reproduce the population check with
+`test_screen_refuses_population_with_unsupported_deflections` in
+`tests/montecarlo/spectrum/test_cherenkov_disk_feedback.py`.

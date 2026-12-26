@@ -470,6 +470,12 @@ def test_screened_constant_disk_against_bent_maxwell(record_property):
 def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, tmp_path, endpoint):
     revision = study._CONSTANT_REVISION if endpoint is None else study._ENDPOINT_REVISION
 
+    # Reuse the same transport in all malformed-log cases. Only the
+    # tampered records should vary across repeated validation attempts.
+    seed, medium = study._constant_inputs(endpoint)
+    capture = study._silica_pass(0.001, 6, seed=seed)
+    monkeypatch.setattr(study, "_silica_pass", lambda *args, **kwargs: capture)
+
     def replay(paths):
         return study.constant_disk_report(paths, endpoint=endpoint)
 
@@ -501,6 +507,7 @@ def test_constant_replay_checks_response_bound_and_complete_pairs(monkeypatch, t
         paths.append(path)
 
     report = replay(paths)
+    assert report["seed"] == seed and report["medium_digest"] == medium.digest
     np.testing.assert_allclose(report["joint_over_disk"]["mean_percent"], [1, -1])
     comparison = report["hemispheres"]
     assert comparison["columns"] == ["downstream", "upstream"]
