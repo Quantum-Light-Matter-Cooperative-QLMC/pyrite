@@ -133,13 +133,13 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `cherenkov-bent-disk`
 
 - **Claim:** Matching cylindrical Fourier harmonics of the tangential Maxwell fields at the faces of a finite dielectric disk gives signed downstream window spectra and both radiated hemisphere energy spectra for a bent crossing.
-- **Code:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::_bent_disk`
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::_bent_disk`, `montecarlo/runner/cherenkov_emission.py::_require_window_path`
 - **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [Weyl synthesis](radiation-physics/cherenkov-sommerfeld-plane.md).
 - **Status:** anchored
 - **Assumptions:** Real scalar index, nonmagnetic 1 µm disk in vacuum. Centered forward primary with straight exterior legs. Subtract the respective uniform charge field at each face.
 - **Checks:** Uniform vacuum cancellation, vacuum kink, mirror symmetry and straight crossing against the staggered Maxwell disk.
-- **Anchor:** Vacuum bend endpoint energy and axial Maxwell window in `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`, transported extremum in `tests/checks/test_cherenkov_rectangle_692.py`.
-- **Notes:** [Mode matching](radiation-physics/cherenkov-bent-disk.md). Truncated numerical study, no bound on discretization error.
+- **Anchor:** Vacuum bend endpoint energy and axial Maxwell window in `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`, transported extrema in `tests/checks/test_cherenkov_rectangle_692.py::test_wide_window_extrema_against_finite_disk`.
+- **Notes:** [Mode matching](radiation-physics/cherenkov-bent-disk.md). For the fixed-index windows the production screen requires transverse direction cosine at most 0.30 and radial displacement at most 0.20 µm. Truncated numerical study, no bound on discretization error.
 
 ## `cherenkov-guided-spectrum`
 

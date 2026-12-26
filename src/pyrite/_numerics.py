@@ -342,6 +342,7 @@ class Physics:
         Directional spectra remain per steradian; aperture counts are not added
         to them. Full-track validation and pixel response remain open.
 
+    Validation: cherenkov-tr-component-accounting
     Validation: bote-salvat-ionization-backend
     """
 
