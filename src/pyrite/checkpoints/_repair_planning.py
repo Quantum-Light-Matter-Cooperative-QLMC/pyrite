@@ -6,6 +6,7 @@ import numpy as np
 
 from .._energy_grid_encoding import decode_energy_grid, encode_energy_grid
 from ..montecarlo.case import refuse_axial_channeling
+from ..results._optical import validate_optical
 
 #: Value of the ``line_profile``/``brem_profile`` case stamps a profile-aware
 #: recompute writes. Frozen legacy vocabulary (the retired tier name), kept so
@@ -156,6 +157,13 @@ def _brem_target(r, request):
     return _validate_grid(E_brem, "brem grid"), updates
 
 
+def _check_optical_target(case, key, grid):
+    if case.get("cherenkov") is not None:
+        from ..montecarlo.spectrum._cherenkov_accounting import require_optical_ownership
+
+        require_optical_ownership(case, {key: grid})
+
+
 def _plan_brem(results, request, only_nonfinite):
     todo = []
     skipped = 0
@@ -163,11 +171,19 @@ def _plan_brem(results, request, only_nonfinite):
         _validate_grid(request.target_nodes, "brem_nodes", minimum=2)
     for records in results.values():
         for record in records.values():
-            refuse_axial_channeling(record["case"])
+            case = record["case"]
+            refuse_axial_channeling(case)
+            validate_optical(case, record.get("optical"), components=record)
+            if case.get("cherenkov") is not None and request.ne_brem not in (None, case["Ne"]):
+                raise ValueError(
+                    "cannot change the brem history count for an optical case. "
+                    "Rerun the full case to score the new charged histories."
+                )
             if only_nonfinite and _brem_at_target(record, request):
                 skipped += 1
                 continue
             grid, updates = _brem_target(record, request)
+            _check_optical_target(case, "E_grid_brem", grid)
             todo.append((record, grid, updates))
     return todo, skipped
 
@@ -260,6 +276,12 @@ def _plan_cxr(
         for record in records.values():
             case = record["case"]
             refuse_axial_channeling(case)
+            validate_optical(case, record.get("optical"), components=record)
+            if case.get("cherenkov") is not None and cxr_ne is not None and cxr_ne != case["Ne"]:
+                raise UnsupportedRelineError(
+                    "cannot reline with a different Ne for an optical case. "
+                    "Rerun the full case to score the new charged histories."
+                )
             target = _validate_grid(
                 _target_cxr_grid(
                     sweep,
@@ -271,6 +293,7 @@ def _plan_cxr(
                 ),
                 "line grid",
             )
+            _check_optical_target(case, "E_grid", target)
             if (
                 only_stale
                 and not redo_all

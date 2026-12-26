@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
 from .crystal import HC_EV_ANG
 
@@ -392,6 +391,8 @@ def _refractiveindex_nk(
     temperature_K: float | None,
 ) -> OpticalResponse:
     """Load one pinned, hash-verified refractiveindex.info tabulated-nk record."""
+    import yaml
+
     path = Path(__file__).parents[1] / "data" / "optical" / filename
     raw = path.read_bytes()
     if sha256(raw).hexdigest() != digest:

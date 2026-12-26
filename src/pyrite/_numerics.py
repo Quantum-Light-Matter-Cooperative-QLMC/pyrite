@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import numpy as np
 
+from ._cherenkov_config import Cherenkov
 from ._cxr_reflections import CxrReflections as CxrReflections
 from ._cxr_reflections import MosaicRoute as MosaicRoute
 from ._cxr_source import validate_cxr_source
@@ -330,6 +331,9 @@ class Physics:
         Keyword-only three-component Pint length quantity or ``None``, mutually
         exclusive with ``transition_lattice_origin_ang``; reads back in Å.
 
+    cherenkov
+        Experimental :class:`~pyrite.config.Cherenkov` finite disk measurement.
+        Disabled by default. Requires uncoupled transport and no separate TR or CXR.
     photon_transport
         ``None`` (default) leaves straight-ray spectra and identities unchanged.
         A :class:`~pyrite.PhotonTransport` adds a separate ordinary-hit aperture
@@ -338,6 +342,7 @@ class Physics:
         Directional spectra remain per steradian; aperture counts are not added
         to them. Full-track validation and pixel response remain open.
 
+    Validation: cherenkov-tr-component-accounting
     Validation: bote-salvat-ionization-backend
     """
 
@@ -363,6 +368,7 @@ class Physics:
     mixed_c2: float | None = None
     mixed_max_step_um: float | None = None
     cxr_source: Literal["mc", "none"] | None = "mc"
+    cherenkov: Cherenkov | None = None
 
     def __init__(
         self,
@@ -389,6 +395,7 @@ class Physics:
         mixed_max_step_um: float | None = None,
         cxr_source: Literal["mc", "none"] | None = "mc",
         *,
+        cherenkov: Cherenkov | None = None,
         inelastic_cutoff: object = UNSET,
         secondary_threshold: object = UNSET,
         radiative_cutoff: object = UNSET,
@@ -506,6 +513,19 @@ class Physics:
             object.__setattr__(self, "brem_source", "none")
         if self.brem_source not in {"mc", "external", "none"}:
             raise ValueError("brem_source must be 'mc', 'external', None, or 'none'")
+        if self.cherenkov is not None:
+            if not isinstance(self.cherenkov, Cherenkov):
+                raise TypeError("cherenkov must be pyrite.config.Cherenkov or None")
+            if self.transition_radiation != "none":
+                raise ValueError("optical_joint already includes planar-stack transition radiation")
+            if self.cxr_source not in ("none", None) or self.radiative_model != "uncoupled":
+                raise ValueError(
+                    "optical_joint requires cxr_source='none' and radiative_model='uncoupled'"
+                )
+            if self.photon_transport is not None or self.brem_source == "external":
+                raise ValueError(
+                    "optical_joint excludes photon transport and external bremsstrahlung"
+                )
         validate_cxr_source(self)
         self.validate_transport("midpoint")
 

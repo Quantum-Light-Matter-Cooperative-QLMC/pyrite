@@ -225,6 +225,18 @@ def test_checker_catches_renamed_commands_and_removed_flags(body: str, expected_
     assert expected_fragment in errors[0]
 
 
+@pytest.mark.parametrize("root", ["--root captures", "--root=captures"])
+def test_checker_resolves_trajectory_group_before_pull_options(root):
+    command = f"pyrite remote trajectories {root}"
+    assert check_bash_block(_synthetic_block(f"{command} pull STEM --target lab --yes")) == []
+    errors = check_bash_block(_synthetic_block(f"{command} pull STEM --typo"))
+    assert len(errors) == 1
+    assert "unknown option '--typo' for `pyrite remote trajectories pull`" in errors[0]
+    errors = check_bash_block(_synthetic_block(f"{command} unknown"))
+    assert len(errors) == 1
+    assert "unknown subcommand 'unknown'" in errors[0]
+
+
 def test_checker_stops_option_checks_at_double_dash():
     clean = _synthetic_block("pyrite-dev performance capture p --ncu -- -m pkg.mod --n 3")
     bad = _synthetic_block("pyrite-dev performance capture p --bogus -- -m pkg.mod")

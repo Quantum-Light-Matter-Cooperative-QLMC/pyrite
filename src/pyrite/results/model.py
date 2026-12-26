@@ -341,8 +341,12 @@ class CxrSpectra:
             object.__setattr__(self, key, array)
 
 
-def _validate_collected_observations(aperture, finite_screen, transition):
+def _validate_collected_observations(aperture, finite_screen, transition, optical, spatial):
     """Check the separate aperture tallies and optical bands outside the spectral grid."""
+    if spatial is not None and spatial.optical is not optical:
+        raise ValueError("spatial and scalar results must share a single optical score")
+    if optical is not None and (aperture is not None or finite_screen is not None):
+        raise ValueError("cherenkov requires a single optical observation")
     if finite_screen is not None:
         from ..montecarlo.runner.finite_screen_emission import TransportedPlaneConvergence
 
@@ -370,6 +374,7 @@ class Result:
         ├── characteristic      SpectralDensity | None   atomic lines, CXR grid
         ├── channeling          SpectralDensity | None   planar CR, CXR grid
         ├── transition          SpectralDensity | None   transition radiation, CXR grid
+        ├── optical             joint film and finite window, separate eV grid | None
         ├── finite_screen       optical collection | None   photons per eV per pulse
         ├── brem                SpectralDensity  continuum, own wider grid
         ├── scene, numerics     what you asked for (shortcuts into provenance)
@@ -397,6 +402,8 @@ class Result:
     """Planar channeling radiation on the CXR grid (ADR-0018), or ``None`` when off."""
     transition: SpectralDensity | None
     """Planar-stack transition radiation on the CXR grid (#103), or ``None`` when off."""
+    optical: dict[str, Any] | None
+    """Independent optical grid, three photon densities and calibrated pulse readout."""
     finite_screen: TransportedPlaneConvergence | None
     """Experimental transient PEC band and refinement report, excluded from spectral sums."""
     temporal: TemporalIntensity | None
@@ -424,6 +431,7 @@ class Result:
         provenance: Mapping[str, Any],
         spatial: SpatialResult | None = None,
         aperture: ApertureResult | None = None,
+        optical: dict[str, Any] | None = None,
         finite_screen: TransportedPlaneConvergence | None = None,
     ) -> None:
         if not isinstance(cxr, CxrSpectra) or not isinstance(brem, SpectralDensity):
@@ -452,9 +460,13 @@ class Result:
             raise TypeError("spatial must be a SpatialResult or None")
         if temporal is not None and not isinstance(temporal, TemporalIntensity):
             raise TypeError("temporal must be a TemporalIntensity or None")
-        _validate_collected_observations(aperture, finite_screen, transition)
+        _validate_collected_observations(aperture, finite_screen, transition, optical, spatial)
         if case is None or provenance is None:
             raise TypeError("Result requires case and provenance")
+        if case.get("cherenkov") is not None or optical is not None:
+            from ._optical import validate_optical_spectra
+
+            validate_optical_spectra(case, optical, cxr, brem, dict(extras))
         for name, value in (
             ("cxr", cxr),
             ("brem", brem),
@@ -470,6 +482,7 @@ class Result:
             ("spatial", spatial),
             ("aperture", aperture),
             ("finite_screen", finite_screen),
+            ("optical", optical),
         ):
             object.__setattr__(self, name, value)
 
@@ -800,7 +813,10 @@ class Result:
 
         scene = self.provenance.scene
         spatial = "—" if self.spatial is None else f"{self.spatial.shape} pixels"
-        return [
+        kind = "per-pixel factors"
+        if self.spatial is not None and self.optical is not None:
+            spatial, kind = "one optical window", "finite, unpixelated acceptance"
+        rows = [
             ("cxr.incoherent", grid(self.cxr.incoherent), "incoherent PXR/CBS"),
             ("cxr.coherent", grid(self.cxr.coherent), "coherent PXR/CBS"),
             ("characteristic", grid(self.characteristic), "atomic lines, CXR grid"),
@@ -822,8 +838,25 @@ class Result:
             ),
             ("case", f"Case, {len(self.case)} keys", "low-level transport input"),
             ("provenance", f"{len(self.provenance)} keys", "identity, models, diagnostics, env"),
-            ("spatial", spatial, "per-pixel factors"),
+            ("spatial", spatial, kind),
         ]
+        if self.optical is not None:
+            voltage = self.optical["optical_detected"]["reported_voltage_v"]
+            rows.extend(
+                [
+                    (
+                        "optical",
+                        "33 pts, 1.5–3 eV",
+                        "internal diagnostic and joint film estimate per primary",
+                    ),
+                    (
+                        "optical_detected",
+                        f"{voltage:.6g} V",
+                        "reported pulse voltage after finite acceptance",
+                    ),
+                ]
+            )
+        return rows
 
     def __repr__(self) -> str:
         digest = self.provenance.identity_digest

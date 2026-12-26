@@ -107,7 +107,11 @@ def adapt_configured_sweep(old_sweep: Any, settings: Any) -> Sweep:
 
 def physics_from_legacy(settings: Any) -> Physics:
     """Resolve profile model choices to the public physics owner."""
+    from .._cherenkov_config import Cherenkov
+
+    record = getattr(settings, "cherenkov", None)
     return Physics(
+        cherenkov=None if record is None else Cherenkov.from_record(record),
         emission=_emission_selection(getattr(settings, "emission", "incoherent")),
         brem_source=getattr(settings, "brem_source", "mc"),
         cxr_source=getattr(settings, "cxr_source", "mc"),

@@ -34,11 +34,13 @@ def directional_outputs(case, transport, n_hats, spectrum) -> dict[str, Any]:
     pipeline passes its recovery policy).
     """
     from ..case import refuse_axial_directions
+    from .cherenkov_emission import cached_optical
     from .dtr_emission import dtr_scoring_case
     from .photon_aperture import cached_photon_aperture
 
     refuse_axial_directions(case)
     cached_photon_aperture(case, transport)
+    cached_optical(case, transport)
     directions = validated_directions(n_hats)
     E_grid, grid_record = resolve_observation_cxr_grid(
         case,

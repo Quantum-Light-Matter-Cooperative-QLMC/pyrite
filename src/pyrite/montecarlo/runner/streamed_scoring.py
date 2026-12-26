@@ -62,6 +62,7 @@ STREAM_REFUSED_KEYS = (
 #: Cascades stream since #923; non-windowed ``line_grid_policy`` grids since
 #: #1001; adaptive electron counts since #1280 (:func:`adaptive_refusal`).
 LIVE_STREAM_REFUSED_KEYS = (
+    "cherenkov",
     "transition_radiation",
     "_diagnostic_line_grid",
     "channeling",

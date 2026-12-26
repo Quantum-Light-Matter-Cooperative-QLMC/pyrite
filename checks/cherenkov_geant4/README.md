@@ -1,4 +1,4 @@
-# Bulk Cherenkov yield against Geant4 (issue #587)
+# Bulk Cherenkov yield against Geant4 (issues #587, #692)
 
 An opt-in independent reference for the `frank-tamm-homogeneous-dielectric`
 ledger claim: Geant4 11.4.2 `G4Cerenkov` photons from a single charged
@@ -67,3 +67,44 @@ Results (job 2280, 2026-10-23):
 integral of the interpolated index by well under 1e-5, below the statistical
 precision. Constant-index cases put every photon in one 0.1° angle bin, so
 their angle check is a cone-position check only.
+
+## Slowing electron (issue #692)
+
+`silica_e_stop` anchors the `cherenkov-track-integration` claim: 1 MeV e-
+into 5 mm of `G4_SILICON_DIOXIDE` at the fused-silica density 2.20 g/cm³
+(the optional 12th argument of `cherenkov`), Malitson index, 4,000 events,
+seed 58705, same physics list, limits and band. The primary slows down and
+stops (or backscatters), so speed changes along the track and the
+dispersive threshold is crossed inside steps. Each step line also records
+the pre- and post-step beta. `compare.py reduce` keeps every step with
+pre-step beta above 0.6 (no step below can radiate in band; the reduction
+checks that none did) in `reference/silica_e_stop.npz`: float32 pre/post
+beta, length and photon count, plus the index table and energy histogram.
+`tests/montecarlo/spectrum/test_cherenkov_track_geant4_reference.py`
+applies `row_cherenkov_yield` to the same steps, with kinetic energy linear
+between the pre and post points and the same linear index.
+
+Results (qlmc-queen job 22911, 2026-12-13; Geant4 11.4.2 conda-forge build):
+
+| Quantity | Geant4 | PyRITE on the same steps | Agreement |
+|---|---:|---:|---|
+| Photons, 1.5–5.9 eV | 544,103 | 544,807 | ratio 0.99871, z = −0.95 |
+| Energy spectrum | 88 bins | | reduced chi-square 1.13 |
+| Steps straddling the in-band threshold (32,387) | 709 | 744 | z = −1.29 |
+
+`G4Cerenkov` evaluates each step at the step-mean beta. On these steps that
+rule gives 0.99965 of the exact linear-gamma integral, below the 0.14 %
+statistical precision. A Geant4 step's post point includes any discrete
+loss at its end, so both sides interpolate across it. This compares the
+integration on identical steps, not the tracking.
+
+Native transport comparison (evidence only, not a test): PyRITE transport
+of the same beam into catalog `sio2` (`E_cut_keV=50`, uncoupled radiative,
+continuous inelastic loss, no secondaries), scored with
+`cherenkov_track_source`, gives 133.52 ± 0.17 photons per incident electron
+(1,600 electrons in four seeded batches, Malitson index; 133.50 with the
+pinned Franta response). Geant4 gives 136.03, so PyRITE is 1.8 % lower.
+PyRITE backscatters 6.6 % of the electrons. A history fully stopped under
+PyRITE's CSDA stopping would give 135.37. Stopping, multiple scattering and
+backscatter differ between the codes, so this difference is a
+transport-model difference rather than a check of the source.

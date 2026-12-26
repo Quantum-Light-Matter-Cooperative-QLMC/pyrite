@@ -10,8 +10,10 @@ myst:
 
 **PyRITE (`pyrite-mc`)** models electron transport in crystalline and amorphous
 solids, PXR and coherent bremsstrahlung (CBS), transition radiation, characteristic radiation,
-and standard bremsstrahlung. Cherenkov and channeling radiation are under
-active development.
+and standard bremsstrahlung. An experimental
+[Cherenkov workflow](guides/cherenkov-observation.md) predicts the calibrated
+optical pulse from a restricted silica disk geometry. Channeling radiation
+is under active development.
 
 It is research software under active development: read the
 [capabilities and limitations](physics/capabilities.md) and

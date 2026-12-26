@@ -7,6 +7,10 @@ images. This recipe assumes a physical beam and target are already configured.
 For filter attenuation, Timepix response and band signal-to-background estimates,
 continue with [Will the PXR line survive my detector?](../notebooks/designing/15-pxr-signal-background.ipynb).
 
+For an isolated optical pulse through a single window, use the
+[Cherenkov observation guide](cherenkov-observation.md). It uses a separate
+calibration and has no pixel-count acquisition.
+
 ## Configure and acquire
 
 1. Construct a `PlanarDetector` with a `PlanarPose` and `PixelGrid`, and put it

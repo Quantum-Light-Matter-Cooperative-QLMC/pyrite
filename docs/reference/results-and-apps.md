@@ -32,6 +32,10 @@ records by case fields before plotting a larger sweep.
 | `brem.h5` | Bremsstrahlung continuum |
 | `characteristic.h5` | `spec_characteristic` on the fine line grid |
 | `channeling.h5` | Optional `spec_channeling` on the fine line grid |
+| `optical.h5` | Optional [disk measurement](../repo-design/storage/result-schema.md#optical-measurement) on its own 1.5–3 eV grid |
+
+Use `pyrite checkpoint cherenkov STEM` for the calibrated optical signal.
+The internal, downstream and window yields stay separate from X-ray totals.
 
 Loaded records keep `spec`, optional `spec_coherent`, `spec_characteristic`,
 optional `spec_channeling` and `brem` separately; no component includes another.

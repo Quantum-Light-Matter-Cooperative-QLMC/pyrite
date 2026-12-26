@@ -29,6 +29,7 @@ Commands:
   archive    Manage the long-term checkpoint shelf.
   list       List active local checkpoints.
   aperture   Read photon aperture histograms.
+  cherenkov  Read optical spectra and calibrated pulse measurements.
   gc         Reclaim records obsolete under current scan profiles.
   rm         Delete local datasets and newly unreachable shared cases.
 ```
@@ -80,6 +81,9 @@ Usage: pyrite checkpoint recompute brem [OPTIONS] [MATERIALS]...
   Pass MATERIALS or --all, never both. Updates checkpoint files in place and skips
   records already at target unless --redo-all.
 
+  For a Cherenkov stem, omit --profile and grid overrides. Repairs keep the optical
+  signal and require the recorded history count and transport tables.
+
 Options:
   -a, --all                  Recompute every checkpoint.
   --profile NAME             Catalog profile for legacy data; otherwise must match
@@ -119,6 +123,9 @@ Usage: pyrite checkpoint recompute cxr [OPTIONS] [MATERIALS]...
 
   Pass MATERIALS or --all, never both. Updates checkpoint files in place and skips
   records already at target unless --redo-all.
+
+  For a Cherenkov stem, omit --profile and grid overrides. Repairs keep the optical
+  signal and require the recorded history count and transport tables.
 
 Options:
   -a, --all                  Recompute every checkpoint.
@@ -256,6 +263,24 @@ Usage: pyrite checkpoint aperture [OPTIONS] STEM
 Options:
   --checkpoint-dir DIR       Directory containing the checkpoint (default workspace
                              checkpoints).
+  -o, --output [table|json]  Output format; only json is a stable automation contract.
+                             [default: table]
+  -h, --help                 Show this message and exit.
+```
+
+## `pyrite checkpoint cherenkov`
+
+```text
+Usage: pyrite checkpoint cherenkov [OPTIONS] STEM
+
+  Read optical results for STEM without running transport.
+
+  Table output integrates each spectrum separately. JSON includes the calibrated optical
+  configuration, per-primary spectra per eV, finite window collection and pulse
+  readings.
+
+Options:
+  --checkpoint-dir DIR       Directory containing STEM (default workspace checkpoints).
   -o, --output [table|json]  Output format; only json is a stable automation contract.
                              [default: table]
   -h, --help                 Show this message and exit.

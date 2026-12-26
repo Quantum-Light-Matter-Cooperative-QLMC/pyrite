@@ -4,6 +4,13 @@ Select physical models, sampling and integration settings, and local kernel cont
 
 The entries below use generated docstrings, signatures, and source links. API support and scientific validation are separate contracts.
 
+## Optical measurement
+
+Set `Physics(cherenkov=...)` to an experimental `pyrite.config.Cherenkov`.
+The [complete scene and replay example](../../guides/cherenkov-observation.md)
+shows the required transport settings, geometry, calibration and optical
+result keys. The default `None` keeps the existing transport and spectra.
+
 ## Numerics sections
 
 `pyrite.Numerics` is a composition of typed sections (#1947). Each setting has
@@ -68,6 +75,7 @@ field of a section passed alongside it.
 
    pyrite.config.load_physics
    pyrite.config.load_numerics
+   pyrite.config.Cherenkov
    pyrite.config.CxrReflections
    pyrite.config.FiberAverage
    pyrite.config.AdaptiveSampling

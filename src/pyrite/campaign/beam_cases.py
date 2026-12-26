@@ -67,14 +67,14 @@ def _reject_mixed_beam_policies(b: BeamSpec) -> None:
         )
 
 
-def beam_case_keys(sweep: Sweep, gdf: GDFBeam | None) -> dict[str, Any]:
+def beam_case_keys(sweep: Sweep, gdf: GDFBeam | None, *, include_pulse=False) -> dict[str, Any]:
     """Beam phase-space fields threaded onto every case (constant across the product).
 
     The legacy ``beam_fwhm_mm`` key stays == the x-plane FWHM so a default
     isotropic spot is bit-for-bit; the elliptical ``beam_fwhm_y_mm`` and the
-    longitudinal bunch / pulse-rate keys join ONLY when they actually diverge
-    from the point-bunch/default-source configuration, so existing case
-    payloads and checkpoint matching remain stable.
+    longitudinal bunch and pulse-rate keys normally join only for nondefault
+    sources. Optical detectors require explicit pulse settings, including the
+    default rate, to convert pulse energy to average power.
     """
     assert sweep.target is not None
     b = sweep.beam
@@ -95,7 +95,7 @@ def beam_case_keys(sweep: Sweep, gdf: GDFBeam | None) -> dict[str, Any]:
         beam_case["bunch_front_tilt"] = asdict(front)
     if gdf is not None:
         beam_case["gdf_source"] = _gdf_source_keys(b, gdf)
-    if b.bunch_charge_pc != 1.0 or b.rep_rate_hz != 5000.0:
+    if include_pulse or b.bunch_charge_pc != 1.0 or b.rep_rate_hz != 5000.0:
         beam_case["bunch_charge_pc"] = float(b.bunch_charge_pc)
         beam_case["rep_rate_hz"] = float(b.rep_rate_hz)
     if gdf is not None and b.gdf_normalization == "gdf_charge":

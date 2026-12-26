@@ -563,6 +563,7 @@ def _case_result(
     transition = output.get("spec_transition")
     cxr_sampling, line_sampling = _line_sampling(case, output["E_grid"])
     return Result(
+        optical=output.get("optical"),
         cxr=CxrSpectra(
             SpectralDensity(output["E_grid"], output["spec"], **cxr_sampling),
             None if coherent is None else SpectralDensity(output["E_grid"], coherent),
@@ -814,6 +815,7 @@ def _simulate_planar(
     )
     cxr_sampling, line_sampling = _line_sampling(case, energy)
     return Result(
+        optical=output.get("optical"),
         cxr=CxrSpectra(
             SpectralDensity(
                 energy, spatial.average_density("cxr"), "observation-average", **cxr_sampling
@@ -861,7 +863,13 @@ def _simulate_planar(
             **run_provenance(case, xsgen_tables, request.numerics),
             **_photon_isolation_provenance(case, output),
         },
-        spatial=(spatial if detector.pixels is not None or scene.acquisition is not None else None),
+        spatial=(
+            spatial
+            if detector.pixels is not None
+            or scene.acquisition is not None
+            or spatial.optical is not None
+            else None
+        ),
         aperture=_aperture_result(output),
     )
 

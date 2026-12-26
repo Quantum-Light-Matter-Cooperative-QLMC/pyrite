@@ -23,6 +23,7 @@ from ..montecarlo.realization import (
     require_matching_realization,
 )
 from ..results import store_result
+from ..results._optical import require_matching_optical_case, validate_optical
 
 
 def _validate_result_realizations(cases, results):
@@ -37,6 +38,19 @@ def _validate_result_realizations(cases, results):
                 require_matching_realization(expected, case_realization(stored))
 
 
+def _validate_optical_reuse(cases, results, *, in_memory):
+    """A name/energy hit alone cannot establish optical compatibility."""
+    for case in cases:
+        record = results.get(case["name"], {}).get(case["E0_keV"])
+        if record is None:
+            continue
+        require_matching_optical_case(case, record.get("case", {}), include_xray=True)
+        # Checkpoint loaders already validate their payloads, including in
+        # low-retention mode where only metadata reaches this function.
+        if in_memory:
+            validate_optical(case, record.get("optical"), components=record)
+
+
 def validate_sweep_request(cases, results, group_key):
     """Reject an ambiguous request before any checkpoint, cache or file effect.
 
@@ -48,6 +62,7 @@ def validate_sweep_request(cases, results, group_key):
     if not cases:
         return
     _validate_result_realizations(cases, results)
+    _validate_optical_reuse(cases, results, in_memory=True)
     material = cases[0]["crystal"]
     identities = set()
     group_by_name = {}
@@ -172,6 +187,7 @@ class SweepResume:
         if not self.cases:
             return
         _validate_result_realizations(self.cases, loaded)
+        _validate_optical_reuse(self.cases, loaded, in_memory=False)
         for name, values in loaded.items():
             restored = _record_crystals(values)
             live = _record_crystals(self.results.get(name, {}))
@@ -228,6 +244,10 @@ class SweepResume:
         return existing_identity
 
     def metadata_complete(self, manifest_path, path, existing_identity):
+        # A completion manifest only proves case keys. An optical request
+        # must also verify its independent axis, payload and detector.
+        if any(case.get("cherenkov") is not None for case in self.cases):
+            return False
         requested_proof = _case_set_proof_from_cases(self.cases)
         signature = _checkpoint_signature(self.checkpoint_path)
         manifest_fresh = (
@@ -245,7 +265,10 @@ class SweepResume:
         ):
             with open(manifest_path) as handle:
                 manifest = json.load(handle)
-            if manifest.get("completed_case_set") == requested_proof:
+            if (
+                not manifest.get("optical_required")
+                and manifest.get("completed_case_set") == requested_proof
+            ):
                 return True
         return False
 

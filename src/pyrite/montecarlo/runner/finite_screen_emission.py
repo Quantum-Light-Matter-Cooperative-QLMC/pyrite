@@ -795,6 +795,7 @@ def _validate_screen_request(case, options):
     if not isinstance(options, Mapping):
         raise TypeError("finite_screen must be a mapping of Green convergence options")
     for key in (
+        "cherenkov",
         "transition_radiation",
         "channeling",
         "adaptive_precision",

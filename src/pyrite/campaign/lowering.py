@@ -18,6 +18,7 @@ from ..observations.plan import PixelSampling
 from ..observations.spec import Observation
 from ..quantum import Channeling
 from .channeling_cases import resolve_channeling
+from .cherenkov_cases import optical_record
 from .reflection_selection import reflection_controls
 from .resolution import UNSET, ResolvedSimulation, _Unset, resolve_models, resolve_simulation
 from .transition_cases import (
@@ -117,6 +118,7 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
         precision=precision,
         check_kinematic_validity=False,
         cxr_source=cast(str, physics.cxr_source),
+        cherenkov=optical_record(request.scene, physics),
     )
     if len(cases) != 1:  # Scene rejects every implicit multi-value field.
         raise RuntimeError(f"one Scene lowered to {len(cases)} cases")
@@ -334,6 +336,7 @@ def build_sweep_cases(
             precision=precision,
             check_kinematic_validity=False,
             cxr_source=cast(str, physics.cxr_source),
+            cherenkov=optical_record(request.scene, physics),
         )
         cases = resolve_shell_ionization(resolve_transition_radiation(cases, physics), physics)
         cases = resolve_transport_mode(cases, physics)

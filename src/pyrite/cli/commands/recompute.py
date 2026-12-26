@@ -26,13 +26,13 @@ from .._deprecations import canonical_option, removed_option
 from .._options import remote_option
 
 
-def _invoke_recompute(handler, **options):
-    """Render unsupported checkpoint repairs as runtime diagnostics."""
+def _invoke_recompute(handler, **options) -> None:
+    """Report unsupported repairs and keep the result mapping out of sys.exit."""
     from ...checkpoints._repair_planning import UnsupportedRelineError
     from ...montecarlo.case import AxialAdmissionError
 
     try:
-        return handler(**options)
+        handler(**options)
     except (AxialAdmissionError, UnsupportedRelineError) as error:
         raise _cli_core.CLIError(str(error)) from error
 
@@ -197,7 +197,9 @@ def _reject_remote_local_options(ctx: click.Context, json_output: bool) -> None:
     help=(
         "Recompute only brem backgrounds in existing checkpoints.\n\n"
         "Pass MATERIALS or --all, never both. Updates checkpoint files in place "
-        "and skips records already at target unless --redo-all."
+        "and skips records already at target unless --redo-all.\n\n"
+        "For a Cherenkov stem, omit --profile and grid overrides. Repairs keep "
+        "the optical signal and require the recorded history count and transport tables."
     ),
 )
 @click.argument(
@@ -429,7 +431,9 @@ def _cxr_cli_json(args):
     help=(
         "Recompute only CXR spectra in existing checkpoints.\n\n"
         "Pass MATERIALS or --all, never both. Updates checkpoint files in place "
-        "and skips records already at target unless --redo-all."
+        "and skips records already at target unless --redo-all.\n\n"
+        "For a Cherenkov stem, omit --profile and grid overrides. Repairs keep "
+        "the optical signal and require the recorded history count and transport tables."
     ),
 )
 @click.argument(

@@ -31,6 +31,12 @@ The `.pkl` suffix is a stable layout token. New component, shard, and CAS leaf f
 
 Component checkpoints are materialized under `checkpoints/<stem>/{line,brem,characteristic}.h5`. `line.h5` is the authoritative case index and contains PXR/CBS line spectra; `characteristic.h5` is an optional companion attached on read as its own `spec_characteristic` array, `channeling.h5` likewise carries `spec_channeling` and is written only when a record has it, and `brem.h5` carries the continuum. No merged record array includes another component. Analysis, archive, prune, slim, and remote pull retain their merged in-memory contracts; manifest-only consumers belong to the checkpoint-command rework.
 
+A case selecting `cherenkov` also requires the independent
+[optical measurement](result-schema.md#optical-measurement) in `optical.h5`.
+The companion belongs to the same charged histories and has its own energy
+grid. Line or continuum repairs must preserve it and keep their supports
+disjoint. For a changed optical measurement, run the complete case.
+
 Legacy plain, gzip, and zstd pickle artifacts are never rewritten merely by reading them. Any later normal save uses HDF5, so migration is opportunistic and inherits the existing component/CAS atomic replacement discipline.
 
 A compatible existing profile checkpoint seeds missing CAS blobs during normal resume. Migration compares requested and stored case content keys before writing, so legacy records without sufficient identity metadata recompute instead of poisoning the shared store.

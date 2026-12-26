@@ -188,8 +188,12 @@ for units, sample/provenance metadata, interpolation policy and an example.
 fitted fused-silica complex-index data with absorption retained.
 `OpticalResponse.require_band(lower_eV, upper_eV)` requires whole-interval
 coverage within one segment, preventing integration across unsupported gaps.
-These provisional inputs do not establish production Cherenkov validity or
-detector calibration; see the [reference-input contract](../../research/physics/production-cherenkov.md#fused-silica-reference-input).
+This dispersive response is a [comparison input](../../research/physics/production-cherenkov.md#fused-silica-reference-input).
+For a [calibrated optical pulse](../../guides/cherenkov-observation.md),
+`pyrite.config.Cherenkov.silica` selects the restricted constant-index disk.
+`pyrite.storage.ObservationStore.put_optical(result)` saves the spectra and
+measurement inputs. `load_optical(digest).rescore(response=...)` applies a
+new calibration to the same collected photons.
 
 `pyrite.detectors.optical_energy.CalibratedPulseEnergyDetector.predict_batch`
 integrates collected photon densities shaped `(..., energy)` on a shared

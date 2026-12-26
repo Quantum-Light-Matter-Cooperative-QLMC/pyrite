@@ -100,7 +100,7 @@ def _recompute_checkpoints(
         context = dataset_context(
             path, catalog_profile=catalog_profile, require_identity=require_identity
         )
-        options = prepare(context, context.identified or require_identity)
+        options = prepare(context, context.use_profile_defaults(require_identity))
         kw = {}
         if progress_file is not None:
             latest = {"total_cases": 0, "cached_cases": 0, "completed_new_cases": 0}
@@ -286,7 +286,7 @@ def recxr_checkpoints(
             "material": context.material,
             "cxr_ne": resolved_ne,
             "line_step_eV": line_step_eV,
-            "from_config": from_config,
+            "from_config": from_config and context.catalog_profile is not None,
             "redo_all": redo_all,
         }
         if cxr_start_eV is not None:
@@ -464,13 +464,18 @@ def repair_checkpoint(checkpoint_path, save_every=100, max_seconds=None, status=
     :func:`repair_brem_wide`. ``max_seconds``/``status`` thread the
     chunked-resubmission deadline through. Returns the repaired ``results`` dict
     (also usable directly in the notebook)."""
+    from .recompute_defaults import optical_repair_key
+
     if not _checkpoint_exists(checkpoint_path):
         print(f"no such checkpoint: {checkpoint_path}")
         return {}
     results = _checkpoint_load(checkpoint_path)
+    content_key_fn = optical_repair_key(checkpoint_path, results, kw)
 
     def save_cb(results):  # atomic; resumable on crash; keeps the sidecar manifest in step
-        _save_recomputed_checkpoint(checkpoint_path, results, components=("brem",))
+        _save_recomputed_checkpoint(
+            checkpoint_path, results, components=("brem",), content_key_fn=content_key_fn
+        )
 
     n = repair_brem_wide(
         results,
@@ -615,12 +620,8 @@ def _repair_cxr_record(r, target):
     if want_coherent:
         r["spec_coherent"] = spec_coherent
     r["E_grid"] = target
-    # A windowed (#101) target has no triple form; keep its exact coordinates.
-    c["E_grid_line"] = (
-        (float(target[0]), float(target[-1]), len(target))
-        if is_uniform_grid(target)
-        else encode_energy_grid(target)
-    )
+    # Match the runner's (start, exclusive stop, step) or exact-node encoding.
+    c["E_grid_line"] = encode_energy_grid(target)
     # Recompute pins explicit coordinates, which outrank any automatic
     # case-local policy the record was built under (issue #101). Drop the
     # policy so the stored case does not claim a resolution it no longer has.
@@ -639,16 +640,22 @@ def recxr_checkpoint(
     saving every ``save_every`` records. Mirror of :func:`repair_checkpoint`.
     ``max_seconds``/``status`` thread the chunked-resubmission deadline through
     to :func:`repair_cxr_spec`."""
+    from .recompute_defaults import optical_repair_key
+
     if not _checkpoint_exists(checkpoint_path):
         print(f"no such checkpoint: {checkpoint_path}")
         return {}
     results = _checkpoint_load(checkpoint_path)
+    content_key_fn = optical_repair_key(checkpoint_path, results, kw)
+    if content_key_fn is not None:
+        kw["from_config"] = False
 
     def save_cb(results):
         _save_recomputed_checkpoint(
             checkpoint_path,
             results,
             components=("characteristic", "channeling", "transition", "line"),
+            content_key_fn=content_key_fn,
         )
 
     n = repair_cxr_spec(

@@ -136,9 +136,33 @@ Component stores have the logical shape `{configuration: {E0_keV: record}}`. CAS
 | `source_current_na` | `float64` | scalar | reporting source current, nA |
 | `line_grid_resolved` | mapping | — | resolved automatic line grid: policy, spacing, measured bandwidth and, for `resonance-population` cases, `truncation_audit` (`capped_at_ceiling`, `cxr_yield_statistics.statistics_limited`); key absent for fixed grids and records written before #192 |
 | `line_data_coverage` | list of mappings | — | transported line-pair optical-domain screens, also retained on CAS reuse; [population, counters and limitations](../../physics/radiation-physics/coherent-radiation.md#runtime-kinematic-screen); absent in older records |
+| `optical` | mapping | — | Independent optical measurement when `case.cherenkov` is selected |
 | `case` | mapping | — | version-1 resolved simulation case |
 
 CAS runner mappings add `n_segments` (integer count), `crystal` (catalog key), `E0_keV` (incident electron energy in keV), and optional underscore-prefixed timing/backend diagnostics. Diagnostics are metadata, not scientific arrays.
+
+### Optical measurement
+
+The `optical.h5` companion, case cache and slim store retain the same
+`optical` mapping. The independent grid and three spectra use `float64`
+arrays of length 33. The grid uses eV and pulse energies use joules.
+
+| Key | Meaning |
+| --- | --- |
+| `energy_eV` | Uniform nodes from 1.5 to 3 inclusive |
+| `cherenkov_internal`, `optical_joint`, `collected` | Bulk, downstream infinite-film estimate and accepted window, respectively. All in photons per incident primary per eV |
+| `downstream_eV_per_primary` | Integral of photon energy times `optical_joint` in eV per incident primary |
+| `n_incident`, `electrons_per_pulse` | Number of simulated incident primaries and physical electrons per pulse |
+| `optical_detected` | Incident photons and joules per pulse, absorbed joules per pulse, expected and reported voltage, RMS noise in V, saturation state, response digest and average powers in W when a repetition rate is available |
+| `units`, `optical_joint_domain` | Spectrum units and the scope of the downstream estimate |
+| `digest`, `content_sha256` | Measurement input digest and checksum over the score metadata and four arrays |
+
+The [measurement record](../../research/physics/production-cherenkov.md#identity-and-portable-response-records)
+in `case["cherenkov"]` identifies the medium, geometry, grid, source models
+and detector response. A complete optical record must match the case,
+including incident count, charge and pulse rate. Missing or incompatible
+scores cannot supply an optical cache hit. A disabled case omits both
+selection and score. X-ray regridding leaves the optical nodes unchanged.
 
 ## Compatibility and writes
 

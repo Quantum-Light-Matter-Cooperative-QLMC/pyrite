@@ -38,6 +38,7 @@ from .._numerics import (
     validate_profile_numerics,
 )
 from .._off_settings import OFF_VALUES
+from .._physics_provenance import optical_markers
 from .._precision import (
     _adaptive_sampling_markers,
     _brem_band_reduction_markers,
@@ -76,6 +77,7 @@ from ._identity_projection import (
     _project_target_detector_and_bins,
 )
 from ._identity_projection import _jsonable as _jsonable
+from .cherenkov_cases import material_params
 from .identity_options import (
     _CONTENT_KEY_DENYLIST,
     option_identity_markers,
@@ -87,7 +89,7 @@ from .mosaic_route import project_mosaic_identity
 from .numerics_resolution import NUMERICS_GROUPS as NUMERICS_GROUPS
 from .numerics_resolution import NumericsResolution
 from .reflection_selection import project_fiber_identity
-from .sweep import Sweep, beam_replace, crystal_params
+from .sweep import Sweep, beam_replace
 
 DATASET_IDENTITY_SCHEMA = "cxr.dataset-identity.v1"
 CASE_CONTENT_KEY_SCHEMA = "cxr.case-content-key.v1"
@@ -347,7 +349,7 @@ def _target_crystals(target: Any, crystal: str) -> list[str]:
     """Crystal keys of a sweep target: its entrance crystal plus any crystal layers."""
     from ..materials import CATALOG
 
-    keys = [crystal]
+    keys = [] if crystal in CATALOG.media and crystal not in CRYSTALS else [crystal]
     for layer in getattr(target, "layers", ()) or ():
         material = getattr(layer, "material", None)
         if not isinstance(material, str):
@@ -412,7 +414,8 @@ def _identity_v1(
     Validation: bote-salvat-ionization-backend
     """
     assert sweep.target is not None
-    crystallography = crystal_params(sweep.target.material, sweep.n_families or 4)
+    optical = getattr(settings, "cherenkov", None)
+    crystallography = material_params(sweep, optical)
     resolved = {
         "material": material,
         "fidelity": LEGACY_IDENTITY_TIER,
@@ -449,6 +452,10 @@ def _identity_v1(
     if catalog_profile != "standard":
         resolved["catalog_profile"] = catalog_profile
     settings_payload = resolved["settings"]
+    if optical is None:
+        settings_payload.pop("cherenkov", None)
+    else:
+        resolved.update(optical_markers({"cherenkov": optical}))
     resolved.update(_channeling_identity(settings_payload, crystallography["crystal"]))
     # Transition radiation (#103) is opt-in on the same divergence-only rule.
     transition = settings_payload.pop("transition_radiation", "off")
@@ -686,7 +693,12 @@ def case_content_key(
     payload.update(hard_radiative_completion_markers(case.get("radiative_model")))
     payload.update(_bin_reduction_markers(case))
     payload.update(cone_split_mosaic_markers(case))
-    payload.update(_structure_factor_identity(_case_crystals(case)))
+    if case.get("cherenkov") is None:
+        payload.update(_structure_factor_identity(_case_crystals(case)))
+    else:
+        payload.update(optical_markers(case))
+        payload["optical_population"] = physical_bunch_electrons(case)
+        payload["optical_repetition_hz"] = case.get("rep_rate_hz")
     payload.update(beam_table_markers(case))  # #1461
     if case.get("groove_spacing_ang") is not None:
         payload["grooved_transport_model"] = GROOVED_TRANSPORT_MODEL

@@ -120,6 +120,10 @@ class Trajectories:
     _source: str | None = field(repr=False, default=None)
     #: Segments stay in the artifact at ``_source``; scoring streams them.
     _stream: bool = field(repr=False, default=False)
+    #: Optical captures retain the continuum projection outside the transport case.
+    _brem_source: str = field(repr=False, default="mc")
+    #: The optical stream must reopen the same file that supplied its metadata.
+    _source_stamp: tuple[int, ...] | None = field(repr=False, default=None)
 
     @property
     def segments(self) -> Mapping[str, Any]:

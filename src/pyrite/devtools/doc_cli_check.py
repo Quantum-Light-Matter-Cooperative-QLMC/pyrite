@@ -49,13 +49,13 @@ def _click_tree(root: click.Command, root_path: tuple[str, ...]):
     return {path: (cmd, ctx) for path, cmd, ctx in _click_walk(root, root_path)}
 
 
-def _click_option_strings(cmd: click.Command, ctx: click.Context) -> frozenset[str]:
-    names: set[str] = set()
-    for param in cmd.get_params(ctx):
-        if isinstance(param, click.Option):
-            names.update(param.opts)
-            names.update(param.secondary_opts)
-    return frozenset(names)
+def _click_options(cmd: click.Command, ctx: click.Context) -> dict[str, click.Option]:
+    return {
+        flag: param
+        for param in cmd.get_params(ctx)
+        if isinstance(param, click.Option)
+        for flag in (*param.opts, *param.secondary_opts)
+    }
 
 
 def _resolve_click(
@@ -66,20 +66,25 @@ def _resolve_click(
     path = root_path
     cmd, ctx = tree[path]
     i = 0
-    while i < len(tokens):
+    while i < len(tokens) and isinstance(cmd, click.Group):
         token = tokens[i]
         if token.startswith("-"):
-            break
-        if not isinstance(cmd, click.Group):
-            # Leaf command: remaining non-flag tokens are argument values.
-            break
+            # Group options precede the subcommand, e.g. trajectories --root DIR pull.
+            # Consume only known options here. Leave unknown ones for the flag check.
+            name, sep, _ = token.partition("=")
+            option = _click_options(cmd, ctx).get(name)
+            if option is None:
+                break
+            values = 0 if option.is_flag or option.count else option.nargs
+            i += 1 + max(0, values - bool(sep))
+            continue
         candidate = (*path, token)
         if candidate not in tree:
             raise DocCommandError(f"unknown subcommand {token!r} under `{' '.join(path)}`")
         path = candidate
         cmd, ctx = tree[path]
         i += 1
-    return path, _click_option_strings(cmd, ctx), tokens[i:]
+    return path, frozenset(_click_options(cmd, ctx)), tokens[i:]
 
 
 def _subparsers_action(
@@ -133,6 +138,7 @@ def resolve_command(tokens: list[str]) -> tuple[tuple[str, ...], frozenset[str],
     Returns ``(resolved_path, valid_option_strings, remaining_tokens)`` where
     ``remaining_tokens`` are the tokens after the resolved command path
     (option flags and positional values, unconsumed by resolution).
+    Recognized options preceding a Click subcommand are consumed at their group.
 
     Raises ``DocCommandError`` if ``tokens`` does not start with ``pyrite`` or
     ``pyrite-dev``, or if a subcommand token does not exist on the live tree.

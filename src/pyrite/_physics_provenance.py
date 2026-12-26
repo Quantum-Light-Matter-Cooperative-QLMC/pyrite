@@ -17,6 +17,7 @@ from ._hard_loss_policy import hard_loss_markers
 from ._mixed_elastic_policy import mixed_provenance_markers
 from ._physics_contract import (
     BUILTIN_DESCRIPTORS,
+    CHERENKOV_TRACK_MODEL,
     ApplicabilityEvidence,
     BackendAvailability,
     ResolvedPhysicsView,
@@ -89,14 +90,7 @@ def resolved_physics_view(
     transition = resolved.get("transition_radiation")
     if transition is not None:
         selections["emission.transition"] = transition["model"]
-    if resolved.get("photon_transport") is not None:
-        from ._photon_config import CUDA_MODEL
-
-        selections["observation.photon"] = (
-            "cuda-reference"
-            if resolved["photon_transport"]["model"] == CUDA_MODEL
-            else "cpu-reference"
-        )
+    selections.update(_observation_models(resolved))
     # Reuse facade policy with legacy defaults, without mutating Case omissions.
     Physics(
         elastic_model=selections["transport.elastic"],
@@ -153,6 +147,7 @@ def resolved_physics_view(
     markers.update(elsepa_sampling_markers(selections["transport.elastic"]))  # #1426
     markers.update(hard_radiative_completion_markers(selections["transport.radiative"]))
     markers.update(_structure_factor_markers(resolved))
+    markers.update(optical_markers(resolved))
     if resolved.get("photon_transport") is not None:
         markers["photon_transport_model"] = resolved["photon_transport"]["model"]
     if resolved.get("coherent_emission", False):
@@ -190,6 +185,30 @@ def resolved_physics_view(
         ),
         backend_availability=backend_availability,
     )
+
+
+def _observation_models(case):
+    selections = {}
+    if case.get("photon_transport") is not None:
+        from ._photon_config import CUDA_MODEL
+
+        selections["observation.photon"] = (
+            "cuda-reference" if case["photon_transport"]["model"] == CUDA_MODEL else "cpu-reference"
+        )
+    if case.get("cherenkov") is not None:
+        selections["emission.optical"] = case["cherenkov"]["model"]
+    return selections
+
+
+def optical_markers(case: Mapping[str, Any]) -> dict[str, str]:
+    """Bind both optical models and calibration to captures and cache entries."""
+    if (optical := case.get("cherenkov")) is None:
+        return {}
+    return {
+        "cherenkov_track_model": CHERENKOV_TRACK_MODEL,
+        "optical_joint_model": optical["model"],
+        "optical_digest": optical["digest"],
+    }
 
 
 def _structure_factor_markers(resolved: Mapping[str, Any]) -> dict[str, str]:

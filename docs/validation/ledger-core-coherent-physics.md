@@ -45,13 +45,167 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `frank-tamm-homogeneous-dielectric`
 
 - **Claim:** The internal bulk Cherenkov yield of one charge `ze` at constant `beta` in an unbounded homogeneous isotropic nonmagnetic weakly absorbing dielectric with explicit permittivity is the Frank–Tamm `d^2N/(dx dE) = (alpha z^2/hbar c)(1 - 1/(beta^2 n^2))` for `beta n > 1` and zero otherwise, with `n = Re sqrt(epsilon)` and emission on the cone `cos theta_C = 1/(beta n)`; the threshold is local in photon energy; `frank_tamm_yield` refuses active media, `Re epsilon <= 0` and loss tangents above the gate
-- **Code:** `montecarlo/spectrum/cherenkov.py::{frank_tamm_yield, cherenkov_threshold_beta, BulkEmissionYield, ChargedPassage}`
+- **Code:** `montecarlo/spectrum/cherenkov.py::{frank_tamm_yield, gated_refractive_index, cherenkov_threshold_beta, BulkEmissionYield, ChargedPassage}`
 - **Source:** Frank and Tamm, Dokl. Akad. Nauk SSSR 14, 109 (1937); Jackson, *Classical Electrodynamics* 3rd ed. §13.5; [bulk Cherenkov radiation](../physics/radiation-physics/cherenkov-radiation.md#source-equation); independent reference Geant4 11.4.2 `G4Cerenkov`
 - **Status:** anchored
 - **Assumptions:** infinite homogeneous isotropic nonmagnetic medium, scalar local permittivity; constant `beta` straight path per call (caller segments slowing down), no recoil; weak loss only (default loss tangent ≤ 1e-3), sharp lossless threshold kept; internal source yield only: no interface/transition radiation, escape, absorption along the photon path, strong absorption or absorption-edge X-ray Cherenkov
 - **Checks:** prefactor `alpha/hbar c = 369.810 eV^-1 cm^-1`; nondispersive closed form and cone; `z^2` and charge-sign independence; zero yield at and below threshold, linear onset above it; vacuum and `n < 1` zero; `beta -> 1` cone `1/n`; dispersive band integral for `n^2 = a + b E^2` against its arctan closed form to 1e-8; per-energy threshold; weak-loss continuity; out-of-scope refusals. Geant4 11.4.2 `G4Cerenkov` summed over the same recorded steps (job 2280): photon totals within 0.15 % (|z| ≤ 1.2) for mu- at beta 0.99 in n = 1.33, mu- at the dispersive fused-silica threshold and alpha (z = 2) at beta 0.95 in n = 1.5; energy-spectrum reduced chi-square 0.74–1.15 and angle 0.46–1.38; a below-threshold proton emits nothing in both
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov.py` (analytic limits); `tests/montecarlo/spectrum/test_cherenkov_geant4_reference.py` (binned Geant4 references in `checks/cherenkov_geant4/reference`)
 - **Notes:** Issue #587. [Fresh-context verification](radiation-physics/frank-tamm-homogeneous-dielectric.md): `rederived` at `3cb78c29` (units, signs, limits, source-to-code and Geant4 setup; totals independently recomputed without PyRITE code); the owner applied `anchored` from the green analytic and Geant4 anchors. The `O(tan delta)` bound on the unmodelled absorptive correction is an order statement only, neither derived in coefficient nor tested. Standalone source term: no catalog support, transport coupling or detected optical/IR workflow (#533). The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this bulk term must not be added to a TR result for the same layer without a double-counting decision. Geant4 is an independent implementation of the same lossless formula, so it anchors normalization, dispersive threshold and cone, not the weak-loss treatment. Human sign-off belongs to #277.
+
+## `cherenkov-track-integration`
+
+- **Claim:** The internal Cherenkov source of electron/positron histories in one homogeneous weak-loss dielectric layer is the sum over its midpoint transport rows of the Frank–Tamm law integrated exactly along each row, with kinetic energy (so `gamma`) linear in path length between the stored continuous-loss endpoints and the per-photon-energy threshold `gamma_t^2 = n^2/(n^2 - 1)` resolved inside the row; normalized per incident primary including zero-yield histories, secondaries and positrons as analog `z^2 = 1` tracks of their primary history
+- **Code:** `montecarlo/spectrum/cherenkov_tracks.py::{row_cherenkov_yield, cherenkov_track_rows, cherenkov_track_source, CherenkovTrackSource}`, `montecarlo/runner/cherenkov_emission.py::OpticalScorer._internal`
+- **Source:** Frank–Tamm law (`frank-tamm-homogeneous-dielectric`); row event contract of [transport outputs](../physics/beam-transport/transport-outputs.md#row-events-and-physical-segments); [integration along transported tracks](../physics/radiation-physics/cherenkov-radiation.md#integration-along-transported-tracks); CSDA path-length relation `ds = dT/S(T)`
+- **Status:** anchored
+- **Assumptions:** linear kinetic energy within a row (interpolation error second order in the row's fractional loss, globally O(L²) like the midpoint-RK2 rows); straight row at constant direction; the transport layer carries the bound `CherenkovMedium` (caller-owned correspondence); weak loss, sharp threshold, no feedback of the emission on transport (refused above `max_energy_fraction` of the scored rows' aggregate soft loss, in-band energy only: a mean, not per-row, bound) and no single-photon recoil (refused above `max_recoil_fraction`); transported tracks only: delta rays below `secondary_threshold_eV`, or all of them without secondary transport, contribute no light (possible percent-level underestimate for MeV electrons in thick radiators); internal source only: no interface/TR, absorption, escape or detector factor
+- **Checks:** constant-speed row equals `frank_tamm_yield` times length (1e-12); closed form against 4e5-point quadrature across the dispersive fused-silica threshold (1e-8); exact split, permutation and batch additivity; zero-length, subthreshold, other-layer and `n <= 1` zeros; positron charge, primary/secondary split and zero-yield denominators (synthetic rows; no real secondary/positron transport result scored yet); in-band energy budget bookkeeping; stopped transported fused-silica histories against the CSDA integral `int Y(T)/S(T) dT` (1e-4; observed 4e-6); long lossy flights converge monotonically under `subdivide_flights`; refusals of frozen, grooved, channeling-zone, nonmonotone rows, out-of-band grids, short populations, feedback and recoil gates
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_tracks.py` (analytic, CSDA and convergence references); `tests/montecarlo/spectrum/test_cherenkov_track_geant4_reference.py` (Geant4 slowing electron, `checks/cherenkov_geant4/reference/silica_e_stop.npz`), `tests/campaign/test_cherenkov_production.py::test_production_bulk_and_repeated_ids`
+- **Notes:** Issue #692 stage 2. Geant4 11.4.2 `G4Cerenkov`, 1 MeV e- stopping in 2.20 g/cm³ fused silica, Malitson index, secondaries killed (qlmc-queen job 22911): `row_cherenkov_yield` on the 203,976 retained steps (initial β > 0.6) predicts 544,807 photons in 1.5–5.9 eV against 544,103 (ratio 0.9987, z = −0.95), spectrum reduced chi-square 1.13 over 88 bins, and threshold-straddling steps agree (z = −1.29). Geant4's step-mean-beta rule is 3.5e-4 below the exact integral on those steps. Geant4 implements the same lossless law and the comparison uses identical steps, so it anchors normalization, slowing-down integration and in-step threshold crossing, not tracking. [Fresh-context verification](radiation-physics/cherenkov-track-integration.md): `rederived` at `a3cb6b301` (primitive, log1p mean form, split additivity, population, CSDA limit; independent 30-digit quadrature agrees to the 6e-10 `ALPHA_FS` truncation; interpolation error O(L²) measured); the owner applied `anchored` from the green analytic, CSDA and Geant4 anchors. Review follow-ups applied at the next commit: docstring no longer claims a rest-mass gate; `cherenkov_track_source` no longer accepts prebuilt rows that would bypass the row refusals. The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this source must not be added to a TR result for the same layer; #692 adopts case-level refusal. The [independent disk check](radiation-physics/cherenkov-track-integration.md#independent-check-of-the-production-disk) at `2dba86202` confirms the production integral and a bulk energy below 0.131 eV. The joint measurement admits primary electrons only. Human sign-off belongs to #277.
+
+## `cherenkov-joint-slab-field`
+
+- **Claim:** The reciprocal current integral over a complete primary passage gives the downstream propagating s and p amplitudes at the exit plane. Each squared modulus gives photons/eV/sr per crossing, including interface and track interference.
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py`, `montecarlo/spectrum/_cherenkov_plane.py::_joint_window_spectrum`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with tangential electric and magnetic continuity at both interfaces. Signed flux through a finite downstream window follows Jackson §6.7.
+- **Status:** anchored
+- **Assumptions:** Laterally infinite, isotropic nonmagnetic weak-loss film between vacuum half spaces. A single prescribed electron enters from upstream and exits either face. Straight vacuum legs extend to infinity. Each linear-energy row has a piecewise linear clock with exact cell transit times.
+- **Checks:** Uniform vacuum motion cancels. Compare the straight crossing with planar-stack radiation and native histories with reciprocal fields and finite-plane propagation.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_field.py` and `tests/montecarlo/spectrum/test_cherenkov_plane.py` cover the amplitudes and signed window flux. `tests/montecarlo/spectrum/test_cherenkov_disk.py::test_joint_band_against_finite_disks` measures the limits of propagating-only collection.
+- **Notes:** [Field derivation](radiation-physics/cherenkov-joint-slab-field.md). This joint field already includes the Cherenkov pole and transition radiation. The anchor covers the infinite-film propagating field only. Finite lateral boundaries, evanescent modes, bound fields and radiation feedback remain outside the model.
+
+## `cherenkov-sommerfeld-plane`
+
+- **Claim:** Direct angular integration gives the signed outgoing plane flux in photon equivalents/eV per crossing, including evanescent interference when the contour passes the guided modes.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_sommerfeld.py::{_axial_rule, _plane_spectrum}`, `tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py::_polar_overlap`
+- **Source:** [Chi et al. (2025), Eq. (2)](https://doi.org/10.1038/s41377-024-01712-x), the Weyl expansion of the outgoing Green function and positive-frequency Parseval. [Sommerfeld integral](radiation-physics/cherenkov-sommerfeld-plane.md).
+- **Status:** rederived
+- **Assumptions:** Near-normal forward electron crossing of a 1 µm laterally infinite, isotropic nonmagnetic silica film in vacuum. Prescribed piecewise linear path and clock. Subtract the field of uniform continued exit motion.
+- **Checks:** Uniform vacuum cancellation, contour deformation, axial Maxwell mesh and transported propagating Fourier comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_sommerfeld.py`.
+- **Notes:** Rectangles 1 and 2 µm from the exit. No lateral edges or radiation feedback.
+
+## `cherenkov-disk-rectangle`
+
+- **Claim:** For a centered axial crossing, a rectangular aperture collects the signed scattered photon spectrum of the axisymmetric Maxwell solution by integrating its radial cells over their intersection with the aperture.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_rectangle.py::{_rectangle_from_rings, _disk_rectangle}`
+- **Source:** [Finite disk](radiation-physics/cherenkov-finite-disk.md), positive-frequency Parseval and the radial midpoint sum from Maxwell curls (Jackson, Classical Electrodynamics, 3rd ed., §6.3). [Rectangle derivation](radiation-physics/cherenkov-disk-rectangle.md).
+- **Status:** rederived
+- **Assumptions:** Circular, homogeneous, isotropic, nonmagnetic disk or extended film in vacuum. Constant-speed normal motion on axis. The full-azimuth density per $s\,ds$ at scaled radius $s=k\rho$ is piecewise constant on radial cells. Rectangle on one side of the axis in x, symmetric about y = 0.
+- **Checks:** Constant signed density, partial rings, unit index, mesh coverage and fixed physical dimensions as wavelength changes.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_rectangle.py`.
+- **Notes:** The result is photons/eV per crossing. Rectangular acceptance does not imply rectangular radiator boundaries. No qualification for transported paths or feedback.
+
+## `cherenkov-finite-disk`
+
+- **Claim:** The axisymmetric scattered Maxwell field gives signed axial spectral flux across a downstream annulus for a centered normal crossing of a finite dielectric disk.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk.py::_disk_flux`
+- **Source:** Maxwell curl equations (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge field](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Uniform axial motion, scalar nonmagnetic disk in vacuum. Scattered field alone, including evanescent terms.
+- **Checks:** Unit index, spatial refinement, absorbing layer sensitivity and matched infinite-film comparison.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-finite-disk.md). No rectangular or off-axis qualification.
+
+## `cherenkov-offset-disk`
+
+- **Claim:** Summing azimuthal Maxwell modes gives the signed spectral flux of the scattered field through a concentric annulus for an off-axis normal crossing of a dielectric disk.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py::{_offset_modes, _translated_joint}`, `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::_paired_disk_modes`
+- **Source:** Maxwell curls (Jackson, Classical Electrodynamics, 3rd ed., §6.3), [vacuum charge transform](radiation-physics/optical-finite-boundary-field.md), positive-frequency Parseval and azimuthal orthogonality.
+- **Status:** rederived
+- **Assumptions:** Uniform straight axial motion, homogeneous scalar nonmagnetic disk in vacuum. Full azimuth acceptance. Subtract the vacuum field before forming flux.
+- **Checks:** Vacuum, centered limit, displaced vacuum field, translation of an extended film and fixed-geometry comparisons at both band edges.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_offset_disk.py` and `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-offset-disk.md). No detector, heating or general track qualification.
+
+## `cherenkov-disk-energy`
+
+- **Claim:** For a uniform crossing of a finite lossless disk, the net scattered spectral energy flux through a closed vacuum cylinder equals the volume work driving the scattered field, order by order in azimuth.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py::{_disk_energy_modes, _paired_disk_modes}`
+- **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [azimuthal modes](radiation-physics/cherenkov-offset-disk.md).
+- **Status:** rederived
+- **Assumptions:** Prescribed constant axial velocity, real positive scalar index, nonmagnetic finite disk in vacuum. Complete closed surface after vacuum subtraction.
+- **Checks:** Zero contrast, clearance invariance, equality of surface and volume integrals and shared-field agreement at 2 eV.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_disk_energy.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-disk-energy.md). No bound on numerical error or material heating.
+
+## `cherenkov-bent-disk`
+
+- **Claim:** Matching cylindrical Fourier harmonics of the tangential Maxwell fields at the faces of a finite dielectric disk gives signed downstream window spectra and both radiated hemisphere energy spectra for a bent crossing.
+- **Code:** `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py::_bent_disk`, `montecarlo/runner/cherenkov_emission.py::_require_window_path`
+- **Source:** Maxwell curls and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §§6.3, 6.7), positive-frequency Parseval and [Weyl synthesis](radiation-physics/cherenkov-sommerfeld-plane.md).
+- **Status:** anchored
+- **Assumptions:** Real scalar index, nonmagnetic 1 µm disk in vacuum. Centered forward primary with straight exterior legs. Subtract the respective uniform charge field at each face.
+- **Checks:** Uniform vacuum cancellation, vacuum kink, mirror symmetry and straight crossing against the staggered Maxwell disk.
+- **Anchor:** Vacuum bend endpoint energy and axial Maxwell window in `tests/montecarlo/spectrum/test_cherenkov_bent_disk.py`, transported extrema in `tests/checks/test_cherenkov_rectangle_692.py::test_wide_window_extrema_against_finite_disk`.
+- **Notes:** [Mode matching](radiation-physics/cherenkov-bent-disk.md). For the fixed-index windows the production screen requires transverse direction cosine at most 0.30 and radial displacement at most 0.20 µm. [Eight native ELSEPA crossings](radiation-physics/cherenkov-bent-disk.md#production-elsepa-crossings) give at most 0.842% broadband accepted error for the two windows. Truncated numerical study, no bound on discretization error.
+
+## `cherenkov-guided-spectrum`
+
+- **Claim:** The power-normalized projection of a complete electron passage onto the discrete guided branches gives TE and TM guided photon densities per eV after azimuth integration.
+- **Code:** `montecarlo/spectrum/_cherenkov_guided.py`
+- **Source:** [Mode excitation from currents](https://backend.orbit.dtu.dk/ws/files/222973980/MFP_thesis_20180505_after_defence_A4.pdf#page=47), §4.2, Eq. (4.3), with Maxwell continuity and positive-frequency Parseval.
+- **Status:** rederived
+- **Assumptions:** Real scalar refractive index at each frequency, nonmagnetic symmetric infinite film in vacuum, prescribed primary path with straight exterior legs.
+- **Checks:** Vacuum, normal incidence and a thick film with a trapped Cherenkov cone.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_guided.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-guided-spectrum.md). No finite sidewall or dissipation bound.
+
+## `cherenkov-joint-face-energy`
+
+- **Claim:** Reflecting the reciprocal observation geometry gives the upstream s,p field. Energy-weighted integration over the two vacuum hemispheres gives the two propagating face energies in eV per passage.
+- **Code:** `montecarlo/spectrum/_cherenkov_field.py::{_joint_slab_field,_joint_modes}`, `montecarlo/spectrum/_cherenkov_plane.py::_joint_downstream_spectrum`, `montecarlo/spectrum/_cherenkov_accounting.py::{_joint_face_spectrum,_joint_face_energy}`
+- **Source:** [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2), with the [downstream field normalization](radiation-physics/cherenkov-joint-slab-field.md).
+- **Status:** rederived
+- **Assumptions:** Laterally infinite homogeneous reciprocal film in vacuum, prescribed single primary electron, straight exterior legs, full specified band. No detector weighting or guided-mode contribution.
+- **Checks:** Uniform vacuum cancellation, vacuum velocity jump returning through the entrance, independent planar-stack integration for an inclined weak-loss crossing, and grid refinement on a native silica history.
+- **Anchor:** Analytic vacuum reversal and independent stack checks in `tests/montecarlo/spectrum/test_cherenkov_face_energy.py`. The photon density before energy weighting is checked in `tests/montecarlo/spectrum/test_cherenkov_plane.py`.
+- **Notes:** [Independent derivation](radiation-physics/cherenkov-joint-face-energy.md) at `c54baaefd`. [Face-energy study](../research/physics/production-cherenkov.md#energy-through-both-faces). The sum leaves the lateral and dissipative budget open.
+
+## `cherenkov-film-feedback`
+
+- **Claim:** A phase-independent envelope bounds the total in-band energy of a prescribed crossing of a lossless infinite film, including both outgoing faces and both guided polarizations.
+- **Code:** `montecarlo/spectrum/_cherenkov_accounting.py::_lossless_film_bound_eV`
+- **Source:** [Reciprocal field](radiation-physics/cherenkov-joint-slab-field.md), [guided mode projection](radiation-physics/cherenkov-guided-spectrum.md) and Poynting balance (Jackson, Classical Electrodynamics, 3rd ed., §6.7).
+- **Status:** anchored
+- **Assumptions:** Explicit lossless homogeneous nonmagnetic infinite film with real index at least unity throughout the band. One forward primary with exterior transverse velocity below the in-plane phase-speed limit.
+- **Checks:** Zero bandwidth limit, normal-incidence TE suppression, comparison with integrated face and guided spectra, positive extinction, excessive recoil and small soft-loss refusals.
+- **Anchor:** Independent inclined crossing in `tests/montecarlo/spectrum/test_cherenkov_accounting.py::test_inclined_feedback_envelope`.
+- **Notes:** [Analytic envelope](radiation-physics/cherenkov-film-feedback.md). Does not bound finite bodies or heating.
+
+## `cherenkov-disk-feedback`
+
+- **Claim:** One forward crossing of a finite nondispersive disk including its two semi-infinite vacuum legs radiates at most 4.60 eV integrated over 1.5–3 eV, even with unresolved resonances.
+- **Code:** `montecarlo/spectrum/_cherenkov_disk_feedback.py::{_lossless_disk_bound_eV,_screened_disk_passages}`
+- **Source:** Maxwell energy and finite propagation by Poynting balance (Jackson §6.7), [De Nittis and Lein](https://arxiv.org/abs/1710.10148) for unitary Maxwell evolution, [film](radiation-physics/cherenkov-film-feedback.md) and [guided projection](radiation-physics/cherenkov-guided-spectrum.md).
+- **Status:** anchored
+- **Assumptions:** Vacuum exterior, homogeneous lossless nonmagnetic constant index 1.45–1.47. Thickness 1 µm, clearance at least 1.75 µm from rim, transverse direction cosine magnitude at most 0.40, ratio of light speed to electron speed between 1.37 and 1.52 throughout.
+- **Checks:** Compact time filters, finite propagation margins, geometric tail summation, history and material refusals.
+- **Anchor:** Rational passband enclosure, packet geometry, rounded bounds and transported 175 and 230 keV histories in `tests/montecarlo/spectrum/test_cherenkov_disk_feedback.py`.
+- **Notes:** [Derivation](radiation-physics/cherenkov-disk-feedback.md). Excludes dispersive silica and gives no detector error estimate.
+
+## `cherenkov-tr-component-accounting`
+
+- **Claim:** One coherent optical field owns each passage. Standalone planar-stack TR would duplicate amplitude contributions. Internal production and detector projections contribute no additional escaped energy.
+- **Code:** `_numerics.py::Physics`, `montecarlo/spectrum/_cherenkov_accounting.py`, `montecarlo/runner/cherenkov_emission.py::{validate_optical_case,OpticalScorer.add,OpticalScorer.result}`, `results/_optical.py::validate_optical`
+- **Source:** {cite:t}`chi2025`, Eq. (2), and Poynting balance ({cite:t}`jackson1999classical`, §6.7).
+- **Status:** anchored
+- **Assumptions:** Independent primary histories, uncoupled radiative transport, separate disjoint X-ray support including bin edges. The finite disk energy ceiling covers both faces and any remaining in-band energy per passage.
+- **Checks:** Reject history, bunch and two-beam TR, injected TR companions, incompatible captures, overlapping spectra or repair grids and excessive feedback or recoil. Duplicate histories leave the normalized signal unchanged. Zero charge or absorptance gives zero voltage.
+- **Anchor:** `tests/montecarlo/spectrum/test_cherenkov_accounting.py`, `tests/montecarlo/spectrum/test_cherenkov_field.py`, `tests/campaign/test_cherenkov_production.py`, `tests/checkpoint/test_optical.py`, `tests/observations/test_optical.py`.
+- **Notes:** [Independent verification](radiation-physics/cherenkov-tr-component-accounting.md) at `97bdb6ab4`. The anchor covers the [refusal and non-addition policy](../research/physics/production-cherenkov.md#tr-combination-policy). The [disk bound](radiation-physics/cherenkov-disk-feedback.md) screens feedback separately from the downstream estimate. It gives no detector-accuracy guarantee.
+
+## `cherenkov-optical-escape`
+
+- **Claim:** For a prescribed local Frank–Tamm cone in a homogeneous weak-loss rectangular slab, a real-index Snell/Fresnel interface after Beer–Lambert attenuation partitions each ray into first-pass escape, absorption and retained reflection. A finite downstream rectangle collects the transmitted rays that intersect it, integrated with their incident cone-azimuth measure. Transport-row tallies sum these fractions weighted by the cell-integrated Frank–Tamm source.
+- **Code:** `montecarlo/spectrum/_cherenkov_slab.py`, `montecarlo/spectrum/_cherenkov_slab_tracks.py`
+- **Source:** The bulk cone of `frank-tamm-homogeneous-dielectric`; [Fresnel amplitude and normal-flux factors](https://www.rp-photonics.com/fresnel_equations.html); [Potylitsyn (2024)](https://doi.org/10.61011/EOS.2024.02.58444.5385-23), Eqs. (7), (10), (13) and Figs. 4 and 8 for finite-track comparisons; [Chi et al. (2025)](https://doi.org/10.1038/s41377-024-01712-x), Eq. (2) for the reciprocal-field reference.
+- **Status:** rederived
+- **Assumptions:** Rays start at local bulk emission points on straight midpoint rows with linear kinetic energy in a passive, isotropic, nonmagnetic slab with vacuum faces. The continuous cone must reach a flat face before any sidewall. Only bulk attenuation uses the imaginary index. The first-pass retained tally includes TIR and Fresnel reflection; later paths and boundary-field formation are outside the operator.
+- **Checks:** Normal and Brewster s/p powers, Snell angles, absorption and first-pass closure on either face, critical incidence and TIR, a sidewall missed by sampled azimuths, finite-aperture ring/strip overlap and a tilted detector plane. The track checks cover threshold splitting, both slab faces, normalization, disjoint history additivity and native silica transport.
+- **Anchor:** Production accuracy remains open. `tests/montecarlo/spectrum/test_cherenkov_slab.py` pins first-pass identities and the comparison with Potylitsyn. `tests/montecarlo/spectrum/test_cherenkov_slab_reciprocity.py` compares the planar-stack field, matched far-field apertures and normal-incidence finite-plane propagating flux. `tests/montecarlo/spectrum/test_cherenkov_slab_tracks.py` compares matched native histories and includes a 1.5–3 eV band integral.
+- **Notes:** Issue #692 stage 3. [Fresh-context derivation and evidence limits](radiation-physics/cherenkov-optical-escape.md). The reviewer rederived the prescribed local cone at `eac03b2a6`. Native 20 µm wide-aperture rays exceed the complete reciprocal field by 6.66% across the band, above the 5% study target. A production applicability gate remains open.
 
 ## `optical-finite-boundary-field`
 
@@ -76,7 +230,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `optical-instrument-observable`
 
 - **Claim:** A calibrated linear response maps optical spectral energy per pulse to detector signal; an ideal balanced two-port field interferometer measures its response-weighted cosine transform, which alone does not uniquely determine bunch shape.
-- **Code:** `src/pyrite/detectors/optical_energy.py::CalibratedPulseEnergyDetector`, `src/pyrite/detectors/optical_energy.py::CalibratedPulseEnergyDetector.predict_batch`, `src/pyrite/detectors/optical_interferometer.py::polarized_interferogram`, `src/pyrite/detectors/optical_interferometer.py::IdealMartinPuplett`, `src/pyrite/_optical_coherency.py::OpticalSpectralCoherency`, `src/pyrite/detectors/optical_ctr_inference.py::fit_gaussian_ctr`, `src/pyrite/detectors/optical_ctr_inference.py::GaussianCTRTemplates`, `src/pyrite/detectors/optical_ctr_jitter.py::ChargeJitterModel`, `src/pyrite/detectors/optical_ctr_inference.py::gaussian_ctr_forward_voltage`, `src/pyrite/detectors/optical_ctr_jitter.py::jitter_profile_at_sigma`, `src/pyrite/detectors/optical_interferogram_convergence.py::interferogram_convergence`, `src/pyrite/detectors/optical_ctr_systematics.py::CTRSystematicMode`, `src/pyrite/detectors/optical_ctr_systematics.py::systematic_voltage_modes`, `src/pyrite/detectors/optical_temporal.py::DetectorTemporalResponse`, `src/pyrite/detectors/optical_temporal.py::predict_pulse_train`, `src/pyrite/detectors/optical_temporal.py::Digitizer`, `src/pyrite/detectors/optical_detector_schema.py::pulse_gain_from_power_responsivity`, `src/pyrite/detectors/optical_detector_schema.py::OpticalDetectorCalibration` (opt-in, synthetic-calibration tested)
+- **Code:** `src/pyrite/_optical_energy.py::CalibratedPulseEnergyDetector`, `src/pyrite/_optical_energy.py::CalibratedPulseEnergyDetector.predict_batch`, `src/pyrite/detectors/optical_interferometer.py::polarized_interferogram`, `src/pyrite/detectors/optical_interferometer.py::IdealMartinPuplett`, `src/pyrite/_optical_coherency.py::OpticalSpectralCoherency`, `src/pyrite/detectors/optical_ctr_inference.py::fit_gaussian_ctr`, `src/pyrite/detectors/optical_ctr_inference.py::GaussianCTRTemplates`, `src/pyrite/detectors/optical_ctr_jitter.py::ChargeJitterModel`, `src/pyrite/detectors/optical_ctr_inference.py::gaussian_ctr_forward_voltage`, `src/pyrite/detectors/optical_ctr_jitter.py::jitter_profile_at_sigma`, `src/pyrite/detectors/optical_interferogram_convergence.py::interferogram_convergence`, `src/pyrite/detectors/optical_ctr_systematics.py::CTRSystematicMode`, `src/pyrite/detectors/optical_ctr_systematics.py::systematic_voltage_modes`, `src/pyrite/detectors/optical_temporal.py::DetectorTemporalResponse`, `src/pyrite/detectors/optical_temporal.py::predict_pulse_train`, `src/pyrite/detectors/optical_temporal.py::Digitizer`, `src/pyrite/detectors/optical_detector_schema.py::pulse_gain_from_power_responsivity`, `src/pyrite/detectors/optical_detector_schema.py::OpticalDetectorCalibration` (opt-in, synthetic-calibration tested)
 - **Source:** Linear detector integration and two-arm field interference; DIPAC 1999 IT07, Fourier-transform spectroscopy/Martin–Puplett setup; Schmidt et al., arXiv:1803.00608, phase-retrieval ambiguity; [equations and units](../research/physics/optical-ir-emission.md#propagation-detectors-and-observables).
 - **Status:** anchored
 - **Checks:** Tests (`tests/detectors/test_optical_energy.py`, `test_optical_interferometer.py`, `test_optical_ctr_inference.py`): J/pulse and W units, saturation, calibration hashing, double-pass OPD, port energy conservation, zero/large-delay limits, polarization, synthetic Gaussian-duration recovery with open-interval/multimodality reporting and refusal of high-band-only identification; exact shot-averaged charge-jitter pair factor <N(N-1)> checked against a direct two-point moment. Fresh-context derivation 2026-10-23 ([write-up](detectors/optical-instrument-observable.md)): ideal Martin–Puplett Jones transfer, double pass, OPD-jitter damping, detector integral, Gaussian intensity form factor, ⟨N(N−1)⟩ pair factor and Δχ² threshold match symbolically and numerically (independent Jones matrices with random coherency, non-45° grids and lossy arms/ports to 8.5e-10). Scoped fresh-context check of batched energy/V/W and two-port reductions (same write-up, 2026-10-23) matches independent nonuniform integration and a lossy/non-45-degree/jittered field oracle. [Remote RTX 5080 parity](check-records/optical-device-reductions-cuda.json) (SLURM 2277): seven tests pass, with device storage, calibrated batch units, two-port voltages and persistence checked. Charge-jitter scan likelihood (`test_optical_ctr_jitter.py`): raw and per-shot-normalized means and port covariances against a direct shot simulation at $\bar N=40$ and $6\times10^6$, $r=0$ reduction to the chi-square fit, duration recovery with the parameter-dependent covariance. Temporal response (`test_optical_temporal.py`): steady-state and $n$-pulse trains against direct superposition, single-pole extrema and $f\to0$/$f\tau\gg1$ limits, pyroelectric impulse closed form, zero DC integral and Porter transfer shape, mean and fundamental against a sampled period, low-pass peak against the analytic convolution, ADC clipping/quantization. Detector-class schema (`test_optical_detector_schema.py`): bolometer DC responsivity and NEP noise, Golay modulated responsivity against an independent cos/sin-weighted quadrature of $h$ (1e-5), pyroelectric impulse identity, AC-coupled DC refusal, required/unknown/unsupported-class refusal and record hashing. Scan convergence diagnostic (`test_optical_interferogram_convergence.py`): energy-node, mirror-step and mirror-range refinement each flagged alone; recovered fringe spectrum equals $\eta\,g\,S(E)$ to 2e-3 of its peak. Open: measured calibration/data, measured interferogram reproduction, convergence-justified production tolerances.

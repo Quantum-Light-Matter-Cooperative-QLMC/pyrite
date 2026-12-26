@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from numbers import Integral
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -307,6 +307,10 @@ class SpatialResult:
         ``"nearest_tile"`` gives each pixel its tile's intrinsic spectrum;
         ``"bilinear_tile"`` blends neighbouring tiles and requires
         ``tile_directions_lab`` and a pixelated detector.
+    optical
+        The result's separate optical grid, spectra and calibrated pulse for
+        one unpixelated window. Its collection already includes acceptance
+        and is independent of all per-pixel X-ray operations.
     """
 
     ray_map: PixelRayMap
@@ -319,6 +323,7 @@ class SpatialResult:
     tile_directions_lab: np.ndarray | None = None
     reconstruction: str = "nearest_tile"
     transition: SpectralFactors | None = None
+    optical: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         from ..instrument.model import RECONSTRUCTIONS
@@ -354,6 +359,27 @@ class SpatialResult:
                 self._validate_factor(factor)
         if not isinstance(self.detector, PlanarDetector):
             raise TypeError("detector must be a PlanarDetector")
+        if self.optical is not None:
+            self._validate_optical()
+
+    def _validate_optical(self):
+        from ..montecarlo.spectrum._cherenkov_accounting import require_optical_ownership
+
+        if (
+            self.detector.pixels is not None
+            or self.detector.response is not None
+            or self.shape != (1, 1)
+            or self.ray_map.path_length_mm.shape[2]
+        ):
+            raise ValueError("optical scoring requires one unfiltered, unpixelated window")
+        axes = {}
+        for name in ("cxr", "brem", "coherent_cxr", "characteristic", "channeling"):
+            factor = getattr(self, name)
+            if factor is not None:
+                axes[name] = factor.energy_eV
+                if factor.bin_edges_eV is not None:
+                    axes[name + "_bin_edges_eV"] = factor.bin_edges_eV
+        require_optical_ownership({}, {"spec_transition": self.transition}, spectral_axes=axes)
 
     def _validate_factor(self, factor: SpectralFactors) -> None:
         n_tile = int(np.max(self.ray_map.tile_index)) + 1

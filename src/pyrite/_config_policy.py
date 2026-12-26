@@ -38,6 +38,7 @@ PHYSICS_FIELD_OWNERS = MappingProxyType(
         "transition_lattice_origin_ang": PHYSICAL_MODEL,
         "shell_ionization_model": PHYSICAL_MODEL,
         "photon_transport": PHYSICAL_MODEL,
+        "cherenkov": PHYSICAL_MODEL,
     }
 )
 

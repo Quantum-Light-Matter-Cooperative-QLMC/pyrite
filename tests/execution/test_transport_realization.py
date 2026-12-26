@@ -112,29 +112,16 @@ def test_bad_realization_fails_before_case_use(marker):
 def test_case_old_slot_pickle_and_marked_io_round_trips(tmp_path, monkeypatch):
     plain = Case(**_legacy_case())
     old_state = plain.__getstate__()
-    # This is the pre-marker frozen dataclass's complete slot-state contract.
+    # The original 88 slots end at cxr_source, including absent options.
+    # Pin this prefix independently of the number of later opt-in fields.
+    assert fields(Case)[87].name == "cxr_source"
+    assert fields(Case)[88].name == "transport_realization"
     before = pickle.dumps(plain, protocol=5)
     with monkeypatch.context() as patch:
         patch.setattr(
             Case,
             "__getstate__",
-            lambda self: [
-                getattr(self, f.name)
-                for f in fields(self)
-                if f.name
-                not in (
-                    "transport_realization",
-                    "cone_split",
-                    "characteristic_chunk",
-                    "math",
-                    "cxr_fiber",
-                    "cxr_fiber_batch_size",
-                    "absorption_pruning",
-                    "entry_sampling",
-                    "cxr_stokes",
-                    "photon_reflection_isolation",
-                )
-            ],
+            lambda self: [getattr(self, field.name) for field in fields(self)[:88]],
         )
         assert pickle.dumps(plain, protocol=5) == before
     old = object.__new__(Case)
@@ -153,11 +140,10 @@ def test_case_old_slot_pickle_and_marked_io_round_trips(tmp_path, monkeypatch):
 def test_cone_split_case_pickles_with_and_without_a_realization():
     split = ConeSplitting(cone_factor=1.0).to_dict()  # 8/gamma0 is too wide at 30 keV
     plain = Case(**_legacy_case(), cone_split=split)
-    # A split case keeps an absent realization slot before its own field; the
-    # later absent characteristic chunk (#1455), math mode (#1468), fiber
-    # domain fields (#1483), absorption pruning (#1568), entry sampling
-    # (#1898), CXR Stokes (#1341) and reflection isolation (#2060) are dropped.
-    assert len(plain.__getstate__()) == len(fields(Case)) - 8
+    # A split case keeps the preceding absent realization slot and drops
+    # every later absent option, including the optical measurement.
+    assert fields(Case)[89].name == "cone_split"
+    assert len(plain.__getstate__()) == 90
     assert pickle.loads(pickle.dumps(plain)) == plain
     marked = bind_realization(plain, MARKER)
     restored = pickle.loads(pickle.dumps(marked))

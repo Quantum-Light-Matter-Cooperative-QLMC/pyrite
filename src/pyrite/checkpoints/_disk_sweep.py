@@ -30,6 +30,16 @@ class DiskSweepCheckpoint(_SweepCheckpoint):
 
     def load(self):
         records = _checkpoint_store.load_metadata(self.path.name, self.path.parent)
+        # The case index alone cannot prove that a selected optical score is
+        # present and complete. Check it one config at a time before reuse.
+        for name, values in records.items():
+            keys = {
+                (name, energy)
+                for energy, record in values.items()
+                if record["case"].get("cherenkov") is not None
+            }
+            if keys:
+                _checkpoint_store.load_selected(self.path.name, self.path.parent, keys)
         return {
             name: {energy: self.reference(record) for energy, record in values.items()}
             for name, values in records.items()
