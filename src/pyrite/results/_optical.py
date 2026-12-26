@@ -50,7 +50,10 @@ def _validate_projections(case, optical, detector):
 
 
 def validate_optical(case, optical, *, components=None, spectral_axes=None) -> None:
-    """Require a complete, compatible score exactly when the case selects it."""
+    """Require the selected signal and exclude competing same-passage sources.
+
+    Validation: cherenkov-tr-component-accounting
+    """
     config = case.get("cherenkov")
     if config is None and optical is None:
         return

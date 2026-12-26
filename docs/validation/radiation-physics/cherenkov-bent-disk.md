@@ -393,3 +393,63 @@ solver settings, band integrals and both pulse responses, then applies
 the continuum screen separately to each selected passage. The SHA-256
 of the canonical JSON records in task order is
 `b231ddbe8918907e9289aa0b511eef445099d25982af8f138c7b88ef31f02cc9`.
+
+## Production ELSEPA crossings
+
+Job 25702 repeated the [window comparison](#window-accuracy-below-and-above-threshold)
+with production ELSEPA scattering and continuous energy loss. At revision
+`2dba862026260a580ba98b5d050ac7445ed349fa`, run one remote CPU task per
+index with the bundled catalog and one BLAS thread.
+
+```bash
+pixi run --locked python -m checks.cherenkov_rectangle_692 \
+  --production-passage "$SLURM_ARRAY_TASK_ID"
+```
+
+Tasks 0–3 used 175 keV and 4–7 used 230 keV. Each set used seeds 11–14
+in order, one incident electron per seed. All eight passed without
+replacement. The largest transverse direction cosine magnitude was
+0.0822 and the largest radial excursion was 0.0301 µm. Both distances
+gave identical transport fingerprints. At each distance `simulate`
+and `score_spectra` agreed on the source identity and optical content
+digest. The disk solve used those same transport rows.
+
+The independent detector integral used a 1 pC pulse, a linear absorption
+ramp from 25% to 75% across 1.5–3 eV and a gain of $10^8$ V/J. Applying
+it to the collected production spectrum reproduced the pulse readings
+within $10^{-12}$ relative. The table compares production with the
+finite disk on 33 energies. Photon columns use $10^{-6}$ photons per
+incident electron. The ramp difference is absorbed energy in $10^{-18}$ J
+per pulse. Subtract the disk result for each seed before averaging.
+SEM is the sample standard deviation across four seeds divided by two.
+Percentages divide the mean difference by the disk mean.
+
+| Energy | Distance | Disk photons ± SEM | Photon difference ± SEM | Photon error | Ramp difference ± SEM | Ramp error |
+|---:|---:|---:|---:|---:|---:|---:|
+| 175 keV | 1 µm | 273.30 ± 1.18 | −2.219 ± 0.024 | −0.812% | −2.510 ± 0.018 | −0.771% |
+| 175 keV | 2 µm | 236.68 ± 1.50 | −1.733 ± 0.028 | −0.732% | −1.902 ± 0.033 | −0.654% |
+| 230 keV | 1 µm | 999.93 ± 5.53 | −0.679 ± 0.128 | −0.068% | −1.424 ± 0.143 | −0.113% |
+| 230 keV | 2 µm | 753.80 ± 2.72 | −2.499 ± 0.056 | −0.332% | −3.032 ± 0.074 | −0.314% |
+
+**All 16 comparisons met the 5% broadband photon target.** Each yield
+exceeded $2.32\times10^{-4}$ photons per electron. The largest absolute
+band errors were 0.842% for photons and 0.796% for absorbed energy.
+The largest sampled spectral errors were −2.928% at 175 keV (seed 11,
+1.828125 eV, 1 µm) and −2.219% at 230 keV (seed 14, 1.875 eV, 2 µm).
+Using 17 instead of 33 energies shifted the photon and ramp comparisons
+by less than 0.029 and 0.037 percentage points respectively. The same
+[disk refinement](#resolution-and-lateral-limits) on 17 shared energies
+changed disk photon and ramp integrals by less than 0.0028% and 0.0021%.
+
+The internal Frank–Tamm spectrum agreed with direct path quadrature
+at 1,025 points per row, exactly zero at 175 keV and within
+$6\times10^{-13}$ relative at 230 keV. The full downstream film estimate
+fell below the disk by 7.264% and 1.966% in the respective means.
+The 5% target applies only to accepted broadband photons. Four seeds
+per energy give no population tail bound or extension beyond the
+[window limits](#resolution-and-lateral-limits). The 4.60 eV feedback
+ceiling stayed below 0.950% of continuous loss for every passage.
+
+The first line of each log pins the revision. The SHA-256 of the four
+JSON records per task, grouped in task order and serialized as canonical
+JSON, is `28e4f4db02dd57a8549e034e29da09f15708e73bab51c8c73cd8dc55d3c831b5`.

@@ -11,7 +11,7 @@ The squared moduli sum to photons per eV per vacuum steradian. Assume a
 prescribed path, straight uniform exterior legs, reciprocal passive weak-loss
 optics and a propagating vacuum observation direction.
 
-[Chi et al., Eq. (2)](https://doi.org/10.1038/s41377-024-01712-x)
+{cite:t}`chi2025`, Eq. (2),
 use a reciprocal optical field integrated along a straight electron line.
 Their printed factor $e^{-i\omega z/v}$ corresponds to $t=-z/v$ for
 positive speed $v$ in the transform used here. For a general oriented path

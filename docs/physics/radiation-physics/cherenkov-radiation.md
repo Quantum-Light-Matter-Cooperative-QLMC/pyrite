@@ -6,7 +6,8 @@ charged particle in a homogeneous, isotropic, weakly absorbing dielectric
 `pyrite.montecarlo.spectrum.cherenkov.frank_tamm_yield`. The internal source
 along transported tracks is described in
 [integration along transported tracks](#integration-along-transported-tracks).
-Escape and detector response are not implemented.
+For escape and detector response through a finite window, see the
+[separate joint-field calculation](#scope-boundary).
 
 ## Source equation
 
@@ -161,21 +162,22 @@ numbers.
 
 ## Scope boundary
 
-Out of scope, and owned elsewhere:
+The local source above measures **internal production**. For an experimental
+end-to-end prediction, use the [calibrated silica disk workflow](../../guides/cherenkov-observation.md).
+A joint calculation treats both vacuum legs, interface and trajectory
+radiation and repeated internal reflections coherently within a passage.
+The detector receives the signed normal flux of the propagated field.
+Above threshold the Cherenkov contribution interferes with the other
+amplitudes. Below threshold the interfaces can still radiate.
 
-- **Transition radiation and interfaces.** A finite slab changes the field
-  at its faces; the interface terms are
-  [transition radiation](transition-radiation.md) and
-  [optical planar TR](optical-transition-radiation.md). The planar-stack TR
-  solve already contains the Cherenkov pole of a Cherenkov-active layer, so
-  this bulk source must not be added to a TR result for the same layer
-  without an explicit double-counting decision.
-- **Finite-slab escape and absorption.** No escaped or detected yield is
-  implied; [#692's proposed production contract](../../research/physics/production-cherenkov.md)
-  defines the geometry, TR refusal and validation gates for that extension.
-- **Strong absorption and resonant X-ray Cherenkov emission** near
-  absorption edges, which need the complex susceptibility (see the in-medium
-  resonance discussion in [photon escape and dispersion](photon-escape-and-dispersion.md)).
+The [ownership derivation](../../validation/radiation-physics/cherenkov-tr-component-accounting.md)
+explains why the selector forbids standalone [planar TR](optical-transition-radiation.md)
+and keeps the bulk diagnostic outside escaped totals. The
+[domain and accuracy limits](../../research/physics/production-cherenkov.md)
+restrict detector predictions to two windows on a lossless disk. Strong
+absorption and resonant X-ray Cherenkov emission near absorption edges
+require a different treatment of the complex susceptibility. See
+[photon escape and dispersion](photon-escape-and-dispersion.md).
 
 ## Validation
 

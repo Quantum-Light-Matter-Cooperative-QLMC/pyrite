@@ -176,4 +176,128 @@ No factor, sign, exponent, unit or convention differs between the derivation and
 
 ## Verdict
 
+The original verdict below predates the Geant4 comparison.
+
 `rederived`. The per-row closed form, threshold, constant-speed limit, exact additivity, population normalization, CSDA identity and gate definitions all match the independent derivation. The independent mpmath quadrature agrees at the constant-truncation level, and the error-order study confirms second-order convergence consistent with the RK2 rows. The findings concern wording, scope and test coverage. None is a physics discrepancy. The suggested ledger change is to set the status to `rederived` (not `anchored`, which still awaits the pending Geant4 slowing-electron comparison), link this write-up, and tighten the Assumptions per findings 2–4 and 6. Human sign-off belongs to #277.
+
+## Independent check of the production disk
+
+At revision `2dba86202`, a second fresh-context check derived the result
+before inspecting the code or the earlier write-up. The internal diagnostic
+counts all bulk photons before optical losses. Start with the vacuum
+wavelength form of Frank–Tamm in PDG Eqs. (34.43)–(34.44){cite:p}`zyla2020passage`.
+Changing variables with $\lambda=hc/E$ gives
+$2\pi\alpha z^2\lvert d\lambda/dE\rvert/\lambda^2=\alpha z^2/(\hbar c)$.
+For $N_{\rm inc}$ independent unit-weight histories, sum over each
+primary $p$ and its charged segments $r$ to get
+
+$$
+Y(E)=\frac{\alpha}{\hbar c\,N_{\rm inc}}
+\sum_{p=1}^{N_{\rm inc}}\sum_{r\in p}z_r^2L_r
+\int_0^1 \left[1-\frac{1}{n(E)^2\beta_r(u)^2}\right]_+\,du.
+$$
+
+For fractional path length $u$ and kinetic endpoints $T_0,T_1$ in eV,
+$\gamma_r(u)=1+[(1-u)T_0+uT_1]/(m_e c^2)$ and $\beta^2=1-\gamma^{-2}$.
+The bracket vanishes at and below threshold.
+With $L_r$ in metres the result is photons per eV per incident primary.
+A change of direction affects the distance traversed, with no solid-angle
+factor. Tracks of either sign contribute equally. Empty histories stay in
+the denominator.
+
+For $n>1$, set $a=\max(\gamma_{\rm lo},n/\sqrt{n^2-1})$ and
+$b=\gamma_{\rm hi}$. For a nonconstant row with $b>a$, the bracket
+averaged over the whole path is
+
+$$
+\frac{b-a}{\gamma_{\rm hi}-\gamma_{\rm lo}}
+\left[1-\frac{1}{n^2}\left(
+1+\frac{1}{2(b-a)}\ln\left(1+\frac{2(b-a)}{(a-1)(b+1)}\right)
+\right)\right].
+$$
+
+This follows by partial fractions of $1/(\gamma^2-1)$. At constant speed
+use the local bracket directly. A zero-length, vacuum or entirely
+subthreshold row contributes zero. Splitting the same linear trajectory
+partitions the integral exactly.
+
+### Energy and recoil
+
+For a forward passage through thickness $d=1\,\mu\mathrm{m}$ with
+transverse direction cosine at most $0.30$, the total material length
+obeys $\sum_r L_r\le d/\sqrt{1-0.30^2}=1.048285\,\mu\mathrm{m}$ to the
+shown precision. One electron at fixed $n=1.46$ has constant $Y(E)$
+across $[E_1,E_2]=[1.5,3]\,\mathrm{eV}$. Hence even a two-endpoint
+trapezoid integrates $E Y(E)$ exactly. With the angular factor bounded
+by one and PDG Table 1.1{cite:p}`pdg2024constants`,
+
+$$
+U_{\rm bulk}\le
+\frac{\alpha}{\hbar c}\frac{d}{\sqrt{1-0.30^2}}
+\frac{E_2^2-E_1^2}{2}
+<0.131\,\mathrm{eV}.
+$$
+
+For soft loss at least $460\,\mathrm{eV}$ this gives a fraction below
+$2.85\times10^{-4}$. The upper speed $\beta\le 1/1.37$ further limits
+the angular factor to $1-(1.37/1.46)^2$, giving $U_{\rm bulk}<0.01564\,\mathrm{eV}$.
+The lower speed $\beta=1/1.52$ corresponds to $167.52\,\mathrm{keV}$.
+Radiation requires $T>m_ec^2(n/\sqrt{n^2-1}-1)\simeq190.34\,\mathrm{keV}$,
+so $E/T<1.58\times10^{-5}$ wherever bulk radiation is produced.
+These are bounds on the in-band internal expectation and single-photon
+recoil only. The coherent outgoing field has a
+[separate energy check](cherenkov-disk-feedback.md).
+
+### Production comparison and verdict
+
+{source}`src/pyrite/montecarlo/spectrum/cherenkov_tracks.py::row_cherenkov_yield`
+evaluates the same logarithm as the difference of two `log1p` terms.
+The array namespace follows the supplied operands.
+{source}`src/pyrite/montecarlo/runner/cherenkov_emission.py::OpticalScorer._internal`
+stages FP64 endpoints and lengths on the selected backend, converts keV
+to eV and Å to m, and sums electron rows at each of 33 photon energies.
+`OpticalScorer.add` checks every forward primary and the tighter $0.30$
+direction cut before scoring. `result` divides once by the complete incident
+count, including zero-yield passages. Only the collected field receives the
+pulse population factor.
+
+The disk screen requires $4.60\,\mathrm{eV}\le0.01\,\Delta T_{\rm soft}$
+for **each** passage. Thus the $460\,\mathrm{eV}$ premise holds and the
+bulk diagnostic passes the $10^{-2}$ energy cut analytically. Even the
+slowest allowed electron gives $E/T<1.80\times10^{-5}$, below the $10^{-3}$
+recoil cut. The $4.60\,\mathrm{eV}$ ceiling applies to the joint field.
+Adding bulk photons to it would count the same current twice.
+
+An independent path quadrature used 32 and 64 Gauss–Legendre nodes above
+threshold and the PDG constants. At $n=1.46$ a $1\,\mu\mathrm{m}$
+electron row slowing from 190.600 to 190.140 keV crosses threshold and gives
+$8.93155746\times10^{-6}$ photons/eV. The two orders differ by less than
+$4\times10^{-18}$ photons/eV. For the two-leg path of
+{source}`tests/campaign/test_cherenkov_production.py::test_production_bulk_and_repeated_ids`
+the independent expectation at 230 keV is $0.003883837558$ photons/eV,
+or $0.01310795176\,\mathrm{eV}$ in band. At 175 keV both calculations give
+zero. The $9.11\times10^{-10}$ relative offset on positive values includes
+the rounding of both `ALPHA_FS` and `HBARC_EV_ANG` against the SI conversion.
+Using a common prefactor leaves less than $2\times10^{-17}$ photons/eV
+absolute difference. These numerical comparisons hold the paths fixed
+and exclude transport, material and boundary uncertainties.
+
+### Geant4 anchor
+
+The {source}`checks/cherenkov_geant4/reference/silica_e_stop.npz` sample
+contains 203,976 steps with initial $\beta>0.6$ from 4,000 primary
+1 MeV electrons in silica. Of these, 6,339 stay below threshold throughout
+the 1.5–5.9 eV band and produce zero photons. Independent path quadrature
+using the stored index table gives 544,806.884 photons. Doubling from 32 to
+64 path nodes and from 16 to 32 energy midpoints per histogram bin changed
+the prediction by less than 0.002 photon. Geant4 11.4.2 recorded 544,103,
+a residual of $-0.954$ in units of the Poisson standard deviation
+$\sqrt{544806.884}\simeq738$. The comparison uses identical recorded
+steps, including any discrete losses in the final kinetic energies.
+It tests the internal source independently of tracking.
+
+**Verdict at `2dba86202` — rederived.** Units, signs, limits, normalization
+and gate inequalities agree. The analytic, CSDA and
+{source}`tests/montecarlo/spectrum/test_cherenkov_track_geant4_reference.py`
+anchors passed on CPU, supporting the existing `anchored` status.
+This check supplies no GPU parity evidence.

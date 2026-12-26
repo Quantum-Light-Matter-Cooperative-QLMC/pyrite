@@ -35,8 +35,11 @@ the beam mean current; `.rate(current_na)` rescales stored arrays to ph/s/eV/sr.
 component (`"pxr-cbs"`, `"characteristic"`, `"bremsstrahlung"`, `"transition"`)
 from one transport. The opt-in `"transition"` component uses the production
 history-coherent planar-crossing model; it requires an infinite slab (`width=None, height=None`) and the
-supported X-ray dielectric band. Cherenkov remains an internal bulk diagnostic
-in the app, outside this escaped-source API.
+supported X-ray dielectric band. The
+[optical workflow](../../guides/cherenkov-observation.md) integrates a
+separate finite window once per transport. Read `Result.optical` for the
+bulk diagnostic, escaped estimate, collected spectrum and calibrated pulse.
+A pointwise per-steradian query cannot represent that window.
 This surface is provisional; see [directional heatmaps](../../guides/directional-source-heatmap.md)
 for a runnable visual example and the [directional source reference](../../reference/directional-sources.md)
 for the full-circle convention, supported geometry and limits.

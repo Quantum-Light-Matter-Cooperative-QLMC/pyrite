@@ -87,9 +87,10 @@ The provisional `pyrite.materials.optical.OpticalResponse.to_record()` and
 `OpticalResponse.from_record(record)` preserve explicit optical response
 arrays, disjoint supported bands and provenance through JSON round trips.
 They validate the existing content digest without reloading source data.
-These response records remain outside the supported API contract and do not
-enable optical production transport; see the
-[proposed Cherenkov integration boundary](../../research/physics/production-cherenkov.md#identity-and-portable-response-records).
+The records are provisional. The experimental
+[Cherenkov measurement](../../guides/cherenkov-observation.md) uses an
+explicit, constant-index, lossless response and embeds it in the
+[measurement identity](../../research/physics/production-cherenkov.md#identity-and-portable-response-records).
 
 `pyrite.materials.CATALOG` is the immutable bundled `MaterialCatalog`.
 `CRYSTALS`, `MATERIALS` and `MATERIAL_LABELS` are compatibility projections.
