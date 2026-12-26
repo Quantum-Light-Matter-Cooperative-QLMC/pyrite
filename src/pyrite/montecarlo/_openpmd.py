@@ -47,6 +47,9 @@ class OpenPMDSource(Mapping[str, Any]):
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError("openPMD snapshots are immutable")
 
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("openPMD snapshots are immutable")
+
     def __reduce__(self):
         return type(self), (dict(self), self._buffers)
 
@@ -155,7 +158,10 @@ def openpmd_source(
     ParticleBeam.sample applies the signed field-free projection once.
     Validation: openpmd-beam-injection
     """
-    if normalization not in ("source_charge", "pyrite_current"):
+    if not isinstance(normalization, str) or normalization not in (
+        "source_charge",
+        "pyrite_current",
+    ):
         raise ValueError("normalization must be 'source_charge' or 'pyrite_current'")
     z_origin_m = source_scalar(z_origin_m, "z_origin_m")
     a = _live_columns(data)

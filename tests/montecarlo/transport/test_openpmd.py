@@ -55,6 +55,7 @@ def test_public_simulation_and_replay(tmp_path):
     from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Slab
+    from pyrite.scoring import ScoringRefusedError
     from pyrite.storage import load_trajectories, save_trajectories
     from pyrite.transport import simulate_trajectories
 
@@ -65,6 +66,8 @@ def test_public_simulation_and_replay(tmp_path):
     from_file = Beam.from_openpmd(path, z_origin_m=0.1)
     direct = Beam.from_particle_group(particles, z_origin_m=0.1)
     path.unlink()
+    particles.x[0] += 1e-12
+    shifted = Beam.from_particle_group(particles, z_origin_m=0.1)
     particles.pz *= 2
     slab = Slab("hopg", 100.0, tilt_deg=30.0, width=None, height=None)
     detector = Detector()
@@ -92,9 +95,15 @@ def test_public_simulation_and_replay(tmp_path):
     saved = save_trajectories(tr, tmp_path / "transport.h5")
     loaded = load_trajectories(saved, direct, slab, detector=detector, numerics=numerics)
     assert loaded.fingerprint == tr.fingerprint
-    replay = pyrite.score_spectra(load_trajectories(saved))
-    np.testing.assert_array_equal(replay.cxr.incoherent.density, left.cxr.incoherent.density)
-    assert replay.provenance["identity_digest"] == left.provenance["identity_digest"]
+    for stream in (False, True):
+        with pytest.raises(ScoringRefusedError, match="gdf_source"):
+            load_trajectories(
+                saved, shifted, slab, detector=detector, numerics=numerics, stream=stream
+            )
+        replay = pyrite.score_spectra(load_trajectories(saved, stream=stream))
+        np.testing.assert_array_equal(replay.cxr.incoherent.density, left.cxr.incoherent.density)
+        np.testing.assert_array_equal(replay.brem.density, left.brem.density)
+        assert replay.provenance["identity_digest"] == left.provenance["identity_digest"]
 
 
 def test_snapshot_agrees_with_native_gdf():
@@ -266,6 +275,10 @@ def test_source_scalars_and_snapshot_identity_are_owned():
     b = Beam.from_particle_group(group(), z_origin_m=0.1, rep_rate_hz=rate)
     rate[...] = 1
     assert b.rep_rate_hz == 2e6
+    # NumPy compares a zero-dimensional string array like a scalar, but its
+    # contents could later change which charge policy the snapshot enforces.
+    with pytest.raises(ValueError, match="normalization"):
+        Beam.from_particle_group(group(), z_origin_m=0.1, normalization=np.array("source_charge"))
     with pytest.raises(TypeError, match="z_origin_m"):
         Beam.from_particle_group(group(), z_origin_m=True)
     with pytest.raises(TypeError, match="rep_rate_hz"):
@@ -276,6 +289,8 @@ def test_source_scalars_and_snapshot_identity_are_owned():
         b.openpmd["charge_c"] = 0.0
     with pytest.raises(AttributeError, match="immutable"):
         b.openpmd._buffers = ()
+    with pytest.raises(AttributeError, match="immutable"):
+        del b.openpmd._metadata
 
 
 def test_source_spec_retains_scalar_constraints():
