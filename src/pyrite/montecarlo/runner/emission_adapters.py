@@ -316,7 +316,14 @@ def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool, sink=No
 
 
 def _fold_copy_audit(caller: dict, audit: dict, record, segments) -> None:
-    """Add one stratum's audit to the caller's at its weight, masses onto parents."""
+    """Accumulate whole-line masses by parent before estimating uncertainty.
+
+    Ordinary strata contribute W times their unnormalized audit. Native
+    sampled CXR already includes W in each line, so unit scale preserves
+    exactly the same sum even when several copies have one parent.
+
+    Validation: detector-cone-variance-reduction
+    """
     import numpy as np
 
     from ..._backend import _to_cpu
@@ -325,7 +332,6 @@ def _fold_copy_audit(caller: dict, audit: dict, record, segments) -> None:
     ids = np.unique(np.asarray(_electron_ids(segments), dtype=np.int64))
     if ids.size == 0:
         return
-    # Native lines already carry each copy's weight, including mass-only pilots.
     weight = 1.0 if "_cxr_copy_weights" in segments else float(np.asarray(record["weight"])[ids[0]])
     for key in _COPY_AUDIT_SUMS:
         if key in audit:

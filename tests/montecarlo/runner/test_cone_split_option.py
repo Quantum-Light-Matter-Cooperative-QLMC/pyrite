@@ -868,6 +868,39 @@ def test_weighted_copy_lines_score_once_and_preserve_audits(monkeypatch):
     np.testing.assert_allclose(spec, ref, rtol=0, atol=FOURIER_RESIDUAL_TOL * np.max(ref))
 
 
+@host_backend_only("bitwise comparison of the original host copy strata")
+@pytest.mark.parametrize("mode,roulette", [("joint", False), ("mc-sampled", True)])
+def test_weighted_copy_trial_keeps_fiber_and_roulette_strata(monkeypatch, mode, roulette):
+    """The #1638 trial must leave #1535's own copy and draw accounting intact."""
+    from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+    case = _orientation_split(16, mode)
+    if roulette:
+        case["line_roulette"] = LineRoulette(
+            floor=0.5, pilot_histories=2, model=SPLIT_ROULETTE_MODEL
+        ).to_dict()
+    score = runner._cxr_for_segments
+    copies = []
+
+    def record(rows, *args, **kwargs):
+        assert "_cxr_copy_weights" not in rows
+        if "_mosaic_copy_parents" in rows:
+            copies.append(len(rows["elec_id"]))
+        return score(rows, *args, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        reference = runner._spectrum_case(case, transport)
+        monkeypatch.setattr(runner, "_cxr_for_segments", record)
+        trial = runner._spectrum_case({**case, "_weighted_copy_lines": True}, transport)
+    assert copies and reference["cone_split"]["copies"] > 0
+    np.testing.assert_array_equal(trial["spec"], reference["spec"])
+    assert trial["cone_split"] == reference["cone_split"]
+    if roulette:
+        assert trial["line_roulette"] == reference["line_roulette"]
+
+
 @pytest.mark.parametrize("weighted", [False, True])
 def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking(weighted):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed

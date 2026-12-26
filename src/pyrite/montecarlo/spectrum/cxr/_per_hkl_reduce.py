@@ -34,9 +34,13 @@ def commit_reflection_lines(st, lines):
     """Audit, prune and reduce one reflection's lines; ``None`` is a no-op.
 
     Mutates ``st`` (audit, temporal buffer, pruning counts, targets or
-    queue), so rows commit in their sequential order.
+    queue), so rows commit in their sequential order. In the private
+    sampled CXR trial each copy's dimensionless weight scales its line
+    coefficients once, before both the audit and reduction. Unit weights
+    leave the lines unchanged. See detector-cone-variance-reduction.md.
 
     Validation: temporal-intensity-profile
+    Validation: detector-cone-variance-reduction
     """
     if lines is None:
         return
@@ -55,10 +59,7 @@ def commit_reflection_lines(st, lines):
     electron = st.seg_elec_id[idx]
     copy_weights = st.segments.get("_cxr_copy_weights")
     if copy_weights is not None:
-        # #1638: score W_c times each surviving line of copy c, before
-        # either the selection/edge audit or the bin reduction sees it.
         # The runner rescales the copy-normalized sum by n_c / N.
-        # Validation: detector-cone-variance-reduction
         weight = weight * copy_weights[electron]
         targets = [(weight, st.spec)]
     good = xp.isfinite(weight) & (weight > 0)

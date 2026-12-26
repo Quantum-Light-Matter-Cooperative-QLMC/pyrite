@@ -839,3 +839,108 @@ The GPU blocked-continuum discrepancy is resolved.
   Both conclusions rest on inspection.
 
 **Verdict:** `rederived` for the strata claim. The ladder stays `rederived`.
+
+## Independent verification of weighted sampled CXR (#1638)
+
+Fix the transported copies, selected reflections and grid. Let $C$ contain
+the copies whose parents are in the scored range. Average the spectrum
+of copy $c$ over its parent's $K$ [sampled crystallite orientations](../../physics/materials/crystal-mosaicity.md)
+as $F_c(E)=K^{-1}\sum_k F_{ck}(E)$, where each $F_{ck}$ is an incoherent
+line spectrum in photons per eV per sr. Filtering or regrouping must preserve
+the global primary draw key and row-to-copy map. From the primary tally
+above, the copy contribution per incident electron is
+
+$$
+\frac{1}{N}\sum_{c\in C} W_c F_c(E)
+=\sum_W \frac{W n_c}{N}
+  \frac{\sum_{c\in C:\,W_c=W} F_c(E)}{n_c}
+=\frac{n_c}{N}\frac{\sum_{c\in C} W_c F_c(E)}{n_c}.
+$$
+
+Here $n_c$ counts all copies in the block. The equality holds for each
+realization, even for a subset with gaps in its copy IDs. Dimensionless,
+positive $W_c$ multiplies each line coefficient once. Equal weights give one
+stratum and an empty subset contributes zero.
+
+For a line coefficient $b$ including the orientation factor and a width
+parameter $a$ in inverse eV, the [whole-line mass](line-scoring-roulette.md)
+is $m=b\pi/a$ in photons per sr. Each edge bound with tail fraction $t$
+gets $W_c m t$. Sum masses before forming fractions, without the spectrum
+normalization. For uncertainty, add $W_c m$ to the original parent's mass
+before taking the sample variance over primaries. If line roulette samples
+whole primary families, its inverse-probability multiplier must apply once
+to every selected family member while the screen counts all families.
+
+**Source comparison.** The verified routines are unchanged at
+`d2981ae88`. With `_weighted_copy_lines`, `copy_strata`
+keeps the original copy IDs. `commit_reflection_lines` gathers $W_c$ by
+those IDs before the audit and bin reduction. Thus `_fold_copy_audit`
+adds the masses at unit scale, grouping them by global parent.
+`_copy_strata` applies $n_c/N$ to the copy spectrum, including through
+the shared host queue when enabled. The adaptive monitor independently
+combines each family in `split_history_values`. Grid collection retains
+the original strata. Split-primary [line roulette](line-scoring-roulette.md)
+also keeps those strata, with a common draw per family.
+
+**CPU FP64 check.** The 30 keV HOPG fixture in
+`test_weighted_copy_lines_score_once_and_preserve_audits` gave 96 primaries,
+50 copies, four weights and two tilts per primary at seed 1. Applying the
+transport weights independently to 10,842 raw lines gave a whole mass of
+$5.91300526\times10^{-5}$ photons per sr. Both edges, extension stops at
+3000, 3600 and 4200 eV, the 180–2980 eV selection band and the parent
+mass vector agreed within $5\times10^{-16}$ of each reference
+maximum. An intermediate reciprocal overflowed for an out-of-band line.
+The bound selected unit tail fraction and all totals were finite.
+
+Reconstructing the shifts with scalar counters and a Gaussian quantile,
+then scoring each family at explicit miscuts with pairwise bin integration,
+gave a mass SE of $2.33336\times10^{-8}$ photons per sr per primary.
+Spectra agreed within $2\times10^{-15}$ of each reference peak for the
+full sample, parents $30\le i<85$ with permuted copy IDs, and a separate
+roulette run with floor $1/2$ (58 kept, no native weighted calls).
+
+**Verdict.** `rederived` for the private, incoherent, history-sampled
+bin-mean intensity route. This check excludes fiber, two-beam, temporal,
+Stokes and coherent scoring. It establishes conditional equivalence only.
+Device accuracy and coverage under adaptive stopping require separate evidence.
+
+### Matched scoring costs
+
+The [#1638 trial](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1638)
+used 4096 primaries through 1 µm of HOPG at 30° tilt, seed 1, with two
+history draws at 3.5° mosaic FWHM. There were 3574 copies in 11 weight
+strata at 30 keV and seven copies in three strata at 300 keV. Replaying
+the same rows in FP64 with automatic reflection selection reduced copy
+CXR calls from 55 to 5 and 18 to 6 respectively. The selected sets and
+tilt draws agreed.
+
+Each cell compares the shared host reduction with the same setting plus
+native line weights. Times are synchronized scoring seconds, median
+[minimum–maximum] of three rotating repeats after warm-up. They include
+selection and exclude transport and grid construction. The last two
+columns use separate runs, one marked replay per arm for CUDA launches
+or ROCm dispatches, and a fresh process per arm for allocator high-water.
+
+| Device, keV | Shared (s) | With native weights (s) | Launches or dispatches | Tracked peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| RTX 5080, 30 | 5.415 [5.366–5.734] | 1.901 [1.828–1.935] | 128700 → 45325 | 1905.5 → 1904.8 |
+| RTX 5080, 300 | 1.226 [1.192–1.393] | 0.903 [0.894–0.914] | 45577 → 31416 | 1516.9 → 1516.9 |
+| Radeon 8060S, 30 | 2.254 [2.195–2.256] | 1.057 [1.054–1.075] | 163682 → 54892 | 1614.9 → 1660.2 |
+| Radeon 8060S, 300 | 0.703 [0.700–0.705] | 0.550 [0.547–0.553] | 60157 → 40181 | 1351.0 → 1349.9 |
+| CPU, 30 | 5.828 [5.812–5.830] | 5.748 [5.676–5.762] | — | — |
+| CPU, 300 | 1.761 [1.748–1.789] | 1.724 [1.704–1.890] | — | — |
+
+Jobs 25619–25621 and 25623–25624 used revision `bd7af61dd4be`.
+The CPU shared a host with another job. GPU time fell in both workloads,
+while the tracked peak grew by 45 MiB on the Radeon at 30 keV. These
+measurements do not establish an advantage at equal precision. The
+weighted route stays private.
+
+For a fresh adaptive comparison, run
+`python -m checks.weighted_mosaic_1638 --energy-keV 30 --seed 163800 --out report.json`
+on a pinned remote CPU or GPU target. Use 300 and seed 163900 for the
+second case. The check regenerates the histories with per-electron CPU
+transport and compares four scoring runs, retained and streamed with and
+without the trial. It verifies the realized orientation prefix, lineage,
+selection, axes, monitor and spectra. A statistics-limited run remains in
+the report. Agreement between routes alone cannot validate the stopping rule.
