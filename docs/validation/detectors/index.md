@@ -31,6 +31,7 @@ planar-face-solid-angle
 positioned-filter-attenuation
 si-counting-resolution
 si-sensor-absorption
+slit-aperture-transmission
 timepix-charge-diffusion
 timepix-charge-sharing
 timepix-event-redistribution

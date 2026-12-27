@@ -45,6 +45,7 @@ _GEOMETRY_OWNERS = {
     "Layer": "pyrite.campaign.geometry",
     "RectangularBody": "pyrite.bodies",
     "Slab": "pyrite.campaign.geometry",
+    "Slit": "pyrite.instrument.model",
     "Stack": "pyrite.campaign.geometry",
     "SubstanceRef": "pyrite.bodies",
     "Target": "pyrite.campaign.target",

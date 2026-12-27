@@ -112,6 +112,28 @@ that projection would change established numerical output and checkpoint
 identity. This API addition leaves it unchanged. Physical face scoring already
 uses its own rectangle/ray geometry.
 
+### Resolved entrance slit
+
+For a physical slit, the source is the target reference point. Each
+pixel-centre ray crosses a finite plate with a rectangular opening.
+Subtracting the chord through the clear box from the chord through the
+outer plate counts only the material in the jaws and ends. A ray can
+enter through the opening and leave through a jaw. Rays missing the whole
+plate are clear, so choose an outer size that covers the field of interest.
+The [slit derivation](../../validation/detectors/slit-aperture-transmission.md)
+gives the limiting cases and the edge convention.
+
+Each pixel contributes its angular-tile spectrum times its solid angle
+and primary transmission. Summing these contributions across local x
+preserves the spread of line energies within each row. Variation along
+local y can then move the peak between rows of the
+[dispersed image](../../guides/flat-field-spectrometer.md#resolve-the-entrance-slit-by-row).
+The slit width can admit different emission angles even for a point source.
+The model uses no transverse source or emission-depth convolution.
+
+Validation: `slit-aperture-transmission`,
+[pixel angular interpolation](../../validation/detectors/pixel-angular-interpolation.md).
+
 ## Single-angle treatment
 
 The spectrum is computed at one `n̂` (from `montecarlo.tilted_geometry`). The finite detector enters through two separate approximations:

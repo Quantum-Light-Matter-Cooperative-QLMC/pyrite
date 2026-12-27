@@ -289,6 +289,7 @@ def test_512_square_detector_images_and_selections_stay_bounded() -> None:
             pixel_chunk=4096,
         )
         true_window = spatial.image((1_000.0, 5_000.0), pixel_chunk=4096)
+        _, row_density = spatial.row_spectra()
         _, selected = spatial.spectra(pixels=[(0, 0), (511, 511)])
         metadata = spatial.pixel_metadata(pixels=[(256, 256)])
         _, peak = tracemalloc.get_traced_memory()
@@ -296,6 +297,13 @@ def test_512_square_detector_images_and_selections_stay_bounded() -> None:
         tracemalloc.stop()
 
     assert total.shape == window.shape == true_window.shape == (ny, nx)
+    assert row_density.shape == (ny, n_energy)
+    in_window = energy <= 5_000.0
+    np.testing.assert_allclose(
+        np.trapezoid(row_density[:, in_window], energy[in_window], axis=1),
+        true_window.sum(axis=1),
+        rtol=1e-12,
+    )
     assert selected.shape == (2, n_energy)
     assert metadata.coordinates.shape == (1, 2)
     assert np.all(window <= total) and np.all(window > 0.0)

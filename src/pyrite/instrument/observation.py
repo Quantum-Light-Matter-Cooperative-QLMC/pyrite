@@ -23,6 +23,7 @@ from .model import (
     FilterPlate,
     PixelScorer,
     PlanarDetector,
+    Slit,
     validate_downstream_scene,
 )
 
@@ -524,6 +525,13 @@ def _resolved_composition(material: str | MediumSpec) -> tuple[tuple[str, float]
     return resolve_composition(material, catalog=CATALOG)
 
 
+def _aperture_payload(plate: FilterPlate) -> dict[str, Any]:
+    """Identify an opening in both counting and response-free observations."""
+    if isinstance(plate, Slit):
+        return {"shape": "slit", "width_mm": plate.width_mm, "length_mm": plate.length_mm}
+    return {}
+
+
 def _response_semantics(response: object) -> str:
     if isinstance(response, Timepix3):
         return "clustered-photon-event-at-incident-ray-pixel"
@@ -560,6 +568,7 @@ def true_spatial_payload(
                 "composition": _canonical_value(_resolved_composition(plate.material)),
                 "thickness_mm": plate.thickness_mm,
                 "size_mm": list(plate.size_mm),
+                **_aperture_payload(plate),
                 "pose": _canonical_value(plate.pose),
             }
             for plate in observation.filters

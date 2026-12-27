@@ -211,6 +211,128 @@ class FilterPlate:
         )
 
 
+def _slit_width_mm(value: object) -> float:
+    return _scalar_quantity(value, unit="mm", field="Slit.width", expected="length")
+
+
+def _slit_length_mm(value: object) -> float:
+    return _scalar_quantity(value, unit="mm", field="Slit.length", expected="length")
+
+
+@dataclass(frozen=True, init=False, kw_only=True)
+class Slit(FilterPlate):
+    """Finite primary-attenuation plate with a centred rectangular through-hole.
+
+    Parameters
+    ----------
+    material, thickness_mm, size_mm, pose, name
+        As for :class:`FilterPlate`. The pose locates the plate centre.
+        ``size_mm`` gives the **outer** width and height in mm. The two
+        side jaws and the two ends are made of the same material.
+    width_mm, length_mm
+        Full clear opening across local x and along local y, respectively,
+        in mm. Both must be positive and smaller than their outer dimensions.
+        Set the orientation with the pose. At zero roll on a source-facing
+        pose, x runs along the polar tangent and y along the azimuthal tangent.
+    thickness, size, width, length
+        Keyword-only Pint length quantities, each mutually exclusive with its
+        numeric spelling. Read-back gives fresh quantities in mm. Replace
+        with ``with_thickness``, ``with_size``, ``with_width`` or ``with_length``.
+
+    Notes
+    -----
+    Use in ``Scene.filters`` before a planar detector. Place the scoring plane
+    beyond the downstream face. Centre rays that miss the entire body pass
+    freely. Scoring includes the material chord at oblique incidence, with
+    no diffraction, secondary radiation or photon transport.
+    """
+
+    width_mm: float
+    length_mm: float
+
+    def __init__(
+        self,
+        material: str | MediumSpec,
+        thickness_mm: float | _Unset = UNSET,
+        size_mm: tuple[float, float] | _Unset = UNSET,
+        pose: PlanarPose | _Unset = UNSET,
+        name: str | None = None,
+        *,
+        width_mm: float | _Unset = UNSET,
+        length_mm: float | _Unset = UNSET,
+        thickness: object = UNSET,
+        size: object = UNSET,
+        width: object = UNSET,
+        length: object = UNSET,
+    ) -> None:
+        super().__init__(
+            material, thickness_mm, size_mm, pose, name, thickness=thickness, size=size
+        )
+        for key, numeric, quantity, convert, outer in (
+            ("width", width_mm, width, _slit_width_mm, self.size_mm[0]),
+            ("length", length_mm, length, _slit_length_mm, self.size_mm[1]),
+        ):
+            field_name = f"{key}_mm"
+            value = _quantity_spelling("Slit", field_name, numeric, key, quantity, convert)
+            if value is UNSET:
+                raise TypeError(f"Slit requires {field_name} or {key}")
+            value = _positive_real(
+                f"Slit.{field_name}",
+                normalize_unit(value, "mm", field=f"Slit.{field_name}", expected="length"),
+            )
+            if value >= outer:
+                raise ValueError(f"Slit.{field_name} must be smaller than the outer plate size")
+            object.__setattr__(self, field_name, value)
+
+    @property
+    def width(self) -> Quantity:
+        """Clear opening across local x as a fresh quantity in mm."""
+        return _mm_quantity(self.width_mm)
+
+    @property
+    def length(self) -> Quantity:
+        """Clear opening along local y as a fresh quantity in mm."""
+        return _mm_quantity(self.length_mm)
+
+    def with_width(self, width: object) -> Self:
+        """Return a slit with a validated opening width quantity."""
+        return replace(self, width_mm=_slit_width_mm(width))
+
+    def with_length(self, length: object) -> Self:
+        """Return a slit with a validated opening length quantity."""
+        return replace(self, length_mm=_slit_length_mm(length))
+
+
+def _material_boxes(plate: FilterPlate) -> tuple[FilterPlate, ...]:
+    """Partition the material for overlap checks and trajectory snapshots.
+
+    In a plate of outer size (W, H) with centred opening (w, h), two
+    full-height jaws of width (W-w)/2 flank two ends of size (w, (H-h)/2).
+    Their interiors are disjoint and the aperture is empty. As w approaches
+    W the side jaws vanish. All dimensions and lab positions are in mm.
+
+    Validation: slit-aperture-transmission
+    """
+    if not isinstance(plate, Slit):
+        return (plate,)
+    width, height = plate.size_mm
+    w, h = plate.width_mm, plate.length_mm
+    pose = plate.pose
+    center = np.asarray(pose.center_mm)
+    parts = []
+    for axis, shift, size in (
+        (pose.x_axis, (width + w) / 4, ((width - w) / 2, height)),
+        (pose.y_axis, (height + h) / 4, (w, (height - h) / 2)),
+    ):
+        for sign in (-1, 1):
+            position = center + sign * shift * np.asarray(axis)
+            part_pose = replace(pose, center_mm=tuple(position))
+            parts.append(
+                FilterPlate(plate.material, plate.thickness_mm, size, part_pose, plate.name)
+            )
+    return tuple(parts)
+
+
 def _legacy_pixel_scorer(pixels, scorer, origin):
     """Resolve embedded scoring while retaining omission through dataclass replacement.
 
@@ -473,8 +595,10 @@ class PixelScorer:
     Parameters
     ----------
     angular_shape
-        Positive ``(n_polar, n_azimuth)`` count of source-direction tiles. Each
-        count must not exceed the corresponding detector pixel count.
+        Positive ``(tile_rows_y, tile_columns_x)`` counts in detector-local axes.
+        Each count must not exceed the corresponding detector pixel count.
+        A single tile across a slit averages its direction and cannot
+        resolve variation of the source spectrum across the opening.
     reconstruction
         ``"nearest_tile"`` gives each pixel its own tile's intrinsic spectrum.
         ``"bilinear_tile"`` blends the neighbouring tiles' spectra with convex
@@ -552,7 +676,11 @@ def validate_downstream_scene(filters: tuple[FilterPlate, ...], detector: Planar
             raise ValueError("the full FilterPlate volume must lie before the detector plane")
     for i, first in enumerate(filters):
         for second in filters[i + 1 :]:
-            if _plates_overlap(first, second):
+            if any(
+                _plates_overlap(a, b)
+                for a in _material_boxes(first)
+                for b in _material_boxes(second)
+            ):
                 raise ValueError(
                     "FilterPlate volumes must not overlap: the optical depth sums per-plate "
                     f"chords, so shared volume would be counted twice ({first.name!r}, {second.name!r})"
@@ -566,4 +694,5 @@ __all__ = [
     "PlanarDetector",
     "PlanarPose",
     "RECONSTRUCTIONS",
+    "Slit",
 ]

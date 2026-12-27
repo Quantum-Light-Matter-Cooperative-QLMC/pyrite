@@ -40,7 +40,7 @@ from .instrument import (
     PlanarDetector,
     ResolvedObservation,
 )
-from .instrument.observation import _array_identity
+from .instrument.observation import _aperture_payload, _array_identity
 from .materials import CATALOG, MediumSpec
 from .materials._composition import resolve_composition
 from .materials.photon_cross_sections import ATTENUATION_MODEL
@@ -125,6 +125,7 @@ def _observation_provenance(
             "composition": _canonical_value(_resolved_composition(plate.material)),
             "thickness_mm": plate.thickness_mm,
             "size_mm": list(plate.size_mm),
+            **_aperture_payload(plate),
             **({"shape": "cylinder"} if isinstance(plate, _CylinderPlate) else {}),
             **({"solid": plate.solid} if isinstance(plate, _BooleanPlate) else {}),
             "pose": _canonical_value(plate.pose),
@@ -328,7 +329,8 @@ def simulate(
         Sampling and execution controls. ``None`` uses the scene's settings,
         or :class:`~pyrite.Numerics` for a component call.
     filters
-        Ordered ``Filter`` or ``FilterPlate`` values; require a physical planar detector.
+        Ordered ``Filter``, ``FilterPlate`` or :class:`~pyrite.geometry.Slit` values
+        before a physical planar detector.
     acquisition
         Concrete reporting edges or an ``Acquisition.native(...)`` request;
         requires a physical pixel detector with native response scoring.

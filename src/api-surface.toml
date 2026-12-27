@@ -150,6 +150,7 @@ RectangularBody = { target = "pyrite.bodies:RectangularBody", status = "advanced
 # #1925: Slab, Stack and the root Target accept optional keyword-only
 # mosaic_grade and mosaic_fwhm_deg inputs on their existing bindings.
 Slab = { target = "pyrite.campaign.geometry:Slab", status = "advanced-stable" }
+Slit = { target = "pyrite.instrument:Slit", status = "experimental" }
 Stack = { target = "pyrite.campaign.geometry:Stack", status = "advanced-stable" }
 SubstanceRef = { target = "pyrite.bodies:SubstanceRef", status = "advanced-stable" }
 

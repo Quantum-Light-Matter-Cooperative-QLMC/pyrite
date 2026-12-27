@@ -157,12 +157,12 @@ from pyrite.config import Physics, Numerics, FixedSampling, load_physics
 ```
 
 Canonical facade imports and historical implementation paths continue to work.
-The physical-input facades have these complete `__all__` inventories:
+The physical-input facades include the following public names.
 
 | Namespace | Public names |
 | --- | --- |
 | `pyrite.beams` | `Beam`, `BunchFrontTilt`, `GdfSource`, `LongitudinalDistribution`, `Offsets`, `PointBunch`, `PointSpot`, `Spot`, `TransverseSpot` |
-| `pyrite.geometry` | `BlazedGrooves`, `CrystalCut`, `Filter`, `Footprint`, `Layer`, `RectangularBody`, `Slab`, `Stack`, `SubstanceRef`, `Target` |
+| `pyrite.geometry` | `BlazedGrooves`, `CrystalCut`, `Filter`, `FilterPlate`, `Footprint`, `Layer`, `RectangularBody`, `Slab`, `Slit`, `Stack`, `SubstanceRef`, `Target` |
 
 `Spot` remains an alias of `TransverseSpot`. These facades lazily re-export
 the existing classes; they preserve constructor signatures, dataclass fields,

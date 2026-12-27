@@ -32,6 +32,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/detectors/test_slit_acceptance.py::test_roll_zero_equals_sensor_with_width_polar`; `tests/detectors/test_slit_acceptance.py::test_roll_ninety_swaps_to_sensor_height_length`; `tests/detectors/test_slit_acceptance.py::test_projected_extents_use_opening_angles`; `tests/detectors/test_slit_acceptance.py::test_small_slit_limits`
 - **Notes:** idealized point source on the slit normal; no line curvature, source size, diffraction or grating coupling. Scoring still uses the central direction times $\Omega$ with the Gaussian polar-span broadening, which treats the polar span as uniform; the true polar distribution is trapezoidal for $0<\psi<90^\circ$, so the broadening is exact only at $\psi=0^\circ$ and $90^\circ$. At intermediate roll the uniform-span model overestimates the aperture rms by $(a+c)/\sqrt{a^2+c^2}\in[1,\sqrt2]$ with $a=w|\cos\psi|$, $c=\ell|\sin\psi|$. Fresh-context source-to-code derivation matches (2026-11-10), with independent quadrature and limiting-case regression anchors; [derivation](detectors/detector-slit-acceptance.md); physics note: [slit section](../physics/detectors/detector-solid-angle.md#slit-acceptance).
 
+## `slit-aperture-transmission`
+
+- **Claim:** For a finite homogeneous plate with a centred rectangular through-hole, $\ell_p=\ell_{\rm outer}-\ell_{\rm opening}$ on each source-to-pixel segment and $T_p(E)=\exp[-\mu(E)\ell_p]$. The material comprises the two side jaws and the two closed ends.
+- **Code:** `instrument/geometry.py::_slit_paths`; `instrument/model.py::_material_boxes`
+- **Source:** Line integral of the difference of nested box indicators and the Bouguer–Beer law in `positioned-filter-attenuation`.
+- **Status:** anchored
+- **Checks:** Independent re-derivation matches the chord and material partition. A rational midpoint check of 200 segments in two orientations gave a maximum absolute error of $1.25\times10^{-14}$ mm. Tests cover clear rays, missed plates, finite ends, grazing contact, side escape, two-jaw crossings, filter disjointness, attenuation and the narrow-slit solid angle.
+- **Anchor:** `tests/instrument/test_slit.py::test_oblique_slit_chord_and_transmission`, `::test_tilted_slit_sums_two_separate_jaw_chords`, `::test_shallow_ray_grazing_a_rolled_opening_is_clear_only_at_the_lip`, `::test_jaw_end_and_shared_seam_match_plate`, `::test_overlap_checks_actual_jaws_including_ends`, `::test_opaque_slit_matches_opening_and_narrow_scalar_acceptance`
+- **Notes:** Point source, straight centre rays, narrow-beam primary attenuation. A ray that stays within the opening or misses the body is transmitted unchanged. The opening includes its boundary. [Derivation](detectors/slit-aperture-transmission.md).
+
 ## `positioned-filter-attenuation`
 
 - **Claim:** primary photons reaching pixel centre `p` through finite plates have factor `T_p(E) = exp[-Σ_j μ_j(E)ℓ_pj]`, where each `ℓ_pj` is the exact source-to-pixel ray length inside plate `j`; pixel flux is `F_p(E) = I_q(p)(E) ΔΩ_p T_p(E)`
