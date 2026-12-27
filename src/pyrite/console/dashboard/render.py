@@ -20,7 +20,7 @@ SHELL_TOKEN_RE = _state.SHELL_TOKEN_RE
 _STATE_COLORS = _cli_core.COLORS
 # Glyph carried beside every progress track so state is never color-alone
 # (colorblind / NO_COLOR / piped output all still read the state).
-_STATE_GLYPHS = {"done": "✓", "failed": "×", "paused": "Ⅱ"}
+_STATE_GLYPHS = {"done": "✓", "failed": "×", "cancelled": "×", "paused": "Ⅱ"}
 _TQDM_FRAME_RE = re.compile(
     r"^\s*(?:(?P<label>[^:\r\n]{1,80}):\s*)?"
     r"(?P<percent>\d{1,3})%\|.*?\s(?P<completed>\d+)/(?P<total>\d+)\s+"
@@ -282,7 +282,7 @@ def _material_label(material):
 def _progress_group(state):
     if state == "done":
         return "done"
-    if state == "failed":
+    if state in {"failed", "cancelled"}:
         return "failed"
     if state == "paused":
         return "warning"
@@ -314,6 +314,8 @@ def _aggregate_progress(records):
         state = "running"
     elif "failed" in states:
         state = "failed"
+    elif "cancelled" in states:
+        state = "cancelled"
     elif "paused" in states:
         state = "paused"
     elif states == {"done"}:
@@ -992,6 +994,7 @@ def _status_context(sections):
     metadata = sections.get("META", "")
     fields = metadata_fields(metadata)
     scheduler = scheduler_fields(sections.get("SQUEUE", ""))
+    jobid = sanitize_terminal(sections.get("JOB") or fields.get("job", "?"))
     state_text = sanitize_terminal(sections.get("STATE") or "(no state yet)", multiline=True)
     kind = fields.get("kind", "material-sweep")
     diagnostic = kind == "line-grid-bounds"
@@ -1006,6 +1009,15 @@ def _status_context(sections):
     # Progress is fetched at all verbosity levels, but legacy log parsing
     # remains restricted to -vv. Diagnostic jobs do not consume progress.
     records = {} if diagnostic else parse_progress_records(sections.get("PROGRESS", ""))
+    if jobid == "local" and state_text in {"failed", "cancelled", "paused", "done"}:
+        # A local exception may end the sweep before the next material heartbeat.
+        # Only the display snapshot changes. The saved progress format stays intact.
+        display_state = state_text
+        if state_text != "done":
+            for record in records.values():
+                if record["state"] == "running":
+                    record["state"] = state_text
+                    record.pop("activity", None)
     cpu_phase = fields.get("cpu_only") == "True" or state_text.startswith(
         ("profiling CPU", "completed CPU", "CPU profile failed", "done CPU", "FAILED CPU")
     )
@@ -1013,7 +1025,7 @@ def _status_context(sections):
         "metadata": metadata,
         "fields": fields,
         "scheduler": scheduler,
-        "jobid": sanitize_terminal(sections.get("JOB") or fields.get("job", "?")),
+        "jobid": jobid,
         "state_text": state_text,
         "kind": kind,
         "diagnostic": diagnostic,

@@ -134,6 +134,23 @@ def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
     assert fake_keys.stopped is True
 
 
+@pytest.mark.parametrize("state", ["paused", "failed", "cancelled"])
+def test_last_local_frame_retires_only_the_running_material(monkeypatch, state):
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    counts = {"total_cases": 1, "cached_cases": 0, "completed_new_cases": 0}
+    records = {
+        "hopg": {**counts, "material": "hopg", "state": "done", "completed_new_cases": 1},
+        "hbn": {**counts, "material": "hbn", "state": "running", "activity": "handoff"},
+    }
+    sections = _build_sections(MockArgs(), ["hopg", "hbn"], records, 0)
+    final = format_job_status({**sections, "STATE": state}, 0)
+    assert "1/2 complete" in final and "done" in final
+    assert "running" not in final and "handoff" not in final
+    assert final.count(state) == 2
+    assert "running" in format_job_status(sections, 0)
+
+
 @pytest.mark.parametrize("state", ["done", "paused", "failed", "cancelled"])
 def test_dashboard_reports_real_exit_and_preserves_color_policy(monkeypatch, state):
     monkeypatch.delenv("NO_COLOR", raising=False)
