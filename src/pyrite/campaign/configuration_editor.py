@@ -1,4 +1,4 @@
-"""Notebook authoring transactions over the existing catalog document.
+"""Interactive authoring transactions over the existing catalog document.
 
 No simulation, alternate schema, global catalog selection, or implicit save.
 """
@@ -242,7 +242,9 @@ class ConfigurationEditor:
     def resolved(self) -> dict[str, Any]:
         """Inspect effective catalog values, with each member's resolved scan geometry."""
         catalog = self.validate()
-        members = catalog.profile_materials(self.profile) or catalog.material_keys
+        members = catalog.profile_materials(self.profile)
+        if members is None:
+            members = catalog.material_keys
         effective = effective_profile(self.draft.document, self.row)
         return plain(
             {

@@ -391,9 +391,10 @@ def _bundled_object_message(table: str, name: str) -> str:
     if table in ("profiles", "beams", "detectors", "targets"):
         kind = table.removesuffix("s")
         description = "a bundled demo" if table == "profiles" else "bundled"
+        create = "create clone" if table == "detectors" else "create"
         return (
             f"{kind} {name!r} is {description} and is read-only; copy it with "
-            f"'pyrite {kind} create NAME --from {name}' (maintainers: 'pyrite-dev {kind}')"
+            f"'pyrite {kind} {create} NAME --from {name}' (maintainers: 'pyrite-dev {kind}')"
         )
     if table in ("physics", "numerics"):
         return (

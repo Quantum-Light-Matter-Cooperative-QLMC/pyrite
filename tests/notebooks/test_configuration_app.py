@@ -28,6 +28,12 @@ def test_unchanged_catalog_has_no_vocabulary_only_diff():
     assert CatalogDraft.open(bundled_catalog()).diff() == ""
 
 
+def test_resolved_materials_distinguish_empty_from_all(editor):
+    assert editor.patch({"materials": []}).resolved()["materials"] == {}
+    inherited = editor.patch({"materials": None})
+    assert set(inherited.resolved()["materials"]) == set(inherited.validate().material_keys)
+
+
 def test_load_clone_preserves_resolved_instruments_and_leaves_source_untouched(editor):
     source = ConfigurationEditor.open(bundled_catalog(), "quickstart")
     original = source.validate()

@@ -22,7 +22,7 @@ Usage: pyrite detector [OPTIONS] COMMAND [ARGS]...
 
   With the bundled catalog selected, new detectors go to the user catalog layer
   (catalog.user / PYRITE_USER_CATALOG). Bundled names are read-only; copy one with
-  create NAME --from SOURCE. A complete external catalog is edited in place. list
+  create clone NAME --from SOURCE. A complete external catalog is edited in place. list
   reports bundled, user or catalog sources.
 
   Examples:
