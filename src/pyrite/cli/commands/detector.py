@@ -260,6 +260,19 @@ def create_command(
     return _write(document, original, dry_run, f"created detector {name}")
 
 
+def _stage_fields(target, updates, pixel):
+    """Report edits to stored pixel settings, including removed response or bin keys."""
+    existing = {
+        section: dict(target[section]) for section in PHYSICAL_SECTIONS if section in target
+    }
+    apply_detector_fields(target, updates, pixel)
+    return [
+        section
+        for section, fields in existing.items()
+        if any(target[section].get(key) != value for key, value in fields.items())
+    ]
+
+
 @command.command("set")
 @click.argument("name", shell_complete=_cli_completion.complete_detector)
 @click.option("--label", help="Display-only description; never affects parameter_sha256.")
@@ -290,21 +303,14 @@ def set_command(
         original, document = _catalog_io.catalog_text()
         target = _existing_detector(document, name)
         _catalog_io.require_writable_object("detectors", name)
-        geometry, *sections = pixel
-        overwriting = [key for key in (*updates, *geometry) if key in target]
-        # Response / acquisition changes can remove incompatible options even
-        # when the new spelling was absent (e.g. a new bin axis).
-        overwriting.extend(
-            section
-            for section, patch in zip(PHYSICAL_SECTIONS, sections, strict=True)
-            if patch and section in target
-        )
+        overwriting = [key for key in (*updates, *pixel[0]) if key in target]
         if point:  # --point removes any stored acceptance
             overwriting += [
                 key for key in ("polar_acceptance_deg", "solid_angle_sr") if key in target
             ]
         if label is not None and "label" in target:
             overwriting.append("label")
+        overwriting.extend(_stage_fields(target, updates, pixel))
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
     if overwriting and not yes and not dry_run:
@@ -315,7 +321,6 @@ def set_command(
         )
     if label is not None:
         target["label"] = label
-    apply_detector_fields(target, updates, pixel)
     return _write(document, original, dry_run, f"updated detector {name}")
 
 

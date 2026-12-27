@@ -185,6 +185,31 @@ bias_V = 10
     assert "distance_mm = 500" in path.read_text() and "bias_V" not in path.read_text()
 
 
+def test_pixel_addition_only_prompts_when_it_replaces_stored_keys(tmp_path, monkeypatch):
+    path = _catalog(
+        tmp_path,
+        monkeypatch,
+        _CATALOG
+        + """
+[detectors.camera]
+distance_mm = 400.0
+[detectors.camera.acquisition]
+hit_threshold_eV = 5.0
+reporting_bins = "native"
+""",
+    )
+    added = invoke(detector.command, ["set", "camera", "--exposure-s", "2"])
+    assert_clean_result(added, stdout="updated detector camera\n")
+    before = path.read_text()
+    assert "exposure_s = 2" in before
+    replace = invoke(
+        detector.command, ["set", "camera", "--measured-edges-ev", "0,50,100"], input="n\n"
+    )
+    assert replace.exit_code == 1
+    assert "overwrite acquisition on detector camera" in replace.stderr
+    assert path.read_text() == before
+
+
 def test_rename_updates_all_references_atomically(tmp_path, monkeypatch):
     path = _catalog(tmp_path, monkeypatch)
 
