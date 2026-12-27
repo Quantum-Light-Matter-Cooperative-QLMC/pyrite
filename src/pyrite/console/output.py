@@ -270,8 +270,9 @@ class _CSV(click.ParamType):
         return value if self.preserve_text else values
 
     def _fail_domain(self, param, ctx):
-        if self.lower == 0 and self.lower_open and self.upper is None:
-            self.fail(f"{self.label} values must be finite and positive", param, ctx)
+        if self.lower == 0 and self.upper is None:
+            sign = "positive" if self.lower_open else "nonnegative"
+            self.fail(f"{self.label} values must be finite and {sign}", param, ctx)
         relation = "<=" if self.upper_inclusive else "<"
         self.fail(
             f"{self.label} values must satisfy {self.lower:g} <= value {relation} {self.upper:g}",

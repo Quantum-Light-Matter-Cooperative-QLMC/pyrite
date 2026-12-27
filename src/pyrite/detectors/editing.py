@@ -78,6 +78,74 @@ _ACQUISITION_AXIS_KEYS = (
     "measured_bin_width_eV",
 )
 
+# Typed option -> (section, TOML key[, second key]). The terminal editor reads
+# these same paths to populate a form without expanding defaults into the file.
+PIXEL_FIELDS = {
+    **{
+        key: (None, key)
+        for key in (
+            "distance_mm",
+            "polar_deg",
+            "azimuth_deg",
+            "roll_deg",
+            "offset_mm",
+            "shape",
+            "pitch_mm",
+        )
+    },
+    "reconstruction": ("scorer", "reconstruction"),
+    "angular_shape": ("scorer", "angular_shape"),
+    "response": ("response", "kind"),
+    "timepix_thickness_um": ("response", "thickness_um"),
+    "timepix_bias_v": ("response", "bias_v"),
+    "timepix_input_bin_ev": ("response", "dE_mc"),
+    "timepix_output_bin_ev": ("response", "dE_out"),
+    "timepix_samples": ("response", "n_mc"),
+    "timepix_seed": ("response", "seed"),
+    "reporting_bins": ("acquisition", "reporting_bins"),
+    "exposure_s": ("acquisition", "exposure_s"),
+    "measured_edges_ev": ("acquisition", "measured_edges_eV"),
+    "measured_range_ev": ("acquisition", "measured_min_eV", "measured_max_eV"),
+    "measured_bin_width_ev": ("acquisition", "measured_bin_width_eV"),
+    "hit_threshold_ev": ("acquisition", "hit_threshold_eV"),
+    "realization": ("acquisition", "mode"),
+    "realization_seed": ("acquisition", "seed"),
+}
+
+
+def _check_acquisition_options(values):
+    edges = values.get("measured_edges_ev")
+    interval = values.get("measured_range_ev")
+    width = values.get("measured_bin_width_ev")
+    uniform = interval is not None or width is not None
+    if values.get("reporting_bins") is not None and (edges is not None or uniform):
+        raise ValueError("--reporting-bins native conflicts with explicit measured bins")
+    if edges is not None and uniform:
+        raise ValueError(
+            "use --measured-edges-ev or --measured-range-ev with --measured-bin-width-ev, not both"
+        )
+    if (interval is None) != (width is None):
+        raise ValueError("--measured-range-ev and --measured-bin-width-ev go together")
+    if edges is not None:
+        if len(edges) < 2:
+            raise ValueError("--measured-edges-ev needs at least two edges")
+        if any(right <= left for left, right in zip(edges, edges[1:], strict=False)):
+            raise ValueError("--measured-edges-ev must be strictly increasing")
+    if values.get("realization") == "expected" and values.get("realization_seed") is not None:
+        raise ValueError("--realization-seed applies only to --realization poisson")
+
+
+def pixel_changes(values):
+    """Translate supplied, typed pixel options into the four detector patch sections."""
+    _check_acquisition_options(values)
+    sections = {None: {}, "scorer": {}, "response": {}, "acquisition": {}}
+    for key, (section, *names) in PIXEL_FIELDS.items():
+        value = values.get(key)
+        if value is not None:
+            parts = (value,) if len(names) == 1 else value
+            sections[section].update(zip(names, parts, strict=True))
+    return sections[None], sections["scorer"], sections["response"], sections["acquisition"]
+
 
 def _toml_value(value):
     if isinstance(value, dict):
