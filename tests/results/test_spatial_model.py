@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -52,6 +53,8 @@ def _counting_spatial() -> SpatialResult:
 def _materialize_with_chunk(spatial: SpatialResult, method: str, pixel_chunk: Any) -> object:
     if method == "image":
         return spatial.image((1.0, 3.0), pixel_chunk=pixel_chunk)
+    if method == "row_spectra":
+        return spatial.row_spectra(pixel_chunk=pixel_chunk)
     return spatial.average_density("cxr", pixel_chunk=pixel_chunk)
 
 
@@ -63,6 +66,13 @@ def test_selected_spectra_include_solid_angle_and_filter_transmission() -> None:
     np.testing.assert_array_equal(energy, [1.0, 2.0, 3.0])
     np.testing.assert_array_equal(spectra[0], [0.1, 0.1, 0.1])
     np.testing.assert_allclose(spectra[1], [0.2, 0.2, 0.2], rtol=1.0e-15)
+
+
+def test_row_spectra_sum_accepted_photons_before_sensor_response() -> None:
+    energy, rows = _spatial().row_spectra(pixel_chunk=1)
+    np.testing.assert_array_equal(energy, [1.0, 2.0, 3.0])
+    # 0.1 sr unfiltered + 0.2 sr times twice the density and half transmission.
+    np.testing.assert_allclose(rows, [[0.3, 0.3, 0.3]], rtol=1.0e-15)
 
 
 def test_image_materializes_bounded_chunks_and_scores_response(monkeypatch) -> None:
@@ -136,7 +146,7 @@ def test_acquisition_image_is_chunk_invariant_and_sums_component_draws(monkeypat
 
 
 @pytest.mark.parametrize("pixel_chunk", [0, -1])
-@pytest.mark.parametrize("method", ["image", "average_density"])
+@pytest.mark.parametrize("method", ["image", "average_density", "row_spectra"])
 def test_spatial_materialization_rejects_nonpositive_pixel_chunks(method, pixel_chunk) -> None:
     spatial = _spatial()
 
@@ -145,7 +155,7 @@ def test_spatial_materialization_rejects_nonpositive_pixel_chunks(method, pixel_
 
 
 @pytest.mark.parametrize("pixel_chunk", [True, 1.5])
-@pytest.mark.parametrize("method", ["image", "average_density"])
+@pytest.mark.parametrize("method", ["image", "average_density", "row_spectra"])
 def test_spatial_materialization_rejects_noninteger_pixel_chunks(method, pixel_chunk) -> None:
     spatial = _spatial()
 
@@ -314,6 +324,24 @@ def _tiled_spatial(angular_shape, reconstruction: str, shape=(6, 8)) -> SpatialR
         tile_directions_lab=directions,
         reconstruction=reconstruction,
     )
+
+
+@pytest.mark.parametrize("reconstruction", ["nearest_tile", "bilinear_tile"])
+def test_row_spectra_preserve_order_across_chunk_boundaries(monkeypatch, reconstruction) -> None:
+    spatial = _tiled_spatial((2, 3), reconstruction)
+    spatial = replace(spatial, brem=replace(spatial.brem, energy_eV=spatial.brem.energy_eV * 2))
+    energy, pixels = spatial.spectra(region=(slice(None), slice(None)), component="brem")
+    expected = pixels.reshape(*spatial.shape, -1).sum(axis=1)
+    original = SpatialResult._materialize
+
+    def bounded(self, factor, coordinates):
+        assert len(coordinates) <= 5
+        return original(self, factor, coordinates)
+
+    monkeypatch.setattr(SpatialResult, "_materialize", bounded)
+    grid, rows = spatial.row_spectra(component="brem", pixel_chunk=5)
+    np.testing.assert_array_equal(grid, energy)
+    np.testing.assert_allclose(rows, expected, rtol=1.0e-14)
 
 
 def test_bilinear_reconstruction_is_the_weighted_tile_blend() -> None:

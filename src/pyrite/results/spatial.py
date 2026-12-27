@@ -671,6 +671,40 @@ class SpatialResult:
                 raise ValueError("detector response must preserve the requested energy grid")
         return factor.energy_eV, spectra
 
+    def row_spectra(
+        self, *, component: str = "cxr", pixel_chunk: int = 1024
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Sum accepted photon spectra over columns, keeping each detector row.
+
+        For a slit-plane detector, align local x across the opening and y
+        along it. Each pixel contributes its own solid angle and transmission
+        before summation. No sensor response or exposure is applied.
+
+        Parameters
+        ----------
+        component
+            One of :data:`COMPONENTS`, as in :meth:`spectra`.
+        pixel_chunk
+            Positive maximum number of pixel spectra materialized at once.
+
+        Returns
+        -------
+        energy_eV, spectra
+            Native photon energies in eV and an ``(ny, n_energy)`` array in
+            photons per incident electron per eV. Summation preserves the
+            component's energy sampling and the detector's row order.
+        """
+        chunk = _positive_integer("pixel_chunk", pixel_chunk)
+        factor = self._factor(component)
+        ny, nx = self.shape
+        spectra = np.zeros((ny, factor.energy_eV.size))
+        for start in range(0, ny * nx, chunk):
+            flat = np.arange(start, min(start + chunk, ny * nx))
+            rows, columns = np.unravel_index(flat, (ny, nx))
+            pixels = self._materialize(factor, np.column_stack((rows, columns)))
+            np.add.at(spectra, rows, pixels)
+        return factor.energy_eV, spectra
+
     def quantify_spectra(
         self,
         *,

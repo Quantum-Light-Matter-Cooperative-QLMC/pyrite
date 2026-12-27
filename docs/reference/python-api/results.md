@@ -250,6 +250,18 @@ materializes **only the requested pixels**, never a full detector × energy cube
 Integrated `SpatialResult.image()` yields remain numeric and distinct from
 registered acquisition counts; both now offer independent quantity views.
 
+## Spectra by detector row
+
+`energy_eV, rows = result.spatial.row_spectra(component="cxr")` sums the
+accepted spectra over local x in bounded pixel chunks. The output has shape
+`(ny, n_energy)` in photons per incident electron per eV, ordered from
+negative to positive local y. It includes solid angle and transmission.
+The component retains its native energy sampling. The reduction applies
+neither exposure nor detector response.
+
+For a slit aligned along y, each row feeds one strip of the
+[flat-field spectrometer image](../../guides/flat-field-spectrometer.md).
+
 ## Integrated pixel images
 
 `SpatialResult.quantify_image((low_eV, high_eV), component="cxr")` performs the
