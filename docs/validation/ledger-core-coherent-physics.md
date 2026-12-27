@@ -769,7 +769,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** rederived
 - **Checks:** units, extinct/high-energy limits, sign, Debye--Waller placement, and every prefactor independently checked; LiF (200) at 3890 eV agrees to `6.78e-21` absolute
 - **Anchor:** —
-- **Notes:** independent derivation matches; [validation write-up](radiation-physics/pxr-amplitude.md)
+- **Notes:** Fresh-context review (#2185) rederived the cell susceptibility, including its sign and vacuum wavelength, and checked the anomalous LiF (200) sum at 3890 eV. The [electron field normalization](radiation-physics/xray-in-medium-resonance.md#cxr-mean-field-normalization) is separate from `chi_g`. [Validation write-up](radiation-physics/pxr-amplitude.md)
 
 ## `cbs-amplitude`
 
@@ -1058,6 +1058,18 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** per-history closure for no photon, escaped and reabsorbed photons; benchmark energy budget on frozen rows; undamped reflection sums to 12 Å⁻¹
 - **Anchor:** `tests/checks/test_cxr_intrinsic_feedback_2079.py::test_ledger_closes_and_names_the_double_debit`
 - **Notes:** Issue #2079. No event is sampled and no energy is debited. Fresh-context verification (2026-12-18) returned `rederived` conditional on a corrected collision loss (2772 to 2785 eV), applied with its wording fixes; owner applied the status. Human sign-off in #277. [Validation write-up](radiation-physics/cxr-intrinsic-event-feedback.md).
+
+## `cxr-nonresonant-multiwave`
+
+- **Claim:** for a nonzero reflection in a smooth local crystal, the missing regular quadratic amplitude at fixed external polarization consists of the homogeneous virtual field, one ordered optical pair, two mixed and three electronic placements. Treating isolated optical sites as dressed instead removes the same physical atom from the optical pair. The tabulated factors alone do not specify that off-shell response.
+- **Code:** research only — `checks/cxr_medium_2185.py::{direct, mixing, amplitudes, continuum, self_field, evaluate}`
+- **Source:** Fourier Maxwell equation and Feranchuk et al. (2000) Eqs. (3), (13)–(15), Shi et al. (2024) Eq. (6) and SI S12–S15 with the convective current of `cbs-amplitude`, Mishchenko et al. (2016) Eqs. (143), (148) for dressed sites. Second iteration author-derived. [Derivation](radiation-physics/cxr-nonresonant-multiwave.md)
+- **Assumptions:** static mean potentials, spinless positive-energy electrons, fixed local kinetic energy, regular recoil root away from diffraction poles and absorption edges, scalar susceptibility, independent displacements in the optical site comparison, external propagation excluded
+- **Limiting cases:** zero mean susceptibility removes both homogeneous increments. Zero static potential leaves only optical paths. Joint weak coupling recovers the current amplitude to leading order.
+- **Status:** rederived
+- **Checks:** leading amplitude against `montecarlo/spectrum/cxr/_recoil.py::_quantum_line_factors`, dense electron and Maxwell systems, homogeneous derivative, analytic continuum pole, independent Gaussian angular moments for h-BN (002), reciprocal and angular convergence, rejection of strongly mixed cases
+- **Anchor:** `tests/checks/test_cxr_medium_2185.py`
+- **Notes:** Issue #2185. Fresh-context verification returned `rederived` for the regular second iteration. The independent coupled solution agreed within 7.1e−12 relative. The 0.2 mixing screen can reject a line and cannot certify truncation error or edge separation. Neither optical continuation is established by the tabulations. Retain the current scorer and the separate #411 diagnostic. [Validation write-up](radiation-physics/cxr-nonresonant-multiwave.md).
 
 ## `cxr-high-order-kinematic-scope`
 

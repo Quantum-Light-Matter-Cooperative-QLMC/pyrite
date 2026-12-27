@@ -63,3 +63,21 @@ Follow-up applied after independent verification: the function docstring now con
 ## Verdict
 
 `rederived`. Units, limits, sign, every prefactor, and an independent numeric point match. Ledger status advanced from `unverified` to `rederived` after verification.
+
+## Susceptibility and the electron field
+
+An independent check for #2185 started from {cite:t}`feranchuk2000`,
+p. 4227, Eq. (3), and {cite:t}`shi2024recoil`, supplementary Eq. (S1).
+It reproduced the dimensionless cell coefficient with the **vacuum**
+wavelength, one Debye–Waller factor per atom and the negative electron
+response. For LiF (200) at 3890 eV with $B=0.5$ Å² and anomalous factors,
+a separate sum over four Li and four F sites gave
+$-4.17347869614464\times10^{-5}-1.22145980344281\times10^{-6}i$.
+The unrounded result agreed with `chi_g` within $6\times10^{-21}$.
+
+The line scorer consumes $\chi_{-\mathbf g}^*$, as explained in the
+[emission convention](line-energy-dispersion.md). The inverse permittivity
+of the electron field belongs to the
+{ref}`Maxwell response <cxr-mean-field-normalization>`.
+It does not change this cell coefficient.
+The verdict remains `rederived` for the susceptibility.

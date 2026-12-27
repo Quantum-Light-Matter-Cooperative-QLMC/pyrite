@@ -70,6 +70,36 @@ def test_closed_form_matches_vector_elements(T_eV):
         np.testing.assert_array_less(np.abs(got - _vector_elements(*args)) / scale, 1e-10)
 
 
+@pytest.mark.parametrize("h", [0.0, H], ids=["classical", "recoil"])
+@pytest.mark.parametrize("delta", [0.0, 0.002], ids=["vacuum", "medium"])
+def test_pxr_normalization_against_maxwell(h, delta):
+    """The mean-medium field is the scorer's PXR factor divided by epsilon.
+
+    Solve the three-component Maxwell system, including its longitudinal
+    part. No interface or other Fourier waves. This isolates one term of
+    the correction, which is not applied to the production scorer (#2185).
+
+    Validation: pxr-amplitude, xray-in-medium-resonance
+    """
+    gamma = 1 + 20_000 / MC2
+    v = np.sqrt(1 - gamma**-2) * np.array([0.28, 0.0, 0.96])
+    q = np.array([0.31, -0.23, 1.64])  # inverse Angstrom
+    p_i = gamma * v
+    p_f = p_i - h * q
+    j = (p_i + p_f) / (gamma + np.sqrt(1 + p_f @ p_f))
+    omega = q @ j  # on shell, including the h -> 0 limit
+    eps = (1 - delta) ** 2
+    k = (1 - delta) * omega * np.array([0.0, 0.8, -0.6])
+    g = q - k
+    matrix = (q @ q - eps * omega**2) * np.eye(3) - np.outer(q, q)
+    direct = np.linalg.solve(matrix, -(omega**2) * j)
+    numerator = np.array([_factors(h, gamma, v, g, k, e)[0] for e in np.eye(3)])
+    scored = numerator / (g @ g + 2 * k @ g)
+    # The longitudinal eigenvalue is -eps*omega**2. Allow roundoff in
+    # the 3x3 solve and independent dot products at this condition number.
+    np.testing.assert_allclose(scored / eps, direct, rtol=2e-13, atol=2e-15)
+
+
 def test_float32_stays_on_the_classical_scale():
     rng = np.random.default_rng(32)
     for T_eV in (1e4, 5e6, 1e9):

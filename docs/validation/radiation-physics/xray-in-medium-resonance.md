@@ -297,6 +297,93 @@ direction claim with this first-order interface kinematics, qualify
 contraction, and correct the Zhai equation citation. No human sign-off is
 implied.
 
+(cxr-mean-field-normalization)=
+## What the PXR numerator normalizes
+
+The Snell calculation fixes the wavevector. A separate question is how
+strongly the electron excites each Fourier component of the polarization.
+Write $\omega=E_\gamma/(\hbar c)$ in Å$^{-1}$, $\mathbf q=\mathbf k+\mathbf g$,
+$K^2=\varepsilon_0\omega^2$ and $\mathbf j=(\mathbf p_i+\mathbf p_f)/(E_i+E_f)$
+in $c=1$ units. The homogeneous Maxwell operator in the
+[polarization derivation](#source-check-for-the-polarization-extension)
+gives, in the scorer's overall sign convention,
+
+$$
+-\omega^2 M(\mathbf q)^{-1}\mathbf j =
+\frac{(\mathbf j\cdot\mathbf q)\mathbf q-K^2\mathbf j}
+     {\varepsilon_0(q^2-K^2)} .
+$$
+
+The drive is $\omega^2\chi_{\mathbf g}$, even though propagation uses
+$K^2$. One factor $1/\varepsilon_0$ therefore multiplies the **whole**
+coded PXR term when $|\mathbf k|^2=K^2$. It does not multiply the direct
+CBS current. For real $n=1-\delta$ this equality holds to first order
+on an affine Snell piece. Squaring the actual first-order Snell vector
+gives $k^2-K^2=\omega^2\delta^2(|\nabla L|^2-1)$, zero at normal exit.
+The difference can grow near grazing exit. For complex $\varepsilon_0$
+and real $\mathbf k$, the full inverse above must use $K^2$, including
+in the denominator. Absorption in the virtual field and attenuation of
+the outgoing wave describe different effects.
+
+{source}`tests/montecarlo/spectrum/test_quantum_cb_elements.py::test_pxr_normalization_against_maxwell`
+solves the three-component linear system for classical and recoil currents.
+It tests the ratio to the current scorer at $\delta=0.002$ and equality at
+$\delta=0$. The [slab check](../../research/physics/cxr-boundary-photon-source.md)
+also tests interference with a deflected charge.
+
+### Independent check of the normalization
+
+The #2185 verifier derived the inverse before inspecting the numerator.
+The full system in {cite:t}`shi2024recoil`, supplementary Eq. (S7),
+precedes the weak-contrast simplifications of Eqs. (S8)–(S9).
+{cite:t}`feranchuk2000`, pp. 4227–4228, Eqs. (2), (13)–(15), fix the
+overall amplitude sign and the relative CBS sign. This source check
+supersedes the access limitation of the earlier Snell review.
+
+For $\mathbf v=(0.2,-0.15,0.45)$, $\hat{\mathbf n}=(0.6,0,0.8)$,
+$\mathbf e=(0.8,0,-0.6)$, $\mathbf g=(0.35,0.1,1.4)$ Å$^{-1}$,
+$\nabla L=(0,0,-1.25)$ and $\delta=0.001$, the classical root is
+$1.3158842598151$ Å$^{-1}$. Setting $\varepsilon_0$ to the actual
+$k^2/\omega^2=0.9980015625$ isolates only the normalization. Per unit
+susceptibility the scorer gives $-0.0976185054817392$ and the direct
+solve gives $-0.0978139806086117$. The straight-charge particular field
+reproduced the latter within $5\times10^{-17}$ after removing its common
+prefactor. A coupled Maxwell solve agreed with the two-beam generator
+and current drive to relative residual $3\times10^{-16}$.
+
+The planar vector kinematics remain `rederived`. The bulk factor is a
+separate result. This test does not validate the boundary conditions or
+justify changing the scorer in isolation. The
+[nonresonant calculation](cxr-nonresonant-multiwave.md) treats the
+other terms at this order and gives the decision for the scorer.
+
+### Amplitude owners
+
+The line scorer uses
+$N_{\mathbf e}=(\mathbf j\cdot\mathbf q)(\mathbf q\cdot\mathbf e)-k^2(\mathbf j\cdot\mathbf e)$.
+All three implementations use the unscaled numerator. The emission
+tables supply $\chi_{-\mathbf g}^*$ in the code's Fourier convention, with
+no medium divisor.
+
+| Route | Numerator or field | Treatment |
+| --- | --- | --- |
+| NumPy and CuPy | {source}`src/pyrite/montecarlo/spectrum/cxr/_recoil.py::_quantum_line_projected` via `_quantum_line_factors` | `_per_hkl._reflection_lines` and `_batched._batched_coherent_block` form complex amplitudes. `_kernels._cxr_amp_sq_core` and `_line_amplitude._cxr_amp_sq_total_core` form real intensities, including CuPy fusion. |
+| Paired polarizations | {source}`src/pyrite/montecarlo/spectrum/cxr/_line_amplitude.py::_cxr_amp_sq_pair_core` | The optional paired kernel calls the same projection twice with `_quantum_line_common`. `_batched._batched_incoherent_block` uses `_incoherent_amplitudes`. `_fused.py` and the native `polarization.rs` supply kinematics or projections only. |
+| Numba host | {source}`src/pyrite/montecarlo/spectrum/cxr/_host_lines.py::_amp_sq` | Inlined in the `_line_weights` route. |
+| CUDA coherent prologue | {source}`src/pyrite/montecarlo/spectrum/coherent_prologue_jit_kernel.py::_quantum_pxr_numerator` | Separate device expression for both polarizations in `_coherent_prologue_kernel`. |
+| Straight charge and interface fields | {source}`src/pyrite/montecarlo/spectrum/transition_radiation.py::_particular_field` | Includes complex $1/\varepsilon_0$ in `phi`. Used by `dtr.pxr_straight_amplitude`, `dtr_crossing_amplitudes` and the two-beam background. |
+| Two-beam and transported current | {source}`src/pyrite/montecarlo/spectrum/dtr_two_beam.py::_maxwell` and {source}`src/pyrite/montecarlo/spectrum/dtr_history.py::_drive` | Matrix inverse permittivity, including the longitudinal current. `_one_energy` also accounts for its jump from the background. No extra division. |
+
+{source}`src/pyrite/montecarlo/channeling/zone_pxr.py::photon_mode`
+and `brem_lattice_share._line_weights` use only the CBS result of the
+shared helper. The former builds its own vacuum PXR vertex and propagates
+the two modes. The `amplitudes_PXR_CBS_both`, `amplitudes_PXR_CBS_sweep`
+and `cxr_lines_fixed` reference calculations in
+{source}`src/pyrite/validation/feranchuk_spence.py` use vacuum numerators.
+{source}`checks/cxr_interface_411.py::current` divides PXR by $(1-\delta)^2$
+in its homogeneous comparison. Its `face_slopes` uses the corresponding
+linear intensity term. Neither is a second correction to production.
+
 ## Claim and source
 
 - Claim: CXR line kinematics closed on the in-medium photon dispersion `k = Re n(ω) ω n̂`: resonance `ω_res = v·g / (1 − Re n (v·n̂))`, `k·v = ω(1 − denom)`, `k·g = Re n ω (n̂·g)`, PXR detuning `|k+g|² − k² = g² + 2 k·g`, and PXR numerator `k² = (Re n ω)²`.
@@ -404,7 +491,9 @@ Finally, the squared magnitude of the in-medium wavevector, which enters the PXR
 k² = (Re n(ω_res) ω_res)².                                           (H)
 ```
 
-`k²` therefore carries **two** powers of `Re n`, i.e. `O(δ)` corrections entering `k·g` and `O(δ²)` (times a compensating `2` from squaring — concretely `(1-δ)²≈1-2δ`) entering `k²`. This asymmetry — one power of `n` in the linear-in-`k` term `k·g`, two powers in the quadratic-in-`k` term `k²` — is exactly what distinguishes *closing momentum conservation with the actual dispersion relation* from an *ad hoc* substitution: an ad hoc scheme that simply multiplied every occurrence of `ω` in the vacuum formula by a single common factor of `n` would not reproduce this graded power structure, since `k·g` and `k²` are respectively linear and quadratic in the same vector `k`. Equations (D), (E), (F), (G), (H) are the complete kinematic content that Feranchuk–Spence's Eq. (10) (resonance/energy conservation) and Eq. (13) (amplitude, with its `k²`-weighted term) require once `k` is defined through `k² = εω²` rather than left at its vacuum value.
+At fixed $\omega$, $\mathbf k\cdot\mathbf g$ carries one power of
+$\operatorname{Re} n$ and $k^2$ carries two. Both changes are linear
+to leading order in $\delta$, since $(1-\delta)^2=1-2\delta+\delta^2$.
 
 ## Cheap filters (before comparison)
 
