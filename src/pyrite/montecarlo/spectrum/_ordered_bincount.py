@@ -58,7 +58,7 @@ def _kernel(xp):
 
 def _host_bincount(xp, index, weights, minlength):
     host = np.bincount(
-        _to_cpu(index), weights=_to_cpu(weights).astype(np.float64), minlength=minlength
+        _to_cpu(index), weights=np.asarray(_to_cpu(weights), dtype=np.float64), minlength=minlength
     )
     return xp.asarray(host)
 
@@ -72,6 +72,13 @@ def _route(xp, index, n_bins, route):
     # Integer counts are exact under atomics, so the occupancy is deterministic.
     longest = int(xp.bincount(index, minlength=n_bins).max())
     return "host" if longest * _DEVICE_TO_HOST_CHAIN_RATIO > index.size else "device"
+
+
+def _prepare_bins(xp, index, n_bins):
+    """Stable gather and run boundaries, shared by weights with the same indices."""
+    order = xp.argsort(index, kind="stable").astype(xp.int64, copy=False)
+    bounds = xp.searchsorted(index[order], xp.arange(n_bins + 1, dtype=xp.int64), side="left")
+    return order, bounds.astype(xp.int64, copy=False)
 
 
 def _sum_prepared_bins(xp, weights, order, bounds):
@@ -114,6 +121,4 @@ def ordered_bincount(index, weights, minlength=0, *, route=None):
         with phase("ordered_bincount.host_sum"):
             return _host_bincount(xp, index, weights, n_bins)
     with phase("ordered_bincount.device_sum", kernel="pyrite_ordered_bincount"):
-        order = xp.argsort(index, kind="stable").astype(xp.int64, copy=False)
-        bounds = xp.searchsorted(index[order], xp.arange(n_bins + 1, dtype=xp.int64), side="left")
-        return _sum_prepared_bins(xp, weights, order, bounds.astype(xp.int64, copy=False))
+        return _sum_prepared_bins(xp, weights, *_prepare_bins(xp, index, n_bins))

@@ -31,6 +31,13 @@ def _array_gather(ddcs, row, cell, weight):
     def at_angle(rows):
         left = ddcs[rows, cell]
         right = ddcs[rows, cell + 1]
+        if isinstance(rows, np.ndarray) and rows.ndim == 1 and left.dtype == weight.dtype:
+            # NumPy advanced indexing made two private rows. Reuse the right
+            # one for the difference and product, keeping separate rounding.
+            right -= left
+            right *= weight
+            left += right
+            return left
         return left + weight * (right - left)
 
     return at_angle(row), at_angle(row + 1)

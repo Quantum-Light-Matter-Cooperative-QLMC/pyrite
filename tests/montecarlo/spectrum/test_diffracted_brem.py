@@ -147,6 +147,38 @@ def test_depth_scatter_matches_the_dense_overlap():
     np.testing.assert_allclose(one, got[:, 0], rtol=1e-12)
 
 
+def test_cuda_depth_scatter_matches_host_order(cupy_dispatch, monkeypatch):
+    """Sorting once for multiple shells must preserve each bin's sum bit for bit."""
+    from pyrite import _backend
+    from pyrite._gpu_phases import phase_timing
+    from pyrite.montecarlo.runner import electron_blocks
+
+    cp = cupy_dispatch
+    if cp.cuda.runtime.is_hip:
+        pytest.skip("CUDA depth reduction")
+    monkeypatch.setattr(db, "xp", cp)
+    monkeypatch.setattr(db, "BACKEND", _backend.BACKEND)
+    rng = np.random.default_rng(25841)
+    z = cp.asarray(rng.uniform(0, 1000, 65536))
+    width = cp.asarray(rng.uniform(0, 130, z.size))
+    weights = cp.asarray(10.0 ** rng.uniform(-12, 2, (z.size, 3)))
+
+    def score(headroom, start=z):
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: headroom)
+        with phase_timing(events=False) as recorder:
+            _, result = db._depth_histogram(start, start + width, weights, 1000, 64)
+        return result, recorder.launches
+
+    host, launches = score(0)
+    assert not launches
+    device, launches = score(1 << 30)
+    assert launches["pyrite_ordered_bincount"] == weights.shape[1]
+    np.testing.assert_array_equal(device, host)
+    # One depth bin contains the whole first pass. Retain the short host route.
+    _, launches = score(1 << 30, cp.zeros_like(z))
+    assert not launches
+
+
 @pytest.mark.parametrize("hkl", [(1, 1, -3), (-1, 3, 1)])
 def test_kinematic_dbr_matches_forward_brem_times_integrated_reflectivity(plain, hkl):
     """Independent estimate: native brem toward ``Q_hat`` x kinematic ``R_E`` x mean depth 1/2.

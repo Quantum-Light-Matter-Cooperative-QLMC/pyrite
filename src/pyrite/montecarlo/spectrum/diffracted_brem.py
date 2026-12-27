@@ -61,9 +61,10 @@ from __future__ import annotations
 import numpy as np
 
 from ..._backend import BACKEND, _to_cpu, xp
+from ..._gpu_phases import phase
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
-from ._ordered_bincount import ordered_bincount
+from ._ordered_bincount import _prepare_bins, _route, _sum_prepared_bins, ordered_bincount
 
 #: Native two-beam slab model marker: DBR in the line spectra (#1166) and the
 #: Kossel term of the characteristic spectrum (v2, #1176). Restricting the
@@ -96,7 +97,17 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
 
 
 def _laue_modes(
-    energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, *, cross=False, diffracted_only=False
+    energy_eV,
+    n_hat,
+    g,
+    s_hat,
+    chi_g_abs,
+    chi_0,
+    depth_ang,
+    *,
+    cross=False,
+    diffracted_only=False,
+    support=None,
 ):
     E = np.atleast_1d(np.asarray(energy_eV, dtype=float))
     u = np.atleast_1d(np.asarray(depth_ang, dtype=float))
@@ -116,7 +127,7 @@ def _laue_modes(
             )
             if result is not None:
                 return result if cross else result[:2]
-    return _numpy_laue_modes(E, u, terms, cross)
+    return _numpy_laue_modes(E, u, terms, cross, diffracted_only, support)
 
 
 def _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0):
@@ -148,13 +159,48 @@ def _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0):
         yield split, lam2, lam2 - q - kaph, np.sqrt(b2), C
 
 
-def _slab_modes(energy, n, g, s, chi, chi0, depth, thickness, *, cross=False):
+def _node_support(window, grid):
+    """Columns read by linear interpolation. Keep the full layout for GEMV roundoff."""
+    if grid is None or not np.all(np.isfinite(grid)):
+        return None
+    nodes = grid[(grid >= window[0]) & (grid <= window[-1])]
+    if 2 * nodes.size >= window.size:
+        return None
+    right = window.searchsorted(nodes)
+    support = np.zeros(window.size, dtype=bool)
+    support[right] = True
+    support[np.maximum(right - 1, 0)] = True
+    return support
+
+
+def _mode_exp(func, argument, support):
+    """Skip expensive complex exponentials outside the sampled node pairs."""
+    if support is None:
+        return func(argument)
+    return func(argument, where=support, out=np.zeros_like(argument))
+
+
+def _slab_modes(
+    energy,
+    n,
+    g,
+    s,
+    chi,
+    chi0,
+    depth,
+    thickness,
+    *,
+    cross=False,
+    node_grid=None,
+    diffracted_only=False,
+):
     """Reciprocal fields at depths measured from the +s face [angstrom].
 
     Same two-wave N as Laue. Orient s toward the detector. For Qs < 0,
     propagate (1,0) back from the far face and normalize T(0)=1. Factor
     out exp(-i lambda_plus v) at distance v from that face to avoid growth.
     D(L)=0 and the zero-coupling field is the bare attenuated wave.
+    With a node grid, only columns used by interpolation are meaningful.
 
     Validation: photon-bragg-reciprocity
     """
@@ -169,12 +215,24 @@ def _slab_modes(energy, n, g, s, chi, chi0, depth, thickness, *, cross=False):
     floor = 3 * np.sqrt(abs(chi0)) * np.linalg.norm(k[:, None] * np.asarray(n) + g, axis=1)
     forward = qs > floor
     back = qs < -floor
+    support = _node_support(E, node_grid)
     if np.all(forward):
-        return _laue_modes(E, n, g, s, chi, chi0, u, cross=cross, diffracted_only=not cross)
+        return _laue_modes(
+            E,
+            n,
+            g,
+            s,
+            chi,
+            chi0,
+            u,
+            cross=cross,
+            diffracted_only=diffracted_only,
+            support=support,
+        )
     T = np.zeros((u.size, E.size))
     D = np.zeros_like(T)
-    X = np.zeros_like(T, dtype=complex)
-    result = (T, D, X) if cross else (T, D)
+    X = np.zeros_like(T, dtype=complex) if cross else None
+    result = (T, D, X) if X is not None else (T, D)
     grazing = ~(forward | back)
     if grazing.any():
         T[:, grazing] = np.exp(-k[grazing] * np.imag(chi0) * u[:, None] / np.dot(n, s))
@@ -186,46 +244,53 @@ def _slab_modes(energy, n, g, s, chi, chi0, depth, thickness, *, cross=False):
     if not back.any():
         return result
 
-    def ratio(distance, delta):
+    def ratio(distance, delta, active=None):
         return np.where(
             delta == 0,
             1j * distance,
-            np.expm1(1j * delta * distance) / np.where(delta == 0, 1, delta),
+            _mode_exp(np.expm1, 1j * delta * distance, active) / np.where(delta == 0, 1, delta),
         )
 
     v = (thickness - u)[:, None]
+    active = None if support is None else support[back]
     for split, lower, mode, coupling, C in _laue_mode_terms(E[back], n, g, s, chi, chi0):
         # mode = lambda_minus - N22 = N11 - lambda_plus.
-        r = ratio(v, split)
-        scale = np.exp(1j * (lower + split) * u[:, None]) / (1 - mode * ratio(thickness, split))
-        t = scale * (1 - mode * r)
+        r = ratio(v, split, active)
+        scale = _mode_exp(np.exp, 1j * (lower + split) * u[:, None], active) / (
+            1 - mode * ratio(thickness, split)
+        )
         d = scale * coupling * r  # N21 is negative for the backward wave
-        T[:, back] += 0.5 * abs(t) ** 2
         D[:, back] += 0.5 * abs(d) ** 2
-        if cross:
+        if diffracted_only:
+            continue
+        t = scale * (1 - mode * r)
+        T[:, back] += 0.5 * abs(t) ** 2
+        if X is not None:
             X[:, back] += C * np.conj(t) * d
     return result
 
 
-def _numpy_laue_modes(E, u, terms, cross):
+def _numpy_laue_modes(E, u, terms, cross, diffracted_only, support):
     T2 = np.zeros((u.size, E.size))
     D2 = np.zeros((u.size, E.size))
-    X = np.zeros((u.size, E.size), dtype=complex)
+    X = np.zeros((u.size, E.size), dtype=complex) if cross else None
     for split, lam2, mode, coupling, C in terms:
         x = split[None, :] * u[:, None]
         ratio = np.where(
             np.abs(x) > 1e-6,
-            np.expm1(1j * x) / np.where(split == 0, 1.0, split)[None, :],
+            _mode_exp(np.expm1, 1j * x, support) / np.where(split == 0, 1.0, split)[None, :],
             1j * u[:, None] * (1.0 + 0.5j * x),
         )
-        phase = np.exp(1j * lam2[None, :] * u[:, None])
+        phase = _mode_exp(np.exp, 1j * lam2[None, :] * u[:, None], support)
         diffracted = coupling[None, :] * phase * ratio
         D2 += 0.5 * np.abs(diffracted) ** 2
-        transmitted = phase * (mode[None, :] * ratio + np.exp(1j * x))
+        if diffracted_only:
+            continue
+        transmitted = phase * (mode[None, :] * ratio + _mode_exp(np.exp, 1j * x, support))
         T2 += 0.5 * np.abs(transmitted) ** 2
-        if cross:
+        if X is not None:
             X += C[None, :] * np.conj(transmitted) * diffracted
-    return (T2, D2, X) if cross else (T2, D2)
+    return (T2, D2, X) if X is not None else (T2, D2)
 
 
 def laue_diffracted_intensity(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang):
@@ -301,6 +366,28 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
     return z - half, z + half, density
 
 
+def _depth_bin_plan(index, n_bins, n_columns):
+    """Share one stable CUDA sort across shells when it fits the existing block."""
+    # RTX 5080: for a single column the occupancy check and sort paid off at
+    # 65,536 rows. Multiple shells reuse the sort even on small inputs.
+    if BACKEND.name != "cuda" or not index.size or (n_columns == 1 and index.size < 4 * 65536):
+        return None
+    from ..runner.electron_blocks import device_headroom_bytes
+
+    # Four int64 contributions per row. Allow 256 extra bytes/row for sort
+    # workspace and gathers (measured pool growth ~100 bytes/row).
+    if (device_headroom_bytes() or 0) < 8 * index.nbytes:
+        return None
+    try:
+        with phase("ordered_bincount.prepare"):
+            if _route(xp, index, n_bins, None) == "device":
+                return _prepare_bins(xp, index, n_bins)
+    except Exception as error:
+        if not BACKEND.is_oom_error(error):
+            raise
+    return None
+
+
 def _depth_histogram(z0, z1, weight, thickness, bins):
     """Row weights spread uniformly over ``[z0, z1]`` onto ``bins`` equal depth bins.
 
@@ -309,8 +396,8 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     deposits in the bin holding it (none at ``z = thickness``). The scatter runs
     in input order in ``O(n_row)``: a row's partial first and last bins
     are deposited directly and its full interior bins through a difference
-    array. The ordered sum runs on the host to keep GPU sort workspace out
-    of the depth-scoring memory budget.
+    array. CUDA can sum in the same order on device. Small single-column,
+    skewed and memory-constrained inputs retain the host reduction.
 
     Validation: diffracted-bremsstrahlung
     """
@@ -337,15 +424,17 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     # One bincount per column over (bins + 1) slots for each part; the
     # difference array's closing entry may land at slot ``bins``.
     index = xp.concatenate([first, last, first + 1 + (bins + 1), last + (bins + 1)])
-    fraction = xp.concatenate([head, tail, inner, -inner])
+    fraction = xp.stack([head, tail, inner, -inner])
+    n_bins = 2 * (bins + 1)
+    plan = _depth_bin_plan(index, n_bins, m)
     out = xp.empty((bins, m))
     for c in range(m):
-        both = ordered_bincount(
-            index,
-            weights=fraction * xp.tile(columns[:, c], 4),
-            minlength=2 * (bins + 1),
-            route="host",
-        )
+        weights = (fraction * columns[:, c]).ravel()
+        if plan is None:
+            both = ordered_bincount(index, weights, minlength=n_bins, route="host")
+        else:
+            with phase("ordered_bincount.device_sum", kernel="pyrite_ordered_bincount"):
+                both = _sum_prepared_bins(xp, weights, *plan)
         out[:, c] = both[:bins] + xp.cumsum(both[bins + 1 :])[:bins]
     out = _to_cpu(out)
     return edges, (out[:, 0] if weight.ndim == 1 else out)
@@ -433,7 +522,19 @@ def _reflection_line(
         E = _node_deposition_window(E, node_grid)
     if E.size == 0:
         return E, np.empty(0)
-    S = depth_weight @ _slab_modes(E, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness)[1]
+    _, diffracted = _slab_modes(
+        E,
+        n_hat,
+        g,
+        s_hat,
+        chi_g_abs,
+        chi_0,
+        u,
+        thickness,
+        node_grid=node_grid,
+        diffracted_only=True,
+    )
+    S = depth_weight @ diffracted
     return E, S
 
 

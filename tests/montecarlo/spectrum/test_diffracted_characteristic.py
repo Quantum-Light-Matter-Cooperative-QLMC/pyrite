@@ -526,3 +526,40 @@ def test_narrow_diffracted_grid_matches_full_window(quadrature, monkeypatch):
         # GEMV can group the 64 depth terms differently on a narrower matrix.
         tolerance = weights.size * np.finfo(float).eps * peak if quadrature == "node" else 0.0
         np.testing.assert_allclose(actual, reference, rtol=0.0, atol=tolerance)
+
+
+@pytest.mark.parametrize("g", [G, np.array([0.0, 0.0, -2.4])], ids=["laue", "bragg"])
+def test_sparse_node_diffraction_keeps_dense_arithmetic(g):
+    """Interior gaps can skip exponentials, but must not resize the depth reduction."""
+    thickness = 1.0e4
+    edges = np.linspace(0.0, thickness, 65)
+    weights = np.geomspace(1e-4, 1.0, 64)
+    n = N_HAT / np.linalg.norm(N_HAT)
+    energy = db._bragg_energy(g, n)
+    chi, chi0 = 3e-5, complex(-2e-5, 4e-7)
+    args = n, g, S_HAT, energy, chi, chi0
+    window = db.bragg_window(thickness, *args)
+    # Include both endpoints, exact hits, interpolants and an out-of-band pair.
+    grid = np.array(
+        [
+            window[0] - 1,
+            window[0],
+            window[8],
+            energy - 0.31,
+            energy + 1.4,
+            window[-1],
+            window[-1] + 1,
+        ]
+    )
+    fine, line = db.reflection_line(weights, edges, None, *args)
+    dbr = db.dbr_from_depth_weights([weights], grid, [(g, chi, chi0)], N_HAT, thickness)
+    np.testing.assert_array_equal(dbr, db.deposit(fine, line, grid, "node"))
+
+    centre, width, phase = energy + 1.0, 1.2, 1j
+    fine = db.bragg_window(thickness, *args, max_step=0.125 * width)
+    line = dc.kossel_term(weights, edges, n, g, S_HAT, fine, chi, chi0, phase)
+    line *= dc._lorentzian(fine, centre, width)
+    kossel = dc.kossel_from_yields(
+        edges, [(centre, width, weights, "Si")], grid, [(g, chi, chi0, {"Si": phase})], N_HAT
+    )
+    np.testing.assert_array_equal(kossel, db.deposit(fine, line, grid, "node"))
