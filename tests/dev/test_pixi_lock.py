@@ -99,10 +99,10 @@ def test_runtime_manifest_is_lean(runtime, peer):
     environments = manifest["tool"]["pixi"]["environments"]
     spec = environments[runtime]
     features = set(spec["features"])
-    # The optional beam reader pulls Matplotlib. Keep it with contributor tools.
-    omitted = set(manifest["dependency-groups"]) | {"openpmd"}
+    # The optional beam reader and terminal editor stay with contributor tools.
+    omitted = set(manifest["dependency-groups"]) | {"openpmd", "tui"}
     assert features == set(environments[peer]["features"]) - omitted
-    assert not features.intersection({"apps", "plots", "openpmd"})
+    assert not features.intersection({"apps", "plots", "openpmd", "tui"})
     assert spec["solve-group"] == environments[peer]["solve-group"]
     assert not spec.get("no-default-feature")
 
@@ -122,6 +122,8 @@ def test_runtime_lock_is_strict_subset_of_developer_peer(runtime, peer):
         assert not any("openpmd_beamphysics-" in row.get("pypi", "") for row in entries)
         if peer == "default":
             assert any("openpmd_beamphysics-" in row.get("pypi", "") for row in peer_rows[platform])
+            assert any("textual-" in row.get("pypi", "") for row in peer_rows[platform])
+            assert not any("textual-" in row.get("pypi", "") for row in entries)
 
 
 @pytest.mark.parametrize(

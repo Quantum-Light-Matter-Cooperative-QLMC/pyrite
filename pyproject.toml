@@ -54,6 +54,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+tui = ["textual>=8.2.8,<9"]
 ferrite = ["pyrite-ferrite==0.1.0"]
 # Compatibility spelling: Pint is now installed by the core dependency set.
 units = []
@@ -1067,13 +1068,13 @@ intel-cmplr-lib-rt = "*"
 
 [tool.pixi.environments]
 # Contributor default: every dependency group plus the pure-Python extras.
-default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py313" }
-py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py314" }
+default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd", "tui"], solve-group = "py313" }
+py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd", "tui"], solve-group = "py314" }
 py314t = { features = ["py314t", "gpu-stack"] }
 docs = { features = ["cpu", "py313", "docs"], solve-group = "py313" }
 # Focused developer environments: full default/py314 remain the CI reference.
 # Quality retains runtime app/oracle imports for type checking and docs.
-quality = { features = ["cpu", "py314", "lint", "docs", "apps", "oracle", "dask", "optimization"], solve-group = "py314" }
+quality = { features = ["cpu", "py314", "lint", "docs", "apps", "oracle", "dask", "optimization", "tui"], solve-group = "py314" }
 # Focused numerical tests; do not use for full-suite coverage or app tests.
 test-physics = { features = ["cpu", "py313", "test", "oracle", "dask", "optimization"], solve-group = "py313" }
 # The package smoke creates its own plain pip venvs; the outer env needs build.

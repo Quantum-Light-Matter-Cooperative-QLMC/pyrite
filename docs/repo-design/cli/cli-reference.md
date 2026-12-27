@@ -61,6 +61,7 @@ Destructive commands preview exact targets by default. In a TTY, accept the
 Choose a family for its complete help, options, defaults, and examples.
 
 - [`pyrite run`](cli-reference-run.md) — Run a catalog sweep, one local physical scene or an optical disk campaign.
+- [`pyrite tui`](cli-reference-tui.md) — Configure a campaign and launch a local run in an interactive terminal.
 - [`pyrite app`](cli-reference-app.md) — Launch or export interactive analysis notebooks.
 - [`pyrite checkpoint`](cli-reference-checkpoint.md) — Inspect and manipulate local simulation checkpoints.
 - [`pyrite trajectories`](cli-reference-trajectories.md) — List, describe, export, and score saved trajectory captures.
@@ -84,6 +85,7 @@ Choose a family for its complete help, options, defaults, and examples.
 :hidden:
 
 cli-reference-run
+cli-reference-tui
 cli-reference-app
 cli-reference-checkpoint
 cli-reference-trajectories
@@ -124,6 +126,7 @@ Usage: pyrite [OPTIONS] COMMAND [ARGS]...
 
   Examples:
     pyrite config setup
+    pyrite tui quickstart
     pyrite profile list
     pyrite profile show sub_100keV
     pyrite run sub_100keV -m hopg
@@ -141,6 +144,7 @@ Options:
 
 Commands:
   run           Run a profile, physical scene or optical disk campaign.
+  tui           Configure profiles and run campaigns in a terminal.
   app           Launch or export interactive analysis notebooks.
   checkpoint    Inspect and manipulate local simulation checkpoints.
   trajectories  List, describe, export, and score saved trajectory captures.
@@ -168,6 +172,7 @@ Existing command fragments remain available below; each link opens the full fami
 <!-- Inline HTML preserves legacy fragment IDs without adding headings to the local table of contents. -->
 
 - <span id="pyrite-run"></span>[`pyrite run`](cli-reference-run.md#pyrite-run)
+- <span id="pyrite-tui"></span>[`pyrite tui`](cli-reference-tui.md#pyrite-tui)
 - <span id="pyrite-app"></span>[`pyrite app`](cli-reference-app.md#pyrite-app)
 - <span id="pyrite-app-configuration"></span>[`pyrite app configuration`](cli-reference-app.md#pyrite-app-configuration)
 - <span id="pyrite-app-configuration-launch"></span>[`pyrite app configuration launch`](cli-reference-app.md#pyrite-app-configuration-launch)

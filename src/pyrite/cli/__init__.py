@@ -12,6 +12,7 @@ from ._groups import LazyGroup
 
 _COMMANDS = {
     "run": "pyrite.cli.commands.scan.command",
+    "tui": "pyrite.cli.commands.tui.command",
     "app": "pyrite.cli.commands.app.command",
     "checkpoint": "pyrite.cli.commands.checkpoint.command",
     "trajectories": "pyrite.cli.commands.trajectories.command",
@@ -34,6 +35,7 @@ _COMMANDS = {
 
 _COMMAND_HELP = {
     "run": "Run a profile, physical scene or optical disk campaign.",
+    "tui": "Configure profiles and run campaigns in a terminal.",
     "app": "Launch or export interactive analysis notebooks.",
     "checkpoint": "Inspect and manipulate local simulation checkpoints.",
     "trajectories": "List, describe, export, and score saved trajectory captures.",
@@ -112,12 +114,17 @@ def command() -> None:
     \b
     Examples:
       pyrite config setup
+      pyrite tui quickstart
       pyrite profile list
       pyrite profile show sub_100keV
       pyrite run sub_100keV -m hopg
       pyrite run sub_100keV --remote --dry-run
       pyrite app analysis launch
     """
+    # Browsing and cancelling a draft must not move legacy files. The terminal
+    # runner enables output migration only after a confirmed launch.
+    if click.get_current_context().invoked_subcommand == "tui":
+        return
     # Opt this process into moving legacy ./checkpoints-style outputs under
     # pyrite-output/ the first time a command resolves an output directory.
     from ..console.outputs import enable_legacy_migration

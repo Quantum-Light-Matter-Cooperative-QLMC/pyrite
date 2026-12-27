@@ -54,7 +54,7 @@ Shared live terminal dashboard package used by local scans and remote jobs. `ren
 PyRITE-managed native Numba/CuPy kernel caches (#910). `apply_managed_cache_env` points unset `NUMBA_CACHE_DIR`/`CUPY_CACHE_DIR` at `paths.cache_dir()/numba|cupy`; only `cli.main` and `_entry/scan.py` call it, before kernel modules load. `cache_locations`, `location_summary` (per-package Numba index freshness) and `clear_plan`/`execute_clear` (PyRITE-owned paths only) back `pyrite cache status|clear`. `stabilize_closure_cache` keys a closure capturing a dispatcher on explicit specialization flags plus callee-source digests (used by `montecarlo/transport/cores.py`). `NumbaCompileRecorder` and `numba_dispatcher_stats` attribute compilation and hits/misses for `pyrite-dev startup`. Imports only `paths`; Numba lazily, never CuPy. Tests: `tests/test_jit_cache.py`, `tests/cli/test_cache_command.py`.
 
 ## `cli/commands/beam.py`
-Canonical `pyrite beam list|show|create|set|rename|delete` Click layer over top-level `[beams.NAME]` catalog tables, attached to a profile by `beam = "NAME"`. `rename` cascades to every referencing profile and `delete` is blocked while a reference survives. This is the only CLI surface that writes beam distribution fields: `pyrite profile`'s inline beam flags were removed (issue #54), leaving `cli/commands/_beam_shared.py` to share option parsing, validation, and TOML writing between `create` and `set` alone. The reference resolves to values in `materials/catalog.py` before `profiles.py` hashes, so beam names never reach `parameter_sha256`. See [campaign configuration](../reference/campaign-configuration.md#named-beams-and-explicit-instruments) and [beam phase space](../physics/beam-transport/beam-phase-space.md).
+Canonical `pyrite beam list|show|create|set|rename|delete` Click layer over top-level `[beams.NAME]` catalog tables, attached to a profile by `beam = "NAME"`. `rename` cascades to every referencing profile and `delete` is blocked while a reference survives. `cli/commands/_beam_shared.py` owns Click options and validation. `cli/_beam_fields.py` shares converters and TOML updates with the terminal editor. The reference resolves to values in `materials/catalog.py` before `profiles.py` hashes, so beam names never reach `parameter_sha256`. See [campaign configuration](../reference/campaign-configuration.md#named-beams-and-explicit-instruments) and [beam phase space](../physics/beam-transport/beam-phase-space.md).
 
 ## `cli/commands/detector.py`
 Canonical `pyrite detector list|show|create|set|reset|rename|delete` Click layer over top-level `[detectors.NAME]` scalar/pixel objects. Profiles attach references through `detector = "NAME"` or ID collections; rename updates every reference and delete refuses while any survives. Named objects own reusable geometry and optional scorer/response/acquisition sections; `_profile_detectors.py` owns profile membership and inline edits. `_detector_shared.py` and `_pixel_detector_shared.py` share scalar/pixel options and updates. Names and display-only labels are removed during catalog resolution, so identity depends on resolved settings.
@@ -64,9 +64,15 @@ Click layers for reusable `[filters.NAME]` plates/sequences and scalar `[targets
 
 ## Configuration editor services
 
-`campaign/configuration_editor.py` adapts catalog drafts for the configuration
-notebook: profile transactions, private beam copies, local detector slots,
-validation/review and existing run-command generation. `apps/configuration_app.py`
+`cli/commands/tui.py` checks the terminal and loads the optional Textual
+[workspace](../guides/configuration-terminal.md) under `cli/tui/`. The profile,
+beam, detector and run models can be tested without Textual. `runner.RunPlan`
+pins the catalog revision and output paths at review. After confirmation,
+`cli/_local_run.py` hands the plan to the same `runs.scan.run` as the CLI.
+
+`campaign/configuration_editor.py` adapts catalog drafts for both editors.
+It supports profile transactions, private beam copies, local detector slots,
+validation, review and run-command generation. `apps/configuration_app.py`
 owns reactive wiring; `configuration_controls.py`/`configuration_sections.py`
 own typed forms and `configuration_exports.py` filters saved source-array
 downloads. Launch: `pyrite app configuration launch` (port 2726). Guide:

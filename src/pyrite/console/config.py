@@ -308,6 +308,18 @@ def enable_legacy_catalog_migration() -> None:
     _catalog_migration_enabled = True
 
 
+@contextmanager
+def defer_legacy_catalog_migration() -> Generator[None]:
+    """Keep an interactive draft in its original layer even after another CLI call."""
+    global _catalog_migration_enabled
+    previous = _catalog_migration_enabled
+    _catalog_migration_enabled = False
+    try:
+        yield
+    finally:
+        _catalog_migration_enabled = previous
+
+
 def _migrate_user_catalog(destination: Path) -> None:
     """Move only catalog-owned directories, leaving config.toml and symlinks alone."""
     if destination in _catalog_migrated:

@@ -332,7 +332,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 
 | Environment | Platforms | Contents |
 |---|---|---|
-| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization`, `openpmd` |
+| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13 with groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser` and extras `dask`, `optimization`, `openpmd`, `tui` |
 | `py314` | linux-64, linux-aarch64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
 | `py314t` | linux-64 (CUDA 13 driver) | Experimental free-threaded CPython 3.14 with TBB and CuPy 14 for the scoring lane trial in `checks/free_threaded_lanes.py`. Uses the default spreader. The pinned cuFINUFFT build has no compatible ABI. |
 | `py315` | linux-64 | Nonblocking Python 3.15 probe: every `default` group except `oracle` |
@@ -359,7 +359,7 @@ derivations and Trimesh for mesh comparisons. Use `default`, `py314` or
 `test-physics` to exercise all three references.
 
 Production environments omit test, lint, documentation, notebook, browser and
-oracle groups and the `apps`, `plots` and `openpmd` extras. The optional
+oracle groups and the `apps`, `plots`, `openpmd` and `tui` extras. The optional
 BeamPhysics reader pulls in Matplotlib, so only `default` and `py314`
 include it for integration tests. A shared solve-group keeps common
 packages pinned to the same builds as the corresponding developer environment.
@@ -514,7 +514,25 @@ manifest.
 
 ## Extras versus dependency groups
 
-Dependencies imported by shipped code for a user-facing feature are package extras, published in wheel metadata; contributor, CI, and validation-only tools are dependency groups, which wheels never carry. pixi turns each extra and each group into a feature of the same name. `plots` holds the runtime of `pyrite.plots` (and the lazily imported matplotlib figures in `perf/` and `validation/`); `apps` is `pyrite-mc[plots]` plus the marimo stack for `src/pyrite/apps/`. The `notebooks` group is `pyrite-mc[apps]` plus notebook conversion tools (`nbconvert`, plus the conda-forge `pandoc` binary) that nothing in `src/` imports, so the `default` environment stays complete. Entry points that need an extra check it with `pyrite._util.extras.require_extra` (CLI: `pyrite.cli._extras.require_cli_extra`), which names `pyrite-mc[<extra>]` and the checkout's pixi environment (`pyrite._util.extras.checkout_environment`) without importing the dependency. `pyrite-dev package-smoke` builds the wheel and installs it with plain `venv` and `pip`, without extras to assert those hints, then with `[apps]` to smoke-launch each app.
+Dependencies imported by shipped code for a user-facing feature are package
+extras published in wheel metadata. Contributor, CI and validation tools are
+dependency groups that wheels never carry. Pixi turns each extra and group
+into a feature of the same name.
+
+- `plots` supplies the runtime of `pyrite.plots` and the lazily imported
+  Matplotlib figures in `perf/` and `validation/`.
+- `apps` combines `pyrite-mc[plots]` with the marimo stack for `src/pyrite/apps/`.
+  The `notebooks` group adds conversion tools used only in development
+  (`nbconvert` and the conda-forge `pandoc` binary).
+- `tui` supplies Textual for [the terminal editor](../guides/configuration-terminal.md).
+  The `default`, `py314` and `quality` environments include it.
+
+Entry points check extras through `pyrite._util.extras.require_extra` or the
+CLI wrapper `pyrite.cli._extras.require_cli_extra`. These name both the extra
+and the checkout's Pixi environment without importing the dependency.
+`pyrite-dev package-smoke` checks clean wheel and source installs, first
+without extras to verify the hints, then with `[apps,tui]` to exercise app
+launchers and the terminal workspace import.
 
 ## Why source was not split across distributions
 

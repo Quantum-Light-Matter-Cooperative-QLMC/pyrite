@@ -55,6 +55,9 @@ pyrite run quickstart
 
 The reference data download is approximately **100 MB**. The quickstart is a small CPU simulation of X-ray emission from highly oriented pyrolytic graphite (HOPG); results are saved under `pyrite-output/`.
 
+To edit profiles and review a local run in the terminal, install
+`pyrite-mc[tui]` and open [`pyrite tui quickstart`](docs/guides/configuration-terminal.md).
+
 To use PyRITE as a Python library instead, install it in your environment:
 
 ```bash
