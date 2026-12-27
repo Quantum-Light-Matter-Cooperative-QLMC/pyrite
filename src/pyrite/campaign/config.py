@@ -158,7 +158,11 @@ def _catalog(catalog_profile: str = "standard"):
     )
 
 
-def _material_spec(material: str, catalog) -> MaterialSpec:
+def _material_spec(material: str, catalog_profile: str = "standard") -> MaterialSpec:
+    return _material_from_catalog(_catalog(catalog_profile), material)
+
+
+def _material_from_catalog(catalog, material: str) -> MaterialSpec:
     try:
         return catalog.material(material)
     except KeyError:
@@ -179,7 +183,7 @@ def declared_brem(scan: Any) -> np.ndarray | None:
 
 def material_grid(material: str) -> dict[str, object]:
     """Return a mapping-style projection of a catalog material's scan grid."""
-    spec = _material_spec(material, _catalog("standard"))
+    spec = _material_spec(material)
     scan = spec.scan
     grid: dict[str, object] = {
         "thickness_ang": scan.thickness_ang,
@@ -388,7 +392,7 @@ def _catalog_sweep(
     """Build from one validated snapshot, including an editor's uncommitted catalog."""
     from .target_presets import material_target
 
-    spec = _material_spec(material, catalog)
+    spec = _material_from_catalog(catalog, material)
     scan = spec.scan
     beam = _catalog_beam(scan, catalog.profile_beam(catalog_profile))
     resolved_detector = _sweep_detector(
@@ -471,7 +475,7 @@ def trajectory_sweep(
     stack here too -- without this the penetration figures silently transported
     electrons through the free-standing film only, never reaching the
     substrate, even though the spectrum runner always sees the full stack."""
-    spec = _material_spec(material, _catalog("standard"))
+    spec = _material_spec(material)
     scan = spec.scan
     if thickness_ang is None:
         thick_arr = np.atleast_1d(np.asarray(scan.thickness_ang, dtype=float))
