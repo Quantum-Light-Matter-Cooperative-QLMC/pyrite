@@ -148,6 +148,43 @@ def test_create_and_set_validate_names_fields_and_overwrites(tmp_path, monkeypat
     assert path.read_text() == original
 
 
+def test_preview_omits_unchanged_grid_aliases(_isolate_user_catalog):
+    result = invoke(
+        detector.command, ["create", "clone", "camera", "--from", "reference", "--dry-run"]
+    )
+    assert result.exit_code == 0
+    assert "+[detectors.camera]" in result.stdout
+    assert "-E_grid_line" not in result.stdout and "+E_grid_cxr" not in result.stdout
+    assert not (_isolate_user_catalog / "detectors" / "camera.toml").exists()
+
+
+def test_pixel_overwrite_confirms_and_dry_run_matches_change(tmp_path, monkeypatch):
+    text = (
+        _CATALOG
+        + """
+[detectors.camera]
+distance_mm = 400.0
+[detectors.camera.response]
+kind = "timepix3"
+bias_V = 10
+"""
+    )
+    path = _catalog(tmp_path, monkeypatch, text)
+    args = ["set", "camera", "--distance-mm", "0.5 m", "--response", "ideal"]
+    declined = invoke(detector.command, args, input="n\n")
+    assert declined.exit_code == 1
+    assert "overwrite distance_mm, response on detector camera" in declined.stderr
+    assert path.read_text() == text
+    dry_run = invoke(detector.command, [*args, "--dry-run"])
+    assert dry_run.exit_code == 0
+    assert "+distance_mm = 500" in dry_run.stdout
+    assert path.read_text() == text
+    assert_clean_result(
+        invoke(detector.command, [*args, "--yes"]), stdout="updated detector camera\n"
+    )
+    assert "distance_mm = 500" in path.read_text() and "bias_V" not in path.read_text()
+
+
 def test_rename_updates_all_references_atomically(tmp_path, monkeypatch):
     path = _catalog(tmp_path, monkeypatch)
 

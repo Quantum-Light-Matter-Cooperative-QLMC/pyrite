@@ -13,7 +13,7 @@ from pathlib import Path
 import click
 from tomlkit.exceptions import ParseError
 
-from pyrite._catalog_layout import catalog_root, is_layered, object_sources, require_writable_object
+from pyrite._catalog_layout import is_layered, object_sources, require_writable_object
 from pyrite.catalog_edit import CatalogDraft
 from pyrite.cli._unit_params import canonical_unit, unit_csv, unit_float, unit_pair
 from pyrite.console.output import (
@@ -303,7 +303,6 @@ class DetectorSession:
         try:
             draft = CatalogDraft.open(self.path)
             sources = object_sources(self.path, "detectors")
-            destination = catalog_root(self.path).resolve()
         except (OSError, ValueError, ParseError) as exc:
             raise FormError(str(exc)) from None
         rows = draft.document.get("detectors", {})
@@ -311,7 +310,6 @@ class DetectorSession:
             raise FormError("Each named detector must be a TOML table.")
         self._base = draft
         self.sources = sources
-        self.destination = destination
 
     def rows(self):
         return self._base.document.get("detectors", {})
@@ -336,15 +334,8 @@ class DetectorSession:
     def form(self, name):
         return form_values(self._row(name))
 
-    def _check_layer(self):
-        if catalog_root(self.path).resolve() != self.destination:
-            raise FormError(
-                "The writable catalog layer changed while editing. Reopen the detector."
-            )
-
     def stage(self, mode, name, values, *, kind="scalar", source=None, initial=None):
         """Create, clone or edit a detector on an isolated copy of the opened catalog."""
-        self._check_layer()
         name = name.strip()
         if mode == "create":
             if kind not in KINDS:
@@ -380,6 +371,7 @@ class DetectorSession:
             options,
         )
         try:
+            staged.draft.require_current()
             _apply(staged)
             staged.draft.validate()
         except (OSError, ValueError, ParseError, OverflowError, TypeError) as exc:
@@ -390,7 +382,6 @@ class DetectorSession:
         """Revalidate and save only the reviewed catalog draft."""
         if staged.draft.path != self.path:
             raise FormError("The draft belongs to a different catalog.")
-        self._check_layer()
         try:
             staged.draft.save()
         except (OSError, ValueError, ParseError, OverflowError, TypeError) as exc:

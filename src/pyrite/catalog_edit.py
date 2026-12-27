@@ -1,15 +1,14 @@
 """Interface-independent catalog drafts, validation, diffs and atomic saving."""
 
 import difflib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import tomlkit
 from tomlkit.toml_document import TOMLDocument
 
-from ._catalog_layout import read_text, write_text
+from ._catalog_layout import catalog_root, read_text, write_text
 from ._cxr_vocabulary import translate_catalog_text
-from .materials.catalog import _catalog_from_text
 
 
 def validate(path, text, *, profile="standard"):
@@ -18,8 +17,22 @@ def validate(path, text, *, profile="standard"):
     No validation file is written and no missing catalog directory is created.
     ``text`` may be the canonical or the editable view of a parsed document.
     """
+    from .materials.catalog import _catalog_from_text
+
     canonical = translate_catalog_text(text, canonical=True)
     return _catalog_from_text(canonical, path=Path(path), profile=profile)
+
+
+def catalog_diff(original: str, proposed: str) -> str:
+    """Compare canonical TOML without reporting vocabulary aliases as edits."""
+    return "".join(
+        difflib.unified_diff(
+            translate_catalog_text(original, canonical=True).splitlines(True),
+            proposed.splitlines(True),
+            "catalog (current)",
+            "catalog (proposed)",
+        )
+    )
 
 
 @dataclass
@@ -33,6 +46,13 @@ class CatalogDraft:
     path: Path
     original: str
     document: TOMLDocument
+    destination: Path = field(init=False)
+
+    def __post_init__(self):
+        self.destination = self._destination()
+
+    def _destination(self):
+        return (catalog_root(self.path) if self.path.is_dir() else self.path).resolve()
 
     @classmethod
     def open(cls, path):
@@ -44,23 +64,20 @@ class CatalogDraft:
         return translate_catalog_text(tomlkit.dumps(self.document), canonical=True)
 
     def diff(self):
-        return "".join(
-            difflib.unified_diff(
-                translate_catalog_text(self.original, canonical=True).splitlines(True),
-                self.serialize().splitlines(True),
-                "catalog (current)",
-                "catalog (proposed)",
-            )
-        )
+        return catalog_diff(self.original, self.serialize())
 
     def validate(self, *, profile="standard"):
         return validate(self.path, self.serialize(), profile=profile)
+
+    def require_current(self):
+        """Reject changes to either the writable layer or the assembled input."""
+        if self._destination() != self.destination or read_text(self.path) != self.original:
+            raise ValueError("catalog changed while editing; reopen and reapply the draft")
 
     def save(self):
         """Validate, reject concurrent changes, then atomically save selected objects."""
         proposed = self.serialize()
         validate(self.path, proposed)
-        if read_text(self.path) != self.original:
-            raise ValueError("catalog changed while editing; reopen and reapply the draft")
+        self.require_current()
         write_text(self.path, proposed)
         self.original = read_text(self.path)

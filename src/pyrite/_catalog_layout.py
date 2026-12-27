@@ -445,7 +445,10 @@ def write_text(path: Path | str, text: str) -> None:
     def changed_content(relative: str, content: str) -> bool:
         if relative not in files:
             return True
-        original = files[relative].read_text()
+        # Assembly and splitting discard an object's boundary whitespace. An
+        # edit elsewhere must not reformat such a hand-authored file.
+        original = files[relative].read_text().strip()
+        content = content.strip()
         if original == content:
             return False
         from ._cxr_vocabulary import translate_catalog_text
