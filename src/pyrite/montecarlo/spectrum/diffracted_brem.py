@@ -64,7 +64,7 @@ from ..._backend import BACKEND, _to_cpu, xp
 from ..._gpu_phases import phase
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
-from ._ordered_bincount import _prepare_bins, _route, _sum_prepared_bins, ordered_bincount
+from ._ordered_bincount import _host_bincount, _prepare_bins, _route, _sum_prepared_bins
 
 #: Native two-beam slab model marker: DBR in the line spectra (#1166) and the
 #: Kossel term of the characteristic spectrum (v2, #1176). Restricting the
@@ -370,7 +370,7 @@ def _depth_bin_plan(index, n_bins, n_columns):
     """Share one stable CUDA sort across shells when it fits the existing block."""
     # RTX 5080: for a single column the occupancy check and sort paid off at
     # 65,536 rows. Multiple shells reuse the sort even on small inputs.
-    if BACKEND.name != "cuda" or not index.size or (n_columns == 1 and index.size < 4 * 65536):
+    if BACKEND.name != "cuda" or (n_columns == 1 and index.size < 4 * 65536):
         return None
     from ..runner.electron_blocks import device_headroom_bytes
 
@@ -403,12 +403,14 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     """
     thickness = float(thickness)
     edges = np.linspace(0.0, thickness, bins + 1)
-    dz = thickness / bins
-    lo = xp.clip(xp.asarray(z0, dtype=float), 0.0, thickness)
-    hi = xp.clip(xp.asarray(z1, dtype=float), 0.0, thickness)
     weight = xp.asarray(weight, dtype=float)
     columns = weight.reshape(weight.shape[0], int(np.prod(weight.shape[1:])))
     m = columns.shape[1]
+    if not columns.size:
+        return edges, np.zeros(bins if weight.ndim == 1 else (bins, m))
+    dz = thickness / bins
+    lo = xp.clip(xp.asarray(z0, dtype=float), 0.0, thickness)
+    hi = xp.clip(xp.asarray(z1, dtype=float), 0.0, thickness)
     first = xp.minimum(xp.floor(lo / dz).astype(xp.int64), bins - 1)
     last = xp.minimum(xp.floor(hi / dz).astype(xp.int64), bins - 1)
     width = hi - lo
@@ -427,11 +429,16 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     fraction = xp.stack([head, tail, inner, -inner])
     n_bins = 2 * (bins + 1)
     plan = _depth_bin_plan(index, n_bins, m)
+    if plan is None:
+        # All columns share the same in-range indices. Download them once,
+        # even when a tight pool or a long bin precludes the device sort.
+        index = _to_cpu(index)
     out = xp.empty((bins, m))
     for c in range(m):
         weights = (fraction * columns[:, c]).ravel()
         if plan is None:
-            both = ordered_bincount(index, weights, minlength=n_bins, route="host")
+            with phase("ordered_bincount.host_sum"):
+                both = _host_bincount(xp, index, weights, n_bins)
         else:
             with phase("ordered_bincount.device_sum", kernel="pyrite_ordered_bincount"):
                 both = _sum_prepared_bins(xp, weights, *plan)

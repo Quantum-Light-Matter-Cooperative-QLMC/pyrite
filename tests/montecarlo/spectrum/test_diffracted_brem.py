@@ -147,6 +147,14 @@ def test_depth_scatter_matches_the_dense_overlap():
     np.testing.assert_allclose(one, got[:, 0], rtol=1e-12)
 
 
+@pytest.mark.parametrize("shape", [(0,), (0, 3), (2, 0)])
+def test_empty_depth_scatter_keeps_columns(shape):
+    start = np.zeros(shape[0])
+    edges, result = db._depth_histogram(start, start, np.empty(shape), 1000, 64)
+    np.testing.assert_array_equal(edges, np.linspace(0.0, 1000.0, 65))
+    np.testing.assert_array_equal(result, np.zeros((64, *shape[1:])), strict=True)
+
+
 def test_cuda_depth_scatter_matches_host_order(cupy_dispatch, monkeypatch):
     """Sorting once for multiple shells must preserve each bin's sum bit for bit."""
     from pyrite import _backend
@@ -177,6 +185,14 @@ def test_cuda_depth_scatter_matches_host_order(cupy_dispatch, monkeypatch):
     # One depth bin contains the whole first pass. Retain the short host route.
     _, launches = score(1 << 30, cp.zeros_like(z))
     assert not launches
+
+    def fail_sort(*args):
+        raise cp.cuda.memory.OutOfMemoryError(1, 2, 3)
+
+    monkeypatch.setattr(db, "_prepare_bins", fail_sort)
+    fallback, launches = score(1 << 30)
+    assert not launches
+    np.testing.assert_array_equal(fallback, host)
 
 
 @pytest.mark.parametrize("hkl", [(1, 1, -3), (-1, 3, 1)])

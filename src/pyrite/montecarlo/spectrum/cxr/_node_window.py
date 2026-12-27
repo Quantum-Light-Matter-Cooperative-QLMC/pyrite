@@ -478,6 +478,43 @@ def _tail_correction(e, node, step, mode, m2, m3, m4, n_E):  # pragma: no cover 
     return -_tail_value(m2, m3, m4, (e - node) * step)
 
 
+@njit(inline="always", cache=True)
+def _window_sinc2(y):  # pragma: no cover - numba
+    return sinc2_fast(np.pi * 1.0e-20 if y == 0.0 else y)
+
+
+@njit(inline="always", cache=True)
+def _fill_sincsq_window(energies, aj, ej, within_limit, buf):  # pragma: no cover - numba
+    """Stage the samples once for short windows and multiple targets."""
+    if within_limit:
+        for i in range(energies.size):
+            buf[i] = _window_sinc2(aj * (energies[i] - ej))
+    else:
+        for i in range(energies.size):
+            x = aj * (energies[i] - ej) / np.pi
+            if x == 0.0:
+                x = 1.0e-20
+            y = np.pi * x
+            s = np.sin(y) / y
+            buf[i] = s * s
+
+
+@njit(inline="always", cache=True)
+def _add_sincsq_window(energies, aj, ej, wt, out, convolved, offset, step, m2, m3, m4):
+    """Accumulate a long, single-target window directly. Validation: node-support-window-tail"""
+    if convolved:
+        for i in range(energies.size):
+            x = (offset + i) * step
+            # The centre has no tail correction. Keep division safe in all
+            # lanes so the zero-based loop vectorizes without fastmath.
+            tail = _tail_value(m2, m3, m4, 1.0 if x == 0.0 else x)
+            value = _window_sinc2(aj * (energies[i] - ej))
+            out[i] += wt * (value + (0.0 if x == 0.0 else -tail))
+    else:
+        for i in range(energies.size):
+            out[i] += wt * _window_sinc2(aj * (energies[i] - ej))
+
+
 @njit(parallel=True, cache=True)
 def _sincsq_window_reduce(  # pragma: no cover - numba
     E_r, a_width, weights, E_grid, node, lo, hi, mode, mu, step, bounds, out
@@ -500,29 +537,25 @@ def _sincsq_window_reduce(  # pragma: no cover - numba
             if hi_j >= lo_j:
                 aj, ej = a_width[j], E_r[j]
                 Es = E_grid[lo_j : hi_j + 1]
-                b = buf[: hi_j - lo_j + 1]
-                if abs(aj) * max(abs(Es[0] - ej), abs(Es[-1] - ej)) < VECTOR_SIN_LIMIT:
-                    for i in range(Es.shape[0]):
-                        y = aj * (Es[i] - ej)
-                        if y == 0.0:
-                            y = np.pi * 1.0e-20
-                        b[i] = sinc2_fast(y)
+                within_limit = abs(aj) * max(abs(Es[0] - ej), abs(Es[-1] - ej)) < VECTOR_SIN_LIMIT
+                # Bypass the buffer when it would write and reread at least
+                # 32 KiB per line with no reuse across targets.
+                if within_limit and weights.shape[0] == 1 and Es.size >= 4096:
+                    _add_sincsq_window(
+                        Es, aj, ej, weights[0, j], out[c, 0, lo_j : hi_j + 1],
+                        mode[j] == 0, lo_j - nd, step, m2, m3, m4,
+                    )  # fmt: skip
                 else:
-                    for i in range(Es.shape[0]):
-                        x = aj * (Es[i] - ej) / np.pi
-                        if x == 0.0:
-                            x = 1.0e-20
-                        y = np.pi * x
-                        s = np.sin(y) / y
-                        b[i] = s * s
-                if mode[j] == 0:
-                    for i in range(Es.shape[0]):
-                        b[i] += _tail_correction(lo_j + i, nd, step, 0, m2, m3, m4, n_E)
-                for t in range(weights.shape[0]):
-                    wt = weights[t, j]
-                    o = out[c, t, lo_j : hi_j + 1]
-                    for i in range(Es.shape[0]):
-                        o[i] += wt * b[i]
+                    b = buf[: hi_j - lo_j + 1]
+                    _fill_sincsq_window(Es, aj, ej, within_limit, b)
+                    if mode[j] == 0:
+                        for i in range(Es.shape[0]):
+                            b[i] += _tail_correction(lo_j + i, nd, step, 0, m2, m3, m4, n_E)
+                    for t in range(weights.shape[0]):
+                        wt = weights[t, j]
+                        o = out[c, t, lo_j : hi_j + 1]
+                        for i in range(Es.shape[0]):
+                            o[i] += wt * b[i]
             if mode[j] == 1:
                 for e in range(0, min(lo_j, n_E)):
                     v = _tail_value(m2, m3, m4, (e - nd) * step)
