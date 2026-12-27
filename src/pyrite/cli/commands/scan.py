@@ -18,6 +18,7 @@ from ...runs._case_failures import DEFAULT_MAX_CASE_FAILURES
 from .. import _completion as _cli_completion
 from .. import _implicit_defaults
 from .._deprecations import RetiredOption, canonical_option
+from .._local_run import launch_local
 from .._options import remote_option
 from . import _photon_aperture
 
@@ -814,26 +815,19 @@ def _run_local(options):
         if options["execution"] is None
         else {name: options[name] for name in ("execution", "execution_config", "execution_plan")}
     )
-    resolved_profile = _scan._resolve_catalog_profile(
-        options["catalog_profile"], performance_profile
-    )
-    _scan.resolve_profile_materials(resolved_profile, options["material"])
     progress_phase = options["progress_phase"]
-    run_kwargs = {
+    return launch_local(
         **{name: options[name] for name in _LOCAL_RUN_PARAMETER_NAMES},
-        "all": False,
-        "beam_uvw": None,
-        "performance_profile": performance_profile,
-        "cache_read": cache_read,
-        "cache_write": cache_write,
-        "resume_checkpoint": any((options["resume_checkpoint"], cache_read)),
+        verbose=options["verbose"],
+        json_output=options["json_output"],
+        performance_profile=performance_profile,
+        cache_read=cache_read,
+        cache_write=cache_write,
+        resume_checkpoint=any((options["resume_checkpoint"], cache_read)),
         **({"progress_phase": progress_phase} if progress_phase is not None else {}),
         **capture,
         **execution,
-    }
-    if options["json_output"]:
-        return _cli_core.invoke_legacy(_scan._run_json, **run_kwargs)
-    return _cli_core.invoke_legacy(_scan.run, verbose=options["verbose"], **run_kwargs)
+    )
 
 
 _PERF_PARAMETER_NAMES = frozenset(

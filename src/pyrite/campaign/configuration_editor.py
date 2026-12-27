@@ -6,6 +6,7 @@ No simulation, alternate schema, global catalog selection, or implicit save.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shlex
 from collections.abc import Mapping
@@ -83,7 +84,9 @@ class ConfigurationEditor:
         result.profile = name
         return result
 
-    def create(self, name: str, source: str | None = None) -> ConfigurationEditor:
+    def create(
+        self, name: str, source: str | None = None, *, materials: str | None = None
+    ) -> ConfigurationEditor:
         """Reuse canonical new/clone semantics, including material override policy."""
         result = deepcopy(self)
         new_name(result.draft.document["profiles"], name)
@@ -95,7 +98,7 @@ class ConfigurationEditor:
             beam_name=None,
             detector_name=None,
             transport_updates={},
-            materials=None,
+            materials=materials,
         )
         result.profile = name
         return result
@@ -273,6 +276,8 @@ class ConfigurationEditor:
 def run_command(
     editor: ConfigurationEditor,
     *,
+    material: str | None = None,
+    max_minutes: float | None = None,
     checkpoint_dir: str = "",
     trajectories: bool = False,
     trajectory_dir: str = "",
@@ -288,6 +293,12 @@ def run_command(
     if workers is not None and (type(workers) is not int or workers < 0):
         raise ValueError("workers: must be a non-negative integer")
     command = ["pyrite", "--catalog", str(editor.draft.path.resolve()), "run", editor.profile]
+    if material is not None:
+        command += ["--material", material]
+    if max_minutes is not None:
+        if not math.isfinite(max_minutes) or max_minutes <= 0:
+            raise ValueError("max_minutes: must be finite and positive")
+        command += ["--max-minutes", str(max_minutes)]
     if checkpoint_dir:
         command += ["--checkpoint-dir", checkpoint_dir]
     if trajectories:

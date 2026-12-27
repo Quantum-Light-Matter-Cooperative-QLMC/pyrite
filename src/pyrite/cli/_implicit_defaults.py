@@ -35,21 +35,25 @@ def require_explicit_profile(profile: _cli_config.ResolvedValue) -> None:
 
 def require_explicit_instrument(profile: str) -> None:
     """Enforce the beam requirement and scalar detector deprecation window."""
-    from .._catalog_layout import bundled_catalog, selected_catalog
+    from .._catalog_layout import selected_catalog
     from ..materials import CATALOG
 
-    if profile not in CATALOG.profile_names:
+    check_instrument(profile, CATALOG, selected_catalog())
+
+
+def check_instrument(profile, catalog, path) -> None:
+    """Apply the run checks to an explicit snapshot, including a reviewed draft."""
+    from .._catalog_layout import bundled_catalog
+
+    if profile not in catalog.profile_names:
         return
-    if (
-        selected_catalog().resolve() != bundled_catalog().resolve()
-        and CATALOG.profile_beam(profile) is None
-    ):
+    if path.resolve() != bundled_catalog().resolve() and catalog.profile_beam(profile) is None:
         raise click.UsageError(
             f"profile '{profile}' names no beam; set its beam with "
             f"'pyrite profile set {profile} --beam BEAM' "
             "(implicit example beam selection was removed in 0.6.0)"
         )
-    require_explicit_detector(profile, CATALOG.profile_detector_set(profile))
+    require_explicit_detector(profile, catalog.profile_detector_set(profile))
 
 
 def require_explicit_detector(profile: str, detectors: Mapping[str, Mapping[str, object]]) -> None:

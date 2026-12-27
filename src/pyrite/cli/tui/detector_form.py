@@ -33,6 +33,8 @@ from pyrite.detectors.editing import (
     pixel_changes,
 )
 
+from ._validation import FormError
+
 KINDS = ("scalar", "planar")
 _ANGLE = unit_float(click.FloatRange(0.0, 180.0), "deg", "angle", "angle")
 _FREE_ANGLE = unit_float(FINITE_FLOAT, "deg", "angle", "angle")
@@ -60,6 +62,11 @@ class Field:
     def unit(self):
         item = self.type.types[0] if isinstance(self.type, click.Tuple) else self.type
         return canonical_unit(item) or ""
+
+    @property
+    def caption(self):
+        """Keep the expected unit separate from the quantity as stored."""
+        return f"{self.label} [{self.unit}]" if self.unit else self.label
 
     @property
     def choices(self):
@@ -134,14 +141,6 @@ LABEL = "label"
 _TOML = {**{key: (None, key) for key in SCALAR_FIELDS}, **PIXEL_FIELDS}
 _RESPONSE_KEYS = {name for section, name, *_ in PIXEL_FIELDS.values() if section == "response"}
 _UNIFORM = {"measured_range_ev", "measured_bin_width_ev"}
-
-
-class FormError(ValueError):
-    """Invalid editor input; ``fields`` maps field keys to messages."""
-
-    def __init__(self, message, fields=None):
-        self.fields = dict(fields or {})
-        super().__init__(message)
 
 
 def fields_for(kind):

@@ -35,6 +35,23 @@ def catalog_diff(original: str, proposed: str) -> str:
     )
 
 
+def _destination(path: Path) -> Path:
+    return (catalog_root(path) if path.is_dir() else path).resolve()
+
+
+@dataclass(frozen=True)
+class CatalogRevision:
+    """The exact on-disk selection reviewed for an edit or foreground run."""
+
+    path: Path
+    destination: Path
+    original: str = field(repr=False)
+
+    def require_current(self):
+        if _destination(self.path) != self.destination or read_text(self.path) != self.original:
+            raise ValueError("catalog changed while editing; reopen and reapply the draft")
+
+
 @dataclass
 class CatalogDraft:
     """In-memory transaction; constructing/editing/cancelling never saves.
@@ -49,10 +66,10 @@ class CatalogDraft:
     destination: Path = field(init=False)
 
     def __post_init__(self):
-        self.destination = self._destination()
+        self.destination = _destination(self.path)
 
-    def _destination(self):
-        return (catalog_root(self.path) if self.path.is_dir() else self.path).resolve()
+    def revision(self):
+        return CatalogRevision(self.path, self.destination, self.original)
 
     @classmethod
     def open(cls, path):
@@ -71,8 +88,7 @@ class CatalogDraft:
 
     def require_current(self):
         """Reject changes to either the writable layer or the assembled input."""
-        if self._destination() != self.destination or read_text(self.path) != self.original:
-            raise ValueError("catalog changed while editing; reopen and reapply the draft")
+        self.revision().require_current()
 
     def save(self):
         """Validate, reject concurrent changes, then atomically save selected objects."""
