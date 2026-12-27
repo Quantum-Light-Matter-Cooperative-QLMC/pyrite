@@ -190,7 +190,7 @@ def _gather_line_tables(native, bracket, table_rows, *tables):
 
 def _gather_couplings(bracket, table_rows, tables):
     idx, frac, _, below, above = bracket
-    kernel = _COUPLING_GATHER.get(frac.dtype)
+    kernel = None if xp is np else _COUPLING_GATHER.get(frac.dtype)
     if kernel is None or idx.dtype.kind not in "iu" or any(t.dtype != frac.dtype for t in tables):
         return tuple(_interp_gather2d(idx, frac, below, above, t, table_rows) for t in tables)
     flat = kernel(

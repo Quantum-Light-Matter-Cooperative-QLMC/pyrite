@@ -56,6 +56,33 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     assert _brem_source_4pi.BACKEND is backend
 
 
+@pytest.mark.parametrize("slab_mu", [False, True])
+def test_cpu_recovery_bypasses_cached_cuda_gathers(monkeypatch, slab_mu):
+    """An imported CUDA kernel survives the temporary switch to NumPy."""
+
+    def device_kernel(*args, **kwargs):
+        pytest.fail("CPU recovery called a device interpolation kernel")
+
+    for cache in (_kernels._INTERP_GATHER_CXR_TABLES, _line_interp._COUPLING_GATHER):
+        monkeypatch.setitem(cache, np.dtype(np.float64), device_kernel)
+    idx = np.ones((1, 2), dtype=np.int32)
+    frac = np.array([[0.25, 0.75]])
+    outside = np.zeros_like(idx, dtype=bool)
+    bracket = idx, frac, frac if slab_mu else None, outside, outside
+    rows = np.array([1, 0], dtype=np.int32)
+    table = np.array([[1.0, 3.0], [5.0, 7.0]])
+    with _cpu_spectrum_backend():
+        *couplings, mu = _line_interp._gather_line_tables(
+            None, bracket, rows, table, table, table, table, np.zeros((1, 2))
+        )
+    for values in couplings:
+        np.testing.assert_array_equal(values, [[5.5, 2.5]])
+    if slab_mu:
+        np.testing.assert_array_equal(mu, np.ones_like(frac))
+    else:
+        assert mu is None
+
+
 def test_backend_binding_inventory_and_module_scope():
     import ast
     from pathlib import Path

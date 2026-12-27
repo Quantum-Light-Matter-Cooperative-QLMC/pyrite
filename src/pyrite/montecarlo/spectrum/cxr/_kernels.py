@@ -587,7 +587,8 @@ def _interp_gather_cxr_tables(
     n_g = idx.shape[-1]
     if table_row is None:
         table_row = xp.arange(n_g, dtype=xp.int32)
-    kernel = _INTERP_GATHER_CXR_TABLES.get(frac.dtype)
+    # CPU recovery switches xp while retaining the process's CUDA kernels.
+    kernel = None if xp is np else _INTERP_GATHER_CXR_TABLES.get(frac.dtype)
     # The kernel sums mu elements left to right; CuPy's axis-0 sum does not for
     # three or more. FP32 keeps its accepted #906 rounding; FP64 fuses only
     # where the two orders agree, so its route stays bitwise (#1588).
