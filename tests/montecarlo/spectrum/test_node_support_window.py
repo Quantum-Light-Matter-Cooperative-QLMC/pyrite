@@ -437,6 +437,34 @@ def test_cpu_window_reductions_do_not_depend_on_the_thread_count():
         np.testing.assert_array_equal(results[0][1], got[1])
 
 
+def test_long_single_target_windows_match_buffered_partial_sums():
+    """Single-target fusion keeps the centre, direct tails and row addition order."""
+    from pyrite.montecarlo.spectrum.cxr._node_window import _sincsq_window_reduce
+
+    grid = 7500.0 + np.arange(8200) / 32
+    node = np.array([2320, 3010, 4050, 0, 4060, 4100])
+    centres = grid[node]
+    centres[1] = np.nextafter(centres[1], np.inf)
+    # The last row exceeds the vector sine range and must keep the libm path.
+    widths = np.array([1.0, 3.0, 1.0, 2.0, 0.5, 1.0e4])
+    lo = np.array([1, 500, 512, 0, 0, 0])
+    hi = np.array([4095, 4595, 4608, 8199, 8199, 8199])
+    mode = np.array([0, 0, 0, 0, 1, 1])
+    bounds = np.array([0, 3, 6])
+    rng = np.random.default_rng(25845)
+    mu = rng.uniform(-1.0, 1.0, (3, node.size))
+    weights = rng.uniform(0.5, 1.0, (2, node.size))
+
+    def reduce_rows(w):
+        out = np.zeros((bounds.size - 1, len(w), grid.size))
+        _sincsq_window_reduce(
+            centres, widths, w, grid, node, lo, hi, mode, mu, grid[1] - grid[0], bounds, out
+        )
+        return out[:, 0]
+
+    np.testing.assert_array_equal(reduce_rows(weights[:1]), reduce_rows(weights))
+
+
 def _windowed_rows(rows, weights, mode):
     from pyrite._math_mode import math_mode_scope
 

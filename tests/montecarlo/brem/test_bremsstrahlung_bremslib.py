@@ -73,6 +73,93 @@ def test_top_reduced_energy_follows_the_manual():
     )
 
 
+def test_sparse_staging_keeps_dense_layout_separate(carbon_table):
+    from pyrite._device_constants import case_constants_scope
+
+    with case_constants_scope():
+        view = stage_bremslib_table(carbon_table, array_module=np, sparse=True)
+        dense = stage_bremslib_table(carbon_table, array_module=np)
+        assert np.shares_memory(view.scaled_ddcs_mb_sr, carbon_table.scaled_ddcs_mb_sr)
+        assert dense.scaled_ddcs_mb_sr.flags.c_contiguous
+        np.testing.assert_array_equal(view.scaled_ddcs_mb_sr, dense.scaled_ddcs_mb_sr)
+
+
+def test_cuda_ddcs_transpose_respects_headroom_and_retries_on_pool_oom(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import electron_blocks
+    from pyrite.montecarlo.spectrum.brem_bremslib import _stage_ddcs
+
+    data = np.arange(120, dtype=np.float64).reshape(3, 5, 8)
+    expected = data.swapaxes(1, 2).astype(np.float32)
+    uploads = []
+
+    def upload(values, dtype):
+        uploads.append(values.shape)
+        return np.asarray(values, dtype=dtype, order="C")
+
+    cuda = SimpleNamespace(
+        memory=SimpleNamespace(OutOfMemoryError=MemoryError), runtime=SimpleNamespace(is_hip=False)
+    )
+    module = SimpleNamespace(
+        __name__="cupy", cuda=cuda, asarray=upload, ascontiguousarray=np.ascontiguousarray
+    )
+
+    def check(room, shapes):
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: room)
+        uploads.clear()
+        staged = _stage_ddcs(data, module, np.float32, False)
+        assert uploads == shapes and staged.flags.c_contiguous
+        np.testing.assert_array_equal(staged, expected, strict=True)
+
+    check(expected.nbytes, [expected.shape])
+    check(8 * expected.nbytes, [data.shape])
+
+    def fragmented(values):
+        if not values.flags.c_contiguous:
+            raise MemoryError
+        return values
+
+    module.ascontiguousarray = fragmented
+    check(8 * expected.nbytes, [data.shape, expected.shape])
+
+
+def test_single_energy_cells_match_full_angular_rows(carbon_table):
+    """Shared and different axes, sub-mrad angles, top holds, cutoffs and empty rows."""
+    from dataclasses import replace
+
+    from pyrite.montecarlo.spectrum._brem_single_energy import single_energy_evaluator
+
+    other = prepare_bremslib_table(
+        synthetic_bremslib_arrays(SYNTHETIC_T1_MEV[1:], theta_step_deg=2.0),
+        atomic_number=14,
+        electron_electron=False,
+    )
+    tables = {
+        "C": carbon_table,
+        "S": replace(
+            carbon_table, atomic_number=16, scaled_ddcs_mb_sr=carbon_table.scaled_ddcs_mb_sr * 2
+        ),
+        "Si": other,
+    }
+    sparse = {el: stage_bremslib_table(t, sparse=True) for el, t in tables.items()}
+    dense = {el: stage_bremslib_table(t) for el, t in tables.items()}
+    rng = np.random.default_rng(1166)
+    energy = np.r_[carbon_table.incident_energy_keV, rng.uniform(8, 220, 257), 0, 5, 50, 100, 250]
+    cosine = rng.uniform(-1, 1, energy.size)
+    cosine[-5:] = [1.01, -1.01, np.cos(1.0e-4), 0.0, -1.0]
+    for k in (0.0, 10000.0, 49975.0, 50000.0, 50001.0, None):
+        T = xp.asarray(energy if k is not None else energy[:0])
+        cos = xp.asarray(cosine[: T.size])
+        photon = xp.asarray([k if k is not None else 10000.0])
+        evaluate = single_energy_evaluator(sparse, T, cos, photon)
+        for el, table in dense.items():
+            state, expected = brem._bremslib_cells(table, T, cos, photon, 0.0, 1.0)
+            available, cells = evaluate(sparse[el])
+            np.testing.assert_array_equal(to_host(available), to_host(state.available), strict=True)
+            np.testing.assert_array_equal(to_host(cells), to_host(expected), strict=True)
+
+
 def test_forward_angle_survives_float32_table_staging(monkeypatch, carbon_table):
     """A 0.1 mrad ray must not become exactly forward on FP32 backends."""
     from pyrite.montecarlo.spectrum import brem_bremslib as module

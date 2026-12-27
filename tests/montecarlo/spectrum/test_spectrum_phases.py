@@ -430,6 +430,29 @@ def test_finalize_normalises_per_incident_electron():
     np.testing.assert_allclose(out, np.arange(E_GRID.size) / st.Ne, rtol=1e-12, atol=0.0)
 
 
+def test_compatibility_reduction_shares_line_shapes_across_components(monkeypatch):
+    """One matrix per chunk, including the last partial chunk."""
+    from pyrite.montecarlo.spectrum.cxr import _batched
+
+    request = _request(components=True, chunk=3, node_support_cutoff=None)
+    calls = []
+    original = _batched._sincsq_lineshape
+
+    def record(width, grid, resonance):
+        calls.append(width.size)
+        return original(width, grid, resonance)
+
+    monkeypatch.setattr(_batched, "_numpy_backend", lambda: False)
+    monkeypatch.setattr(_batched, "_sincsq_lineshape", record)
+    st = _prepare_spectrum(request)
+    _accumulate_batched(st)
+    assert calls == [3, 1]
+    reference = _prepare_spectrum(request)
+    _accumulate_per_hkl(reference)
+    for got, want in zip(_finalize_spectrum(st), _finalize_spectrum(reference), strict=True):
+        np.testing.assert_allclose(got, want, rtol=BATCH_RTOL, atol=0)
+
+
 def test_finalize_returns_the_component_split_normalised_alike():
     st = _prepare_spectrum(_request(components=True))
     st.spec[:] = 6.0

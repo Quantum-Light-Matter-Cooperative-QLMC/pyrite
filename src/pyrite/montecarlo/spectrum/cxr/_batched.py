@@ -858,45 +858,42 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     w_f = w_f[keep]
     _nsys_push("pyrite.lines.accum")
 
-    # Existing accumulation retained as the CPU / compatibility fallback.
-    targets = [(weight, spec)]
+    # Gather each retained weight vector once. All components share the same
+    # resonances and widths, so each chunk needs only one line-shape matrix.
+    targets = [(w_f, spec)]
     if components:
-        targets.append((pref * A2_pxr * WM, spec_pxr))
-        targets.append((pref * A2_cbs * WM, spec_cbs))
+        targets.append(((pref * A2_pxr * WM).reshape(-1)[gm_idx], spec_pxr))
+        targets.append(((pref * A2_cbs * WM).reshape(-1)[gm_idx], spec_cbs))
     if st.row_tail is not None:  # Validation: node-support-window-tail
         accumulate_sincsq_windowed(
             E_r_f,
             aw_f,
-            [w.reshape(-1)[gm_idx] for w, _ in targets],
+            [w for w, _ in targets],
             E_grid,
             [tgt for _, tgt in targets],
             st.row_tail,
             range(len(targets)),
         )
-        targets = []
     elif st.bin_line_queues is not None:  # Validation: cxr-line-fourier-reduction
-        st.bin_line_queues.add(
-            [(w.reshape(-1)[gm_idx], tgt) for w, tgt in targets], E_r_f, aw_f, slice(None)
-        )
-        targets = []
+        st.bin_line_queues.add(targets, E_r_f, aw_f, slice(None))
     elif st.bin_edges is None and _numpy_backend():
         accumulate_sincsq(
             E_r_f,
             aw_f,
-            [w.reshape(-1)[gm_idx] for w, _ in targets],
+            [w for w, _ in targets],
             E_grid,
             [tgt for _, tgt in targets],
         )
-        targets = []
-    for w, tgt in targets:
-        w_f = w.reshape(-1)[gm_idx]
+    else:
         for j0 in range(0, E_r_f.size, chunk):
             sl2 = slice(j0, min(j0 + chunk, E_r_f.size))
             if st.bin_edges is not None:  # Validation: sinc-bin-integration
                 S = sincsq_bin_lineshape(aw_f[sl2], E_r_f[sl2], st.bin_edges, st.bin_inv_width)
             else:
                 S = _sincsq_lineshape(aw_f[sl2][:, None], E_grid[None, :], E_r_f[sl2][:, None])
-            tgt += w_f[sl2] @ S
+            for w, tgt in targets:
+                tgt += w[sl2] @ S
+            del S  # Release this chunk before allocating the next line-shape matrix.
     _nsys_pop()
 
 

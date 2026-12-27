@@ -48,6 +48,9 @@ Validation: diffracted-characteristic-radiation
 
 from __future__ import annotations
 
+from itertools import groupby
+from operator import itemgetter
+
 import numpy as np
 
 from ..._backend import REAL, xp
@@ -144,14 +147,25 @@ def kossel_term(depth_weight, edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0
     return depth_weight @ (intensity + np.real(phase * cross))
 
 
-def _kossel_modes(edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0):
+def _kossel_modes(edges, n_hat, g, s_hat, E_window, chi_g_abs, chi_0, *, node_grid=None):
     """Per depth bin: ``|T|^2 + |D|^2 - |T_0|^2`` and the complex cross term ``X``.
 
     Validation: photon-bragg-reciprocity
     """
     thickness = float(edges[-1])
     u = thickness - 0.5 * (edges[:-1] + edges[1:])
-    T2, D2, X = _slab_modes(E_window, n_hat, g, s_hat, chi_g_abs, chi_0, u, thickness, cross=True)
+    T2, D2, X = _slab_modes(
+        E_window,
+        n_hat,
+        g,
+        s_hat,
+        chi_g_abs,
+        chi_0,
+        u,
+        thickness,
+        cross=True,
+        node_grid=node_grid,
+    )
     if n_hat @ s_hat < 0:
         u = thickness - u
     k = np.asarray(E_window, dtype=float) / _HBARC_EV_ANG
@@ -252,10 +266,22 @@ def kossel_from_yields(
             window = _node_deposition_window(window, grid)
             if window.size == 0:
                 continue
-        intensity, cross = _kossel_modes(edges, n, g, s, window, chi_g_abs, chi_0)
+        intensity, cross = _kossel_modes(
+            edges,
+            n,
+            g,
+            s,
+            window,
+            chi_g_abs,
+            chi_0,
+            node_grid=grid if quadrature != "bin-mean" else None,
+        )
         S = np.zeros(window.size)
-        for energy, fwhm, depth_weight, element in reach:
+        # Consecutive lines of an element share the same depth-by-energy field.
+        # Keep line order (including interleaved emitters) and only one field.
+        for element, group in groupby(reach, key=itemgetter(3)):
             modal = intensity + np.real(phases.get(element, 0.0) * cross)
-            S += _lorentzian(window, energy, fwhm) * (depth_weight @ modal)
+            for energy, fwhm, depth_weight, _ in group:
+                S += _lorentzian(window, energy, fwhm) * (depth_weight @ modal)
         out += deposit(window, S, grid, quadrature)
     return out

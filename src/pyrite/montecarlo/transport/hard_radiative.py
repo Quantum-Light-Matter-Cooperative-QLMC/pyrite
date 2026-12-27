@@ -762,7 +762,8 @@ def complete_hard_radiative_events(
     incoming = gathered("v_hat").astype(float, copy=False)
     for z in dict.fromkeys(element.tolist()):
         admit_hard_photon_table(by_z[int(z)])
-        staged = stage_bremslib_table(by_z[int(z)], array_module=np)
+        # Polar sampling reads the original (incident, ratio, angle) layout.
+        staged = stage_bremslib_table(by_z[int(z)], array_module=np, sparse=True)
         selected = np.flatnonzero(element == z)
         max_photons = max(
             1,

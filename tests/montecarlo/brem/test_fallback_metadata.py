@@ -163,6 +163,40 @@ def test_covered_batches_contribute_to_chained_fallback_denominator(monkeypatch,
     assert all(event["fraction_segments_affected"] == 0.4 for event in audit.events())
 
 
+def test_diffracted_cells_preserve_per_reflection_fallbacks(monkeypatch, table):
+    from pyrite.montecarlo.spectrum._brem_angular_gather import angular_gather_override
+    from pyrite.montecarlo.spectrum.diffracted_brem import dbr_depth_weights
+
+    monkeypatch.setattr(brem, "load_bremsstrahlung_cross_sections", missing_eedl)
+    reflections = [(np.array([0.0, 0.0, g]), 1e-5, 0j) for g in (-1.0, -2.0)]
+
+    def weights():
+        with pytest.warns(PhysicsFallbackWarning), collect_physics_fallbacks(allow=True) as audit:
+            result = dbr_depth_weights(
+                segments([5.0, 20.0, 400.0]),
+                reflections,
+                [0.0, 0.0, 1.0],
+                [("C", 0.1)],
+                100.0,
+                model="bremslib",
+                tables={"C": table},
+                Ne=3,
+                E_cut_keV=None,
+            )
+        return result, audit.events()
+
+    with angular_gather_override() as stats:
+        dense, expected = weights()
+    assert stats["calls"] + stats["fallbacks"] == 2
+    sparse, events = weights()
+    np.testing.assert_array_equal(sparse, dense)
+    assert events == expected
+    assert [(event["segments_total"], event["segments_affected"]) for event in events] == [
+        (6, 4),
+        (6, 4),
+    ]
+
+
 def test_eedl_coverage_gap_counts_only_rows_not_served_by_bremslib(monkeypatch, table):
     # Real EEDL covers 400 keV but not this far-above-table row; 20 keV stays BremsLib.
     with pytest.warns(PhysicsFallbackWarning), collect_physics_fallbacks(allow=True) as audit:

@@ -30,6 +30,17 @@ def test_cpu_fallback_preserves_values():
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_cpu_gather_keeps_table_and_separate_rounding(dtype):
+    table, row, cell, weight = _fixture(np, dtype)
+    table.setflags(write=False)
+    weight[:2, 0] = [0, 1]
+    lower, upper = gather_angular_values(np, table, row, cell, weight)
+    for incident, actual in ((row, lower), (row + 1, upper)):
+        left, right = table[incident, cell], table[incident, cell + 1]
+        np.testing.assert_array_equal(actual, left + weight * (right - left), strict=True)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_cuda_fusion_preserves_separate_rounding(dtype):
     cp = pytest.importorskip("cupy")
     if cp.cuda.runtime.is_hip or not cp.cuda.is_available():

@@ -147,6 +147,98 @@ def test_depth_scatter_matches_the_dense_overlap():
     np.testing.assert_allclose(one, got[:, 0], rtol=1e-12)
 
 
+@pytest.mark.parametrize("shape", [(0,), (0, 3), (2, 0)])
+def test_empty_depth_scatter_keeps_columns(shape):
+    start = np.zeros(shape[0])
+    edges, result = db._depth_histogram(start, start, np.empty(shape), 1000, 64)
+    np.testing.assert_array_equal(edges, np.linspace(0.0, 1000.0, 65))
+    np.testing.assert_array_equal(result, np.zeros((64, *shape[1:])), strict=True)
+
+
+def test_cuda_depth_scatter_matches_host_order(cupy_dispatch, monkeypatch):
+    """Sorting once for multiple shells must preserve each bin's sum bit for bit."""
+    from pyrite import _backend
+    from pyrite._gpu_phases import phase_timing
+    from pyrite.montecarlo.runner import electron_blocks
+
+    cp = cupy_dispatch
+    if cp.cuda.runtime.is_hip:
+        pytest.skip("CUDA depth reduction")
+    monkeypatch.setattr(db, "xp", cp)
+    monkeypatch.setattr(db, "BACKEND", _backend.BACKEND)
+    rng = np.random.default_rng(25841)
+    z = cp.asarray(rng.uniform(0, 1000, 65536))
+    width = cp.asarray(rng.uniform(0, 130, z.size))
+    weights = cp.asarray(10.0 ** rng.uniform(-12, 2, (z.size, 3)))
+
+    def score(headroom, start=z):
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: headroom)
+        with phase_timing(events=False) as recorder:
+            _, result = db._depth_histogram(start, start + width, weights, 1000, 64)
+        return result, recorder.launches
+
+    host, launches = score(0)
+    assert not launches
+    device, launches = score(1 << 30)
+    assert launches["pyrite_ordered_bincount"] == weights.shape[1]
+    np.testing.assert_array_equal(device, host)
+    # One depth bin contains the whole first pass. Retain the short host route.
+    _, launches = score(1 << 30, cp.zeros_like(z))
+    assert not launches
+
+    def fail_sort(*args):
+        raise cp.cuda.memory.OutOfMemoryError(1, 2, 3)
+
+    monkeypatch.setattr(db, "_prepare_bins", fail_sort)
+    fallback, launches = score(1 << 30)
+    assert not launches
+    np.testing.assert_array_equal(fallback, host)
+
+
+def test_reflection_batches_preserve_depth_weights(monkeypatch):
+    """Single, full and partial batches share clipping and preserve reflection order."""
+    segments = {
+        "elec_id": np.arange(12),
+        "L_ang": np.linspace(1.0, 250.0, 12),
+        "E_keV": np.linspace(15.0, 30.0, 12),
+        "v_hat": np.tile([0.0, 0.0, 1.0], (12, 1)),
+        "r_mid": np.column_stack((np.zeros((12, 2)), np.linspace(20.0, 980.0, 12))),
+    }
+    reflections = [(G * scale, 3e-5, 0.0) for scale in np.linspace(0.6, 1.1, 5)]
+
+    def score(batch):
+        return db.dbr_depth_weights(
+            segments,
+            batch,
+            N_HAT,
+            [("Si", 0.0499)],
+            1000.0,
+            model="eedl",
+            tables={},
+            Ne=10,
+            E_cut_keV=None,
+        )
+
+    expected = [score([r])[0] for r in reflections]
+    assert np.any(np.asarray(expected) > 0)
+    monkeypatch.setattr(db, "_reflection_batch_size", lambda rows: 2)
+    assert score([]) == []
+    values = score(reflections)
+    np.testing.assert_array_equal(values, expected)
+    assert all(v.flags.c_contiguous for v in values)
+
+
+def test_cuda_reflection_batch_respects_headroom(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import electron_blocks
+
+    monkeypatch.setattr(db, "BACKEND", SimpleNamespace(name="cuda"))
+    for headroom, expected in [(None, 1), (0, 1), (3 * 64 * 100, 3), (1 << 30, 8)]:
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda h=headroom: h)
+        assert db._reflection_batch_size(100) == expected
+
+
 @pytest.mark.parametrize("hkl", [(1, 1, -3), (-1, 3, 1)])
 def test_kinematic_dbr_matches_forward_brem_times_integrated_reflectivity(plain, hkl):
     """Independent estimate: native brem toward ``Q_hat`` x kinematic ``R_E`` x mean depth 1/2.
