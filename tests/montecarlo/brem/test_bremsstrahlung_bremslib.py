@@ -84,6 +84,46 @@ def test_sparse_staging_keeps_dense_layout_separate(carbon_table):
         np.testing.assert_array_equal(view.scaled_ddcs_mb_sr, dense.scaled_ddcs_mb_sr)
 
 
+def test_cuda_ddcs_transpose_respects_headroom_and_retries_on_pool_oom(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import electron_blocks
+    from pyrite.montecarlo.spectrum.brem_bremslib import _stage_ddcs
+
+    data = np.arange(120, dtype=np.float64).reshape(3, 5, 8)
+    expected = data.swapaxes(1, 2).astype(np.float32)
+    uploads = []
+
+    def upload(values, dtype):
+        uploads.append(values.shape)
+        return np.asarray(values, dtype=dtype, order="C")
+
+    cuda = SimpleNamespace(
+        memory=SimpleNamespace(OutOfMemoryError=MemoryError), runtime=SimpleNamespace(is_hip=False)
+    )
+    module = SimpleNamespace(
+        __name__="cupy", cuda=cuda, asarray=upload, ascontiguousarray=np.ascontiguousarray
+    )
+
+    def check(room, shapes):
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: room)
+        uploads.clear()
+        staged = _stage_ddcs(data, module, np.float32, False)
+        assert uploads == shapes and staged.flags.c_contiguous
+        np.testing.assert_array_equal(staged, expected, strict=True)
+
+    check(expected.nbytes, [expected.shape])
+    check(8 * expected.nbytes, [data.shape])
+
+    def fragmented(values):
+        if not values.flags.c_contiguous:
+            raise MemoryError
+        return values
+
+    module.ascontiguousarray = fragmented
+    check(8 * expected.nbytes, [data.shape, expected.shape])
+
+
 def test_single_energy_cells_match_full_angular_rows(carbon_table):
     """Shared and different axes, sub-mrad angles, top holds, cutoffs and empty rows."""
     from dataclasses import replace

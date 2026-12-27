@@ -101,11 +101,27 @@ def stage_bremslib_table(
     )
 
 
+def _stage_ddcs(values, module, real, view):
+    """Stage (incident, angle, ratio) once for both dense and sparse scoring."""
+    if view:
+        return np.asarray(np.swapaxes(values, 1, 2), dtype=real)
+    if getattr(module, "__name__", "") == "cupy" and not module.cuda.runtime.is_hip:
+        from ..runner.electron_blocks import device_headroom_bytes
+
+        # Upload in storage order. The device transpose needs two tables
+        # briefly, so leave at least half the available space for other work.
+        if (device_headroom_bytes() or 0) >= 4 * values.size * np.dtype(real).itemsize:
+            try:
+                return module.ascontiguousarray(module.asarray(values, dtype=real).swapaxes(1, 2))
+            except module.cuda.memory.OutOfMemoryError:
+                pass  # A fragmented pool may fit just the final table.
+    return module.ascontiguousarray(module.asarray(np.swapaxes(values, 1, 2), dtype=real))
+
+
 def _stage_bremslib_table(table, module, real, array_module, view) -> _StagedBremsLib:
     def staged(values):
         return module.ascontiguousarray(module.asarray(values, dtype=real))
 
-    ddcs = np.swapaxes(table.scaled_ddcs_mb_sr, 1, 2)
     return _StagedBremsLib(
         table=table,
         log_incident_energy=staged(np.log(table.incident_energy_keV)),
@@ -117,7 +133,7 @@ def _stage_bremslib_table(table, module, real, array_module, view) -> _StagedBre
         theta_rad=staged(table.theta_rad),
         # ``(T1, theta, k/T1)`` on the device: the per-segment gather below
         # then uses adjacent advanced indices, which dpnp requires.
-        scaled_ddcs_mb_sr=np.asarray(ddcs, dtype=real) if view else staged(ddcs),
+        scaled_ddcs_mb_sr=_stage_ddcs(table.scaled_ddcs_mb_sr, module, real, view),
         array_module=array_module,
     )
 
