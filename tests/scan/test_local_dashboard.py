@@ -1,3 +1,4 @@
+from pyrite.console.dashboard import format_job_status, mode_summary
 from pyrite.runs import scan
 from pyrite.runs.scan import _build_sections
 
@@ -35,6 +36,7 @@ def test_emitter_produces_valid_sections():
     sections = _build_sections(args, materials, job_records, 2)
     assert "META" in sections
     assert "kind: quick" in sections["META"]
+    assert mode_summary(sections["META"]) == "quick"
     assert "profile: standard" in sections["META"]
     assert "workers: 4" in sections["META"]
 
@@ -63,10 +65,15 @@ def test_partial_section_rendering_no_slurm_no_gpu(monkeypatch):
 
     monkeypatch.setattr(shutil, "which", mock_which)
 
-    args = MockArgs(quick=False)
+    args = MockArgs(quick=False, catalog_profile="quickstart")
     sections = _build_sections(args, ["hopg"], {}, 0)
 
     assert "SQUEUE" not in sections
+    assert mode_summary(sections["META"]) == "standard"
+    frame = format_job_status(sections, 0)
+    assert "Waiting for local case progress" in frame
+    assert "pyrite remote" not in frame and "profile=" not in frame
+    assert "quickstart" in frame
     # CPU percent should still be captured if psutil is installed, but no gpu_percent
     if "RESOURCES" in sections:
         assert "gpu_percent" not in sections["RESOURCES"]

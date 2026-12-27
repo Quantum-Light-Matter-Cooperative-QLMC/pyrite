@@ -269,7 +269,7 @@ def _profile_summary(fields):
         profile = fields.get("catalog_profile")
     if profile in (None, "None"):
         return None
-    return f"profile={profile}"
+    return profile if fields.get("job") == "local" else f"profile={profile}"
 
 
 def _material_label(material):
@@ -597,9 +597,11 @@ def _format_activity(record):
     return label
 
 
-def _format_case_progress(records, materials=(), *, width=None):
+def _format_case_progress(records, materials=(), *, width=None, local=False):
     """Render the latest validated atomic case snapshots."""
     if not records:
+        if local:
+            return "  Waiting for local case progress. Press Ctrl+C to interrupt."
         return "  No case progress reported yet. Use `pyrite remote job logs` for diagnostics."
     order = []
     for material in materials:
@@ -1157,7 +1159,9 @@ def _status_detail_sections(sections, context, detail, width=None):
     output = []
     if not context["diagnostic"]:
         records = context["records"]
-        progress = _format_case_progress(records, context["materials"], width=width)
+        progress = _format_case_progress(
+            records, context["materials"], width=width, local=context["jobid"] == "local"
+        )
         if not records and detail >= 2:
             progress = _legacy_progress(sections.get("LOG", ""), context["state_text"]) or progress
         output.extend(["", "CASE PROGRESS", progress])

@@ -123,8 +123,10 @@ def _local_probe():
 
 
 def _build_sections(args, materials, job_records, detail):
+    quick = bool(getattr(args, "quick", False))
     meta = [
-        f"kind: {'quick' if getattr(args, 'quick', False) else 'material-sweep'}",
+        f"kind: {'quick' if quick else 'material-sweep'}",
+        f"quick: {quick}",
         f"materials: {' '.join(materials)}",
         "job: local",
     ]
