@@ -34,6 +34,7 @@ import threading
 import time
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 
@@ -173,14 +174,11 @@ def _build_sections(args, materials, job_records, detail):
     return sections
 
 
-_dashboard_stop = threading.Event()
-
-
-def _dashboard_loop(args, materials, job_records, detail):
+def _dashboard_loop(args, materials, job_records, detail, stop):
     keys = _dashboard.KeyListener()
     frozen = False
     try:
-        while not _dashboard_stop.is_set():
+        while not stop.is_set():
             was_frozen = frozen
             for key in keys.poll():
                 if key.lower() == "f":
@@ -192,7 +190,7 @@ def _dashboard_loop(args, materials, job_records, detail):
                 frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
                 hint = "DISPLAY FROZEN · f resumes" if frozen else "v detail · f freeze/copy"
                 _dashboard.render_frame(f"{hint}\n\n{frame}", tty=True)
-            _dashboard_stop.wait(1.0)
+            stop.wait(1.0)
     finally:
         keys.stop()
 
@@ -471,13 +469,19 @@ def run(args):
     if use_dashboard:
         args._job_records = job_records
         args._phase_summaries = []
+        previous = os.environ.get("PYRITE_LOCAL_DASHBOARD")
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
+        stop = threading.Event()
+        # The Click color policy is scoped to the command's context.
         t = threading.Thread(
-            target=_dashboard_loop, args=(args, materials, job_records, detail), daemon=True
+            target=copy_context().run,
+            args=(_dashboard_loop, args, materials, job_records, detail, stop),
+            daemon=True,
         )
         t.start()
 
+    state = "failed"
     try:
         incomplete = False
         case_failures = []
@@ -519,23 +523,30 @@ def run(args):
         if case_failures:
             raise SystemExit("\n".join(case_failures))
         if incomplete:
+            state = "paused"
             raise SystemExit(75)  # EX_TEMPFAIL: budget hit, work remains
+        state = "done"
+    except KeyboardInterrupt:
+        state = "cancelled"
+        raise
     finally:
         if hasattr(args, "detector_id"):
             del args.detector_id
         if use_dashboard:
-            _dashboard_stop.set()
+            stop.set()
             t.join(timeout=2.0)
+            if previous is None:
+                os.environ.pop("PYRITE_LOCAL_DASHBOARD", None)
+            else:
+                set_canonical_env("PYRITE_LOCAL_DASHBOARD", previous)
             sections = _build_sections(args, materials, job_records, getattr(args, "verbose", 0))
-            sections["STATE"] = "done" if not incomplete else "paused"
+            sections["STATE"] = state
             frame = _dashboard.style_states(
                 _dashboard.format_job_status(sections, getattr(args, "verbose", 0))
             )
             _dashboard.render_frame(frame, tty=True)
             for line in args._phase_summaries:
                 print(line, file=sys.stderr)
-            if "PYRITE_LOCAL_DASHBOARD" in os.environ:
-                del os.environ["PYRITE_LOCAL_DASHBOARD"]
 
 
 def _run_json(args):

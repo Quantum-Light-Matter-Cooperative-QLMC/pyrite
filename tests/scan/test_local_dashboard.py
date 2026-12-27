@@ -1,3 +1,7 @@
+import os
+
+import pytest
+
 from pyrite.console.dashboard import format_job_status, mode_summary
 from pyrite.runs import scan
 from pyrite.runs.scan import _build_sections
@@ -79,13 +83,15 @@ def test_partial_section_rendering_no_slurm_no_gpu(monkeypatch):
         assert "gpu_percent" not in sections["RESOURCES"]
 
 
-def test_non_tty_falls_back_to_tqdm(monkeypatch):
+def test_non_tty_skips_the_local_dashboard(monkeypatch):
     monkeypatch.delenv("PYRITE_LOCAL_DASHBOARD", raising=False)
-
-    # Just checking that _maybe_bar returns the iterable (or tqdm wrapped)
-    # when PYRITE_LOCAL_DASHBOARD is not set.
-    # Because we patched runner.py to do this.
-    pass
+    monkeypatch.setattr(scan.sys.stdout, "isatty", lambda: False)
+    monkeypatch.setattr(scan, "_selected", lambda _: ["hopg"])
+    monkeypatch.setattr(scan, "_run_material", lambda *_a, **_kw: True)
+    args = MockArgs(catalog_profile="quickstart")
+    scan.run(args)
+    assert not hasattr(args, "_job_records")
+    assert "PYRITE_LOCAL_DASHBOARD" not in os.environ
 
 
 def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
@@ -114,7 +120,6 @@ def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
     fake_stop = FakeStop()
     fake_keys = FakeKeys()
     rendered = []
-    monkeypatch.setattr(scan, "_dashboard_stop", fake_stop)
     monkeypatch.setattr(scan._dashboard, "KeyListener", lambda: fake_keys)
     monkeypatch.setattr(scan, "_build_sections", lambda *_args: {})
     monkeypatch.setattr(scan._dashboard, "format_job_status", lambda _sections, detail: detail)
@@ -123,7 +128,49 @@ def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
         scan._dashboard, "render_frame", lambda detail, *, tty: rendered.append((detail, tty))
     )
 
-    scan._dashboard_loop(MockArgs(), ["hopg"], {}, detail=0)
+    scan._dashboard_loop(MockArgs(), ["hopg"], {}, detail=0, stop=fake_stop)
 
     assert rendered == [(f"v detail · f freeze/copy\n\n{detail}", True) for detail in (1, 2, 0)]
     assert fake_keys.stopped is True
+
+
+@pytest.mark.parametrize("state", ["done", "paused", "failed", "cancelled"])
+def test_dashboard_reports_real_exit_and_preserves_color_policy(monkeypatch, state):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("PYRITE_LOCAL_DASHBOARD", "caller")
+    monkeypatch.setattr(scan.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    monkeypatch.setattr(scan, "_selected", lambda _: ["hopg"])
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    frames, colors = [], []
+
+    def run_material(*_args, **_kwargs):
+        if state == "failed":
+            raise ValueError("bad configuration")
+        if state == "cancelled":
+            raise KeyboardInterrupt
+        return state == "done"
+
+    monkeypatch.setattr(scan, "_run_material", run_material)
+    monkeypatch.setattr(
+        scan, "_dashboard_loop", lambda *_: colors.append(scan._dashboard.color_enabled())
+    )
+    monkeypatch.setattr(scan._dashboard, "render_frame", lambda frame, *, tty: frames.append(frame))
+    args = MockArgs(catalog_profile="quickstart")
+    token = scan._cli_core._COLOR_MODE.set("never")
+    try:
+        if state == "done":
+            scan.run(args)
+        else:
+            failure = {"failed": ValueError, "cancelled": KeyboardInterrupt, "paused": SystemExit}
+            with pytest.raises(failure[state]) as caught:
+                scan.run(args)
+            if state == "paused":
+                assert caught.value.code == 75
+    finally:
+        scan._cli_core._COLOR_MODE.reset(token)
+    assert colors == [False]
+    assert state in frames[-1].lower()
+    assert "Waiting for local" not in frames[-1] and "pyrite remote" not in frames[-1]
+    assert os.environ["PYRITE_LOCAL_DASHBOARD"] == "caller"

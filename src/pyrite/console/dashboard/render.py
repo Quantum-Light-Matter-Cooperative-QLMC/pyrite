@@ -597,11 +597,13 @@ def _format_activity(record):
     return label
 
 
-def _format_case_progress(records, materials=(), *, width=None, local=False):
+def _format_case_progress(records, materials=(), *, width=None, local_state=None):
     """Render the latest validated atomic case snapshots."""
     if not records:
-        if local:
+        if local_state == "running":
             return "  Waiting for local case progress. Press Ctrl+C to interrupt."
+        if local_state is not None:
+            return "  No case progress recorded."
         return "  No case progress reported yet. Use `pyrite remote job logs` for diagnostics."
     order = []
     for material in materials:
@@ -1160,7 +1162,10 @@ def _status_detail_sections(sections, context, detail, width=None):
     if not context["diagnostic"]:
         records = context["records"]
         progress = _format_case_progress(
-            records, context["materials"], width=width, local=context["jobid"] == "local"
+            records,
+            context["materials"],
+            width=width,
+            local_state=context["state_text"] if context["jobid"] == "local" else None,
         )
         if not records and detail >= 2:
             progress = _legacy_progress(sections.get("LOG", ""), context["state_text"]) or progress
