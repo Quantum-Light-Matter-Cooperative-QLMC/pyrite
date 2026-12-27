@@ -355,7 +355,8 @@ def _segment_density(T, v, path_cm, energy_eV, direction, composition, *, model,
     Validation: diffracted-bremsstrahlung
     """
     from ..transport import TRANSPORT_ELEMENTS
-    from .brem import _brem_dsigma_dk, _bremslib_cells, _evaluate_prepared_eedl
+    from ._brem_single_energy import single_energy_evaluator
+    from .brem import _brem_dsigma_dk, _evaluate_prepared_eedl
     from .brem_bremslib import stage_bremslib_elements
     from .brem_fallbacks import _prepare_mc_eedl_contexts
     from .cxr import _matvec3
@@ -364,10 +365,12 @@ def _segment_density(T, v, path_cm, energy_eV, direction, composition, *, model,
     density = xp.zeros(int(T.size))
     staged, covers = {}, {}
     if model == "bremslib":
-        staged, covers = stage_bremslib_elements(composition, tables, T)
+        staged, covers = stage_bremslib_elements(composition, tables, T, sparse=True)
+    if staged:
         direction_device = xp.asarray(direction, dtype=float)
         # Keep the row-wise addition order independent of the GPU BLAS launch.
         cos_theta = v @ direction_device if xp is np else _matvec3(v, direction_device)
+        evaluate = single_energy_evaluator(staged, T, cos_theta, E)
     contexts = _prepare_mc_eedl_contexts(
         composition, T, E, tables if staged else None, covers=covers
     )
@@ -375,11 +378,11 @@ def _segment_density(T, v, path_cm, energy_eV, direction, composition, *, model,
         context = contexts.get(element)
         directional = None
         if element in staged:
-            state, dsig = _bremslib_cells(staged[element], T, cos_theta, E, 0.0, 1.0)
+            available, dsig = evaluate(staged[element])
             if covers[element]:
                 density += n_i * 1e24 * path_cm * dsig[:, 0]
                 continue
-            directional = (state, dsig)
+            directional = (available, dsig)
         if context is not None:
             dsig = _evaluate_prepared_eedl(context.prepared, context.state, E)
             if not context.all_available:
@@ -388,7 +391,7 @@ def _segment_density(T, v, path_cm, energy_eV, direction, composition, *, model,
         else:
             dsig = _brem_dsigma_dk(TRANSPORT_ELEMENTS[element]["Z"], T, E)
         if directional is not None:
-            dsig = xp.where(directional[0].available[:, None], directional[1], dsig)
+            dsig = xp.where(directional[0][:, None], directional[1], dsig)
         density += n_i * 1e24 * path_cm * dsig[:, 0]
     return density / (4.0 * np.pi) / Ne
 

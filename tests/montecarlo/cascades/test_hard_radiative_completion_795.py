@@ -75,9 +75,11 @@ def test_batch_completion_is_bitwise_scalar_reference(elements, monkeypatch):
     original_stage = rad.stage_bremslib_table
     staged = []
 
-    def track(table, *, array_module):
+    def track(table, **kwargs):
         staged.append(table.atomic_number)
-        return original_stage(table, array_module=array_module)
+        result = original_stage(table, **kwargs)
+        assert np.shares_memory(result.scaled_ddcs_mb_sr, table.scaled_ddcs_mb_sr)
+        return result
 
     monkeypatch.setattr(rad, "stage_bremslib_table", track)
     for _ in range(2):

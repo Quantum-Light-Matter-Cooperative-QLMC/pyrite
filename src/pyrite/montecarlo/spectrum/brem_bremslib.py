@@ -74,13 +74,14 @@ class _StagedBremsLib:
 
 
 def stage_bremslib_table(
-    table: BremsLibBremsstrahlungTable, *, array_module: Any = None
+    table: BremsLibBremsstrahlungTable, *, array_module: Any = None, sparse=False
 ) -> _StagedBremsLib:
     """Stage interpolation arrays once per call on the selected array namespace.
 
     The default retains the active backend/REAL precision. An explicit namespace
     (e.g. NumPy for the weighted photon source) uses binary64 independently of
     that backend; evaluation follows the staged namespace without hidden copies.
+    Sparse host lookups can index the transposed DDCS view directly.
     """
     module = xp if array_module is None else array_module
     real = REAL if array_module is None else module.float64
@@ -91,18 +92,20 @@ def stage_bremslib_table(
     from ..._device_constants import case_constant
 
     # An open case scope (#2012) stages each table once per case, not per block.
+    view = sparse and module is np
     return case_constant(
         "bremslib-table",
         (table, module),
-        (array_module is None, np.dtype(real).name),
-        lambda: _stage_bremslib_table(table, module, real, array_module),
+        (array_module is None, np.dtype(real).name, view),
+        lambda: _stage_bremslib_table(table, module, real, array_module, view),
     )
 
 
-def _stage_bremslib_table(table, module, real, array_module) -> _StagedBremsLib:
+def _stage_bremslib_table(table, module, real, array_module, view) -> _StagedBremsLib:
     def staged(values):
         return module.ascontiguousarray(module.asarray(values, dtype=real))
 
+    ddcs = np.swapaxes(table.scaled_ddcs_mb_sr, 1, 2)
     return _StagedBremsLib(
         table=table,
         log_incident_energy=staged(np.log(table.incident_energy_keV)),
@@ -114,7 +117,7 @@ def _stage_bremslib_table(table, module, real, array_module) -> _StagedBremsLib:
         theta_rad=staged(table.theta_rad),
         # ``(T1, theta, k/T1)`` on the device: the per-segment gather below
         # then uses adjacent advanced indices, which dpnp requires.
-        scaled_ddcs_mb_sr=staged(np.swapaxes(table.scaled_ddcs_mb_sr, 1, 2)),
+        scaled_ddcs_mb_sr=np.asarray(ddcs, dtype=real) if view else staged(ddcs),
         array_module=array_module,
     )
 
@@ -236,15 +239,19 @@ def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
     return _BremsLibSegmentState(T, available, row, fraction, lower, upper)
 
 
-def _along_reduced_energy(staged, values, top, reduced, rows, lower, x0, x1):
-    """Interpolate one incident bracket using the shared interior knot lookup.
+def _reduced_fraction(staged, top, reduced, lower, x0, x1):
+    """Interpolation weight for one incident bracket.
 
     Above the top node (``k/T`` between it and 1) the top value is held: the
     library stops a 50 eV (or 1e-4 T) outgoing electron short of the tip.
     """
     xp, REAL = _table_namespace(staged)
-    x1 = xp.where(lower == STAGED_RATIO_COUNT - 2, top[..., None], x1)
-    fraction = xp.clip((reduced - x0) / (x1 - x0), REAL(0.0), REAL(1.0))
+    x1 = xp.where(lower == STAGED_RATIO_COUNT - 2, top, x1)
+    return xp.clip((reduced - x0) / (x1 - x0), REAL(0.0), REAL(1.0))
+
+
+def _along_reduced_energy(staged, values, top, reduced, rows, lower, x0, x1):
+    fraction = _reduced_fraction(staged, top[..., None], reduced, lower, x0, x1)
     v0 = values[rows, lower]
     v1 = values[rows, lower + 1]
     return v0 + fraction * (v1 - v0)
@@ -280,6 +287,11 @@ def _evaluate(
     lower = _along_reduced_energy(staged, state.lower_values, top[incident], *lookup)
     upper = _along_reduced_energy(staged, state.upper_values, top[incident + 1], *lookup)
     scaled = lower + fraction[..., None] * (upper - lower)
+    return _physical_cells(staged, scaled, photon_eV, reduced, unit_cm2)
+
+
+def _physical_cells(staged, scaled, photon_eV, reduced, unit_cm2):
+    xp, REAL = _table_namespace(staged)
     Z = REAL(staged.table.atomic_number)
     physical = (photon_eV > REAL(0.0)) & (reduced <= REAL(1.0))
     divisor = xp.maximum(photon_eV, REAL(_PHOTON_DIVISOR_MIN_EV))
@@ -414,7 +426,9 @@ def _warn_bremslib_out_of_range(
         )
 
 
-def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_module=None):
+def stage_bremslib_elements(
+    comp, tables, seg_E_keV, *, strict=False, array_module=None, sparse=False
+):
     """Stage each composition element's table and whether it covers ``seg_E_keV``.
 
     An element without a table, or a table not covering every segment energy,
@@ -441,7 +455,7 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_modu
             _warn_bremslib_out_of_range(
                 table, stacklevel=3, element=element, energies=seg_E_keV, covered=covered
             )
-            staged[element] = stage_bremslib_table(table, array_module=array_module)
+            staged[element] = stage_bremslib_table(table, array_module=array_module, sparse=sparse)
             covers[element] = covered
     return staged, covers
 
