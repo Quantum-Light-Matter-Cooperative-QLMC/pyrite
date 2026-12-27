@@ -131,6 +131,7 @@ def test_runtime_lock_is_strict_subset_of_developer_peer(runtime, peer):
         ("test-physics", "default", {"test", "oracle"}, {"lint", "docs", "notebooks", "apps"}),
         ("packaging", "default", {"test"}, {"lint", "docs", "notebooks", "oracle", "apps"}),
         ("memray", "default", {"test", "memray"}, {"inference", "oracle", "apps"}),
+        ("scalene", "default", {"test", "scalene"}, {"memray", "inference", "oracle", "apps"}),
         ("inference", "default", {"test", "inference"}, {"memray", "oracle", "apps"}),
     ],
 )
