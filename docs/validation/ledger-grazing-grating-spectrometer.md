@@ -50,7 +50,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** anchored
 - **Checks:** width equals the anamorphic formula (with the plane-tilt factor, and exactly $w'$ at normal incidence on the plane) for the flat-field and explicit-distance maps; $w=0$ returns the point-slit dispersion exactly and $w\to0$ converges to it; flux conserved to $10^{-10}$ with and without aberration; a delta line through a wide slit images to the predicted rect width. 2026-11-10 fresh-context re-derivation matches term by term (antiderivatives against quadrature to $10^{-12}$, width against a ray-level finite difference, aberration sigma against $ds/dE$, flux to $10^{-16}$, full image against brute-force convolution within the documented per-column kernel variation)
 - **Anchor:** `tests/detectors/test_grating_image.py::test_slit_image_width_matches_anamorphic_formula`, `::test_slit_image_width_explicit_distance_map`, `::test_zero_width_slit_is_the_point_slit_dispersion`, `::test_narrow_slit_converges_to_point_slit`, `::test_slit_convolution_conserves_flux_and_broadens`, `::test_rect_kernel_width_on_a_single_line`
-- **Notes:** the kernel width is evaluated at each pixel column's focal-plane position and the source pixel is taken uniform across its pitch. Along-slit capture (`AlongSlitSpread`, `detected_image_2d`) is a normalization, not a separate claim: the image's row sum equals the 1D image times the capture fraction (`::test_2d_image_row_sum_is_1d_times_capture`). First order in $w/r$ with the slit normal to the incident chief ray; under an explicit `distance_mm` a scalar `slit_image_width_mm` call takes $\beta_\mathrm{ref}=\beta$, so pass `beta_ref_rad` when comparing with an image. Finite-source and slit-plane kernels are #1076. [Derivation](detectors/grating-slit-image-width.md).
+- **Notes:** the kernel width is evaluated at each pixel column's focal-plane position and the source pixel is taken uniform across its pitch. Along-slit capture (`AlongSlitSpread`, `detected_image_2d`) is a normalization, not a separate claim: the image's row sum equals the 1D image times the capture fraction (`::test_2d_image_row_sum_is_1d_times_capture`). First order in $w/r$ with the slit normal to the incident chief ray; under an explicit `distance_mm` a scalar `slit_image_width_mm` call takes $\beta_\mathrm{ref}=\beta$, so pass `beta_ref_rad` when comparing with an image. Resolved slit spectra bypass this kernel (see `grating-flux-remap`). [Derivation](detectors/grating-slit-image-width.md).
 
 ## `grating-equation-dispersion`
 
@@ -67,14 +67,14 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `grating-flux-remap`
 
 - **Claim:** a spectrum maps to focal-plane density $I(x)=S(E)/|dx/dE|$ with $x=L\tan(\beta-\beta_\mathrm{ref})$, and each pixel takes the integral of $I$ over its width
-- **Code:** `detectors/grating.py::{detector_position_mm,disperse_spectrum,bin_to_pixels,detected_image}`
+- **Code:** `detectors/grating.py::{detector_position_mm,disperse_spectrum,bin_to_pixels,detected_image}`; `detectors/grating_image.py::{detected_image_2d,alexs_spectrometer_image}`
 - **Source:** change of variables with conserved flux; ray–plane intersection
-- **Assumptions:** one diffraction order; point slit; monotonic $x(E)$
+- **Assumptions:** one diffraction order; point slit; monotonic $x(E)$. Resolved rows require uniform positive energy nodes so the centred Jacobian preserves the trapezoidal integral. The legacy 1D path on irregular nodes is approximate.
 - **Limiting cases:** light outside the sensor is dropped; a fully contained profile keeps its integral
 - **Status:** filtered
-- **Checks:** flux conservation; line position; sensor clipping
-- **Anchor:** `tests/detectors/test_grating.py::test_disperse_spectrum_conserves_flux_and_localizes_line`; `tests/detectors/test_grating.py::test_bin_to_pixels_conserves_flux_when_fully_contained`; `tests/detectors/test_grating.py::test_bin_to_pixels_clips_light_outside_sensor`
-- **Notes:** The Jacobian is a finite difference on the supplied energy grid. The flat-field map is `flat-field-focal-plane`; finite slits are `grating-slit-image-width`.
+- **Checks:** row-wise flux conservation, shared column positions, one-row equivalence, sensor clipping and ALEX-s signal normalization.
+- **Anchor:** `tests/detectors/test_grating.py::test_disperse_spectrum_conserves_flux_and_localizes_line`; `tests/detectors/test_grating.py::test_bin_to_pixels_conserves_flux_when_fully_contained`; `tests/detectors/test_grating.py::test_bin_to_pixels_clips_light_outside_sensor`; `tests/detectors/test_grating.py::test_detected_image_preserves_row_flux_and_curved_lines`, `::test_detected_image_single_row_is_exact_and_off_sensor_rows_are_lost`, `tests/detectors/test_grating_image.py::test_resolved_slit_rows_map_to_sensor_without_mixing`, `::test_alexs_resolved_rows_apply_qe_throughput_and_gain_once`
+- **Notes:** The Jacobian is a finite difference on the supplied energy grid. The flat-field map is `flat-field-focal-plane`. Resolved rows compose this same point-slit remap on one column grid with fractional strip overlap on the CCD and, optionally, `alexs-adu-conversion`. Each input spectrum includes the accepted flux across the opening. The ideal row map omits cross-row blur and across-width image shifts. The alternative `grating-slit-image-width` kernel applies only to an unresolved input spectrum.
 
 ## `grating-pixel-resolving-power`
 

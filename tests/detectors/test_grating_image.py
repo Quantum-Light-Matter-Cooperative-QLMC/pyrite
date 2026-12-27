@@ -120,6 +120,91 @@ def test_2d_image_row_sum_is_1d_times_capture():
     assert lit == pytest.approx(np.full(515, lit.mean()), rel=1e-12)
 
 
+def test_resolved_slit_rows_map_to_sensor_without_mixing():
+    sensor = AlexsFormat(512, 4, 0.05)
+    ccd = SimpleCCD(sensor.columns, sensor.pitch_mm)
+    spectra = np.exp(-0.5 * ((E - np.array([[100], [150]])) / 0.3) ** 2)
+    x, y, image = detected_image_2d(E, spectra, GRATING, sensor)
+    columns, flux = detected_image(E, spectra, GRATING, ccd)
+    np.testing.assert_array_equal(x, columns)
+    np.testing.assert_allclose(y, [-0.075, -0.025, 0.025, 0.075])
+    np.testing.assert_allclose(image, np.repeat(flux / 2, 2, axis=0), atol=1e-14)
+    matched = AlexsFormat(sensor.columns, 2, sensor.pitch_mm)
+    direct = detected_image_2d(E, spectra, GRATING, matched, SlitImage(0.0))[2]
+    np.testing.assert_array_equal(direct, flux)
+    # Project the strips onto [-0.15, -0.05] and [-0.05, 0.1] mm. Only
+    # half the first strip is on the sensor, with no renormalization.
+    clipped = detected_image_2d(E, spectra, GRATING, sensor, row_edges_mm=[-0.15, -0.05, 0.1])[2]
+    np.testing.assert_allclose(clipped[0], flux[0] / 2, atol=1e-14)
+    np.testing.assert_allclose(clipped[1:], np.tile(flux[1] / 3, (3, 1)), atol=1e-14)
+
+
+def test_resolved_rows_cannot_apply_a_second_slit_or_invalid_projection():
+    args = (E, _lines()[None, :], GRATING, FMT)
+    with pytest.raises(ValueError, match="resolved"):
+        detected_image_2d(*args, SlitImage(0.02))
+    with pytest.raises(ValueError, match="detected_image_2d"):
+        slit_image_pixels(E, _lines()[None, :], GRATING, CCD, SlitImage(0.02))
+    with pytest.raises(ValueError, match="resolved"):
+        detected_image_2d(*args, along_slit=AlongSlitSpread(height_mm=(10.0,)))
+    for edges in ([0, 1, 2], [0, np.nan], [0, 0], [1, -1]):
+        with pytest.raises(ValueError, match="row_edges_mm"):
+            detected_image_2d(*args, row_edges_mm=edges)
+    with pytest.raises(ValueError, match="row_edges_mm"):
+        detected_image_2d(E, _lines(), GRATING, FMT, SlitImage(0.02), row_edges_mm=[0, 1])
+
+
+def test_alexs_resolved_rows_apply_qe_throughput_and_gain_once():
+    sensor = AlexsFormat(512, 2, 0.05)
+    qe = TabulatedEfficiency((50, 300), (0.2, 0.8))
+    response = AlexS(sensor_format=(512, 2), qe=qe, gain_mode="high-capacity")
+    photons = 50 * np.exp(-0.5 * ((E - np.array([[100], [150]])) / 0.3) ** 2)
+    frame = alexs_spectrometer_image(
+        E, photons, GRATING, response, exposure_s=2, sensor=sensor, dark=False
+    )
+    absorbed = photons * qe(E) * GRATING.throughput(E)
+    np.testing.assert_allclose(
+        frame.expected_photons.sum(axis=1), np.trapezoid(absorbed, E, axis=1), rtol=1e-10
+    )
+    np.testing.assert_allclose(
+        frame.expected_electrons.sum(axis=1),
+        np.trapezoid(absorbed * E / 3.66, E, axis=1),
+        rtol=1e-10,
+    )
+    np.testing.assert_allclose(frame.adu, frame.expected_electrons * 0.34)
+    assert frame.adu[0].argmax() > frame.adu[1].argmax()
+    with pytest.raises(ValueError, match="rows, energy"):
+        alexs_spectrometer_image(E, photons[:, :1], GRATING, response, exposure_s=2, sensor=sensor)
+    with pytest.raises(ValueError, match="nonnegative"):
+        alexs_spectrometer_image(E, -photons, GRATING, response, exposure_s=2, sensor=sensor)
+
+
+def test_alexs_resolved_rows_shot_noise_leaves_dark_pixels_empty():
+    # The two cumulative integrals for a narrow line can round differently
+    # in its far tails. Even there a zero photon mean must give zero charge.
+    sensor = AlexsFormat(2048, 16, FMT.pitch_mm)
+    efficiency = TabulatedEfficiency((50, 300), (0.3, 0.3))
+    grating = Grating(1000, np.deg2rad(86), mount=MOUNT, efficiency_curve=efficiency)
+    response = AlexS(sensor_format=(2048, 16), qe=TabulatedEfficiency((50, 300), (0.5, 0.5)))
+    centers = 120 + 15 * np.linspace(-1, 1, sensor.rows)[:, None] ** 2
+    spectra = np.exp(-0.5 * ((E - centers) / 0.3) ** 2)
+    frame = alexs_spectrometer_image(
+        E,
+        spectra,
+        grating,
+        response,
+        sensor=sensor,
+        exposure_s=1,
+        dark=False,
+        shot_noise=True,
+        rng=np.random.default_rng(5),
+    )
+    dark = frame.expected_photons == 0
+    assert dark.any() and not dark.all()
+    assert not frame.expected_electrons[dark].any()
+    assert not frame.adu[dark].any()
+
+
 def test_tabulated_capture_and_small_height_profiles():
     spec = _lines()
     slit = SlitImage(0.0)

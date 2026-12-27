@@ -268,6 +268,96 @@ def test_detected_image_matches_geometry_only_when_throughput_disabled():
     assert np.allclose(counts, counts_manual)
 
 
+def test_detected_image_preserves_row_flux_and_curved_lines():
+    energy = np.linspace(100, 200, 1001)
+    grating = Grating(1000, np.deg2rad(86), efficiency_curve=_EFFICIENCY)
+    ccd = SimpleCCD(n_pix=501, pixel_mm=0.05)
+    peaks = np.array([125, 142, 150, 142, 125, 150])
+    spectra = np.exp(-0.5 * ((energy - peaks[:, None]) / 0.4) ** 2)
+    spectra[-1] = 0
+    x, image = detected_image(energy, spectra, grating, ccd, 200)
+    # Every row shares the centroid of the whole dispersed frame. Centring
+    # separately on each peak would straighten the curved line.
+    x_total, total = detected_image(energy, spectra.sum(axis=0), grating, ccd, 200)
+    np.testing.assert_allclose(x, x_total, atol=1e-13)
+    np.testing.assert_allclose(image.sum(axis=0), total, atol=1e-13)
+    expected = np.trapezoid(spectra * _EFFICIENCY(energy), energy, axis=1)
+    np.testing.assert_allclose(image.sum(axis=1), expected, rtol=1e-10)
+    left, mid, right, mid2, left2 = image[:-1].argmax(axis=1)
+    assert left == left2 > mid == mid2 > right
+    assert not image[-1].any()
+
+
+def test_detected_image_single_row_is_exact_and_off_sensor_rows_are_lost():
+    energy = np.linspace(100, 200, 1001)
+    grating = Grating(1000, np.deg2rad(86))
+    ccd = SimpleCCD(n_pix=41, pixel_mm=0.05)
+    first = np.exp(-0.5 * ((energy - 125) / 0.4) ** 2)
+    second = np.exp(-0.5 * ((energy - 180) / 0.4) ** 2)
+    x, flux = detected_image(energy, first, grating, ccd, 200)
+    columns, image = detected_image(energy, first[None, :], grating, ccd, 200)
+    np.testing.assert_array_equal(columns, x)
+    np.testing.assert_array_equal(image, flux[None, :])
+    _, clipped = detected_image(energy, [first, second], grating, ccd, 200, center_mm=x[20])
+    _, fixed = detected_image(energy, first, grating, ccd, 200, center_mm=x[20])
+    np.testing.assert_array_equal(clipped[0], fixed)
+    assert clipped[0].sum() > 0
+    assert not clipped[1].any()
+
+
+def test_detected_image_evanescent_rows_are_dark():
+    energy = np.array([100, 200, 300])
+    grating = Grating(1000, np.deg2rad(86), order=-1)
+    ccd = SimpleCCD(n_pix=11, pixel_mm=0.05)
+    x, image = detected_image(energy, np.ones((2, 3)), grating, ccd, 200, center_mm=2.0)
+    np.testing.assert_array_equal(x, ccd.pixel_centers_mm(2.0))
+    np.testing.assert_array_equal(image, np.zeros((2, ccd.n_pix)))
+
+
+@pytest.mark.parametrize("shape", [(0, 3), (2, 1), (1, 3, 1)])
+def test_detected_image_rejects_incompatible_spectra(shape):
+    with pytest.raises(ValueError, match="rows, energy"):
+        detected_image([100, 150, 200], np.ones(shape), Grating(1000, 1.5), SimpleCCD(7, 1), 200)
+
+
+@pytest.mark.parametrize("energy", [[1.0], [0, 100], [100, 100], [100, np.nan]])
+def test_detected_image_rejects_invalid_slit_energy_grid(energy):
+    with pytest.raises(ValueError, match="increasing energies"):
+        detected_image(energy, np.ones((2, len(energy))), Grating(1000, 1.5), SimpleCCD(7, 1), 200)
+
+
+def test_resolved_remap_rejects_nondispersive_order():
+    # Every energy lands at the same coordinate in specular reflection.
+    grating = Grating(1000, np.deg2rad(86), order=0)
+    with pytest.raises(ValueError, match="monotonic dispersion"):
+        disperse_spectrum([100, 150, 200], [[0, 1, 0]], grating, 200)
+
+
+def test_resolved_remap_rejects_unequal_steps_that_change_line_flux():
+    # The middle node carries 50 photons by trapezoidal integration. The
+    # unequal-step derivative of the legacy 1D map would deliver only ~29.
+    energy = [100, 101, 200]
+    grating = Grating(1000, np.deg2rad(86))
+    with pytest.raises(ValueError, match="uniform energy nodes"):
+        detected_image(
+            energy, [[0, 1, 0]], grating, SimpleCCD(2048, 0.05), 200, weight_by_throughput=False
+        )
+
+
+def test_detected_image_physical_preserves_rows_under_dispersion_blur():
+    energy = np.linspace(500, 1200, 1001)
+    grating = Grating(1200, np.deg2rad(86))
+    ccd = SimpleCCD(n_pix=201, pixel_mm=0.05)
+    spectra = np.exp(-0.5 * ((energy - np.array([[780], [950]])) / 6) ** 2)
+    _, image = detected_image_physical(energy, spectra, grating, ccd, 200, center_mm=0.0)
+    _, total = detected_image_physical(
+        energy, spectra.sum(axis=0), grating, ccd, 200, center_mm=0.0
+    )
+    assert image.shape == (2, ccd.n_pix)
+    assert image[0].argmax() > image[1].argmax()
+    np.testing.assert_allclose(image.sum(axis=0), total, atol=1e-13)
+
+
 # ---- physical CCD: QE, charge sharing, energy resolution (phased-plan step 5) --
 
 

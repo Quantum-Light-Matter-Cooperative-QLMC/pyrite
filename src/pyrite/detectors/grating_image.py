@@ -4,14 +4,14 @@ detectors/grating_image.py
 Analytic slit-image kernel and 2D focal-plane image for the flat-field grating
 spectrometer (issue #1081): spectrum -> entrance slit -> grating -> ALEX-s.
 
-The entrance slit is not a scene object here: each wavelength's image on the
-focal plane is a rect of the slit's anamorphic image width, optionally
-convolved with a Gaussian aberration width, and along the slit the
-grazing-incidence astigmatism spreads it uniformly over a height H(lambda).
-No ray tracing. The finite-slit/finite-source model is issue #1076; slit
-acceptance (solid angle from the source) is issue #1075.
+For a single spectrum each wavelength's image on the focal plane is a rect
+of the slit's anamorphic image width with optional Gaussian aberration and
+uniform along-slit astigmatic spread. Resolved entrance-slit spectra (#1076)
+instead retain their row profiles on a common dispersion grid. Both paths
+take the accepted flux as input and use no ray tracing.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -20,7 +20,9 @@ from .grating import (
     Grating,
     SimpleCCD,
     _focal_plane,
+    _validate_row_spectra,
     bin_to_pixels,
+    detected_image,
     disperse_spectrum,
     wavelength_angstrom,
 )
@@ -271,7 +273,8 @@ def slit_image_pixels(
     Parameters
     ----------
     E_grid_eV, spec
-        Ascending energy grid [eV] and spectral density per eV.
+        Ascending energy grid [eV] and a single spectral density per eV.
+        For resolved slit rows use :func:`detected_image_2d`.
     grating
         :class:`Grating`; its mount supplies the focal plane when
         ``distance_mm`` is ``None``.
@@ -299,6 +302,8 @@ def slit_image_pixels(
     Validation: grating-slit-image-width
     """
     E = np.asarray(E_grid_eV, float)
+    if np.ndim(spec) != 1:
+        raise ValueError("slit_image_pixels requires one spectrum, use detected_image_2d for rows")
     position, density = disperse_spectrum(
         E,
         spec,
@@ -326,13 +331,36 @@ def slit_image_pixels(
     return centers, out
 
 
+def _row_overlap(row_edges_mm, bottom, top):
+    """Length [mm] of each band inside each row of the physical sensor."""
+    low, high = row_edges_mm[:-1, None], row_edges_mm[1:, None]
+    return np.clip(np.minimum(high, top) - np.maximum(low, bottom), 0.0, None)
+
+
 def _row_profiles(row_edges_mm, heights_mm):
     """Normalized (rows, columns) overlap of centred uniform spreads with rows."""
     half = 0.5 * np.asarray(heights_mm, float)[None, :]
-    low, high = row_edges_mm[:-1, None], row_edges_mm[1:, None]
-    overlap = np.clip(np.minimum(high, half) - np.maximum(low, -half), 0.0, None)
+    overlap = _row_overlap(row_edges_mm, -half, half)
     total = overlap.sum(axis=0, keepdims=True)
     return np.divide(overlap, total, out=np.zeros_like(overlap), where=total > 0)
+
+
+def _project_slit_rows(flux, sensor_edges, row_edges_mm):
+    """Rebin integrated slit strips onto the CCD without replacing clipped flux."""
+    if row_edges_mm is None:
+        if flux.shape[0] == sensor_edges.size - 1:
+            return flux
+        edges = np.linspace(sensor_edges[0], sensor_edges[-1], flux.shape[0] + 1)
+    else:
+        edges = np.asarray(row_edges_mm, float)
+        if (
+            edges.shape != (flux.shape[0] + 1,)
+            or not np.isfinite(edges).all()
+            or np.any(np.diff(edges) <= 0)
+        ):
+            raise ValueError("row_edges_mm must give rows + 1 finite, strictly increasing edges")
+    overlap = _row_overlap(sensor_edges, edges[:-1], edges[1:])
+    return (overlap / np.diff(edges)) @ flux
 
 
 def detected_image_2d(
@@ -340,35 +368,58 @@ def detected_image_2d(
     spec,
     grating,
     sensor,
-    slit,
+    slit: SlitImage | None = None,
     *,
-    along_slit=None,
+    along_slit: AlongSlitSpread | None = None,
+    row_edges_mm: Sequence[float] | np.ndarray | None = None,
     distance_mm=None,
     beta_ref_rad=None,
     center_mm=None,
     weight_by_throughput=True,
-):
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Two-dimensional (rows x columns) focal-plane image through a slit.
 
-    Columns follow :func:`slit_image_pixels` for the captured spectrum
-    ``spec * throughput(E) * capture(E)``. Each column's flux is spread over
-    the rows as a centred uniform band of the effective height
+    With a single input spectrum, columns follow :func:`slit_image_pixels`
+    for the captured spectrum ``spec * throughput(E) * capture(E)``.
+    Each column's flux is spread over the rows as a centred uniform band
+    of the effective height
     (:class:`AlongSlitSpread`) at that column's focal-plane position, clipped
     to the sensor and renormalized so that every column's row sum equals its
     captured flux. Hence ``image.sum(axis=0)`` is the 1D slit image of the
-    captured spectrum; for a constant capture ``f`` it is ``f`` times the 1D
+    captured spectrum. For a constant capture ``f`` it is ``f`` times the 1D
     image. Without ``along_slit`` all flux is captured and spread uniformly
     over the rows.
 
+    With resolved slit spectra, :func:`~pyrite.detectors.grating.detected_image`
+    disperses all rows on a common column grid. Each input strip illuminates
+    its projected interval uniformly. The CCD collects the fraction inside
+    each pixel row, discarding light outside its active height. This ideal
+    mapping preserves line curvature without modelling cross-row blur or
+    the dispersion-axis displacement of individual points across the width.
+
     Parameters
     ----------
+    E_grid_eV, spec
+        Ascending photon energies [eV] and spectral density per eV.
+        A matrix ``(rows, energy)`` contains one accepted spectrum per slit
+        strip, already integrated across the opening width. Resolved rows
+        require positive, uniformly spaced energy nodes. Row order follows
+        increasing focal-plane height.
+    grating
+        :class:`~pyrite.detectors.grating.Grating` with optional mount.
     sensor
         :class:`~pyrite.detectors.alexs_response.AlexsFormat` (columns along
         dispersion, rows across, square pitch).
     slit
-        :class:`SlitImage`.
+        :class:`SlitImage` for a single spectrum. For resolved spectra omit
+        this or use a zero-width slit without aberration.
     along_slit
-        Optional :class:`AlongSlitSpread`.
+        Optional :class:`AlongSlitSpread` for a single spectrum only.
+    row_edges_mm
+        For resolved spectra, projected strip boundaries on the focal plane
+        in mm relative to the sensor centre, in strictly increasing order.
+        By default equal strips fill the active height. Matching row counts
+        then give a one-to-one map.
     distance_mm, beta_ref_rad, center_mm, weight_by_throughput
         As in :func:`slit_image_pixels`.
 
@@ -380,14 +431,34 @@ def detected_image_2d(
 
     Notes
     -----
-    Validation: grating-slit-image-width
+    Validation: grating-slit-image-width, grating-flux-remap
     """
     E = np.asarray(E_grid_eV, float)
     spec = np.asarray(spec, float)
+    ccd = SimpleCCD(n_pix=sensor.columns, pixel_mm=sensor.pitch_mm)
+    row_edges = SimpleCCD(n_pix=sensor.rows, pixel_mm=sensor.pitch_mm).pixel_edges_mm()
+    rows = 0.5 * (row_edges[:-1] + row_edges[1:])
+    if spec.ndim != 1:
+        if along_slit is not None or (
+            slit is not None and (slit.width_mm != 0.0 or slit.resolving_power is not None)
+        ):
+            raise ValueError("resolved slit rows cannot also use a slit kernel or along_slit")
+        columns, flux = detected_image(
+            E,
+            spec,
+            grating,
+            ccd,
+            distance_mm,
+            beta_ref_rad=beta_ref_rad,
+            center_mm=center_mm,
+            weight_by_throughput=weight_by_throughput,
+        )
+        return columns, rows, _project_slit_rows(flux, row_edges, row_edges_mm)
+    if slit is None or row_edges_mm is not None:
+        raise ValueError("a single spectrum requires SlitImage and cannot use row_edges_mm")
     if weight_by_throughput:
         spec = spec * grating.throughput(E)
     height = sensor.height_mm
-    ccd = SimpleCCD(n_pix=sensor.columns, pixel_mm=sensor.pitch_mm)
     captured = spec if along_slit is None else spec * along_slit.capture(E, height)
     columns, flux = slit_image_pixels(
         E,
@@ -406,9 +477,8 @@ def detected_image_2d(
         x, _ = _focal_plane(grating, beta, distance_mm, beta_ref_rad)
         spread = along_slit.effective_height_mm(E, height)
         (column_height,) = _at_columns(x, (spread,), columns)
-    row_edges = SimpleCCD(n_pix=sensor.rows, pixel_mm=sensor.pitch_mm).pixel_edges_mm()
     image = _row_profiles(row_edges, column_height) * flux[None, :]
-    return columns, 0.5 * (row_edges[:-1] + row_edges[1:]), image
+    return columns, rows, image
 
 
 @dataclass(frozen=True)
@@ -436,32 +506,40 @@ def alexs_spectrometer_image(
     photons_per_eV,
     grating,
     response,
-    slit,
+    slit: SlitImage | None = None,
     *,
     exposure_s,
     sensor=None,
-    along_slit=None,
+    along_slit: AlongSlitSpread | None = None,
+    row_edges_mm: Sequence[float] | np.ndarray | None = None,
     distance_mm=None,
     center_mm=None,
     rng=None,
     shot_noise=False,
     read_noise=False,
     dark=True,
-):
+) -> SpectrometerImage:
     """Forward-model spectrum -> slit -> grating -> ALEX-s frame in ADU.
 
     ``photons_per_eV`` is the photon spectrum entering the slit during the
-    exposure (photons per eV): a scored source spectrum already multiplied by
-    the slit acceptance, beam rate and exposure. The grating throughput and
-    the ALEX-s QE weight the photons; the signal charge per photon is
-    ``E / 3.66 eV``; :func:`~pyrite.detectors.alexs_response.alexs_frame`
+    exposure (photons per eV), already weighted by the slit acceptance, beam
+    rate and exposure. The grating throughput and the ALEX-s QE weight
+    the photons. The signal charge per photon is ``E / 3.66 eV``.
+    :func:`~pyrite.detectors.alexs_response.alexs_frame`
     then adds dark charge, clips at full well, optionally draws Poisson and
     read noise with the explicit ``rng``, and applies the mode gain.
 
-    ``response`` is an :class:`~pyrite.detectors.AlexS`; ``sensor`` defaults to
+    ``response`` is an :class:`~pyrite.detectors.AlexS`. The sensor defaults to
     the 2k512 format and must match ``response.sensor_format``.
 
-    Validation: grating-slit-image-width, alexs-adu-conversion
+    To preserve slit-plane resolution, pass finite, nonnegative
+    ``photons_per_eV`` with shape ``(rows, energy)`` after summing across
+    the opening width. Use increasing, uniformly spaced positive energy
+    nodes. Omit both ``slit`` and ``along_slit``. Each strip includes its accepted solid
+    angle. Optionally supply projected ``row_edges_mm`` as in
+    :func:`detected_image_2d`, otherwise equal strips fill the sensor height.
+
+    Validation: grating-slit-image-width, grating-flux-remap, alexs-adu-conversion
     """
     from .alexs_response import AlexsFormat, alexs_frame, quantum_efficiency, signal_electrons
 
@@ -469,20 +547,33 @@ def alexs_spectrometer_image(
     if (sensor.columns, sensor.rows) != tuple(response.sensor_format):
         raise ValueError("sensor format does not match response.sensor_format")
     E = np.asarray(E_grid_eV, float)
-    absorbed = np.asarray(photons_per_eV, float) * quantum_efficiency(E, response.qe)
-    kwargs = dict(along_slit=along_slit, distance_mm=distance_mm)
-    columns, rows, photons = detected_image_2d(
-        E, absorbed, grating, sensor, slit, center_mm=center_mm, **kwargs
-    )
-    electrons = detected_image_2d(
-        E,
-        signal_electrons(E, absorbed, 1.0),
-        grating,
-        sensor,
-        slit,
-        center_mm=float(np.mean(columns)),
-        **kwargs,
-    )[2]
+    spectra = np.asarray(photons_per_eV, float)
+    if spectra.ndim != 1:
+        _validate_row_spectra(E, spectra)
+        if np.any(spectra < 0):
+            raise ValueError("resolved photon spectra must be nonnegative")
+    absorbed = spectra * quantum_efficiency(E, response.qe)
+
+    def project(density, center):
+        return detected_image_2d(
+            E,
+            density,
+            grating,
+            sensor,
+            slit,
+            along_slit=along_slit,
+            row_edges_mm=row_edges_mm,
+            distance_mm=distance_mm,
+            center_mm=center,
+        )
+
+    columns, rows, photons = project(absorbed, center_mm)
+    _, _, electrons = project(signal_electrons(E, absorbed, 1.0), float(np.mean(columns)))
+    if spectra.ndim == 2:
+        # Differencing independent photon and charge cumulatives can leave
+        # roundoff-sized charge in a dark pixel. A zero photon mean must
+        # contribute zero charge before the per-photon noise calculation.
+        electrons[photons == 0] = 0.0
     adu = alexs_frame(
         electrons,
         exposure_s=exposure_s,
