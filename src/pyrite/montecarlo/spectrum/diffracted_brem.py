@@ -58,6 +58,8 @@ Validation: diffracted-bremsstrahlung
 
 from __future__ import annotations
 
+from itertools import batched
+
 import numpy as np
 
 from ..._backend import BACKEND, _to_cpu, xp
@@ -180,6 +182,17 @@ def _mode_exp(func, argument, support):
     return func(argument, where=support, out=np.zeros_like(argument))
 
 
+def _sampled_terms(terms, support):
+    """Narrow only the depth expansion for DBR, keeping the original 1-D solves.
+
+    Scatter back before the depth dot product to preserve its reduction order.
+    Kossel also needs the transmitted amplitude, whose complex multiplication
+    can round differently on a smaller array. Keep its full layout.
+    """
+    for polarization in terms:
+        yield tuple(term[support] for term in polarization)
+
+
 def _slab_modes(
     energy,
     n,
@@ -253,20 +266,26 @@ def _slab_modes(
 
     v = (thickness - u)[:, None]
     active = None if support is None else support[back]
-    for split, lower, mode, coupling, C in _laue_mode_terms(E[back], n, g, s, chi, chi0):
+    terms = _laue_mode_terms(E[back], n, g, s, chi, chi0)
+    if diffracted_only and active is not None:
+        terms = _sampled_terms(terms, active)
+        back = back & support
+        active = None
+    columns = slice(None) if back.all() else back
+    for split, lower, mode, coupling, C in terms:
         # mode = lambda_minus - N22 = N11 - lambda_plus.
         r = ratio(v, split, active)
         scale = _mode_exp(np.exp, 1j * (lower + split) * u[:, None], active) / (
             1 - mode * ratio(thickness, split)
         )
         d = scale * coupling * r  # N21 is negative for the backward wave
-        D[:, back] += 0.5 * abs(d) ** 2
+        D[:, columns] += 0.5 * abs(d) ** 2
         if diffracted_only:
             continue
         t = scale * (1 - mode * r)
-        T[:, back] += 0.5 * abs(t) ** 2
+        T[:, columns] += 0.5 * abs(t) ** 2
         if X is not None:
-            X[:, back] += C * np.conj(t) * d
+            X[:, columns] += C * np.conj(t) * d
     return result
 
 
@@ -274,6 +293,10 @@ def _numpy_laue_modes(E, u, terms, cross, diffracted_only, support):
     T2 = np.zeros((u.size, E.size))
     D2 = np.zeros((u.size, E.size))
     X = np.zeros((u.size, E.size), dtype=complex) if cross else None
+    columns = slice(None)
+    if diffracted_only and support is not None:
+        terms = _sampled_terms(terms, support)
+        columns, support = support, None
     for split, lam2, mode, coupling, C in terms:
         x = split[None, :] * u[:, None]
         ratio = np.where(
@@ -283,7 +306,7 @@ def _numpy_laue_modes(E, u, terms, cross, diffracted_only, support):
         )
         phase = _mode_exp(np.exp, 1j * lam2[None, :] * u[:, None], support)
         diffracted = coupling[None, :] * phase * ratio
-        D2 += 0.5 * np.abs(diffracted) ** 2
+        D2[:, columns] += 0.5 * np.abs(diffracted) ** 2
         if diffracted_only:
             continue
         transmitted = phase * (mode[None, :] * ratio + _mode_exp(np.exp, 1j * x, support))
@@ -303,25 +326,13 @@ def laue_diffracted_intensity(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, dept
     )[1]
 
 
-def _segment_density(segments, energy_eV, direction, composition, *, model, tables, Ne, E_cut_keV):
-    """``(z0, z1, j)``: each scored row's depth range and unattenuated brem density.
-
-    ``j`` [photons/eV/sr/incident electron] is the track-length density of
-    :func:`~pyrite.montecarlo.spectrum.brem.mc_brem_spectrum` toward
-    ``direction`` at the single photon energy ``energy_eV``, before escape.
+def _dbr_rows(segments, composition, Ne, E_cut_keV):
+    """Depth intervals and source rows common to every reflection in a block.
 
     Validation: diffracted-bremsstrahlung
     """
-    from ..transport import TRANSPORT_ELEMENTS
-    from .brem import (
-        _brem_dsigma_dk,
-        _bremslib_cells,
-        _evaluate_prepared_eedl,
-    )
-    from .brem_bremslib import stage_bremslib_elements
-    from .brem_fallbacks import _prepare_mc_eedl_contexts
     from .channeling_flux import flux_scaled_length
-    from .cxr import _clip_segments_to_cutoff, _matvec3
+    from .cxr import _clip_segments_to_cutoff
 
     segments = _clip_segments_to_cutoff(segments, E_cut_keV, composition)
     rows = xp.flatnonzero(xp.asarray(segments["elec_id"]) < Ne)
@@ -332,8 +343,25 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
     z = xp.asarray(segments["r_mid"], dtype=float)[rows, 2]
     half = 0.5 * xp.abs(L * v[:, 2])
     path_cm = flux_scaled_length(segments, L, rows) * 1e-8
+    return z - half, z + half, T, v, path_cm
+
+
+def _segment_density(T, v, path_cm, energy_eV, direction, composition, *, model, tables, Ne):
+    """Unattenuated brem density [photons/eV/sr/incident electron] per row.
+
+    Evaluate toward ``direction`` at ``energy_eV``. Table coverage and fallback
+    accounting still apply separately to each reflection.
+
+    Validation: diffracted-bremsstrahlung
+    """
+    from ..transport import TRANSPORT_ELEMENTS
+    from .brem import _brem_dsigma_dk, _bremslib_cells, _evaluate_prepared_eedl
+    from .brem_bremslib import stage_bremslib_elements
+    from .brem_fallbacks import _prepare_mc_eedl_contexts
+    from .cxr import _matvec3
+
     E = xp.asarray([float(energy_eV)])
-    density = xp.zeros(int(rows.size))
+    density = xp.zeros(int(T.size))
     staged, covers = {}, {}
     if model == "bremslib":
         staged, covers = stage_bremslib_elements(composition, tables, T)
@@ -362,8 +390,7 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
         if directional is not None:
             dsig = xp.where(directional[0].available[:, None], directional[1], dsig)
         density += n_i * 1e24 * path_cm * dsig[:, 0]
-    density = density / (4.0 * np.pi) / Ne
-    return z - half, z + half, density
+    return density / (4.0 * np.pi) / Ne
 
 
 def _depth_bin_plan(index, n_bins, n_columns):
@@ -624,6 +651,16 @@ def _bragg_energy(g, n):
     return -_HBARC_EV_ANG * float(g @ g) / (2.0 * float(n @ g))
 
 
+def _reflection_batch_size(rows):
+    """Share a depth scatter across at most eight float64 density columns."""
+    if BACKEND.name == "cuda":
+        from ..runner.electron_blocks import device_headroom_bytes
+
+        # Allow the columns up to 1/8 of device headroom. One needs no stack.
+        return min(8, max(1, (device_headroom_bytes() or 0) // (64 * max(1, rows))))
+    return 8
+
+
 def dbr_depth_weights(
     segments, reflections, n_hat, composition, thickness_ang, *, model, tables, Ne, E_cut_keV
 ):  # fmt: skip
@@ -635,18 +672,31 @@ def dbr_depth_weights(
 
     Validation: diffracted-bremsstrahlung
     """
+    if not reflections:
+        return []
     n = np.asarray(n_hat, dtype=float)
     n = n / np.linalg.norm(n)
-    out = []
-    for g, _chi_g_abs, _chi_0 in reflections:
+    z0, z1, T, v, path_cm = _dbr_rows(segments, composition, Ne, E_cut_keV)
+
+    def density(g):
         E_B = _bragg_energy(g, n)
         direction = E_B / _HBARC_EV_ANG * n + g
         direction /= np.linalg.norm(direction)
-        z0, z1, j = _segment_density(
-            segments, E_B, direction, composition,
-            model=model, tables=tables, Ne=Ne, E_cut_keV=E_cut_keV,
-        )  # fmt: skip
-        out.append(_depth_histogram(z0, z1, j, float(thickness_ang), _DEPTH_BINS)[1])
+        return _segment_density(
+            T, v, path_cm, E_B, direction, composition, model=model, tables=tables, Ne=Ne
+        )
+
+    out = []
+    for batch in batched(reflections, _reflection_batch_size(T.size), strict=False):
+        if len(batch) == 1:
+            columns = density(batch[0][0])[:, None]
+        else:
+            columns = xp.empty((T.size, len(batch)), dtype=float)
+            for i, (g, _, _) in enumerate(batch):
+                columns[:, i] = density(g)
+        hist = _depth_histogram(z0, z1, columns, thickness_ang, _DEPTH_BINS)[1]
+        out.extend(hist.T.copy())
+        del columns
     return out
 
 

@@ -528,6 +528,28 @@ def test_narrow_diffracted_grid_matches_full_window(quadrature, monkeypatch):
         np.testing.assert_allclose(actual, reference, rtol=0.0, atol=tolerance)
 
 
+def test_kossel_reuses_consecutive_emitter_fields_in_line_order():
+    """Shared fields must preserve each emitter's phase and each line's depth weights."""
+    edges = np.linspace(0.0, 10000.0, 65)
+    grid = E_B + np.linspace(-10.0, 10.0, 41)
+    chi, chi0 = 3e-5, complex(-2e-5, 4e-7)
+    n = N_HAT / np.linalg.norm(N_HAT)
+    window = db.bragg_window(edges[-1], n, G, S_HAT, E_B, chi, chi0, max_step=0.125)
+    lines = [
+        (E_B + i, 1.0, np.linspace(0.1, 0.6 + i, 64), element)
+        for i, element in enumerate(("Mo", "Mo", "S", "Mo"))
+    ]
+    phases = {"Mo": 0.5j, "S": -0.1 + 0.3j}
+    expected = np.zeros(window.size)
+    for energy, width, weights, element in lines:
+        field = dc.kossel_term(weights, edges, n, G, S_HAT, window, chi, chi0, phases[element])
+        expected += dc._lorentzian(window, energy, width) * field
+    actual = dc.kossel_from_yields(
+        edges, lines, grid, [(G, chi, chi0, phases)], N_HAT, quadrature="bin-mean"
+    )
+    np.testing.assert_array_equal(actual, db.deposit(window, expected, grid, "bin-mean"))
+
+
 @pytest.mark.parametrize("g", [G, np.array([0.0, 0.0, -2.4])], ids=["laue", "bragg"])
 def test_sparse_node_diffraction_keeps_dense_arithmetic(g):
     """Interior gaps can skip exponentials, but must not resize the depth reduction."""

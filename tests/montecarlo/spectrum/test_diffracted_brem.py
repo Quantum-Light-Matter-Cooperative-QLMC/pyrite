@@ -195,6 +195,50 @@ def test_cuda_depth_scatter_matches_host_order(cupy_dispatch, monkeypatch):
     np.testing.assert_array_equal(fallback, host)
 
 
+def test_reflection_batches_preserve_depth_weights(monkeypatch):
+    """Single, full and partial batches share clipping and preserve reflection order."""
+    segments = {
+        "elec_id": np.arange(12),
+        "L_ang": np.linspace(1.0, 250.0, 12),
+        "E_keV": np.linspace(15.0, 30.0, 12),
+        "v_hat": np.tile([0.0, 0.0, 1.0], (12, 1)),
+        "r_mid": np.column_stack((np.zeros((12, 2)), np.linspace(20.0, 980.0, 12))),
+    }
+    reflections = [(G * scale, 3e-5, 0.0) for scale in np.linspace(0.6, 1.1, 5)]
+
+    def score(batch):
+        return db.dbr_depth_weights(
+            segments,
+            batch,
+            N_HAT,
+            [("Si", 0.0499)],
+            1000.0,
+            model="eedl",
+            tables={},
+            Ne=10,
+            E_cut_keV=None,
+        )
+
+    expected = [score([r])[0] for r in reflections]
+    assert np.any(np.asarray(expected) > 0)
+    monkeypatch.setattr(db, "_reflection_batch_size", lambda rows: 2)
+    assert score([]) == []
+    values = score(reflections)
+    np.testing.assert_array_equal(values, expected)
+    assert all(v.flags.c_contiguous for v in values)
+
+
+def test_cuda_reflection_batch_respects_headroom(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import electron_blocks
+
+    monkeypatch.setattr(db, "BACKEND", SimpleNamespace(name="cuda"))
+    for headroom, expected in [(None, 1), (0, 1), (3 * 64 * 100, 3), (1 << 30, 8)]:
+        monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda h=headroom: h)
+        assert db._reflection_batch_size(100) == expected
+
+
 @pytest.mark.parametrize("hkl", [(1, 1, -3), (-1, 3, 1)])
 def test_kinematic_dbr_matches_forward_brem_times_integrated_reflectivity(plain, hkl):
     """Independent estimate: native brem toward ``Q_hat`` x kinematic ``R_E`` x mean depth 1/2.

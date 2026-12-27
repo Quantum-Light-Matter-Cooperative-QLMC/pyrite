@@ -48,6 +48,9 @@ Validation: diffracted-characteristic-radiation
 
 from __future__ import annotations
 
+from itertools import groupby
+from operator import itemgetter
+
 import numpy as np
 
 from ..._backend import REAL, xp
@@ -274,8 +277,11 @@ def kossel_from_yields(
             node_grid=grid if quadrature != "bin-mean" else None,
         )
         S = np.zeros(window.size)
-        for energy, fwhm, depth_weight, element in reach:
+        # Consecutive lines of an element share the same depth-by-energy field.
+        # Keep line order (including interleaved emitters) and only one field.
+        for element, group in groupby(reach, key=itemgetter(3)):
             modal = intensity + np.real(phases.get(element, 0.0) * cross)
-            S += _lorentzian(window, energy, fwhm) * (depth_weight @ modal)
+            for energy, fwhm, depth_weight, _ in group:
+                S += _lorentzian(window, energy, fwhm) * (depth_weight @ modal)
         out += deposit(window, S, grid, quadrature)
     return out
