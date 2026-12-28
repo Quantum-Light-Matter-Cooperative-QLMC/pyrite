@@ -1,5 +1,6 @@
 """Live job viewers: attach, status, list, logs."""
 
+import shutil
 import subprocess
 import sys
 import time
@@ -298,12 +299,15 @@ def stack_dump(jobid=None, wait_seconds=2.0):
 
 
 def _disconnect_hint(jobid):
-    print(
-        f"\n\nVIEWER DISCONNECTED · job {jobid} keeps running on {config.remote_host()}\n"
-        f"  Reconnect  pyrite remote job attach {jobid}\n"
-        f"  Status     pyrite remote job status {jobid} -vv\n"
-        "  Stop       pyrite remote job stop --profile <profile> -y"
-    )
+    width = shutil.get_terminal_size((80, 24)).columns if presentation.interactive() else None
+    rows = [
+        ("Job", f"{jobid} keeps running"),
+        ("SSH host", config.remote_host()),
+        ("Reconnect", f"pyrite remote job attach {jobid}"),
+        ("Status", f"pyrite remote job status {jobid} -vv"),
+        ("Stop", f"pyrite remote job stop {jobid}"),
+    ]
+    print("\n\nVIEWER DISCONNECTED\n" + presentation.format_fields(rows, width=width))
 
 
 _STATUS_FRAME_END = "CXR_REMOTE_FRAME_END"

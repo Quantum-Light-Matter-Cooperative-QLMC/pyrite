@@ -129,6 +129,18 @@ def test_repaint_preserves_scrollback_and_respects_redirection(monkeypatch, caps
     assert "b/n" not in output and "\033[H" not in output
 
 
+def test_detach_hint_fits_and_targets_one_job(monkeypatch, capsys):
+    monkeypatch.setattr(dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda _: os.terminal_size((59, 16)))
+    viewer._disconnect_hint("trajectory_demo")
+    text = capsys.readouterr().out
+    assert "VIEWER DISCONNECTED" in text and "keeps running" in text
+    assert "pyrite remote job attach trajectory_demo" in text
+    assert "pyrite remote job stop trajectory_demo" in text
+    assert "--profile" not in text and " -y" not in text
+    assert all(cells(line) <= 59 for line in text.splitlines())
+
+
 def test_monochrome_tty_can_page_and_dumb_terminals_never_repaint(monkeypatch):
     monkeypatch.setattr(viewer.sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("NO_COLOR", "1")

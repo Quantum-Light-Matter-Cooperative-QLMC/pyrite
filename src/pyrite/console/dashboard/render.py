@@ -37,16 +37,20 @@ _TQDM_FRAME_RE = re.compile(
     r"\[(?P<timing>[^\]]*)\]"
 )
 _TQDM_BATCH_RE = re.compile(r"^\s*(?:histories|electrons)(?: \([^)]+\))?:\s*\d{1,3}%\|")
+
+# Keep the historical render-module names while state owns parsing and sanitization.
 _FRAME_PREFIX = _state._FRAME_PREFIX
 _FRAME_SECTIONS = _state._FRAME_SECTIONS
-
-
-def sanitize_terminal(value, *, multiline=False):
-    return _state.sanitize_terminal(value, multiline=multiline)
-
-
-def _encode_sections(sections):
-    return _state._encode_sections(sections)
+sanitize_terminal = _state.sanitize_terminal
+metadata_fields = _state.metadata_fields
+marked_sections = _state.marked_sections
+scheduler_fields = _state.scheduler_fields
+parse_progress_records = _state.parse_progress_records
+_encode_sections = _state._encode_sections
+_pending_queue_context = _state._pending_queue_context
+_metadata_value = _state._metadata_value
+_sanitize_cost_fields = _state._sanitize_cost_fields
+_sanitize_timing_fields = _state._sanitize_timing_fields
 
 
 def style_states(text):
@@ -109,10 +113,6 @@ def _format_material_roster(materials, *, include_count=True):
     return prefix + textwrap.fill(joined, width=60)
 
 
-def metadata_fields(metadata):
-    return _state.metadata_fields(metadata)
-
-
 def mode_summary(metadata):
     fields = metadata_fields(metadata)
     if fields.get("kind") == "trajectory-score":
@@ -167,7 +167,7 @@ def mode_summary(metadata):
     if chunk_minutes > 0:
         return f"{speed} · chunked into {chunk_minutes:g} min slices{floor_suffix}"
     parallel = fields.get("parallel_materials")
-    suffix = f" · {parallel} materials at once" if parallel not in {None, "None"} else ""
+    suffix = f" · {parallel} materials at once" if parallel not in {None, "None", "1"} else ""
     mode = f"{speed} · monolithic{suffix}{floor_suffix}"
     if nsys:
         mode += " · Nsight"
@@ -176,12 +176,12 @@ def mode_summary(metadata):
     return mode
 
 
-def _profile_summary(fields, *, compact=False):
+def _profile_summary(fields, jobid, *, compact=False):
     """Standalone profile field for scan and component-recompute jobs."""
     profile = fields.get("profile")
     if profile in (None, "None"):
         profile = fields.get("catalog_profile")
-    if profile in (None, "None"):
+    if profile in (None, "None") or (jobid != "local" and profile == jobid):
         return None
     return profile if compact or fields.get("job") == "local" else f"profile={profile}"
 
@@ -532,6 +532,9 @@ def _format_case_progress(records, materials=(), *, width=None, local_state=None
             return "  Waiting for local case progress. Press Ctrl+C to interrupt."
         if local_state is not None:
             return "  No case progress recorded."
+        if width is not None:
+            parts = ("No case progress yet.", "See `pyrite remote job logs`.")
+            return "\n".join("  " + line for line in pack(parts, width - 2, separator=" "))
         return "  No case progress reported yet. Use `pyrite remote job logs` for diagnostics."
     rank = {material: i for i, material in enumerate(materials)}
     ordered = sorted(records.values(), key=lambda r: rank.get(r["material"], len(rank)))
@@ -909,18 +912,6 @@ def _clean_recent_log(log, *, limit=12, empty="  (no recent diagnostic messages)
     return sanitize_terminal("\n".join(diagnostics[-limit:]), multiline=True)
 
 
-def marked_sections(output):
-    return _state.marked_sections(output)
-
-
-def scheduler_fields(payload):
-    return _state.scheduler_fields(payload)
-
-
-def _pending_queue_context(payload, target_job_id):
-    return _state._pending_queue_context(payload, target_job_id)
-
-
 def _status_phase_records(records, *, cpu_phase):
     """Select the active phase for the headline without hiding other rows."""
     if cpu_phase:
@@ -1038,7 +1029,7 @@ def _status_summary_rows(context, *, compact=False):
     done_materials = sum(1 for record in records.values() if record["state"] == "done")
     material_count = len([material for material in materials if material != "-"])
     mode = mode_summary(context["metadata"])
-    profile = _profile_summary(context["fields"], compact=compact)
+    profile = _profile_summary(context["fields"], context["jobid"], compact=compact)
     material_summary = f"{done_materials}/{material_count} complete"
     rows = []
     if compact:
@@ -1121,15 +1112,21 @@ def _status_header_rows(sections, context, detail, width):
 
 def _status_allocation_rows(context):
     scheduler = context["scheduler"]
-    return [
+    rows = [
         ("SLURM job", context["scheduler_id"]),
         ("Partition", scheduler.get("partition", "-")),
         ("Elapsed", scheduler.get("elapsed", "-")),
         ("Remaining", scheduler.get("left", "-")),
-        ("Nodes", scheduler.get("nodes", "-")),
-        ("Reason", scheduler.get("reason", "-")),
-        ("Workers", context["fields"].get("workers", "-")),
     ]
+    nodes = scheduler.get("nodes", "-")
+    reason = scheduler.get("reason", "-")
+    # squeue %R is a node list while running and a reason while pending.
+    if scheduler.get("state") == "RUNNING" and reason not in ("", "-", "None"):
+        rows.append(("Nodes", f"{nodes} ({reason})" if nodes != "-" else reason))
+    else:
+        rows.extend([("Nodes", nodes), ("Reason", reason)])
+    rows.append(("Workers", context["fields"].get("workers", "-")))
+    return rows
 
 
 def _case_groups(context, width):
@@ -1195,7 +1192,11 @@ def _status_sections(sections, context, detail, width):
             yield "ALLOCATION", "\n".join("  " + line for line in pack(parts, width - 2))
     if detail >= 2:
         if usage := _format_compute_usage(sections.get("RESOURCES", ""), width=width):
-            heading = "COORDINATOR USAGE" if context["fields"].get("execution") else "COMPUTE USAGE"
+            heading = "COMPUTE USAGE"
+            if context["fields"].get("execution"):
+                heading = "COORDINATOR USAGE"
+            elif context["jobid"] != "local":
+                heading += " · SSH host"
             yield heading, usage
         log = sections.get("LOG", "")
         diagnostics = (
@@ -1226,19 +1227,3 @@ def format_job_status(sections, detail, *, width=None):
         output.append(body)
     # Cover free text too: diagnostics, queue notes, legacy bars and headings.
     return "\n".join(wrap_cell("\n".join(output), width))
-
-
-def _metadata_value(metadata, key):
-    return _state._metadata_value(metadata, key)
-
-
-def parse_progress_records(payload):
-    return _state.parse_progress_records(payload)
-
-
-def _sanitize_cost_fields(record):
-    return _state._sanitize_cost_fields(record)
-
-
-def _sanitize_timing_fields(record):
-    return _state._sanitize_timing_fields(record)

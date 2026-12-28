@@ -61,6 +61,32 @@ def test_one_material_uses_full_width_for_activity_without_repeating_counts(widt
         assert "pass 3 · scoring" in frame and "tilt 25°" in frame and "azim 110°" in frame
 
 
+def test_single_material_ssh_snapshot_labels_running_nodes_and_host_usage():
+    sections = {
+        "JOB": "trajectory_demo",
+        "STATE": "running",
+        "META": (
+            "job: trajectory_demo\nmaterials: hopg\ncatalog_profile: trajectory_demo\n"
+            "quick: False\nchunk_minutes: 0\nparallel_materials: 1\nworkers: 1"
+        ),
+        "SQUEUE": "job_id=42|state=RUNNING|partition=cpu|nodes=1|reason=compute-02",
+        "RESOURCES": "cpu_percent=5|gpu_percent=0",
+    }
+    for width in (None, 59):
+        report = format_job_status(sections, 2, width=width)
+        assert "standard · monolithic" in report and "materials at once" not in report
+        assert report.count("trajectory_demo") == 1
+        assert "1 (compute-02)" in report and "Reason" not in report
+        assert "COMPUTE USAGE · SSH host" in report
+    assert "See `pyrite remote job logs`." in report
+    assert all(cell_width(line) <= 59 for line in report.splitlines())
+
+    sections["SQUEUE"] = "job_id=42|state=PENDING|reason=(Priority)"
+    sections["META"] = "materials: hopg hbn\nquick: False\nparallel_materials: 2"
+    pending = format_job_status(sections, 1, width=80)
+    assert "Reason (Priority)" in pending and "2 materials at once" in pending
+
+
 @pytest.mark.parametrize("width", [32, 48, 72, 100])
 def test_all_status_sections_fit_display_cells_and_keep_tail(width, monkeypatch):
     monkeypatch.setenv("TERM", "xterm")

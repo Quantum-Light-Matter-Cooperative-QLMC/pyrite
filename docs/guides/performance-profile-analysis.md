@@ -37,6 +37,11 @@ confirmation prompt, then press **y** within six seconds. Any other key
 disarms the request. Use `pyrite remote job status JOBID -vv` for a full
 snapshot without interactive paging.
 
+In a remote report, **Nodes** shows the running allocation. A pending job
+can show a **Reason** instead. **Compute usage · SSH host** samples the host
+serving the SSH connection. It can show activity from other jobs, including
+GPU activity during a CPU run. The allocated nodes may be elsewhere.
+
 ### Check a distributed run
 
 With a [Dask execution profile](running-on-a-cluster.md#preview-then-run),
