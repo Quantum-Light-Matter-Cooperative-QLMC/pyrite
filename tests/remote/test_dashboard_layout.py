@@ -160,5 +160,11 @@ def test_later_pass_does_not_wait_on_the_last_stopping_check():
     population = {"n_electrons": 914620, "passes": {"relative_se": False}}
     record = _case(adaptive_progress={"populations": {"cxr": population}})
     frame = format_job_status({"PROGRESS": record}, 2, width=80)
-    assert "stopped" in frame and "unmet: relative_se" in frame
+    assert "stopped" in frame and "unmet: RSE" in frame
     assert "waiting:" not in frame and "next decision" not in frame
+
+
+def test_one_case_cannot_have_distinct_weighted_progress():
+    record = _case(total_cases=1, completed_new_cases=0, cached_cases=0, done_cost=0)
+    frame = format_job_status({"PROGRESS": record}, 2, width=80)
+    assert "0/1" in frame and "Compute" not in frame and frame.count("●") == 1

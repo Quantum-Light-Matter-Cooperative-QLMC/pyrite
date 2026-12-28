@@ -1,9 +1,15 @@
 """Cross-platform nonblocking keyboard polling for live dashboards."""
 
+import os
 import queue
 import select
 import sys
 import threading
+
+
+def interactive():
+    """Cursor control depends on the output device, independently of color."""
+    return sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
 
 
 class KeyListener:
@@ -15,7 +21,7 @@ class KeyListener:
         self._stop_event = threading.Event()
         self._restore = None
         self._thread = None
-        if not sys.stdin.isatty():
+        if not sys.stdin.isatty() or not interactive():
             return
         try:
             import msvcrt  # noqa: F401 -- Windows only; ImportError selects POSIX
@@ -50,10 +56,13 @@ class KeyListener:
             ready, _write, _exceptional = select.select([fd], [], [], 0.1)
             if not ready:
                 continue
-            char = sys.stdin.read(1)
-            if char == "":
+            # TextIO can read ahead and hide a second key from select().
+            # Bindings are ASCII. Unknown keys still disarm a confirmation.
+            data = os.read(fd, 64)
+            if not data:
                 break
-            self._keys.put(char)
+            for char in data.decode("ascii", errors="replace"):
+                self._keys.put(char)
 
     def poll(self):
         """Return buffered keys oldest first."""

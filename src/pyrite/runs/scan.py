@@ -181,20 +181,35 @@ def _build_sections(args, materials, job_records, detail):
 
 def _dashboard_loop(args, materials, job_records, detail, stop):
     keys = _dashboard.KeyListener()
+    view = _dashboard.LiveView()
     frozen = False
     try:
         while not stop.is_set():
             was_frozen = frozen
             for key in keys.poll():
-                if key.lower() == "f":
+                key = key.lower()
+                if key == "f":
                     frozen = not frozen
-                elif not frozen and key.lower() == "v":
-                    detail = (detail + 1) % 3
+                elif not frozen:
+                    view.key(key)
+                    if key == "v":
+                        detail = (detail + 1) % 3
             if not frozen or not was_frozen:
                 sections = _build_sections(args, materials, job_records, detail)
-                frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
-                hint = "DISPLAY FROZEN · f resumes" if frozen else "v detail · f freeze/copy"
-                _dashboard.render_frame(f"{hint}\n\n{frame}", tty=True)
+                hint = "Ctrl+C interrupts"
+                if keys.active:
+                    controls = (
+                        "DISPLAY FROZEN · f resumes" if frozen else "v detail · f freeze/copy"
+                    )
+                    hint = f"{controls} · {hint}"
+                frame = view.frame(
+                    sections,
+                    detail,
+                    hint,
+                    keys_active=keys.active,
+                    role="warning" if frozen else "inactive",
+                )
+                _dashboard.render_frame(frame, tty=True)
             stop.wait(1.0)
     finally:
         keys.stop()
@@ -467,13 +482,14 @@ def run(args):
     job_records = {}
     use_dashboard = (
         not getattr(args, "no_progress", False)
-        and sys.stdout.isatty()
-        and not os.environ.get("NO_COLOR")
+        and not getattr(args, "execution_plan", False)
+        and _dashboard.interactive()
     )
 
     if use_dashboard:
         args._job_records = job_records
         args._phase_summaries = []
+        args._checkpoint_messages = []
         previous = os.environ.get("PYRITE_LOCAL_DASHBOARD")
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
@@ -544,14 +560,20 @@ def run(args):
                 os.environ.pop("PYRITE_LOCAL_DASHBOARD", None)
             else:
                 set_canonical_env("PYRITE_LOCAL_DASHBOARD", previous)
-            sections = _build_sections(args, materials, job_records, getattr(args, "verbose", 0))
-            sections["STATE"] = state
-            frame = _dashboard.style_states(
-                _dashboard.format_job_status(sections, getattr(args, "verbose", 0))
-            )
-            _dashboard.render_frame(frame, tty=True)
-            for line in args._phase_summaries:
-                print(line, file=sys.stderr)
+            _print_final_report(args, materials, state)
+
+
+def _print_final_report(args, materials, state):
+    """Leave one full, scrollable report after keyboard polling has stopped."""
+    detail = getattr(args, "verbose", 0)
+    sections = _build_sections(args, materials, args._job_records, detail)
+    sections["STATE"] = state
+    frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
+    _dashboard.render_frame(frame, tty=True)
+    for line in args._checkpoint_messages:
+        print(line)
+    for line in args._phase_summaries:
+        print(line, file=sys.stderr)
 
 
 def _run_json(args):
@@ -1024,18 +1046,30 @@ def _run_material(args, material, max_seconds=None):
     if performance_logger is not None:
         performance_logger.close(state)
     progress.finish(state)
+    # A complete metadata proof can leave results unloaded. Quiet mode also
+    # skips count callbacks, so use run_sweep's completion guarantee.
     n = max(
+        len(cases) if complete else 0,
         sum(len(v) for v in results.values()),
         progress.latest_progress["cached_cases"] + progress.latest_progress["completed_new_cases"],
     )
-    if complete:
-        print(f"{_cli_core.paint('done', 'done')} -> {args.checkpoint_dir}/{stem}/ ({n} records)")
-    else:
-        print(
-            f"{_cli_core.paint('paused', 'warning')} (budget) -> "
-            f"{args.checkpoint_dir}/{stem}/ ({n} records)"
-        )
+    _report_checkpoint(args, stem, n, complete)
     return complete
+
+
+def _report_checkpoint(args, stem, count, complete):
+    """Keep the result path on stdout after the dashboard's final repaint."""
+    status = (
+        _cli_core.paint("done", "done")
+        if complete
+        else _cli_core.paint("paused", "warning") + " (budget)"
+    )
+    unit = "record" if count == 1 else "records"
+    message = f"{status} -> {args.checkpoint_dir}/{stem}/ ({count} {unit})"
+    if hasattr(args, "_checkpoint_messages"):
+        args._checkpoint_messages.append(message)
+    else:
+        print(message)
 
 
 def _max_case_failures(args, execution_kwargs):

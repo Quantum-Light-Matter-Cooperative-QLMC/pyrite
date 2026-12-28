@@ -193,16 +193,29 @@ def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
     fake_keys = FakeKeys()
     rendered = []
     monkeypatch.setattr(scan._dashboard, "KeyListener", lambda: fake_keys)
-    monkeypatch.setattr(scan, "_build_sections", lambda *_args: {})
-    monkeypatch.setattr(scan._dashboard, "format_job_status", lambda _sections, detail: detail)
-    monkeypatch.setattr(scan._dashboard, "style_states", lambda detail: detail)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(
+        scan,
+        "_build_sections",
+        lambda _args, _materials, _records, detail: {
+            "JOB": "local",
+            "STATE": "running",
+            "META": f"profile: level-{detail}\nworkers: 4",
+            "LOG": "verbose diagnostic",
+        },
+    )
     monkeypatch.setattr(
         scan._dashboard, "render_frame", lambda detail, *, tty: rendered.append((detail, tty))
     )
 
     scan._dashboard_loop(MockArgs(), ["hopg"], {}, detail=0, stop=fake_stop)
 
-    assert rendered == [(f"v detail · f freeze/copy\n\n{detail}", True) for detail in (1, 2, 0)]
+    assert len(rendered) == 3
+    for (frame, tty), level in zip(rendered, (1, 2, 0), strict=True):
+        assert tty and "v detail · f freeze/copy" in frame and "Ctrl+C interrupts" in frame
+        assert f"level-{level}" in frame
+        assert ("ALLOCATION" in frame) == (level >= 1)
+        assert ("verbose diagnostic" in frame) == (level == 2)
     assert fake_keys.stopped is True
 
 

@@ -14,6 +14,7 @@ from .layout import (
     _table_widths,
     cells,
     format_fields,
+    format_metrics,
     format_table,
     material_lines,
     pack,
@@ -440,14 +441,17 @@ def _format_duration(seconds):
     return f"{secs}s"
 
 
-def _compute_time_suffix(estimate):
+def _compute_time_suffix(estimate, *, detail=None):
+    """Omit unknown estimates on screen, retaining fixed fields in plain reports."""
+    elapsed = f"elapsed {_format_duration(estimate['elapsed'])}"
+    if detail is not None and not estimate["remaining"]:
+        return elapsed
     remaining = _format_duration(estimate["remaining"])
-    total = _format_duration(estimate["total"])
-    return (
-        f"elapsed {_format_duration(estimate['elapsed'])} · "
-        f"ETA {'~' + remaining if remaining != '—' else remaining} · "
-        f"est total {'~' + total if total != '—' else total}"
-    )
+    times = [elapsed, f"ETA {'~' + remaining if remaining != '—' else remaining}"]
+    if detail is None or detail >= 2:
+        total = _format_duration(estimate["total"])
+        times.append(f"est total {'~' + total if total != '—' else total}")
+    return " · ".join(times)
 
 
 def _format_now_testing(current):
@@ -523,6 +527,8 @@ def _format_case_progress(records, materials=(), *, width=None, local_state=None
     """Render the latest validated atomic case snapshots."""
     if not records:
         if local_state == "running":
+            if width is not None:
+                return "  Waiting for local case progress."
             return "  Waiting for local case progress. Press Ctrl+C to interrupt."
         if local_state is not None:
             return "  No case progress recorded."
@@ -606,7 +612,7 @@ _ADAPTIVE_BATCH = (
 )
 
 
-def _adaptive_metric_table(populations, metrics, width):
+def _adaptive_metric_table(populations, metrics, width, *, inline):
     metrics = [
         metric
         for metric in metrics
@@ -619,30 +625,27 @@ def _adaptive_metric_table(populations, metrics, width):
         (name.upper(), *(_adaptive_value(row, key, fmt) for _, key, fmt in metrics))
         for name, row in populations.items()
     ]
-    # Transpose a wide table instead of squeezing nine numbers into narrow columns.
-    natural = _table_widths(headers, rows, None)
-    if (
-        width is not None
-        and natural is not None
-        and (width < 80 or sum(natural) + 2 * len(headers) > width)
-    ):
-        headers = ("METRIC", *(name.upper() for name in populations))
-        rows = [
-            (label, *(_adaptive_value(row, key, fmt) for row in populations.values()))
-            for label, key, fmt in metrics
-        ]
-    return format_table(headers, rows, indent="  ", width=width)
+    return format_metrics(headers, rows, width, inline=inline)
 
 
 def _adaptive_status(populations, width, *, final):
-    rows = []
+    labels = {
+        "relative_se": "RSE",
+        "effective_sample_size": "ESS",
+        "max_electron_share": "max share",
+    }
+    groups = {}
     for name, row in populations.items():
-        failed = ", ".join(key for key, passed in row.get("passes", {}).items() if not passed)
+        unmet = [key for key, passed in row.get("passes", {}).items() if not passed]
+        if width is not None:
+            unmet = [labels.get(key, key.replace("_", " ")) for key in unmet]
+        failed = ", ".join(unmet)
         if final:
             status = row.get("stop_reason") or ("unmet: " + failed if failed else "stopped")
         else:
             status = row.get("stop_reason") or ("waiting: " + failed if failed else "checking")
-        rows.append((name.upper(), status))
+        groups.setdefault(status, []).append(name.upper())
+    rows = [(", ".join(names), status) for status, names in groups.items()]
     return format_fields(rows, indent="  ", width=width)
 
 
@@ -659,7 +662,7 @@ def _adaptive_batch(data, width):
     return format_fields(rows, indent="  ", width=width)
 
 
-def _format_adaptive_progress(records, detail, *, width=None):
+def _format_adaptive_progress(records, detail, *, width=None, inline=False):
     """Latest folded estimates; never label unmeasured histories as samples."""
     sections = []
     for record in records.values():
@@ -681,18 +684,22 @@ def _format_adaptive_progress(records, detail, *, width=None):
             if final
             else "latest stopping check"
         )
+        if final and width is not None and width < 72:
+            heading = "stopped · replaying histories"
         lines = [
             f"  {label} · {heading}",
-            _adaptive_metric_table(populations, _ADAPTIVE_SUMMARY, width),
+            _adaptive_metric_table(populations, _ADAPTIVE_SUMMARY, width, inline=inline),
             _adaptive_status(populations, width, final=final),
         ]
         if detail >= 2:
             metrics = _ADAPTIVE_POLICY
             if final:
                 metrics = [m for m in metrics if m[1] != "next_point"]
-            if policy := _adaptive_metric_table(populations, metrics, width):
+            if policy := _adaptive_metric_table(populations, metrics, width, inline=inline):
                 lines.extend(["  Stopping policy" if final else "  Policy / next decision", policy])
-            if diagnostics := _adaptive_metric_table(populations, _ADAPTIVE_DIAGNOSTICS, width):
+            if diagnostics := _adaptive_metric_table(
+                populations, _ADAPTIVE_DIAGNOSTICS, width, inline=inline
+            ):
                 lines.extend(["  Diagnostics", diagnostics])
             if batch := _adaptive_batch(data, width):
                 lines.extend(["  Batch plan", batch])
@@ -1083,18 +1090,13 @@ def _status_progress_rows(context, detail, width):
     if width is None:
         label = "Progress (compute)" if has_cost and detail >= 1 else "Progress"
         rows.append((label, f"{overall}  ·  {_compute_time_suffix(timing)}"))
-    elif has_cost or not single:
+    elif not single or (has_cost and next(iter(records.values()))["total_cases"] > 1):
         rows.append(("Compute" if has_cost else "Cases", overall))
     if has_cost and detail >= 1 and not single:
         label = "Progress (cases)" if width is None else "Cases"
         rows.append((label, _overall_progress_line(records, materials, **bars)))
     if width is not None and timing["elapsed"] is not None:
-        times = [f"elapsed {_format_duration(timing['elapsed'])}"]
-        if timing["remaining"]:
-            times.append(f"ETA ~{_format_duration(timing['remaining'])}")
-            if detail >= 2:
-                times.append(f"est total ~{_format_duration(timing['total'])}")
-        rows.append(("Time", " · ".join(times)))
+        rows.append(("Time", _compute_time_suffix(timing, detail=detail)))
     return rows
 
 
@@ -1139,6 +1141,8 @@ def _case_groups(context, width):
         done = [r for r in records.values() if r["state"] == "done"]
         for record in sorted(done, key=lambda r: rank.get(r["material"], len(rank))):
             label, _, count, _, _, split = _case_progress_row(record, width)
+            if width < 48:
+                split = f"{record['cached_cases']}/{record['completed_new_cases']}"
             completed.append((label, " · ".join(filter(None, (count, split)))))
         records = {k: r for k, r in records.items() if r["state"] != "done"}
     return records, completed
@@ -1160,14 +1164,17 @@ def _case_sections(sections, context, detail, width):
         )
     if records or not completed:
         yield "CASE PROGRESS", progress
-    if detail >= 1 and (adaptive := _format_adaptive_progress(records, detail, width=width)):
+    if detail >= 1 and (
+        adaptive := _format_adaptive_progress(records, detail, width=width, inline=context["live"])
+    ):
         yield "ADAPTIVE STOPPING", adaptive
     if detail >= 2 and (numerics := _format_case_numerics(records, width=width)):
         yield "CASE NUMERICS (runtime plan)", numerics
     if performance := _format_performance_profiles(sections.get("PERFORMANCE", ""), width=width):
         yield "PERFORMANCE PROFILE", performance
     if completed:
-        yield "COMPLETED MATERIALS", format_fields(completed, width=width)
+        heading = "COMPLETED · cases · cached/new" if width < 48 else "COMPLETED MATERIALS"
+        yield heading, format_fields(completed, width=width)
     if width is not None and len(context["materials"]) > 1:
         waiting = [m for m in context["materials"] if m not in context["phase_records"]]
         if waiting:
@@ -1198,8 +1205,9 @@ def _status_sections(sections, context, detail, width):
             yield "RECENT LOG (diagnostics only)", diagnostics
 
 
-def _status_blocks(sections, detail, width):
+def _status_blocks(sections, detail, width, *, live=False):
     context = _status_context(sections)
+    context["live"] = live
     title = f"JOB {context['jobid']}"
     if width is not None:
         title += f" · {context['display_state']}"
@@ -1234,16 +1242,3 @@ def _sanitize_cost_fields(record):
 
 def _sanitize_timing_fields(record):
     return _state._sanitize_timing_fields(record)
-
-
-def render_frame(frame, *, tty):
-    """Repaint one attach frame: in place on a tty, appended when piped."""
-    if tty:
-        # Home the cursor, clear the screen and scrollback so each poll
-        # overwrites the previous frame instead of scrolling -- the
-        # "continually updating" status view.
-        sys.stdout.write("\x1b[H\x1b[2J\x1b[3J" + frame + "\n")
-        sys.stdout.flush()
-    else:
-        print(frame)
-        print("─" * 60)

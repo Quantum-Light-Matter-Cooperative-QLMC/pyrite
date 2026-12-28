@@ -82,6 +82,27 @@ def format_table(headers, rows, *, indent="", width=None):
     return "\n".join(lines)
 
 
+def format_metrics(headers, rows, width, *, inline=False):
+    """Keep values with labels on small screens and transpose wide comparisons."""
+    if width is not None and (inline or width < 60):
+        lines = []
+        for name, *values in rows:
+            prefix = f"  {name:<4}  "
+            parts = [
+                f"{label} {value}"
+                for label, value in zip(headers[1:], values, strict=True)
+                if value != "—"
+            ]
+            lines.extend(prefix + part for part in pack(parts, width - cells(prefix)))
+        return "\n".join(lines)
+    natural = _table_widths(headers, rows, None)
+    if width is not None and (width < 80 or sum(natural) + 2 * len(headers) > width):
+        names, *rows = zip(*rows, strict=True)
+        rows = [(label, *values) for label, values in zip(headers[1:], rows, strict=True)]
+        headers = ("METRIC", *names)
+    return format_table(headers, rows, indent="  ", width=width)
+
+
 def format_fields(rows, *, indent="  ", width=None):
     """Aligned labels and values with hanging continuation lines."""
     if not rows:

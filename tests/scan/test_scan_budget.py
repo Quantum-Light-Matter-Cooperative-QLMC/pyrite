@@ -59,6 +59,51 @@ def test_scan_budget_complete_exits_normally(monkeypatch, tmp_path):
     assert json.loads(locks[0].read_text())["profile"] == "standard"
 
 
+def test_execution_plan_is_never_overwritten_by_a_dashboard(monkeypatch, tmp_path):
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    output = tmp_path / "checkpoints"
+    result = _invoke(
+        "hopg",
+        None,
+        None,
+        "--checkpoint-dir",
+        str(output),
+        "--execution",
+        "dask-local",
+        "--execution-plan",
+    )
+    assert result.exit_code == 0
+    assert "pyrite.execution.plan.v1" in result.stdout and "JOB local" not in result.stdout
+    assert "\033[2J" not in result.stdout and not list(output.glob("*"))
+
+
+def test_checkpoint_path_is_printed_after_the_final_repaint(monkeypatch, tmp_path):
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    monkeypatch.setattr(scan, "run_sweep", lambda *a, **kw: False)
+    result = _invoke("hopg", 5.0, None, "--checkpoint-dir", str(tmp_path))
+    assert result.exit_code == 75
+    assert result.stdout.count("paused (budget) ->") == 1
+    final = result.stdout.split("\033[2J")[-1]
+    assert "JOB local" in final and str(tmp_path) in final
+
+
+def test_quiet_metadata_only_completion_reports_the_proven_case_count(monkeypatch, tmp_path):
+    def cached(_cases, results, **kwargs):
+        assert kwargs["metadata_only_complete"] and kwargs["on_progress"] is None
+        assert not results  # a complete manifest leaves the record store unloaded
+        return True
+
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan, "run_sweep", cached)
+    result = _invoke("hopg", None, None, "--checkpoint-dir", str(tmp_path), "--no-progress")
+    assert result.exit_code == 0 and "(1 record)" in result.stdout
+    assert "JOB local" not in result.stdout and not result.stderr
+
+
 def test_scan_budget_writes_paused_progress_state(monkeypatch, tmp_path):
     monkeypatch.setattr(scan, "run_sweep", lambda *a, **kw: False)
     _stub_cases(monkeypatch)
