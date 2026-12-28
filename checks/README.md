@@ -441,6 +441,7 @@ the same catalog, precision and GPU.
 | `fp32_speed_of_light/` | Timing-only FP32 and mixed-precision rewrites of the exact CUDA transport kernel's generated source, run through the #821 benchmark harness on the lab GPU (#831). `run.sbatch` runs the variants, `analyze.py` gives speedups and the observable deviation preview. Not a production option; no physics-validation claim. Results: "Mixed precision" in `docs/repo-design/compute/gpu-transport-rawkernel.md`. |
 | `transport_core_goldens.py` | Verifies bit-for-bit CPU transport-core golden outputs. |
 | `xraylib_cascade_oracle.py` | Pinned xraylib Kissel full-cascade comparison of EADL vacancy propagation and K/L/M line cross sections for Si, Cu and Au from shared photoionization primaries; gates vacancy enhancement and K-alpha/Au L3 lines (#91). |
+| `relaxation_references.py` | K/L/M photons per vacancy in Si, Cu and Au, independent Auger and M-shell comparisons, and measured metal L ratios. See [sources and reproduction](../docs/validation/radiation-physics/characteristic-radiation.md#cascade-and-measured-line-comparisons) for the input directory and optional `--bote-salvat` control (#196). |
 | `feranchuk_analysis.ipynb`, `feranchuk_analysis.md` | Legacy paired notebook retained for historical Feranchuk analysis; it emits no records. Keep output-free. |
 
 The #203 AMD wrappers use `gpu-rocm` on `qlmc-ace` with a 20 GiB
@@ -841,6 +842,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `strained_superlattice_1342.py` | CPU, 12 single-thread workers: ~1 min for `--part all`; `levels` and `rocking` take seconds | Packaged physics data | Diagnostic |
 | `planar_exit_out_of_plane.py` | `pyrite remote` GPU (CuPy) or CPU; 128 cells ≈ 1.5–3 min per arm on RTX 5080, 32 cells ≈ 80 s local CPU (4 workers, ~370 MB) | Packaged physics only (no catalog tables) | Diagnostic |
 | `xraylib_cascade_oracle.py` | Remote CPU oracle; 1.46 s (one sample) | Optional xraylib installation; packaged EADL cascade data | Gate (explicit mode where applicable) |
+| `relaxation_references.py` | Local CPU, 1.8 s and 265 MiB peak RSS (one sample with both ionization models) | Pinned external PenRed and POLEN files, installed EEDL and EADL, optional Bote–Salvat | Report only, no agreement gate |
 | `plotly_browser_bench_622.py` | Local; about 10 min for the default matrix in two browsers | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; a GPU for representative WebGL | Measurement record (no gate) |
 | `plotly_map_pilot_622.py` | Local; about 4 min per browser at 25 x 25 (marimo app + headless Firefox/Chrome) | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; no catalog tables | UI gate record; per-step pass/fail, no physics verdict |
 
