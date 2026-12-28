@@ -1,13 +1,13 @@
 {
   "schema": "pyrite.tutorial.v1",
   "source_sha256": "ec56162b8e1b72e48a4046d3f178799698fc3da160d804e6345a1f3cfa81a1da",
-  "pyrite_version": "0.30.0",
-  "python_version": "3.14.4",
-  "git_revision": "3c759da334a409b0a9ea4e491a928a3789f9f12a",
+  "pyrite_version": "0.43.0",
+  "python_version": "3.13.18",
+  "git_revision": "740af63215dbc0b8b523eca36a574b071545bb18",
   "output": {
     "repository_input_sha256": {
       "docs/validation/check-records/pxr-optimization.json": "e77d7cb86376bdc06d2f8aee25d5b73a7aaf16d43a0689daef19d4b698ee4aba",
-      "checks/pxr_optimization.py": "e4f333ede02c9eb272ba0f589caca1bf954e5b6acda9ae73592e7dc9455f5209"
+      "checks/pxr_optimization.py": "98802f843124f0469010bc1120fe7cbede77b8585bba2daf354d20ee4966e2bb"
     },
     "simulation_source": {
       "code_digest": "4d751daec85b740d866b3261eefa443bafd691edfb06c85d78774e9618937eaf",
