@@ -141,7 +141,10 @@ class FlatFieldMount:
         Perpendicular distance ``r_H'`` from the grating centre to the focal
         plane [mm].
     focal_normal_rad
-        Direction ``beta_H`` of that perpendicular from the grating normal [rad].
+        Signed direction ``beta_H`` of that perpendicular from the grating
+        normal [rad], strictly between ``-pi`` and ``pi``. A tilted detector
+        can have its normal beyond grazing incidence even when all its
+        incident rays have diffraction angles inside ``(-pi/2, pi/2)``.
     focal_plane_length_mm
         Optional tabulated distance between the band-end foci [mm].
     band_nm
@@ -167,8 +170,25 @@ class FlatFieldMount:
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"FlatFieldMount.{name} must be finite and positive")
             object.__setattr__(self, name, value)
-        if not abs(float(self.focal_normal_rad)) < 0.5 * np.pi:
-            raise ValueError("FlatFieldMount.focal_normal_rad must lie inside (-pi/2, pi/2)")
+        normal = float(self.focal_normal_rad)
+        if not abs(normal) < np.pi:
+            raise ValueError("FlatFieldMount.focal_normal_rad must lie inside (-pi, pi)")
+        object.__setattr__(self, "focal_normal_rad", normal)
+
+    def _forward_cosine(self, beta_rad):
+        """Ray projection on the directed plane normal for forward intersections.
+
+        The plane has positive signed distance, so reversing its normal
+        changes which rays can reach it. Treat a dot product within four
+        binary64 epsilons of zero as parallel to cover roundoff in angular
+        conversion and subtraction at grazing contact.
+
+        Validation: flat-field-focal-plane
+        """
+        beta = np.asarray(beta_rad, float)
+        cosine = np.cos(beta - self.focal_normal_rad)
+        forward = (np.abs(beta) <= np.pi / 2) & (cosine > 4 * np.finfo(float).eps)
+        return np.where(forward, cosine, np.nan)
 
     def position_mm(self, beta_rad):
         """Dispersion-axis position on the flat focal plane [mm].
@@ -183,8 +203,8 @@ class FlatFieldMount:
         For a plane perpendicular to the grating surface (``beta_H -> +-90``
         deg) this is ``s = -r_H' cot(beta)`` for either sign (``tan`` has period
         ``pi``), measured from the grating plane: the usual flat-field
-        statement. Rays that cannot reach the plane (``|beta - beta_H| >= 90``
-        deg) return NaN. It is the existing
+        statement. Ray angles outside the principal arcsine range, parallel
+        rays and rays meeting the plane behind the origin return NaN. It is the existing
         :func:`detector_position_mm` map with ``L = r_H'`` and
         ``beta_ref = beta_H``. Limiting case: ``beta = beta_H`` lands at the
         foot, ``s = 0``. Source: plane-line intersection; flat-field mount
@@ -194,17 +214,14 @@ class FlatFieldMount:
         """
         beta = np.asarray(beta_rad, float)
         position = detector_position_mm(beta, self.focal_normal_rad, self.focal_distance_mm)
-        return np.where(np.cos(beta - self.focal_normal_rad) > 0.0, position, np.nan)
+        return np.where(np.isfinite(self._forward_cosine(beta)), position, np.nan)
 
     def exit_arm_mm(self, beta_rad):
         """Grating-to-focal-plane path ``r'(beta) = r_H'/cos(beta - beta_H)`` [mm].
 
         Validation: flat-field-focal-plane
         """
-        cosine = np.cos(np.asarray(beta_rad, float) - self.focal_normal_rad)
-        return np.where(
-            cosine > 0.0, self.focal_distance_mm / np.where(cosine > 0.0, cosine, 1.0), np.nan
-        )
+        return self.focal_distance_mm / self._forward_cosine(beta_rad)
 
 
 @dataclass(frozen=True)
@@ -466,7 +483,7 @@ def _focal_plane(grating, beta, distance_mm, beta_ref_rad):
         if grating.mount is None:
             raise ValueError("distance_mm is required for a grating without a FlatFieldMount")
         mount = grating.mount
-        slope = mount.focal_distance_mm / np.cos(beta - mount.focal_normal_rad) ** 2
+        slope = mount.focal_distance_mm / mount._forward_cosine(beta) ** 2
         return mount.position_mm(beta), slope
     distance = float(distance_mm)
     reference = beta_ref_rad

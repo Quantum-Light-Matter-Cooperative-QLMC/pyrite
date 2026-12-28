@@ -164,7 +164,7 @@ def _fields(function):
         ("--coating", str, "Coating material."),
         ("--blank-mm", unit_pair(float, "mm", "length"), "Blank width and length in mm."),
         ("--efficiency-curve", str, "Curve name in curves/ or 'none' to remove the reference."),
-        ("--r-mm", length, "Source distance in mm."),
+        ("--r-mm", length, "Entrance slit to grating distance in mm."),
         ("--alpha-deg", angle, "Incidence angle from the normal in degrees."),
         ("--band-nm", unit_pair(float, "nm", "length"), "Increasing wavelength limits in nm."),
         (
@@ -177,8 +177,12 @@ def _fields(function):
             unit_pair(float, "deg", "angle", "angle"),
             "Diffraction angles in degrees at the band ends.",
         ),
-        ("--beta-h-deg", angle, "Central diffraction angle in degrees."),
-        ("--r-h-prime-mm", length, "Central image distance in mm."),
+        (
+            "--beta-h-deg",
+            angle,
+            "Focal-plane normal from the grating normal, in (-180, 180) degrees.",
+        ),
+        ("--r-h-prime-mm", length, "Perpendicular distance from grating to focal plane in mm."),
         ("--focal-plane-length-mm", length, "Focal plane length in mm."),
     )
     for option, kind, help_text in reversed(fields):

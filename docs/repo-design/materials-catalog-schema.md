@@ -326,10 +326,14 @@ r_H_prime_mm = 465.0           # optional
 focal_plane_length_mm = 25.0   # optional
 ```
 
-Angles are measured from the grating normal and must lie strictly between
-−90° and 90°; lengths are positive. Physical fields accept compatible quantity
-strings (`"2.5 cm"`). The record is display and inventory data only; nothing
-here enters a simulation identity.
+Measure angles from the grating normal. Incidence `alpha_deg` and band-end
+diffraction angles `beta_deg` lie strictly between −90° and 90°. The directed
+focal-plane normal `beta_H_deg` lies strictly between −180° and 180°.
+Use the perpendicular distance `r_H_prime_mm` along this normal and keep
+the band-end ray lengths in `r_prime_mm`. The entrance arm `r_mm` starts
+at the slit. Lengths are positive. Physical fields accept compatible quantity
+strings (`"2.5 cm"`). `Grating.from_catalog` uses the mount and efficiency curve in downstream
+spectrometer calculations. This record does not change transport identity.
 
 ### ALEX-s detector response
 
@@ -338,12 +342,14 @@ A pixel detector `[response]` table may use `kind = "alexs"`:
 ```toml
 [detectors.lab-ccd.response]
 kind = "alexs"
-sensor_format = [2048, 512]    # columns, rows (positive integers)
-sensor_code = "EXAMPLE-BI"     # vendor sensor designation
-readout_rate_hz = "1 MHz"      # positive frequency
-gain_mode = "high"             # vendor gain mode name
+sensor_format = [2048, 515]    # columns, rows for the 2k512
+sensor_code = "BI UV1"         # vendor sensor designation
+readout_rate_hz = "50 kHz"     # selects read noise
+gain_mode = "standard"         # or "high-capacity"
 qe_curve = "lab-ccd-qe"        # optional curve name
 ```
 
-The first four keys are required. Observations that lower such a detector fail
-with a "not yet supported" error until issue #1081 lands.
+The format, sensor code, readout rate and gain mode are required. Omit the
+`[acquisition]` table for this charge-integrating camera. The
+[flat-field spectrometer guide](../guides/flat-field-spectrometer.md)
+shows how to convert the signal to ADU.

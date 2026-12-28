@@ -50,6 +50,11 @@ def test_slit_image_width_matches_anamorphic_formula():
     assert slit_image_width_mm(E0, GRATING, 0.0) == 0.0
 
 
+def test_slit_image_width_is_undefined_when_light_misses_the_plane():
+    grating = Grating(1000, np.deg2rad(86), mount=FlatFieldMount(100, 80, np.deg2rad(120)))
+    assert np.isnan(slit_image_width_mm(150, grating, 0.02))
+
+
 def test_slit_image_width_explicit_distance_map():
     beta = float(GRATING.diffraction_angle_rad(150.0))
     width = slit_image_width_mm(150.0, GRATING, 0.01, entrance_arm_mm=500.0, distance_mm=300.0)

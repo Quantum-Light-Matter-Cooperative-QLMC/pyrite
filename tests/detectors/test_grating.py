@@ -561,6 +561,31 @@ def test_flat_field_rays_that_miss_the_plane_are_nan():
     assert np.isfinite(mount.position_mm(0.5))
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_flat_field_directed_normal_can_cross_grazing(sign):
+    # A plane at signed distance h with the normal at 120 degrees
+    # intercepts a 60-degree ray after 2h. Mirroring reverses only the offset.
+    mount = FlatFieldMount(100, 10, sign * np.deg2rad(120))
+    beta = sign * np.deg2rad(60)
+    assert mount.exit_arm_mm(beta) == pytest.approx(20)
+    assert mount.position_mm(beta) == pytest.approx(-sign * 10 * np.sqrt(3))
+    grazing = FlatFieldMount(100, 10, sign * np.pi / 2)
+    assert grazing.position_mm(beta) == pytest.approx(-10 / np.tan(beta))
+    assert grazing.exit_arm_mm(beta) == pytest.approx(10 / abs(np.sin(beta)))
+    # Include a parallel ray, a backward intersection and angles outside
+    # the principal diffraction branch. A 180 degree fold swaps visibility.
+    missed = sign * np.deg2rad([30, -70, 110, 420])
+    assert np.isnan(mount.position_mm(missed)).all()
+    assert np.isnan(mount.exit_arm_mm(missed)).all()
+    assert np.isnan(grazing.position_mm(0))
+
+
+@pytest.mark.parametrize("invalid", [np.pi, -np.pi, np.inf, np.nan])
+def test_flat_field_rejects_invalid_normal(invalid):
+    with pytest.raises(ValueError, match="focal_normal_rad"):
+        FlatFieldMount(100, 10, invalid)
+
+
 # Synthetic mount (arbitrary values): 1000/mm, m = +1, alpha = 86 deg, band 6-24 nm. Its tabulated
 # betas and focal-plane length are this module's equations rounded to the
 # precision a vendor table prints, so the check is a consistency check.
@@ -594,13 +619,13 @@ y = [0.05, 0.12, 0.08]
 """
 
 
-def _write_synthetic_grating(root, convention):
+def _write_synthetic_grating(root, convention, normal=-86.5):
     sign = 1.0 if convention == "sum" else -1.0
     (root / "gratings").mkdir(exist_ok=True)
     (root / "curves").mkdir(exist_ok=True)
     (root / "curves" / "synthetic-eta.toml").write_text(_SYNTH_ETA)
     text = _SYNTH_GRATING.format(
-        convention=convention, b1=sign * -82.5525, b2=sign * -76.7963, bh=sign * -86.5
+        convention=convention, b1=sign * -82.5525, b2=sign * -76.7963, bh=sign * normal
     )
     (root / "gratings" / "synthetic-ff.toml").write_text(text)
     load_material_catalog.cache_clear()
@@ -624,6 +649,19 @@ def test_from_catalog_builds_a_flat_field_grating(_isolate_user_catalog, convent
     assert max(abs(e) for e in residuals["beta_error_deg"]) < 0.05
     assert abs(residuals["focal_plane_length_rel_error"]) < 0.01
     assert max(abs(e) for e in residuals["exit_arm_rel_error"]) < 0.01
+
+
+@pytest.mark.parametrize("convention", ["sum", "difference"])
+@pytest.mark.parametrize("normal", [-90.0, -120.0])
+def test_catalog_preserves_directed_focal_normal(_isolate_user_catalog, convention, normal):
+    _write_synthetic_grating(_isolate_user_catalog, convention, normal)
+    try:
+        grating = Grating.from_catalog("synthetic-ff")
+    finally:
+        load_material_catalog.cache_clear()
+    assert grating.mount is not None
+    assert grating.mount.focal_normal_rad == pytest.approx(np.deg2rad(normal))
+    assert np.isfinite(grating.mount.exit_arm_mm(grating.mount.band_beta_rad)).all()
 
 
 def test_from_catalog_without_focal_plane_has_no_mount(_isolate_user_catalog):
