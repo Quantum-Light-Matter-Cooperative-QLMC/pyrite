@@ -32,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from contextvars import copy_context
@@ -43,8 +44,10 @@ import click
 from .._catalog_keys import material_keys
 from .._physics_fallback import PhysicsFallbackWarning, fallback_cases
 from .._progress import (  # noqa: F401  (re-exported: progress helpers' historical scan import path)
+    _SWEEP_LOG,
     _ProgressTimer,
     _write_progress_record,
+    sweep_message,
 )
 from .._util.env import GENERATED_INVOCATION_ENV, set_canonical_env
 from ..console import dashboard as _dashboard
@@ -156,6 +159,7 @@ def _build_sections(args, materials, job_records, detail):
     sections = {"META": "\n".join(meta), "STATE": "running"}
     if detail >= 2:
         sections["RESOURCES"] = _local_probe()
+        sections["LOG"] = "\n".join(tuple(getattr(args, "_sweep_log", ())))
 
     if slurm_job and shutil.which("squeue"):
         try:
@@ -489,7 +493,8 @@ def run(args):
     if use_dashboard:
         args._job_records = job_records
         args._phase_summaries = []
-        args._checkpoint_messages = []
+        args._result_messages = []
+        args._sweep_log = deque(maxlen=12)
         previous = os.environ.get("PYRITE_LOCAL_DASHBOARD")
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
@@ -501,6 +506,7 @@ def run(args):
             daemon=True,
         )
         t.start()
+        log_token = _SWEEP_LOG.set(args._sweep_log)
 
     state = "failed"
     try:
@@ -554,6 +560,7 @@ def run(args):
         if hasattr(args, "detector_id"):
             del args.detector_id
         if use_dashboard:
+            _SWEEP_LOG.reset(log_token)
             stop.set()
             t.join(timeout=2.0)
             if previous is None:
@@ -570,7 +577,7 @@ def _print_final_report(args, materials, state):
     sections["STATE"] = state
     frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
     _dashboard.render_frame(frame, tty=True)
-    for line in args._checkpoint_messages:
+    for line in args._result_messages:
         print(line)
     for line in args._phase_summaries:
         print(line, file=sys.stderr)
@@ -928,7 +935,7 @@ def _run_material(args, material, max_seconds=None):
     cases, dropped = gate_cases_by_penetration(cases)
     summary = format_penetration_watchdog_summary(dropped, material=material)
     if summary is not None:
-        print(summary)
+        _report_result(args, summary)
     _print_sweep_header(args, material, cases, settings, identity)
     _print_axial_notice(cases)
     if getattr(args, "execution_plan", False):
@@ -1065,9 +1072,12 @@ def _report_checkpoint(args, stem, count, complete):
         else _cli_core.paint("paused", "warning") + " (budget)"
     )
     unit = "record" if count == 1 else "records"
-    message = f"{status} -> {args.checkpoint_dir}/{stem}/ ({count} {unit})"
-    if hasattr(args, "_checkpoint_messages"):
-        args._checkpoint_messages.append(message)
+    _report_result(args, f"{status} -> {args.checkpoint_dir}/{stem}/ ({count} {unit})")
+
+
+def _report_result(args, message):
+    if hasattr(args, "_result_messages"):
+        args._result_messages.append(message)
     else:
         print(message)
 
@@ -1078,7 +1088,7 @@ def _max_case_failures(args, execution_kwargs):
 
 
 def _print_sweep_header(args, material, cases, settings, identity):
-    print(
+    sweep_message(
         f"{material} [{getattr(args, 'detector_id', 'default')}]: {len(cases)} cases across "
         f"{len({c['name'] for c in cases})} configs "
         f"[profile={identity.get('catalog_profile', 'standard')}, "
@@ -1089,7 +1099,7 @@ def _print_sweep_header(args, material, cases, settings, identity):
     # read the RESOLVED orientation off the first case, not the Sweep request:
     # HOPG/h-BN hand-pin hkl_list and bypass dominant_reflections entirely, so
     # echoing sweep.n_families would claim a knob that's actually inert for them.
-    print(
+    sweep_message(
         f"crystal orientation: beam_uvw={cases[0]['beam_uvw']} "
         f"hkl_list ({len(cases[0]['hkl_list'])} reflections)={cases[0]['hkl_list']}"
     )

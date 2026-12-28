@@ -5,8 +5,21 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+
+_SWEEP_LOG: ContextVar[deque[str] | None] = ContextVar("sweep_log", default=None)
+
+
+def sweep_message(message: str) -> None:
+    """Keep routine sweep messages off a live screen without redirecting stdout."""
+    log = _SWEEP_LOG.get()
+    if log is None:
+        print(message)
+    else:
+        log.append(message)
 
 
 @contextmanager

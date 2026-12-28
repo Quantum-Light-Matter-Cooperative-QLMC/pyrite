@@ -91,6 +91,42 @@ def test_checkpoint_path_is_printed_after_the_final_repaint(monkeypatch, tmp_pat
     assert "JOB local" in final and str(tmp_path) in final
 
 
+def test_sweep_messages_stay_inside_the_local_dashboard(monkeypatch, tmp_path):
+    from tests.helpers import stub_run_cases
+    from tests.scan.test_run import _fake_case
+
+    case = _fake_case("cfg0", 30.0)
+    case["hkl_list"] = [(0, 0, i) for i in range(1, 9)]
+    monkeypatch.setattr(scan, "build_cases", lambda *_: [case])
+    monkeypatch.setattr(scan, "gate_cases_by_penetration", lambda cases: (cases, []))
+    monkeypatch.setattr(
+        scan, "format_penetration_watchdog_summary", lambda *_a, **_k: "drop notice"
+    )
+    monkeypatch.setattr("pyrite.runs.run.run_cases", stub_run_cases)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    args = ("hopg", None, None, "--checkpoint-dir", str(tmp_path))
+    first = _invoke(*args, "-vv")
+    assert first.exit_code == 0
+    before, final = first.stdout.split("\033[2J")
+    assert before == "\033[H"
+    assert "RECENT LOG" in final and "crystal orientation" in final
+    assert "1 of 1 cases to run" in final and "checkpoint: saving" in final
+    assert final.count("drop notice") == 1 and "(1 record)" in final
+
+    cached = _invoke(*args)
+    assert cached.exit_code == 0 and cached.stdout.startswith("\033[H\033[2J")
+    assert "crystal orientation" not in cached.stdout and "checkpoint: loading" not in cached.stdout
+    assert "(1 record)" in cached.stdout
+
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: False)
+    plain = _invoke(*args)
+    assert plain.exit_code == 0 and "JOB local" not in plain.stdout
+    assert "crystal orientation" in plain.stdout and "checkpoint: loading" in plain.stdout
+    assert "0 of 1 cases to run" in plain.stdout
+
+
 def test_quiet_metadata_only_completion_reports_the_proven_case_count(monkeypatch, tmp_path):
     def cached(_cases, results, **kwargs):
         assert kwargs["metadata_only_complete"] and kwargs["on_progress"] is None

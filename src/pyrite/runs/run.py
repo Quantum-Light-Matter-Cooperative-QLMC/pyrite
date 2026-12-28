@@ -27,6 +27,7 @@ montecarlo.run_cases.
 import os
 import time
 
+from .._progress import sweep_message
 from ..checkpoints.persistence import (  # noqa: F401 -- compatibility exports
     _CAS_OPTIONAL_PAYLOAD_KEYS,
     _CAS_PAYLOAD_KEYS,
@@ -794,7 +795,7 @@ def run_sweep(
                 on_dispatch=_on_sweep_dispatch,
             )
             SweepCompletion(cases, [], group_key, case_cost_fn, on_cost, on_progress, None).report()
-            print(f"0 of {len(cases)} cases to run ({len(cases)} cached; metadata proof)")
+            sweep_message(f"0 of {len(cases)} cases to run ({len(cases)} cached; metadata proof)")
             return True
 
         if preparation.loaded:
@@ -815,7 +816,7 @@ def run_sweep(
 
         work = SweepWork(cases, results, observation, transport_only)
         todo = work.todo
-        print(f"{len(todo)} of {len(cases)} cases to run ({len(cases) - len(todo)} cached)")
+        sweep_message(f"{len(todo)} of {len(cases)} cases to run ({len(cases) - len(todo)} cached)")
         if trajectory_capture is not None:
             from ._trajectory_capture import prepare_sweep_capture
 
@@ -854,7 +855,7 @@ def run_sweep(
         budget.start()
         t0 = time.perf_counter()
         _dispatch_sweep(executor, todo, callback, checkpoint, run_options, _on_sweep_dispatch)
-        print(f"{len(todo)} cases in {time.perf_counter() - t0:.0f} s")
+        sweep_message(f"{len(todo)} cases in {time.perf_counter() - t0:.0f} s")
         _publish_partly_failed(failure_budget, checkpoint)
         # Publication follows what is stored; transport-only execution stores nothing.
         checkpoint.finish(work.stored_complete())

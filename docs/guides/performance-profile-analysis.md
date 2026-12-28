@@ -30,6 +30,11 @@ move back and forward when the report spans multiple pages. From the first
 page, **b** jumps to the last. **f** freezes the display for copying. Press
 it again to resume updates. The work continues while the display is frozen.
 
+For a local sweep, use `-vv` to see recent messages about crystal orientation,
+cache reuse and checkpoint saves. After the last update, the terminal keeps
+the checkpoint paths and any cases dropped by the penetration watchdog.
+Piping stdout preserves the ordinary line-by-line sweep log.
+
 **Ctrl+C** interrupts a foreground local run. In the SSH attachment it
 detaches and leaves the job running. In an attachment, **p** requests a
 partial checkpoint pull and **x** requests cancellation. Wait for the
