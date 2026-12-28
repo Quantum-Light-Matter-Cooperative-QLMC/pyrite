@@ -29,9 +29,6 @@ if TYPE_CHECKING:
         Physics as Physics,
     )
     from pyrite._numerics_groups import (
-        ExecutionConfig as ExecutionConfig,
-    )
-    from pyrite._numerics_groups import (
         KernelTuning as KernelTuning,
     )
     from pyrite._numerics_groups import (
@@ -72,8 +69,6 @@ _EXPORTS = {
     "ConeSplitting": ("pyrite._cone_splitting", "ConeSplitting"),
     "EntrySampling": ("pyrite._entry_sampling", "EntrySampling"),
     "CxrReflections": ("pyrite._numerics", "CxrReflections"),
-    # Deprecated alias of KernelTuning (#1947); __getattr__ warns before this lookup.
-    "ExecutionConfig": ("pyrite._numerics_groups", "ExecutionConfig"),
     "FiberAverage": ("pyrite._fiber_average", "FiberAverage"),
     "KernelTuning": ("pyrite._numerics_groups", "KernelTuning"),
     "FixedSampling": ("pyrite._sampling", "FixedSampling"),
@@ -100,7 +95,6 @@ __all__ = [
     "ConeSplitting",
     "EntrySampling",
     "CxrReflections",
-    "ExecutionConfig",
     "FiberAverage",
     "KernelTuning",
     "FixedSampling",
@@ -120,8 +114,8 @@ __all__ = [
 ]
 
 
-#: Public names removed without an alias (#1007), and their replacement.
-_REMOVED = {"Precision": "AdaptiveSampling"}
+#: Public names removed without an alias (#1007, #1947), and their replacement.
+_REMOVED = {"Precision": "AdaptiveSampling", "ExecutionConfig": "KernelTuning"}
 
 
 def __getattr__(name: str) -> Any:
@@ -134,11 +128,6 @@ def __getattr__(name: str) -> Any:
         value = getattr(import_module("pyrite.config.response_numerics"), name)
         globals()[name] = value
         return value
-    if name == "ExecutionConfig":  # deprecated alias of KernelTuning (#1947); not cached
-        from pyrite._util.deprecations import warn_public_export_deprecation
-
-        warn_public_export_deprecation(__name__, name)
-        return import_module("pyrite._numerics_groups").KernelTuning
     if name == "AngularSampling":
         value = import_module("pyrite.instrument").PixelScorer
         globals()[name] = value

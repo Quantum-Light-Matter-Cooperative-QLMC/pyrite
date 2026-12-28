@@ -13,7 +13,7 @@ from threadpoolctl import threadpool_info
 
 import pyrite as pr
 from pyrite.api import build_case
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.materials.crystal import CRYSTALS, HBARC_EV_ANG, reciprocal_g_vector
 from pyrite.montecarlo import runner
@@ -43,8 +43,9 @@ def fixture():
         pr.Numerics(
             seed=1789,
             sampling=FixedSampling(cxr_histories=20, brem_histories=20),
-            cxr_reflections=CxrReflections(n_families=4),
-            energy_bins=EnergyBins(cxr=grid),
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(n_families=4), energy_bins=EnergyBins(cxr=grid)
+            ),
         ),
     )
     table = load_characteristic_cross_sections("Ge")

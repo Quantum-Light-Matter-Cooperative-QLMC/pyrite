@@ -5,7 +5,7 @@ import numpy as np
 
 import pyrite as pr
 from pyrite.beams import PointBunch, TransverseSpot
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.detectors import Detector
 from pyrite.geometry import Footprint, Slab
 
@@ -28,7 +28,7 @@ def compute():
         Detector(observation_angle_deg=135.0),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=2**15, brem_histories=128),
-            cxr_reflections=CxrReflections(n_families=2),
+            radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=2)),
         ),
     )
 

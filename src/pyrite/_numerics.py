@@ -1,6 +1,5 @@
 """Low-level typed calculation-numerics policy and profile validation."""
 
-import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import wraps
@@ -33,7 +32,6 @@ from ._pair_production_policy import validate_pair_production_numerics
 from ._photon_config import PhotonTransport
 from ._sampling import AdaptiveSampling, FixedSampling, SamplingPolicy, _implicit_fixed_sampling
 from ._units import _length_vector, _quantity_spelling, _scalar_quantity, normalize_unit
-from ._util.deprecations import NUMERICS_FLAT_SECTIONS, warn_api
 from ._util.spec_defaults import UNSET, _Unset
 
 if TYPE_CHECKING:
@@ -586,7 +584,32 @@ class Physics:
                 raise ValueError("photon transport requires midpoint integration")
 
 
-#: Removed ``Numerics`` arguments and the ``sampling=`` spelling replacing each.
+#: Section argument name -> section class name, for messages and validation.
+NUMERICS_SECTIONS: dict[str, type] = {
+    "transport": TransportNumerics,
+    "radiation": RadiationNumerics,
+    "execution": KernelTuning,
+    "variance_reduction": VarianceReduction,
+}
+
+#: Flat setting name -> owning section, for flat profile and preset keys and for
+#: pickles from before #1947. ``Numerics`` itself takes only sections.
+FLAT_NUMERICS_FIELDS = {
+    "energy_model": "transport",
+    "max_dE_frac": "transport",
+    "cxr_reflections": "radiation",
+    "energy_bins": "radiation",
+    "line_resolution": "radiation",
+    "temporal_profile": "radiation",
+    "transport_core": "execution",
+    "cxr_chunk": "execution",
+    "brem_chunk": "execution",
+    "line_roulette": "variance_reduction",
+    "cone_split": "variance_reduction",
+    "absorption_pruning": "variance_reduction",
+}
+
+#: Removed ``Numerics`` arguments and the spelling replacing each.
 _REMOVED_NUMERICS_ARGUMENTS = {
     "cxr_trials": "sampling=FixedSampling(cxr_histories=...)",
     "brem_trials": "sampling=FixedSampling(brem_histories=...)",
@@ -600,11 +623,15 @@ _REMOVED_NUMERICS_ARGUMENTS = {
             ("channeling_zone_max_ang", "zone_max_ang"),
         )
     },
+    **{
+        name: f"{section}={NUMERICS_SECTIONS[section].__name__}({name}=...)"
+        for name, section in FLAT_NUMERICS_FIELDS.items()
+    },
 }
 
 
 def _reject_removed_numerics_arguments[T: type](cls: T) -> T:
-    """Name the ``sampling=`` replacement for arguments removed in the hard break."""
+    """Name the replacement for removed arguments."""
     init = cls.__init__
 
     @wraps(init)
@@ -623,24 +650,10 @@ def _reject_removed_numerics_arguments[T: type](cls: T) -> T:
     return cls
 
 
-#: Deprecated flat ``Numerics`` fields (#1947) and the section owning each.
-FLAT_NUMERICS_FIELDS = NUMERICS_FLAT_SECTIONS
-
-#: Section argument name -> section class name, for messages and validation.
-NUMERICS_SECTIONS: dict[str, type] = {
-    "transport": TransportNumerics,
-    "radiation": RadiationNumerics,
-    "execution": KernelTuning,
-    "variance_reduction": VarianceReduction,
-}
-
-_DATACLASSES_FILE = (dataclasses.__file__,)
-
-
 def numerics_sections_from_flat(
     flat: Mapping[str, object], sections: Mapping[str, object] | None = None
 ) -> dict[str, object]:
-    """Apply flat ``Numerics`` field values to their owning sections, without warning.
+    """Apply flat setting values to their owning ``Numerics`` sections.
 
     For internal lowering of flat vocabularies (profiles, presets, apps);
     returns ``{section_name: section}`` for every section.
@@ -660,7 +673,7 @@ def numerics_sections_from_flat(
 
 
 def numerics_from_flat(flat: Mapping[str, object] | None = None, **kwargs: object) -> "Numerics":
-    """Build :class:`Numerics` from flat field names without a deprecation warning.
+    """Build :class:`Numerics` from flat setting names.
 
     Internal helper for flat vocabularies (profile keys stay flat, #1947).
     ``sampling`` and ``seed`` pass through; other names map onto sections.
@@ -670,17 +683,6 @@ def numerics_from_flat(flat: Mapping[str, object] | None = None, **kwargs: objec
     given = {key: values.pop(key) for key in NUMERICS_SECTIONS if key in values}
     sections: dict[str, Any] = numerics_sections_from_flat(values, given)
     return Numerics(**direct, **sections)
-
-
-def _flat_property(name: str) -> property:
-    section = FLAT_NUMERICS_FIELDS[name]
-
-    def getter(self: "Numerics") -> object:
-        warn_api(f"Numerics.{name}", stacklevel=3)
-        return getattr(getattr(self, section), name)
-
-    getter.__doc__ = f"Deprecated (#1947): read ``Numerics.{section}.{name}``."
-    return property(getter)
 
 
 @_reject_removed_numerics_arguments
@@ -709,10 +711,7 @@ class Numerics:
       historical automatically assigned case seed.
 
     An omitted section takes its defaults. Change one with
-    ``dataclasses.replace(numerics, radiation=...)``. The flat spellings
-    (``Numerics(cxr_chunk=...)``, ``numerics.energy_model``) are deprecated
-    (#1947): they still build an equal value and warn with the section
-    spelling. Channeling-zone numerics belong to
+    ``dataclasses.replace(numerics, radiation=...)``. Channeling-zone numerics belong to
     :class:`pyrite.quantum.ChannelingNumerics`, and models to :class:`Physics`.
     Select ``PYRITE_MC_BACKEND`` before import.
     """
@@ -733,7 +732,6 @@ class Numerics:
         execution: KernelTuning | None = None,
         variance_reduction: VarianceReduction | None = None,
         seed: int | None = None,
-        **legacy: object,
     ) -> None:
         sections: dict[str, object] = {
             "transport": transport,
@@ -745,21 +743,12 @@ class Numerics:
             value = sections[name]
             if value is not None and not isinstance(value, kind):
                 raise TypeError(f"{name} must be a {kind.__name__} or None")
-        if legacy:
-            for key in legacy:
-                if key not in FLAT_NUMERICS_FIELDS:
-                    raise TypeError(f"Numerics() got an unexpected keyword argument {key!r}")
-                warn_api(
-                    f"Numerics({key}=...)",
-                    stacklevel=4,
-                    skip_file_prefixes=_DATACLASSES_FILE,
-                )
-        resolved = numerics_sections_from_flat(legacy, sections)
         object.__setattr__(
             self, "sampling", _implicit_fixed_sampling() if sampling is UNSET else sampling
         )
-        for name, value in resolved.items():
-            object.__setattr__(self, name, value)
+        for name, kind in NUMERICS_SECTIONS.items():
+            value = sections[name]
+            object.__setattr__(self, name, kind() if value is None else value)
         object.__setattr__(self, "seed", seed)
         self.__post_init__()
 
@@ -784,63 +773,6 @@ class Numerics:
                 del flat[key]
         state.update(numerics_sections_from_flat(flat, given))
         self.__dict__.update(state)
-
-    energy_model = _flat_property("energy_model")
-    max_dE_frac = _flat_property("max_dE_frac")
-    cxr_reflections = _flat_property("cxr_reflections")
-    energy_bins = _flat_property("energy_bins")
-    line_resolution = _flat_property("line_resolution")
-    temporal_profile = _flat_property("temporal_profile")
-    transport_core = _flat_property("transport_core")
-    cxr_chunk = _flat_property("cxr_chunk")
-    brem_chunk = _flat_property("brem_chunk")
-    line_roulette = _flat_property("line_roulette")
-    cone_split = _flat_property("cone_split")
-    absorption_pruning = _flat_property("absorption_pruning")
-
-    @property
-    def resolved_transport(self) -> TransportNumerics:
-        """Deprecated (#1947): the same object as :attr:`transport`."""
-        warn_api("Numerics.resolved_transport")
-        return self.transport
-
-    @property
-    def resolved_radiation(self) -> RadiationNumerics:
-        """Deprecated (#1947): the same object as :attr:`radiation`."""
-        warn_api("Numerics.resolved_radiation")
-        return self.radiation
-
-    @property
-    def resolved_execution(self) -> KernelTuning:
-        """Deprecated (#1947): the same object as :attr:`execution`."""
-        warn_api("Numerics.resolved_execution")
-        return self.execution
-
-    @property
-    def kernel_tuning(self) -> KernelTuning:
-        """Deprecated (#1947): the same object as :attr:`execution`."""
-        warn_api("Numerics.kernel_tuning")
-        return self.execution
-
-    def _with(self, spelling: str, **changes: object) -> "Numerics":
-        warn_api(spelling, stacklevel=4)
-        return replace(self, **changes)
-
-    def with_transport(self, value: TransportNumerics) -> "Numerics":
-        """Deprecated (#1947): use ``dataclasses.replace(numerics, transport=...)``."""
-        return self._with("Numerics.with_transport()", transport=value)
-
-    def with_radiation(self, value: RadiationNumerics) -> "Numerics":
-        """Deprecated (#1947): use ``dataclasses.replace(numerics, radiation=...)``."""
-        return self._with("Numerics.with_radiation()", radiation=value)
-
-    def with_execution(self, value: KernelTuning) -> "Numerics":
-        """Deprecated (#1947): use ``dataclasses.replace(numerics, execution=...)``."""
-        return self._with("Numerics.with_execution()", execution=value)
-
-    def with_kernel_tuning(self, value: KernelTuning) -> "Numerics":
-        """Deprecated (#1947): use ``dataclasses.replace(numerics, execution=...)``."""
-        return self._with("Numerics.with_kernel_tuning()", execution=value)
 
     def describe_numerics(self) -> dict[str, dict[str, object]]:
         """Explain each section without material loading or execution.

@@ -9,7 +9,7 @@ import numpy as np
 from scipy.constants import c, electron_mass, elementary_charge
 
 from pyrite import Beam, Numerics, simulate
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.detectors import Detector
 from pyrite.geometry import Footprint, Slab
 
@@ -32,7 +32,7 @@ def calculate(path):
         Detector(observation_angle_deg=135.0),
         numerics=Numerics(
             sampling=FixedSampling(cxr_histories=64, brem_histories=64),
-            cxr_reflections=CxrReflections(n_families=2),
+            radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=2)),
         ),
     )
     return fields, result

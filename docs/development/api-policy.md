@@ -177,8 +177,8 @@ for 0.22.0. The release PR must confirm the actual announcement version and
 recalculate the two-minor window if first shipped in a later minor. `__all__`
 continues to include all historical names for compatibility; `_ROOT_API` records
 the forward contract. `dir(pyrite)` discovers both sets without resolving them. No scientific configuration,
-serialization, or content identity is migrated. `ExecutionConfig` is a
-deprecated alias of `pyrite.config.KernelTuning` (#1947);
+serialization, or content identity is migrated. The
+`ExecutionConfig` alias of `pyrite.config.KernelTuning` was removed in 0.43.0 (#1947);
 `PhotonTransport` remains experimental even when accessed through
 `pyrite.config`.
 
@@ -218,8 +218,7 @@ scene field extraction is tracked in
 and follows the #680 composition RFC, in coordination with observation
 ownership (#703) and quantum setup (#704), without blocking established
 domain-import migrations.
-`ExecutionConfig` remains importable at root as a deprecated alias of
-`KernelTuning` (#1947) until its removal; curation does not introduce a simulation request type or endorse a
+Curation does not introduce a simulation request type or endorse a
 future composition model.
 
 ## Choose an interface by responsibility

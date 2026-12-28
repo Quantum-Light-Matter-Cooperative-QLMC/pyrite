@@ -70,7 +70,7 @@ The previous RFC predated work already present on the audit base:
   retaining the historical count/`Precision` interface and serialization.
 - `TransportNumerics`, `RadiationNumerics` and `KernelTuning` provide typed
   sections under `pyrite.config`; `Numerics` lowers them through legacy fields.
-  `KernelTuning` is the same class as the supported `ExecutionConfig` name.
+  `KernelTuning` replaced the `ExecutionConfig` name, removed in 0.43.0.
 - `QuantumSetup` and `Beam.state` already have supported planar adapters and
   compatibility tests. General quantum production support remains bounded.
 - `Scene` keeps physics, numerics, quantum setup and acquisition as

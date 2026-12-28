@@ -7,7 +7,7 @@ from matplotlib.colors import LogNorm
 
 from pyrite import Beam, Numerics
 from pyrite.beams import PointBunch, PointSpot
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.geometry import Footprint, Slab
 from pyrite.radiation import directional_source
 
@@ -22,7 +22,7 @@ def calculate():
         energy_eV=np.linspace(100, 2_000, 513),
         numerics=Numerics(
             sampling=FixedSampling(cxr_histories=2**12, brem_histories=2**12),
-            cxr_reflections=CxrReflections(n_families=1),
+            radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=1)),
         ),
         seed=1,
     )

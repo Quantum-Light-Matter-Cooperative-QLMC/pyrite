@@ -6,8 +6,6 @@ import subprocess
 import sys
 from dataclasses import fields, replace
 
-import pytest
-
 import pyrite as pr
 import pyrite.config as cfg
 from pyrite._config_policy import (
@@ -18,6 +16,7 @@ from pyrite._config_policy import (
     PHYSICS_FIELD_OWNERS,
     SAMPLING_CONVERGENCE,
 )
+from pyrite._numerics import numerics_from_flat
 from pyrite.campaign.lowering import build_case
 from pyrite.campaign.profiles import case_content_key
 from pyrite.config import FixedSampling
@@ -50,20 +49,17 @@ def test_exhaustive_field_ownership_does_not_drift():
     }
 
 
-def test_kernel_tuning_alias_and_mirrored_case_identity():
-    with pytest.warns(DeprecationWarning, match=r"pyrite\.config\.KernelTuning"):
-        assert cfg.ExecutionConfig is cfg.KernelTuning
+def test_kernel_tuning_binding_and_flat_lowering_case_identity():
     assert cfg.KernelTuning is pr.KernelTuning
     kernel = cfg.KernelTuning(transport_core="per-electron", cxr_chunk=7, brem_chunk=3)
     assert type(kernel).__name__ == "KernelTuning"
     assert pickle.loads(pickle.dumps(kernel)) == kernel
-    with pytest.warns(DeprecationWarning, match="KernelTuning"):
-        old = cfg.Numerics(
-            sampling=FixedSampling(cxr_histories=31, brem_histories=17),
-            transport_core="per-electron",
-            cxr_chunk=7,
-            brem_chunk=3,
-        )
+    old = numerics_from_flat(
+        sampling=FixedSampling(cxr_histories=31, brem_histories=17),
+        transport_core="per-electron",
+        cxr_chunk=7,
+        brem_chunk=3,
+    )
     new = cfg.Numerics(
         sampling=FixedSampling(cxr_histories=31, brem_histories=17), execution=kernel
     )

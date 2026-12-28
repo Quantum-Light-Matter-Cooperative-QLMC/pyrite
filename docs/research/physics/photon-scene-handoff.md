@@ -43,7 +43,7 @@ from pyrite.photon_transport import simulate_photon_continuum
 # - a physical, unpixelated PlanarDetector (ideal response)
 # - Physics(brem_source="mc", bremsstrahlung_model="bremslib",
 #           radiative_model="bremslib-soft-hard", radiative_cutoff_eV=1000)
-# - Numerics(energy_model="midpoint")
+# - Numerics(transport=TransportNumerics(energy_model="midpoint"))
 # - CPU backend selected *before importing pyrite*:
 #   PYRITE_MC_BACKEND=cpu
 observation = simulate_photon_continuum(

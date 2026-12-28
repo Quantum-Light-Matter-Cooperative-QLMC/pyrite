@@ -61,12 +61,12 @@ for intrinsic PXR/CBS polarization at one scalar observation direction. The
 example uses a fixed set of four reflection families. See the
 [result fields](results.md#intrinsic-cxr-polarization) for the units and frame.
 
-The flat spellings `Numerics(cxr_chunk=...)` and `numerics.cxr_chunk`, the
-`resolved_*` and `kernel_tuning` read views, and the `with_transport`,
-`with_radiation`, `with_execution` and `with_kernel_tuning` helpers are
-deprecated since 0.41.0 and removed in 0.43.0. They still build an equal
-`Numerics` and warn with the section spelling; a flat argument overrides that
-field of a section passed alongside it.
+`Numerics` takes only these sections, `sampling` and `seed`. The flat spellings
+(`Numerics(cxr_chunk=...)`, `numerics.cxr_chunk`), the `resolved_transport`,
+`resolved_radiation`, `resolved_execution` and `kernel_tuning` views, and the
+`with_transport`, `with_radiation`, `with_execution` and `with_kernel_tuning`
+helpers were removed in 0.43.0. A removed argument raises `TypeError` naming its
+section.
 
 ```{eval-rst}
 .. autosummary::
@@ -179,19 +179,4 @@ control, leave the grid bitwise unchanged and never enter case identity.
    :nosignatures:
 
    pyrite.config.TransportKernelTuning
-```
-
-## Compatibility kernel controls
-
-`ExecutionConfig` is a deprecated alias of `pyrite.config.KernelTuning`
-(#1947): `pyrite.ExecutionConfig` and `pyrite.config.ExecutionConfig` warn and
-are removed in 0.43.0. Executor scheduling belongs to [execution](execution.md).
-
-```{eval-rst}
-.. autosummary::
-   :toctree: ../../_autosummary
-   :template: autosummary/public-alias.rst
-   :nosignatures:
-
-   pyrite.ExecutionConfig
 ```

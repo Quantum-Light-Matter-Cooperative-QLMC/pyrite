@@ -52,7 +52,6 @@ def test_root_exports_stay_frozen() -> None:
         "Beam",
         "Physics",
         "PhotonTransport",
-        "ExecutionConfig",
         "KernelTuning",
         "Channeling",
         "ChannelingNumerics",

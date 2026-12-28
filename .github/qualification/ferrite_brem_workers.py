@@ -58,7 +58,7 @@ def _silicon_workload():
 
     import pyrite as pr
     from pyrite import api
-    from pyrite.config import FixedSampling
+    from pyrite.config import FixedSampling, RadiationNumerics, TransportNumerics
     from pyrite.detectors import EnergyBins
     from pyrite.montecarlo.runner import run_case
     from pyrite.montecarlo.runner.case_tables import case_table_markers
@@ -80,11 +80,13 @@ def _silicon_workload():
     case = api.build_case(
         scene,
         pr.Numerics(
-            energy_model="midpoint",
+            transport=TransportNumerics(energy_model="midpoint"),
             sampling=FixedSampling(64, 64),
             seed=1469,
-            energy_bins=EnergyBins(
-                cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, 24)
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins(
+                    cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, 24)
+                )
             ),
         ),
     )
