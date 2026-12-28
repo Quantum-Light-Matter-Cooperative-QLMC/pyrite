@@ -60,8 +60,8 @@ Declared approximations and validity limits:
 - Independent single-vacancy rates: no multiple-vacancy shifts, rate changes, or satellites.
 - M and N lines absent from xraydb use calculated EADL energies, which can differ from measured values by tens of eV and carry no multiplet splitting.
 - Secondary fluorescence: the escape factor is a pure sink, so an absorbed characteristic photon does not re-emit.
-- EADL's L3 branch shape for 3d metals puts Lℓ/Lα1 at 1--3, against about 0.1 in xraydb; 3d-metal L-line ratios are not claimed.
-- EADL and Elam (xraydb) disagree on radiative yields and Coster--Kronig branching; the default uses EADL throughout, and `fluorescence_yields="elam"` rescales only the radiative/nonradiative split.
+- Measured Fe and Ni L$\ell$/L$\alpha$ and L$\eta$/L$\beta_1$ reverse the predicted ordering. Cu and Ni metals also exhibit much larger L2 to L3 transfer. Quantitative L-line ratios in 3d metals are outside the [validated range](#cascade-and-measured-line-comparisons).
+- `fluorescence_yields="eadl"` remains the default. `"elam"` rescales the radiative and nonradiative totals while preserving each branch shape. Absolute Au L production also depends strongly on the primary ionization model.
 
 Characteristic emission uses the bremsstrahlung electron population and its default 1 keV transport cutoff, rather than the PXR/CBS population's default 5 keV cutoff. This preserves more low-energy ionization path while sharing the same trajectories as the rest of a case. The stopping/scattering model is not validated below 1 keV, so characteristic scoring resolves an omitted cutoff to 1 keV and rejects `E_cut_brem_keV < 1`. Low-binding-energy vacancy production below that floor is omitted. The 50 eV relaxation cutoff bounds atomic relaxation and does not override the electron transport-validity boundary. Cascade M and N lines below 1 keV from parents ionized above the floor do not validate sub-keV transport.
 
@@ -274,11 +274,11 @@ Checks built from data or algebra the implementation does not use for its own re
 - **Probability.** Each decay row of $D^a$ sums to $\omega_i+2(1-\omega_i)$: one hole consumed, one or two created.
 - **Energy.** The budget identity closes within $5\times10^{-6}$ relative for C, Si, Cu and Au K and for Cu and Au L primaries. The transition-energy defect is below 1.5% of $B_p$ for these cases (corrected after the independent verification below: the bound holds for all K primaries, while L primaries reach about 6%). Cu K emits 3521.7 eV of photons per 8986 eV hole, consistent with $\omega_K\approx0.43$.
 - **Limits.** A cutoff above every binding energy gives $V=\mathbb{1}$. A 1.2 keV cutoff in Cu removes every L-origin line and leaves K lines at their per-decay EADL probabilities.
-- **Source disagreement recorded, not reconciled.** EADL/Elam $\omega$ ranges over 0.87--1.20 for K and 0.47--2.0 for L subshells above 200 eV from about Ti up; lighter elements reach 7.2 (S L1), as found by the independent verification below. Cu Coster--Kronig is $f_{12}=0.240$, $f_{13}=0.572$ and $f_{23}=0.009$ in EADL, against 0.30, 0.681 (total) and 0.47 in xraydb's Elam tables. Resolving which is right needs measured L-line intensity ratios. This is the main open physics question for L spectra.
+- **Source disagreement recorded, not reconciled.** EADL/Elam $\omega$ ranges over 0.87--1.20 for K and 0.47--2.0 for L subshells above 200 eV from about Ti up; lighter elements reach 7.2 (S L1), as found by the independent verification below. Cu Coster--Kronig is $f_{12}=0.240$, $f_{13}=0.572$ and $f_{23}=0.009$ in EADL, against 0.30, 0.54 and 0.47 in xraydb's Elam tables. These are direct coefficients. See the [metal measurements](#what-the-metal-measurements-distinguish) for the transfer convention and its limits.
 
 The marker moves to `...-eadl-cascade-eadl-yields-lorentzian-segment-escape-v7` and now includes the EADL checksum prefix. Shipped profile digest pins in `tests/materials/test_profiles.py` were re-minted for the identity fork.
 
-Still pending: comparison of K, L and M cascade spectra against an independent cascade implementation (PENELOPE `pdrelax`, Geant4 G4EMLOW `fluor/`, or EGSnrc) for a low-, mid- and high-Z element, and fresh-context source-to-code validation of {eq}`eq-characteristic-eadl-cascade` and the ENDF MF=28 field mapping. This is an implementation-context review only; the ledger row stays `filtered` and no human sign-off is claimed.
+At this implementation review the ledger row was `filtered`. The following independent reviews cover the source mapping and cascade, followed by [comparisons with external tables and measurements](#cascade-and-measured-line-comparisons).
 
 ## Independent verification of the issue #91 EADL cascade, 2026-09-27
 
@@ -381,11 +381,11 @@ Minor, not a defect:
 - **Filters**: units pass; limits pass ($V=\mathbb 1$; exact nilpotent substitution); signs and conventions pass.
 - **Re-derivation**: matches for the field map, $D$, $V$, $Y$, the budget identity and the Elam rescale. The difference is in declared bounds: the transition-energy defect bound for L primaries, where the first failing case is K L$_1$ at 381 eV with 5.96% against the 1.5% declared.
 - **Verdict**: `rederived` for the cascade equations and their code. Documentation discrepancies 1--3 and the missing branch-shape limit need text fixes; none changes a computed number.
-- **Suggested ledger change (human applies)**: change the status from `filtered` to `rederived` only after the defect-bound sentence is corrected to K < 1.5% and L up to about 6%, and the L-$\omega$ range is scoped to Z ≳ 22. Also record the independent MF=28 and cascade verification and remove "fresh-context source-to-code verification of the cascade are pending" from Notes. Comparison against PENELOPE/Geant4/EGSnrc and measured L-line ratios remains pending. No sign-off.
+- **Suggested ledger change (human applies)**: change the status from `filtered` to `rederived` only after the defect-bound sentence is corrected to K < 1.5% and L up to about 6%, and the L-$\omega$ range is scoped to Z ≳ 22. Also record the independent MF=28 and cascade verification and remove "fresh-context source-to-code verification of the cascade are pending" from Notes. The [reference and measurement comparisons](#cascade-and-measured-line-comparisons) followed in #196. No sign-off.
 
 ## Independent-implementation comparison against xraylib, 2026-09-27
 
-`checks/xraylib_cascade_oracle.py` compares the `v7` cascade with xraylib 4.3.0's Kissel full cascade (`CS_FluorShell_Kissel_Cascade`, `CS_FluorLine_Kissel_Cascade`), which is pinned in the `oracle` dependency group. Run it with `uv run --group oracle python checks/xraylib_cascade_oracle.py`; the record is `check-records/xraylib_cascade_oracle.jsonl` at revision `9aa69796`.
+`checks/xraylib_cascade_oracle.py` compares the `v7` cascade with xraylib 4.3.0's Kissel full cascade (`CS_FluorShell_Kissel_Cascade`, `CS_FluorLine_Kissel_Cascade`), which is pinned in the `oracle` dependency group. Run it with `pixi run --locked python checks/xraylib_cascade_oracle.py`; the record is `check-records/xraylib_cascade_oracle.jsonl` at revision `9aa69796`.
 
 **What is independent.** xraylib's cascade code is separate from PyRITE's. It propagates K to L, K and L to M, and L and M Coster--Kronig vacancies through M5 using precomputed per-element constants. Its fluorescence yields, Coster--Kronig probabilities and radiative rates come from Krause-based compilations. Its nonradiative topology is EADL97, an earlier release of the library PyRITE packages. The comparison is therefore independent evidence for the implementation — the $D$ assembly, the $V$ solve and the join to lines — but only partial evidence for the EADL data. It is not the PENELOPE, Geant4 or EGSnrc comparison that the checklist names.
 
@@ -424,14 +424,276 @@ The reported lines, with the EADL and `elam` ratios to xraylib, and their causes
 
 **Verdict.** Every gated check passes. The cascade propagation agrees with an independent implementation for K, L and M primaries in a low-Z (Si), a mid-Z (Cu) and a high-Z (Au) element. This covers K-fed L, L-fed M and Coster--Kronig transfer, and the differences follow the recorded Coster--Kronig disagreement. Line-level differences outside the gates are all attributable to the recorded EADL-versus-Krause yield and branch-shape disagreements. The `elam` option removes most of the total-yield component but not the branch shape.
 
-Still open:
+## Cascade and measured line comparisons
 
-- a comparison against PENELOPE `pdrelax`, Geant4 or EGSnrc, with nonradiative topology that is not EADL-derived and with transport-level spectra;
-- measured L-line intensity ratios, which alone can settle the Coster--Kronig question and the 3d-metal L branch shape.
+**Decision for #196 (2026-12-28).** Keep `fluorescence_yields="eadl"`.
+Measured Fe and Ni spectra disagree with the calculated ordering of the
+L lines. Metal Cu and Ni have much stronger Coster–Kronig (CK) transfer
+than either PyRITE option gives. The closer fluorescence yield depends
+on the subshell. Rescaling yields cannot change a ratio within one
+emitting subshell or open a missing Auger channel. Quantitative 3d-metal
+L ratios remain outside the model's validity.
 
-Both are tracked in #196.
+### Reproduction and scope
 
-No ledger status change is suggested, and no sign-off is claimed.
+{source}`checks/relaxation_references.py` prints photon counts per primary
+vacancy, conditional Auger probabilities and measured line comparisons.
+It checks SHA-256 before reading the three external tables. Download
+them to a working directory only. The calculation uses the installed
+`eadl` and `eedl` datasets. Omit `--bote-salvat` to skip the optional
+`bote-salvat` ionization control. Install missing PyRITE datasets with
+`pixi run --locked pyrite tables fetch NAME`.
+
+```bash
+mkdir -p scratch/reference
+curl -fsSL https://raw.githubusercontent.com/PenRed/PenRed/72961f648a90c99463e889656b0f20abcf5c4bf3/dataBases/penmaterials/pdfiles/pdrelax.p11 \
+  -o scratch/reference/pdrelax.p11
+curl -fsSL https://datahub.polen.fccn.pt/api/access/datafile/295 \
+  -o scratch/reference/Cu_spectrum_diagram.txt
+curl -fsSL https://datahub.polen.fccn.pt/api/access/datafile/296 \
+  -o scratch/reference/Cu_spectrum_auger.txt
+pixi run --locked python checks/relaxation_references.py scratch/reference --bote-salvat
+```
+
+Exit 0 means the report ran, 2 means an input is missing. Differences
+between physical models have no pass threshold. These are source spectra
+before transport, attenuation, broadening and detector response.
+
+### Photons per primary vacancy
+
+Condition on the first transition $t$ of a hole in $i$. Let $H_t$ be
+the multiset of daughter holes and $r_{tb}$ indicate a photon in band
+$b$ above 50 eV. For independent single-hole decays the expectation is
+
+$$
+Y_{ib}=\sum_t p_{it}\left(r_{tb}+\sum_{j\in H_t}Y_{jb}\right).
+$$
+
+Count both daughters of an Auger event even when they share a subshell.
+Only the photon term has an emission-energy cut. A terminal daughter
+contributes zero. Removing all daughter decays leaves direct emission.
+For printed weights $w_{it}$, form $s_i=\sum_t w_{it}$, the weighted
+daughter counts $H$ and the weighted direct photon counts $P$.
+`reference_spectrum` solves $(\operatorname{diag}(s)-H)Y=P$.
+It rejects a row with $\lvert s_i-1\rvert>10^{-5}$, allowing for six
+significant digits. This also sums returns to the same grouped orbital.
+PyRITE supplies `line_yield_per_vacancy` at the same cutoff.
+There is no ionization or solid-angle factor in this comparison.
+
+**PENELOPE.** PenRed's [material writer, RELAXW](https://github.com/PenRed/PenRed/blob/72961f648a90c99463e889656b0f20abcf5c4bf3/src/kernel/dataBases/penMaterials/source/materialCreator.cpp#L3266-L3288)
+identifies `pdrelax.p11` as EADL with revised X-ray energies from
+Deslattes et al. (K, L) and Burr (M). Read $Z,i,j,k,w,E$ with $E$ in eV,
+$k=0$ for radiative transitions and shell 30 for an unresolved outer hole.
+The table supplies a comparison of spectra with **shared nonradiative
+data**. This calculation uses the tabulated transitions directly, without
+running the PENELOPE transport code. The [binding energies](https://github.com/PenRed/PenRed/blob/72961f648a90c99463e889656b0f20abcf5c4bf3/dataBases/penmaterials/pdfiles/pdatconf.p14)
+leave four active K/L/M parents in Si, seven in Cu and nine in Au.
+Si M holes are terminal (M1 binds at 13.46 eV). N and higher shells
+cannot feed the three scored shells.
+
+Selected integrated bands follow. The report includes every active
+primary, all K/L/M totals and the overlapping K$\alpha$, $2p$–$3d$,
+$2p$–$3s$ and M$\gamma$ subsets.
+
+| Primary | Photon band | `pdrelax` | PyRITE |
+| --- | --- | ---: | ---: |
+| Si K | K$\alpha$ | 0.0476843 | 0.0476843 |
+| Si L1 | L | 0.00001657 | 0.00006064 |
+| Cu K | L | 0.0120491 | 0.0125395 |
+| Cu L1 | L | 0.0070936 | 0.0091373 |
+| Cu M1 | M | 0 | 0.00001692 |
+| Au K | L | 0.287153 | 0.287317 |
+| Au L1 | M | 0.0552171 | 0.0573354 |
+| Au M1 | M | 0.0265771 | 0.0296179 |
+| Au M3 | M$\gamma$ | 0.00472619 | 0.00472619 |
+
+The largest relative differences involve daughter identities. The
+`30,30` rows for Si L1, Cu M1 and Cu L2 carry probabilities 0.974281,
+0.865050 and 0.00894776 at 31.10, 32.83 and 13.93 eV respectively.
+They end those branches in this reference. EADL2025 retains resolved
+daughters, so even a low-energy CK electron can leave a radiating
+vacancy. Shared rates explain why the Au M3–N5 agreement cannot resolve
+the M$\gamma$ discrepancy with xraylib.
+
+### Independent nonradiative data
+
+**Cu.** [Guerra et al., POLEN DataHub, *Cuper*, v1.1](https://doi.org/10.57979/BZA2WF)
+provide independent ab initio MCDFGME diagram and Auger transitions.
+In the [Dataset Guide, Eq. (7), pp. 3–4](https://datahub.polen.fccn.pt/api/access/datafile/301),
+the initial level $a$ in configuration $i$ contributes weight
+
+$$
+p_{af}=\frac{2J_a+1}{\sum_{a'\in i}(2J_{a'}+1)}
+       \frac{\Gamma_{af}}{\Gamma_a^{\mathrm R}+\Gamma_a^{\mathrm{NR}}}.
+$$
+
+Column 15 already includes both factors at unit population. Column 16
+is energy weighted. Retain $1s,2s,2p,3s,3p$ and statistically repopulate
+each daughter orbital, including the $2p\to 2p+4s$ return with weight
+0.00059128. PyRITE mixes only the initial $p_{1/2}:p_{3/2}$ holes in
+the multiplicity ratio $2:4$ and resolves subsequent decays. This tests
+orbital sums and cannot identify fine-structure CK coefficients.
+
+| Cu primary | Photon band | MCDFGME | PyRITE |
+| --- | --- | ---: | ---: |
+| $1s$ | K | 0.453446 | 0.433812 |
+| $1s$ | L | 0.0128652 | 0.0125395 |
+| $1s$ | M | 0.00007254 | 0.00003182 |
+| $2p$ | $2p$–$3d$ | 0.0087331 | 0.0043849 |
+| $2p$ | $2p$–$3s$ | 0.0005338 | 0.0044571 |
+| $3p$ | M | 0.00004407 | 0.00001961 |
+
+The similar L total per K hole conceals opposite $2p$ branch ordering.
+Isolate the Auger topology by dividing KLL event weight by all K Auger
+weight, then conditioning the $2s^2,2s2p,2p^2$ pair counts on KLL alone.
+An unordered pair counts once. This divides out the K fluorescence yield.
+
+| Element and source | $P(\mathrm{KLL}\mid\mathrm{K\ Auger})$ | $ss$ | $sp$ | $pp$ |
+| --- | ---: | ---: | ---: | ---: |
+| Cu MCDFGME | 0.80930 | 0.09340 | 0.27753 | 0.62907 |
+| Cu PyRITE | 0.79113 | 0.08675 | 0.26796 | 0.64529 |
+| Si EGS5 | 1 | 0.25230 | 0.45110 | 0.29660 |
+| Si PyRITE | 0.92964 | 0.08456 | 0.26709 | 0.64835 |
+
+**Si.** [EGS5 Table 2.6, p. 130](https://rcwww.kek.jp/research/egs/egs5_manual/slac730-160113.pdf#page=146)
+and the [241010 source](https://rcwww.kek.jp/research/egs/egs5_source/egs5.241010.tar.gz)
+trace Si KLL intensities to [Asaad (1963), Table 1](https://doi.org/10.1016/0029-5582(63)90034-8).
+`egs5_kauger.f` samples the cumulative probabilities
+$F_j=$ `DFKAUG(j,14)` from `egs5_block_data_atom.f` given K Auger decay.
+The first six channels exhaust the distribution by construction.
+The three fractions are $(F_1,F_3-F_1,F_6-F_3)/F_6$.
+The absence of KLM and KMM in that Si model limits the comparison.
+
+**Au.** [Carreras et al. (2020), Sec. IV B and Table III](https://www.famaf.unc.edu.ar/~gcas/papers/pra2020.pdf#page=7)
+give a separate theoretical M-shell check. Use only the Au row [43],
+Kaur and Mittal's fit to McGuire, for both the direct transfers
+$c_{ij}$ ($S_{ij}$ and $f_{45}$) and the fluorescence yields.
+The Perkins row [38] shares EADL ancestry. Starting with one M hole
+$p$ and no K or L primaries, propagate visits through M1 to M5,
+
+$$
+v_{pj}=\delta_{pj}+\sum_{i<j}v_{pi}c_{ij},\qquad
+Y_{pj}=v_{pj}\omega_{M_j}\quad(j=3,4,5).
+$$
+
+Zero transfer leaves only the primary fluorescence. Per M1 vacancy,
+M3, M4 and M5 emit respectively 0.002563, 0.006446 and 0.015545 photons
+in [43] against 0.004635, 0.005845 and 0.014994 in PyRITE. Compare
+emitting subshells before merging the two origins of M$\zeta$. All
+three emit above 50 eV in PyRITE. These totals cannot validate an
+individual M$\gamma$ rate.
+
+### What the metal measurements distinguish
+
+For primary populations $q_p$, let $h_i=\sum_p q_p V_{pi}$ be visits
+to subshell $i$. A line with conditional radiative fraction $b_{i\ell}$
+has integrated production $h_i\omega_i b_{i\ell}$. For lines from one
+subshell, $h_i$ and $\omega_i$ cancel from a ratio with nonzero denominator.
+Here L$\alpha$ always sums $\alpha_1$ and $\alpha_2$. The label `Ln`
+means L$\eta$ (L2–M1). The `xraydb` rows use the database's own line
+fractions or CK probabilities, distinct from PyRITE's `elam` yield option.
+
+**Fe and Ni branching.** [Sepúlveda et al. (2017), Table 2, p. 389](https://www.famaf.unc.edu.ar/~gcas/papers/jaas2017.pdf#page=5)
+fit diagram lines in bulk metals under 5 keV electron excitation at
+40° takeoff. Use the measured column with differential absorption and
+satellite separation. The spectrometer calibration uses Scofield rates
+and the statistical errors hold the fit model fixed (Eqs. 4, 6–9).
+The entries below are ratios of the fitted probabilities, for example
+$0.1795/0.821$ for Fe L$\ell$/L$\alpha$.
+
+| Metal | Source | L$\ell$/L$\alpha$ (L3) | L$\eta$/L$\beta_1$ (L2) |
+| --- | --- | ---: | ---: |
+| Fe | Measured | 0.21864 | 0.11667 |
+| Fe | PyRITE, either yield | 2.68499 | 2.87996 |
+| Fe | xraydb | 0.10992 | 0.08022 |
+| Ni | Measured | 0.13636 | 0.09022 |
+| Ni | PyRITE, either yield | 1.36474 | 1.45866 |
+| Ni | xraydb | 0.08111 | 0.07356 |
+
+PyRITE puts the $3s$ line above the $3d$ group in both subshells of both
+metals. The data put it below. The xraydb fractions give the observed
+ordering but underestimate all four ratios.
+
+**CK transfer and fluorescence.** Sum the nonradiative L2 branches
+that create an L3 hole to obtain $f_{23}$. Count each event once.
+A radiative L2–L3 transition contributes to total transfer $D_{23}$ only.
+Rescaling multiplies $f_{23}$ by $(1-\omega'_2)/\sum p_{\rm Auger,2}$.
+For Cu only L2–L3N1 contributes to EADL $f_{23}$. The L2–L3M4,5 channel can
+open in the metal. [Krause (1979), Sections 5.3, 7 and Tables 1–3](https://srd.nist.gov/jpcrdreprint/1.555594.pdf#page=8)
+distinguishes condensed Cu $(f_{23},\omega_2)=(0.47,0.0057)$ from
+free atoms $(0.028,0.010)$. Compare direct CK values consistently.
+The historical xraydb $0.681$ for Cu L1 to L3 includes the indirect
+path $0.54+0.30\times0.47$, with direct $f_{13}=0.54$.
+
+| Quantity | Metal measurement | `eadl` | `elam` | xraydb |
+| --- | ---: | ---: | ---: | ---: |
+| Cu $f_{23}$ | $0.8\pm0.1$ | 0.008948 | 0.008980 | 0.47 |
+| Ni $f_{23}$ | 0.66(10) | 0.01367 | 0.01370 | 0.45 |
+| Ni $\omega_2$ | 0.0033(3) | 0.00780 | 0.0051 | 0.0051 |
+| Ni $\omega_3$ | 0.0067(4) | 0.00750 | 0.0093 | 0.0093 |
+
+[Sorensen et al. (1991), Eq. (1) and Table IV](https://doi.org/10.1103/PhysRevA.44.350)
+infer Cu transfer from the excess L3 Auger signal above the L2 edge,
+corrected for the primary photoionization ratio.
+[Guerra et al. (2018), Eqs. (11)–(15) and Tables II–III](https://research.unl.pt/ws/portalfiles/portal/12440871/PhysRevA_97_042501.pdf#page=7)
+measure fluorescence and transmission in a 500 nm Ni foil, summing
+diagram and satellite emission. The condensed-matter CK estimates are
+closer for both metals but still low. Elam is closer for Ni $\omega_2$
+and EADL for $\omega_3$.
+
+**Cu emission.** [Magnuson et al. (1997), Section III and text by Table I](https://doi.org/10.1103/PhysRevB.56.12238)
+report integrated $3d\to2p$ L3/L2 ratios 4.48 for the main bands and
+4.64 including satellites at 1088.5 eV photon excitation below L1.
+Use the stated ratios, since the table rounds the intensities.
+With statistical L3:L2 primary holes $2:1$, let $a$ and $b$ be the
+unconditional L$\alpha$ and L$\beta_1$ probabilities per L3 and L2
+decay respectively. A direct proxy is $2a/b$. Assigning every fed L3
+hole the same diagram spectrum gives $(2+D_{23})a/b$. They coincide
+without transfer. The pairs are 1.961 and 1.970 (`eadl`), 3.964 and
+3.982 (`elam`), and 3.855 and 4.761 (xraydb, using $f_{23}$ for transfer).
+PyRITE omits spectator holes and satellites. The closer `elam` result
+does not isolate a yield or establish the missing metal channel.
+
+**Gold.** [Barros et al. (2015), Eqs. (4), (7)–(13), Table 4 and Fig. 6](https://repositorio.usp.br/directbitstream/64528f0f-83f2-42eb-bddf-418fabe17e6b/Barros_2015_J._Phys._B__At._Mol._Opt._Phys._48_175201.pdf#page=8)
+give thin-film production cross sections at eight electron energies
+from 51.07 to 100.43 keV. Compare $\sum_p\sigma_pY_{p\ell}$, converting
+keV to eV and cm² to barns. L$\gamma$ sums $\gamma_{1,2,3}$.
+The unresolved L$\beta$ group cannot stand in for L$\beta_1$.
+The ratios share normalization and fit parameters. Their covariance
+is unavailable, and the isotropic inference at 120° may be affected by
+L3 alignment. The ranges below span central values across energies.
+
+| Source | L$\alpha$ at 51.07 keV (b) | L$\ell$/L$\alpha$ | L$\gamma$/L$\alpha$ | L$\eta$/L$\alpha$ |
+| --- | ---: | ---: | ---: | ---: |
+| Measured | 187(24) | 0.04903–0.05722 | 0.09836–0.10544 | 0.01011–0.01421 |
+| EADL, EEDL | 93.82 | 0.05858 | 0.09065–0.09261 | 0.01050–0.01072 |
+| Elam rescale, EEDL | 94.09 | 0.05858 | 0.08836–0.09046 | 0.00963–0.00983 |
+| EADL, Bote–Salvat | 172.53 | 0.05858 | 0.08754–0.09098 | 0.01011–0.01048 |
+
+For L1 alone, $\gamma_2/\gamma_3$ (L1–N2 over L1–N3) is 0.80462
+for all three calculations. The blue marker centres in Fig. 6(b),
+read on the linear 0–2.5 axis and rounded to 0.01, span about 0.25–1.95
+with plotted half-widths about 0.21–0.75. Several intervals miss the
+prediction. This tests branching only. For absolute L$\alpha$, changing
+[primary ionization](bote-salvat-ionization-backend.md) has a much
+larger effect than switching yields. These data establish neither a
+global yield preference nor absolute accuracy for Au.
+
+### Independent verification of the comparison
+
+Two fresh-context derivations preceded inspection of the comparison code.
+The unit, limiting-case, sign, normalization and line-assignment checks
+pass. A reverse recurrence using the source tables and a separate fixed-column
+MF=28 reader, explicit gold paths and cumulative Si probabilities reproduce
+396 spectral and Auger values within $7\times10^{-16}$ absolute.
+An independent MF=23 and MF=28 calculation with xraydb database queries
+reproduces the measurement comparisons to $10^{-12}$ relative arithmetic
+precision. The optional control uses the Bote–Salvat primary cross sections
+as inputs. Independent readings of Fig. 6(b) agree to the displayed precision.
+{source}`tests/checks/test_relaxation_references.py` covers daughter
+counting, energy cuts, source columns, line grouping and ratio limits.
+These tolerances check arithmetic only. The `characteristic-radiation`
+claim stays `rederived` with the empirical limitations above.
 
 ## Assembly escape
 
