@@ -291,18 +291,65 @@ grid and continuum share agreed within each pair.
 Both whole-profile gains fell below 1.5×. Both arms failed the variance
 of variance guard on both seeds. The bin errors compare paired spectra
 relative to the analog peak. They cannot establish precision in weak bins.
-The 5 MeV measured-grid warm-up failed truncation, leaving that comparison
-open. In a separate uniform original-history thinning experiment, peak
+The original 5 MeV measured-grid warm-up failed truncation. The later
+5 MeV run below used a separate warm-up that reached the grid ceiling.
+In a separate uniform original-history thinning experiment, peak
 heights fluctuated by 17–59% despite small integrated-yield differences.
 Neither result supports default thinning.
+
+#### Measured-grid MoS₂ at 5 MeV
+
+Jobs 26044 and 26048 at `a62b19ed8a0e` timed the 1 mm MoS₂ target
+with 15° tilt, 45° aperture and 256 primaries in FP64. Both ran analog
+first, then roulette, on seed 13. Each arm had a discarded warm-up of
+eight histories on the RTX 5080 (seed 14) or four on the Radeon 8060S
+(seed 19, host HIP 7.1). The pilot used 16 histories, with keep fraction
+and floor both 0.25. Both arms used the automatic reducer. Each FOM
+gain compares estimated whole-profile mass variance times elapsed time,
+analog over roulette. Scoring includes the mass screen. The whole case
+also includes transport, selection and continuum scoring.
+
+| Job / device | Scoring (s), analog / roulette | Wall (s), analog / roulette | Scoring / whole-case FOM gain | Peak-scaled bin error q50 / q95, CXR alone |
+|---|---:|---:|---:|---:|
+| 26044 / RTX 5080 | 7334 / 6781 | 7782 / 7253 | 1.081× / 1.073× | 8.26e-10 / 0.000550 |
+| 26048 / Radeon 8060S | 13329 / 10403 | 14344 / 11424 | 1.281× / 1.256× | 8.08e-10 / 0.000550 |
+
+Both arms selected the same 26,276 reflections. The net and line-only
+tail fractions were 0.000430 and 0.00765, below their respective
+limits of 0.001 and 0.01. The grid had 329,788 nodes from 50 to
+966,200 eV. At the ceiling, both arms warned that the upper tail bound
+of 0.000253 exceeded 0.0001. This bound does not measure lost yield.
+The continuum, characteristic spectrum and diffracted bremsstrahlung
+(DBR) matched within each pair. Across devices, the largest CXR
+difference in either arm was below 2.7e-9 of the corresponding CUDA
+peak. The two devices replayed one draw, so they count as one seed.
+
+The screen reproduced the grid, primary masses and decisions from job
+25582. Roulette scored 167 primaries and 3,063,259 of 4,467,927 rows.
+Both mass RSEs rounded to 25.03%. Analog and weighted scores gave
+$\mathrm{VOV}+1/N$ of 0.217731 and 0.217728, well above 0.01.
+Neither device reached 1.5×. These results apply only at this count.
+
+The in-axis CXR yield increased by 0.0195% and the centroid moved from
+206.226 to 206.180 keV. The highest CXR bin moved from 19.461 to
+18.991 keV, its height decreased by 0.317% and the FWHM increased
+from 9.313 to 9.344 keV.
+The largest absolute difference, at 8.442 keV, was 10.88% of the
+analog CXR peak. At 3.536 keV the bin changed by 57.7% of its own
+analog density. In the combined spectrum DBR supplied 81.9% of the
+analog peak at 7.871 keV. The combined peak stayed there and the
+peak-scaled q50 / q95 fell to 4.53e-10 / 0.000301 on CUDA and
+4.43e-10 / 0.000301 on ROCm. These are absolute differences across
+bins for one draw. Estimating standard errors across seeds requires
+independent pairs.
 
 ### Reproducing the thick-target diagnostics
 
 Use the check-owned catalog and a pinned CUDA deployment on an RTX 5080.
-Run the following inside the GPU allocation after preflight and environment
-setup. Use a separate output directory for each revision. For the table
-above, use the original revision and the recovered fixture profiles.
-The final argument before the output path is a seed offset.
+Run these commands inside the GPU allocation after preflight and environment
+setup. Use the revision recorded for each measurement, with a separate
+output directory per revision. For the 1 MeV pairs, use the recovered
+fixture profiles. The final argument before the output path is a seed offset.
 
 ```bash
 export PYRITE_USER_CATALOG="$PWD/checks/fixtures/line_roulette_1295"
@@ -317,9 +364,38 @@ for offset in 0 1; do
 done
 ```
 
+For the 5 MeV CUDA pair, use the same setup with the following
+population, seed offset and discarded warm-up. The warm-up does not
+change the measured bandwidth policy or reflection tolerances.
+
+```bash
+PYRITE_FP64=1 ARM=0.25:0.25 PROBE_PILOT_HISTORIES=16 \
+    PROBE_WARMUP_HISTORIES=8 PROBE_WARMUP_OFFSET=3 PROBE_LEFTOVER_REDUCTION=auto \
+    pixi run --as-is -e nvidia python "$probe" production mos2 5000 15 256 2 \
+    scratch/paired/mos2-5MeV-2
+```
+
+To reproduce job 26048 on the Radeon, use the same pinned revision
+in an AMD allocation. This comparison used the host runtime. The
+[current check environment](../../repo-design/development-workspace.md#pixi-workspace)
+uses the locked SDK on this GPU to avoid a shutdown warning.
+
+```bash
+export PYRITE_ROCM_USE_HOST=1 PYRITE_FP64=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+. checks/rocm/env.sh
+pyrite_gpu_sync -q || exit 1
+export PYRITE_USER_CATALOG="$PWD/checks/fixtures/line_roulette_1295"
+export PROFILE=thick_hiE_1295_45deg PROBE_SHA="$CODE_SHA"
+mkdir -p scratch/paired
+ARM=0.25:0.25 PROBE_PILOT_HISTORIES=16 PROBE_WARMUP_HISTORIES=4 \
+    PROBE_WARMUP_OFFSET=8 PROBE_LEFTOVER_REDUCTION=auto \
+    pixi run --as-is -e amd python checks/line_roulette_selection_1295.py \
+    production mos2 5000 15 256 2 scratch/paired/mos2-5MeV-rocm-2
+```
+
 A separate measurement at `838df5a3b7e5` (job 25494) isolates the
-reduction of leftover bins in segmented scoring. In the same environment,
-run the weighted case with the following settings.
+reduction of leftover bins in segmented scoring. In the 1 MeV CUDA
+environment above, run the weighted case with the following settings.
 
 ```bash
 ARM=0.25:0.25 PROBE_PILOT_HISTORIES=2 \

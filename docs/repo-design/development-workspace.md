@@ -455,6 +455,15 @@ Design decisions (#1462):
   `PYRITE_ROCM_USE_HOST=1` before sourcing the script. Other GPU
   architectures keep their usual environments.
 
+  On the Radeon 8060S, [job 26053](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1534)
+  at `e6b44ee089e8` ran CuPy 14.3.0 with each runtime. Host HIP 7.1
+  emitted one shutdown warning each after a CuPy-only control, grid
+  lookup, mass screening and scoring tests. The locked SDK emitted
+  none. The two lookups returned identical grids. All five MoS₂
+  screens matched exactly in grid coordinates, reflection selections,
+  masses, row counts and roulette decisions. Both scoring tests
+  passed on each runtime.
+
 - **Developer tests on gfx1151.** In a pinned AMD allocation, use the
   unpacked `runtime-amd-gfx1151` dependency environment as the SDK prefix.
   This keeps the test dependencies in `amd`. After deployment preflight,
