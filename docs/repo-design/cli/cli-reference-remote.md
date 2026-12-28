@@ -356,9 +356,14 @@ Usage: pyrite remote job attach [OPTIONS] [JOBID]
   Monitor one job until terminal or interrupted.
 
 Options:
-  -v, --verbose  Add allocation detail; repeat for case progress and recent logs.
+  -v, --verbose  Add allocation and stopping checks. Repeat for runtime details and
+                 logs.
   --target NAME  Use named remote compute target NAME.
   -h, --help     Show this message and exit.
+
+  Ctrl-C detaches and leaves the job running. In a terminal, v cycles detail, f freezes
+  or resumes the display and b/n changes pages. Press p to pull progress or x to cancel
+  the job. Wait for the prompt, then press y to confirm.
 ```
 
 ## `pyrite remote job list`
@@ -414,8 +419,8 @@ Usage: pyrite remote job status [OPTIONS] [JOBID]
   Show one job snapshot; JOBID defaults to latest.
 
 Options:
-  -v, --verbose              Add allocation detail; repeat for case progress and recent
-                             logs.
+  -v, --verbose              Add allocation and stopping checks. Repeat for runtime
+                             details and logs.
   -o, --output [table|json]  Output format; only json is a stable automation contract.
                              [default: table]
   --target NAME              Use named remote compute target NAME.

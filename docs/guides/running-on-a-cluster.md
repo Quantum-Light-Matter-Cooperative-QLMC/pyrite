@@ -62,6 +62,11 @@ artifacts can be reused after failure. Inspect the resulting dataset with
 [Retry and output contracts](../reference/cluster-execution.md#checkpoints-retries-and-outputs)
 explain operational metadata and queue limits.
 
+For Dask, follow [work units, attempts and delivered cases](performance-profile-analysis.md#check-a-distributed-run)
+in the coordinator's terminal or read its job log in batch mode. The SSH
+helper's `pyrite remote job attach` command watches jobs submitted with
+`--remote`. It cannot attach to a Dask scheduler.
+
 (dask-with-slurm-provisioned-cpu-workers)=
 (dask-with-an-existing-scheduler-cpu-or-gpu)=
 ## Run Dask workers on a SLURM site

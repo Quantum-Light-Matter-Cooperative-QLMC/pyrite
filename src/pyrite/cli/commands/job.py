@@ -8,6 +8,8 @@ from .._options import target_commands
 from . import remote as remote_cli
 from ._remote_actions import _cli_jobs, _cli_logs, _cli_stack, _cli_status
 
+_DETAIL_HELP = "Add allocation and stopping checks. Repeat for runtime details and logs."
+
 
 @click.group("job", no_args_is_help=True)
 def command() -> None:
@@ -42,7 +44,7 @@ def list_command(kind: str | None, json_output: bool):
     "-v",
     "--verbose",
     count=True,
-    help="Add allocation detail; repeat for case progress and recent logs.",
+    help=_DETAIL_HELP,
 )
 @output_option
 def status_command(jobid: str | None, verbose: int, json_output: bool):
@@ -102,7 +104,15 @@ def stack_command(jobid: str | None, wait_seconds: float):
     )
 
 
-@command.command("attach", help="Monitor one job until terminal or interrupted.")
+@command.command(
+    "attach",
+    help="Monitor one job until terminal or interrupted.",
+    epilog=(
+        "Ctrl-C detaches and leaves the job running. In a terminal, v cycles detail, "
+        "f freezes or resumes the display and b/n changes pages. Press p to pull "
+        "progress or x to cancel the job. Wait for the prompt, then press y to confirm."
+    ),
+)
 @click.argument(
     "jobid",
     required=False,
@@ -113,7 +123,7 @@ def stack_command(jobid: str | None, wait_seconds: float):
     "-v",
     "--verbose",
     count=True,
-    help="Add allocation detail; repeat for case progress and recent logs.",
+    help=_DETAIL_HELP,
 )
 def attach_command(jobid: str | None, verbose: int):
     from ...remote import viewer
