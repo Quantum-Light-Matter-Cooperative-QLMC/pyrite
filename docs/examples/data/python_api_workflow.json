@@ -3,7 +3,7 @@
   "source_sha256": "7d21bcf39977b7d4a6c9093680cddde85028114dbcd3d14f875ea1ac5ba420c6",
   "pyrite_version": "0.43.0",
   "python_version": "3.13.18",
-  "git_revision": "740af63215dbc0b8b523eca36a574b071545bb18",
+  "git_revision": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
   "output": {
     "seed": 1,
     "provenance": {
@@ -492,7 +492,7 @@
         "brem_fp64_fused": "auto",
         "brem_zero_share": true
       },
-      "git_sha": "740af63215dbc0b8b523eca36a574b071545bb18",
+      "git_sha": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
       "git_dirty": true,
       "versions": {
         "pyrite": "0.43.0",

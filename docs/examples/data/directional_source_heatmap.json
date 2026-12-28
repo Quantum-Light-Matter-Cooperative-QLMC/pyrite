@@ -3,7 +3,7 @@
   "source_sha256": "73775f5a24720fb9f5230983ef8e0d2fff6b6a8b483086e93754c384b7a1a0ea",
   "pyrite_version": "0.43.0",
   "python_version": "3.13.18",
-  "git_revision": "740af63215dbc0b8b523eca36a574b071545bb18",
+  "git_revision": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
   "output": {
     "angle_deg": [
       -180.0,
@@ -29053,7 +29053,7 @@
         "brem_fp64_fused": "auto",
         "brem_zero_share": true
       },
-      "git_sha": "740af63215dbc0b8b523eca36a574b071545bb18",
+      "git_sha": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
       "git_dirty": true,
       "versions": {
         "pyrite": "0.43.0",

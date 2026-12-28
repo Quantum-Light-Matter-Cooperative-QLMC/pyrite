@@ -3,7 +3,7 @@
   "source_sha256": "0c01dda2434ab3ebb05b333a564773b5071b0a19d8b2f68e744bfe99b9f11cb9",
   "pyrite_version": "0.43.0",
   "python_version": "3.13.18",
-  "git_revision": "740af63215dbc0b8b523eca36a574b071545bb18",
+  "git_revision": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
   "output": {
     "input_sha256": {
       "synthetic_beam.gdf": "d7fc5b72db0d4416a4aff1a188ad7fa3ff4cca269f67cdf863726e35e6a3159a"
@@ -6344,8 +6344,8 @@
         "brem_fp64_fused": "auto",
         "brem_zero_share": true
       },
-      "git_sha": "740af63215dbc0b8b523eca36a574b071545bb18",
-      "git_dirty": true,
+      "git_sha": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
+      "git_dirty": false,
       "versions": {
         "pyrite": "0.43.0",
         "numpy": "2.5.5",

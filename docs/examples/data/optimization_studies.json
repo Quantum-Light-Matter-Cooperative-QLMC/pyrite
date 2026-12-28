@@ -3,7 +3,7 @@
   "source_sha256": "ec56162b8e1b72e48a4046d3f178799698fc3da160d804e6345a1f3cfa81a1da",
   "pyrite_version": "0.43.0",
   "python_version": "3.13.18",
-  "git_revision": "740af63215dbc0b8b523eca36a574b071545bb18",
+  "git_revision": "767e5d917db9d1e41dd6a86585ea3ba742c93d22",
   "output": {
     "repository_input_sha256": {
       "docs/validation/check-records/pxr-optimization.json": "e77d7cb86376bdc06d2f8aee25d5b73a7aaf16d43a0689daef19d4b698ee4aba",
