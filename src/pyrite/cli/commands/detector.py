@@ -9,7 +9,6 @@ from tomlkit.exceptions import ParseError
 
 from pyrite._catalog_layout import object_sources
 from pyrite.campaign.profile_detectors import PHYSICAL_SECTIONS
-from pyrite.catalog_edit import catalog_diff
 from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
 from pyrite.cli._deprecations import DeprecatingGroup
@@ -82,6 +81,8 @@ def _write(document, original, dry_run, done_message):
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
     if dry_run:
+        from pyrite.catalog_edit import catalog_diff
+
         emit_result(catalog_diff(original, proposed))
         return 0
     _catalog_io.atomic_write(_catalog_io.active_catalog_path(), proposed)

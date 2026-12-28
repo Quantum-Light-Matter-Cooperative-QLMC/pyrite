@@ -4,7 +4,6 @@ import click
 from tomlkit.exceptions import ParseError
 
 from pyrite.campaign import _profile_document
-from pyrite.catalog_edit import catalog_diff
 from pyrite.cli import _catalog_io
 from pyrite.cli._unit_params import unit_float
 from pyrite.console.output import CLIError, emit_result
@@ -61,6 +60,8 @@ def write(document, original, dry_run, done_message, *, setter=None, emit=emit_r
     except (OSError, ValueError, ParseError) as exc:
         raise (setter and coupled_error(exc, setter)) or CLIError(str(exc)) from None
     if dry_run:
+        from pyrite.catalog_edit import catalog_diff
+
         emit(catalog_diff(original, proposed))
         return 0
     _catalog_io.atomic_write(_catalog_io.active_catalog_path(), proposed)
