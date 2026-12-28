@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from .._compute import allocation_backend, scheduled_request
 from .._device_launch import device_provenance
+from .._util.extras import install_hint
 from . import _dask_slurm
 from ._collection import ArtifactCollection
 from ._memory import local_worker_memory
@@ -273,7 +274,7 @@ class DaskExecutor:
             from distributed import Client, LocalCluster
         except ImportError as exc:
             raise RuntimeError(
-                "Dask scheduling needs optional 'distributed'; install pyrite-mc[dask]"
+                f"Dask scheduling needs distributed. {install_hint('dask')}"
             ) from exc
         cfg = self.config
         if cfg.cluster == "existing":
@@ -294,9 +295,10 @@ class DaskExecutor:
                     env={"PYRITE_MC_BACKEND": "cpu"},
                 )
             return Client(cluster), cluster
+        kwargs = self._slurm_cluster_kwargs()
         from dask_jobqueue import SLURMCluster
 
-        cluster = SLURMCluster(**self._slurm_cluster_kwargs())
+        cluster = SLURMCluster(**kwargs)
         # Fixed-size clusters adapt between equal bounds so jobs retired by
         # walltime/--lifetime are resubmitted instead of leaving work stranded.
         cluster.adapt(minimum_jobs=cfg.workers, maximum_jobs=self._max_jobs())
@@ -306,7 +308,9 @@ class DaskExecutor:
         try:
             import dask_jobqueue  # noqa: F401
         except ImportError as exc:
-            raise RuntimeError("SLURM worker provisioning needs pyrite-mc[dask]") from exc
+            raise RuntimeError(
+                f"SLURM worker provisioning needs dask-jobqueue. {install_hint('dask')}"
+            ) from exc
         return _dask_slurm.cluster_kwargs(self.config, self.resources)
 
     def _max_jobs(self) -> int:

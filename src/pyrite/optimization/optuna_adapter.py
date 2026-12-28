@@ -9,6 +9,7 @@ from __future__ import annotations
 import warnings
 from typing import Any, Literal
 
+from .._util.extras import require_extra
 from .space import Categorical, Continuous, Integer, ParameterSpace
 from .study import Constraint, Objective, OptimizationTrial, Proposal, TrialState
 
@@ -85,12 +86,9 @@ class OptunaOptimizer:
         study_name: str | None = None,
         sampler: Literal["tpe", "multivariate-tpe", "random"] = "tpe",
     ) -> None:
-        try:
-            import optuna
-        except ImportError as exc:
-            raise ImportError(
-                "Optuna optimizer requires the optional dependency: pip install pyrite-mc[optimization]"
-            ) from exc
+        require_extra("optimization", feature="Optuna optimizer")
+        import optuna
+
         if not objectives:
             raise ValueError("optimizer requires at least one objective")
         if storage is None and study_name is not None:

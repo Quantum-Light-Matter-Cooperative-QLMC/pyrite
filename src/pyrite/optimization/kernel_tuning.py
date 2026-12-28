@@ -32,6 +32,7 @@ from typing import IO, Any, Literal
 import numpy as np
 
 from .._simulation_progress import SimulationProgress
+from .._util.extras import require_extra
 from ._kernel_worker import tuning_from_dict
 
 _SCHEMA = "pyrite-kernel-tuning-v2"
@@ -502,10 +503,8 @@ def tune_kernels(
         scene, space, trials, warmups, repeats, timeout, objective, isolate, rtol, atol,
         min_speedup,
     )  # fmt: skip
-    try:
-        import optuna
-    except ImportError as exc:
-        raise ImportError("install pyrite-mc[optimization] (a pixi checkout has it)") from exc
+    require_extra("optimization", feature="Kernel tuning")
+    import optuna
 
     phases: tuple[Phase, ...] = (
         ("total",)

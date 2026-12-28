@@ -30,6 +30,19 @@ def test_pint_is_a_core_dependency_and_units_extra_remains_compatible() -> None:
     assert "units" in installed.metadata.get_all("Provides-Extra", [])
 
 
+def test_terminal_editor_is_in_every_install() -> None:
+    installed = distribution("pyrite-mc")
+    requirements = [Requirement(value) for value in installed.requires or []]
+    assert any(req.name == "textual" and req.marker is None for req in requirements)
+    assert "tui" not in installed.metadata.get_all("Provides-Extra", [])
+
+
+def test_materials_project_client_stays_in_the_validation_environment() -> None:
+    installed = distribution("pyrite-mc")
+    assert "external-db" not in installed.metadata.get_all("Provides-Extra", [])
+    assert all(Requirement(value).name != "mp-api" for value in installed.requires or [])
+
+
 def test_root_exports_stay_frozen() -> None:
     assert pyrite.__all__ == [
         "DATA_DIR",

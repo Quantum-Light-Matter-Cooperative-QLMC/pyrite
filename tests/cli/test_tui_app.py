@@ -1,11 +1,8 @@
-"""Keyboard and resize contracts for the optional terminal configuration workspace."""
+"""Keyboard and resize contracts for the terminal configuration workspace."""
 
 import asyncio
 
 import pytest
-
-pytest.importorskip("textual")
-
 from textual.widgets import Input, Static
 
 from pyrite._catalog_layout import bundled_catalog, read_raw

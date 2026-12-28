@@ -54,13 +54,13 @@ jobs:
               packages=(pytest pytest-xdist pytest-timeout pytest-cov hypothesis memray scalene build hatchling grimp import-linter ruff ty pre-commit nbqa nbstripout radon complexipy pyyaml)
               review='Run verify, focused dev tests, package-smoke, and check-skills as applicable.' ;;
             docs-notebooks)
-              packages=(sphinx myst-parser myst-nb sphinx-autobuild pydata-sphinx-theme sphinxcontrib-bibtex sphinx-design marimo marimo-lens nbconvert nbformat pandoc uv matplotlib matplotlib-base plotly datashader imageio imageio-ffmpeg kaleido anywidget altair pydantic-ai-slim selenium geckodriver pyvista vtk-base trame trame-vtk trame-vuetify pymupdf)
+              packages=(sphinx myst-parser myst-nb sphinx-autobuild pydata-sphinx-theme sphinxcontrib-bibtex sphinx-design marimo nbconvert nbformat pandoc uv matplotlib matplotlib-base plotly datashader imageio imageio-ffmpeg kaleido anywidget selenium pysocks geckodriver pyvista vtk-base trame trame-vtk trame-vuetify pymupdf)
               review='Build docs, check maintained Marimo sources, and run focused app/notebook tests.' ;;
             python-runtime)
-              packages=(click platformdirs tabulate tomlkit tqdm packaging backports-zstd threadpoolctl pint distributed dask-jobqueue optuna cryptography mp-api)
+              packages=(click platformdirs tabulate textual linkify-it-py tomlkit tqdm packaging backports-zstd threadpoolctl pint distributed dask-jobqueue optuna)
               review='Run affected runtime/CLI tests; review any numerical transitive changes using the scientific rules.' ;;
             scientific-numerical)
-              packages=(numpy scipy numba llvmlite h5py hdf5 pandas polars psutil gemmi mpmath xraydb endf-parserpy easygdf abtem dans-diffraction xraylib qutip sympy trimesh pymc pytensor pyfftw scikit-image libblas liblapack libopenblas)
+              packages=(numpy scipy numba llvmlite h5py hdf5 pandas polars pyarrow psutil gemmi mpmath xraydb endf-parserpy easygdf abtem dans-diffraction mp-api xraylib qutip sympy trimesh pymc pytensor pyfftw scikit-image libblas liblapack libopenblas)
               review='Run identity pins, affected CPU physics suites and representative transport/radiation benchmarks; compare against the previous lock. Check GPU parity if shared kernels or ABI dependencies change.' ;;
             gpu-accelerator)
               packages=(cupy cupy-cuda13x cuda-version cufinufft nvidia-cuda-runtime-cu12 nvidia-cufft-cu12 nvidia-nvjitlink-cu12 dpctl dpnp intel-cmplr-lib-rt)

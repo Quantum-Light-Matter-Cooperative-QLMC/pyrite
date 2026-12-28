@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from pyrite._util.extras import require_extra
+
 _SCHEMA = "pyrite-batch-chunk-tuner-v1"
 _BATCH_ENV = "PYRITE_MC_ELECTRON_BATCH_MAX"
 _CHUNK_ENV = "PYRITE_MC_CXR_CHUNK"
@@ -262,10 +264,8 @@ def tune(
         raise ValueError("initial tuner requires CUDA transport_core='cuda'")
     if not all((batches, chunks)) or min((*batches, *chunks, *baseline)) < 1:
         raise ValueError("all candidate and baseline sizes must be positive")
-    try:
-        import optuna
-    except ImportError as exc:
-        raise ImportError("install pyrite-mc[optimization] (a pixi checkout has it)") from exc
+    require_extra("optimization", feature="Batch and chunk tuning")
+    import optuna
 
     scene = Path(scene_path).expanduser().resolve(strict=True)
     # Validate workload once BEFORE allocating a GPU context in the worker.

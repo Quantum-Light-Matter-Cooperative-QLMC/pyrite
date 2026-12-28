@@ -2,16 +2,19 @@
 
 Install PyRITE, run one CPU simulation, and open its saved spectrum.
 You need Python **3.13 or newer**. Choose [uv](https://docs.astral.sh/uv/)
-(recommended) or pip below; both install into a virtual environment that also
-supports Python and notebook use. If you already have an active environment,
-run only the install command.
+for an isolated command-line tool or pip for a Python environment you can
+also use for scripts and notebooks. If you already have an active environment,
+run only the pip install command.
 
 (install-and-fetch-reference-data)=
 
 ## Install PyRITE on CPU
 
-The `apps` extra includes the analysis app used below. Install `pyrite-mc`
-without extras if you only need the core library and CLI.
+The base `pyrite-mc` install includes CPU simulation, physical units and the
+[terminal editor](configuration-terminal.md). Run `pyrite tui quickstart` to
+explore a profile before downloading data. The commands below add `apps` for
+the interactive spectrum viewer. Use `pyrite-mc` in place of `pyrite-mc[apps]`
+if you only need the library and CLI.
 
 ::::{tab-set}
 :sync-group: installer
@@ -108,24 +111,25 @@ python -m pip install "pyrite-mc[nvidia,apps]"
 :::
 ::::
 
-Combine any extras with commas in the same brackets:
+Combine extras with commas in one set of brackets, for example
+`"pyrite-mc[nvidia,apps,optimization]"`. Choose only one of `amd` and
+`nvidia` per environment because they install different builds of CuPy.
 
 | Extra | Adds |
 | --- | --- |
-| `nvidia` | NVIDIA CUDA/CuPy acceleration; requires a compatible GPU and driver. |
-| `apps` | Interactive Marimo apps, including the plotting dependencies. |
-| `tui` | [Terminal editor and local runner](configuration-terminal.md) for campaign profiles. |
-| `plots` | Python plotting and figure export without the full app stack. |
+| `plots` | Python plotting and figure export. |
+| `apps` | Interactive marimo apps and everything in `plots`. |
+| `ferrite` | [Native CPU acceleration](#add-ferrite-cpu-acceleration) on supported systems. |
+| `nvidia` | NVIDIA CUDA acceleration with CuPy and a compatible driver. |
+| `amd` | [ROCm acceleration](../computation/execution-and-acceleration.md#rocm) with CuPy built from source using `CUPY_INSTALL_USE_HIP=1`. |
+| `intel` | [SYCL spectrum calculations](../computation/execution-and-acceleration.md#backend-resolution) on devices with native `float64` support. |
 | `dask` | Experimental Dask distributed execution. |
 | `optimization` | Optuna parameter studies and batch/chunk tuning. |
 | `openpmd` | [BeamPhysics electron bunches](../reference/python-api/beams.md#openpmd-beams) from Python or HDF5. |
-| `external-db` | Materials Project database access. |
 
-For example, use `"pyrite-mc[nvidia,apps,optimization]"` with either installer.
-GPU extras install dependencies; the quickstart below explicitly selects CPU.
-Intel and ROCm remain untested; consult
+GPU extras install the backend dependencies. See
 [backend setup](../repo-design/cli/cli-reference-config.md#pyrite-config-setup)
-for backend configuration and limitations.
+to select a device. The quickstart below explicitly selects CPU.
 
 ## Fetch reference data
 
@@ -204,7 +208,7 @@ Python session, use the [one-scene recipe](../reference/python-scene-recipes.md#
 
 - [How PyRITE works](../physics/how-pyrite-works.md): simulation stages and observables.
 - [Configure a campaign](configuration-cookbook.md): change inputs or the output home.
-- [Completion](../repo-design/cli/cli-reference-config.md#pyrite-config-completion-install) and [backend setup](../repo-design/cli/cli-reference-config.md#pyrite-config-setup): optional machine setup. NVIDIA CUDA is supported; Intel and ROCm remain untested.
+- [Completion](../repo-design/cli/cli-reference-config.md#pyrite-config-completion-install) and [backend setup](../repo-design/cli/cli-reference-config.md#pyrite-config-setup): optional machine setup.
 - [Running on a cluster](running-on-a-cluster.md): larger sweeps and GPU jobs.
 
 A successful run demonstrates the workflow. Check the

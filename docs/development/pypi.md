@@ -24,15 +24,15 @@ pyrite tables fetch
 pyrite run quickstart
 ```
 
-Pint is included for physical quantity inputs through `pyrite.units`; numeric
+Every install includes the [terminal editor](https://pyrite.readthedocs.io/en/latest/guides/configuration-terminal.html).
+Run `pyrite tui quickstart` to review or edit a profile before launching a local run.
+Pint is included for physical quantity inputs through `pyrite.units`. Numeric
 configuration and simulation storage retain their documented units.
 
 Reference physics tables are downloaded separately by `pyrite tables fetch`.
 For NVIDIA GPUs, install `pyrite-mc[nvidia]` with compatible CUDA drivers.
-For `pyrite.plots`, install `pyrite-mc[plots]`; for the interactive marimo apps
-(`pyrite app ...`), install `pyrite-mc[apps]`.
-For the terminal configuration editor and local runner, install
-`pyrite-mc[tui]` and open `pyrite tui quickstart`.
+For Python plotting, install `pyrite-mc[plots]`. For the interactive marimo apps
+(`pyrite app ...`), install `pyrite-mc[apps]`, which includes plotting.
 
 ## Research status and license
 

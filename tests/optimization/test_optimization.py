@@ -1,5 +1,6 @@
 """Fast CPU-only tests of the #682 study/Optuna boundary."""
 
+import sys
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -39,6 +40,13 @@ def study():
         objectives=(Objective("flux", "maximize", "1/sr"),),
         constraints=(Constraint("line_fwhm_eV", "<=", 1.0, "eV"),),
     )
+
+
+def test_missing_optuna_names_the_install_command(monkeypatch):
+    monkeypatch.setitem(sys.modules, "optuna", None)
+    spec = study()
+    with pytest.raises(ImportError, match=r'pip install "pyrite-mc\[optimization\]"'):
+        OptunaOptimizer(spec.parameters, spec.objectives)
 
 
 def test_scene_replacement_without_mutating_base():

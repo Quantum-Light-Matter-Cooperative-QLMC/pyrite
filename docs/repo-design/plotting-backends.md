@@ -155,4 +155,4 @@ installed-wheel marimo run has not been tested.
 **Decision:** Plotly is the only Map renderer and Altair is removed (#622). The
 pointer gate passes in both browsers; keyboard access remains a known gap.
 `altair`, `vegafusion` and `vl-convert-python` are no longer PyRITE
-dependencies (`marimo[recommended]` still installs `altair` for marimo itself).
+dependencies.
