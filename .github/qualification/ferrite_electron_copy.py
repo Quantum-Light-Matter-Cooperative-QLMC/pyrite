@@ -190,8 +190,8 @@ def _instrument(scope, records):
                 start = perf_counter_ns()
         current["release_ns"] = perf_counter_ns() - start
 
-    def bind(_native):
-        launch = make_core(native_launch)
+    def bind(_native, split=None):
+        launch = make_core(native_launch, split=split)
 
         def measured(*args, **kwargs):
             nonlocal current
@@ -221,8 +221,8 @@ def _attribute(case, tuning):
             _instrument(scope, records)
             instrumented = _ferrite_electron._make_core
 
-            def bind_reserved(native):
-                launch = instrumented(native)
+            def bind_reserved(native, split=None):
+                launch = instrumented(native, split=split)
 
                 def measured(*args, **kwargs):
                     with transport_reservation_scope(token):

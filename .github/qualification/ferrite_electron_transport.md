@@ -67,7 +67,9 @@ LLVM keeps libm `pow`; a constant-base `powf` becomes `exp10`, which rounded
 host pass (30 keV, seed 11, 1,000 histories, SBETHE shell, synthetic
 BremsLib, secondaries) on macOS arm64 at load 2.5. Every row field was
 bitwise equal to compiled Numba. Times are the warm run of interleaved
-pairs and include Python cascade orchestration.
+pairs and include Python cascade orchestration. They used exact radiative
+moments (`--moments exact`); see [prepared moments](#prepared-moment-timings)
+for the mode that new cases use.
 
 | Model | Target | Rows | Numba (s) | Ferrite (s) | Speedup |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -103,7 +105,8 @@ The flight follows the Numba core's order:
 host pass at `C1 = C2 = 0.05`, with and without shell soft-loss
 straggling. Each run used catalog ELSEPA, 30 keV, seed 11, 1,000 histories,
 SBETHE shell, synthetic BremsLib and secondaries, on macOS arm64 at load 1.7.
-Every row field was bitwise equal to compiled Numba.
+Every row field was bitwise equal to compiled Numba. These runs also used
+exact radiative moments.
 
 | Target | Straggling | Rows | Hinge rows | Delta rows | Numba (s) | Ferrite (s) | Speedup |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -166,6 +169,113 @@ guarded ELSEPA panel reuse and shared log energy for prepared moments.
 It reuses both bound endpoints and skips row-start elastic rates when
 the step already uses bounds. A compound C1 = 0 replay test covers
 the fallback to detailed scattering.
+
+## Prepared-moment timings
+
+New cases look radiative moments up in a prepared table. Exact quadrature
+made the Numba runs in the SR, Mott and mixed tables 6 to 33 times as long,
+so their speedups mostly describe the quadrature. The same scenes and 1,000
+histories with prepared moments (`--moments table`, the scripts' default)
+gave:
+
+| Case | Target | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SR | Si | 0.264 | 0.331 | 0.249 | 0.80× | 1.06× |
+| SR | C+Si | 0.579 | 0.723 | 0.537 | 0.80× | 1.08× |
+| Mott | Si | 0.393 | 0.486 | 0.385 | 0.81× | 1.02× |
+| Mott | C+Si | 0.848 | 1.055 | 0.770 | 0.80× | 1.10× |
+| Mixed | Si | 0.650 | 0.555 | 0.450 | 1.17× | 1.45× |
+| Mixed | C+Si | 1.310 | 1.030 | 0.831 | 1.27× | 1.58× |
+| Mixed, straggled | Si | 0.578 | 0.525 | 0.419 | 1.10× | 1.38× |
+| Mixed, straggled | C+Si | 1.185 | 0.956 | 0.767 | 1.24× | 1.55× |
+
+Every row field was bitwise equal to Numba. Times are medians of three
+interleaved warm rounds on macOS arm64 at load 5.0, with one thread per
+numerical library. The scripts time copied columns unless
+`PYRITE_FERRITE_TRANSPORT_OWNED=1` is set. Copying rows into driver scratch
+costs about 0.2 µs per row, which is why copied columns trail.
+
+The native moment lookup now starts at the history's previous bracket, as the
+SBETHE lookup does, and returns the bracket the full search would. That search
+had taken 24% of all samples in a profile of SR on Si with owned columns. With
+both builds interleaved in one process, native SR, Mott, ELSEPA, mixed and cone
+runs became 5–26% faster. SR and Mott had run at 0.66–0.71× copied and
+0.82–0.88× owned.
+
+## Detector-cone splitting
+
+The native core also runs the primaries' pass of ELSEPA detector-cone
+splitting (#203). The binding takes `cone_split=(axis, cos_c, sin_c,
+policy, slots, split_keys)`, as built by `_ConeSplitPass.core_args`.
+It returns a third tuple holding copies made per electron and the kept
+copies' lane, slot, position, direction, energy, clock, weight and flight.
+The Python launcher scatters these into the same per-electron slots that
+the Numba core fills, so `_ConeSplitPass.collect` reads either core's
+output unchanged. Mixed elastic transport and cone splitting exclude each
+other and share the core's trailing argument.
+
+Wheels advertise support in `transport_electron_cone_split`. The published
+`pyrite-ferrite` 0.1.0 lacks it, so `PYRITE_FERRITE_TRANSPORT=1` refuses
+cone cases on that wheel. A PyRITE release with this change needs a new
+Ferrite version and extra pin.
+
+Each analog elastic event at or above `E_min` calls the existing
+`cone_split_event` kernel. The call uses the incident direction, the
+chosen element's angular rows and the event key of the flight the event
+ends. The kernel draws only from that key and never touches the transport
+streams. The primary ends with exit code 6 when its analog outcome enters
+the cone. Copies launch as an unsplit generation through the same core.
+
+[`ferrite_electron_cone.py`](ferrite_electron_cone.py) ran the coupled
+host pass at 30 keV, seed 11, against compiled Numba at 156fa0842. It used
+catalog ELSEPA, SBETHE shell and synthetic BremsLib, with a 0.4 rad cone
+on +x, a target weight of 0.05 and 4,096 slots. The `u_ref` rows add the
+angle roulette at `angle_scale = 1`. The machine was macOS arm64, with one
+thread per numerical library. Every primary row field, copy record and
+kill flag, and every row of the copies' own transport, was bitwise equal
+to Numba with both copied and owned columns. Times are medians of
+interleaved warm rounds and include the copies' transport. Ratios use the
+unrounded medians.
+
+Prepared moments, the default for new cases, with 200 histories and five
+rounds (load 3.1):
+
+| Target | Roulette | Primary rows | Copies | Killed | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Si | off | 45,810 | 1,262 | 75 | 0.280 | 0.296 | 0.224 | 0.94× | 1.25× |
+| C+Si | off | 117,861 | 2,262 | 119 | 1.175 | 1.243 | 0.859 | 0.95× | 1.37× |
+| Si | `u_ref` | 45,810 | 896 | 75 | 0.241 | 0.252 | 0.198 | 0.96× | 1.22× |
+| C+Si | `u_ref` | 117,861 | 1,590 | 119 | 0.941 | 0.946 | 0.717 | 0.99× | 1.31× |
+
+Exact moments, with 25 histories and three rounds (load 3.3):
+
+| Target | Roulette | Primary rows | Copies | Killed | Numba (s) | Copied (s) | Owned (s) | Copied | Owned |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Si | off | 6,647 | 133 | 7 | 0.367 | 0.188 | 0.180 | 1.95× | 2.04× |
+| C+Si | off | 11,474 | 240 | 13 | 4.207 | 2.198 | 2.067 | 1.91× | 2.03× |
+| Si | `u_ref` | 6,647 | 80 | 7 | 0.260 | 0.136 | 0.129 | 1.91× | 2.01× |
+| C+Si | `u_ref` | 11,474 | 177 | 13 | 3.156 | 1.577 | 1.548 | 2.00× | 2.04× |
+
+With prepared moments, copied columns run at or just below Numba's speed.
+Use owned columns when speed matters.
+
+Start-up gains more. In a fresh process with `NUMBA_CACHE_DIR` pointing at
+an empty directory, the first 24-history Si case took 17.2 s through Numba
+and 1.9 s through the native core with owned columns. With the cache on
+disk, the first call took about 0.4 s in both. Each figure is one run.
+
+The installed-wheel test runs Si with copied columns and exact moments,
+C+Si with owned columns and prepared moments, and Si with accounted
+columns and prepared moments. All three use the roulette, row capacity one
+and batches of three histories. Integer columns, keys and kill flags must
+match Numba exactly. Copy directions and weights use the `2e-12` budget
+that `test_ferrite_cone_split.py` gives `cone_split_event` across math
+libraries. The copies' flights amplify that budget: shifting Numba's launch
+directions by `2e-12` moved their rows by up to `6.4e-7 Å` without changing
+an integer column, so those lengths and positions are held to `1e-6 Å`.
+
+Cone splitting stays CPU-only on this core. The CUDA queue and grooved
+targets keep their existing refusals.
 
 ## Remaining CPU optimizations and CUDA decision (#2153)
 
