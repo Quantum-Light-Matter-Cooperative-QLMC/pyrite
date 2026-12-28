@@ -47,6 +47,7 @@ dependencies = [
     "threadpoolctl>=3.5",
     "numba>=0.61",
     "tqdm>=4.68.2",
+    "wcwidth>=0.9.5",
     "h5py>=3.16.0",
     "endf-parserpy>=0.17.0",
     "easygdf>=2.1.1,<3",

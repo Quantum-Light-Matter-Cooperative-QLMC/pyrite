@@ -101,6 +101,31 @@ def test_emitter_produces_valid_sections():
     assert "RESOURCES" in sections
 
 
+def test_live_local_clock_and_eta_without_a_progress_file(monkeypatch):
+    now = 10
+    monkeypatch.setattr(scan.time, "monotonic", lambda: now)
+    monkeypatch.setattr(scan, "_local_probe", lambda: pytest.fail("unexpected resource probe"))
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    args = MockArgs(_job_records={})
+    meter = MaterialProgress(args, "hopg", 10)
+    assert meter.timer is not None
+    meter.timer.start()
+    meter.record_progress(0, 10, 2)
+    now = 17
+    meter.record_progress(1, 10, 2)
+    now = 22
+    meter.record_progress(2, 10, 2)
+    now = 25
+    sections = _build_sections(args, ["hopg"], args._job_records, 0)
+    view = format_job_status(sections, 0, width=80)
+    assert "15s" in view and "ETA ~30s" in view
+    assert "4/10" in view and view.count("4/10") == 1
+    assert "RESOURCES" not in sections
+    # An unfinished interval advances elapsed time but never changes the rate.
+    assert args._job_records["hopg"]["active_compute_seconds"] == 12
+    assert args._job_records["hopg"]["sample_compute_seconds"] == 5
+
+
 def test_partial_section_rendering_no_slurm_no_gpu(monkeypatch):
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
 

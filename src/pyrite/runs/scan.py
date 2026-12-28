@@ -123,6 +123,15 @@ def _local_probe():
     return "|".join(fields)
 
 
+def _local_snapshot(record):
+    """Advance the displayed clock without sampling unfinished work for ETA."""
+    snapshot = record.copy()
+    sampled_at = snapshot.pop("_sampled_at", None)
+    if sampled_at is not None and snapshot["state"] == "running":
+        snapshot["active_compute_seconds"] += max(0.0, time.monotonic() - sampled_at)
+    return json.dumps(snapshot)
+
+
 def _build_sections(args, materials, job_records, detail):
     quick = bool(getattr(args, "quick", False))
     meta = [
@@ -144,11 +153,9 @@ def _build_sections(args, materials, job_records, detail):
     if slurm_job:
         meta.append(f"slurm_job_id: {slurm_job}")
 
-    sections = {
-        "META": "\n".join(meta),
-        "STATE": "running",
-        "RESOURCES": _local_probe(),
-    }
+    sections = {"META": "\n".join(meta), "STATE": "running"}
+    if detail >= 2:
+        sections["RESOURCES"] = _local_probe()
 
     if slurm_job and shutil.which("squeue"):
         try:
@@ -166,12 +173,8 @@ def _build_sections(args, materials, job_records, detail):
         except Exception:
             pass
 
-    progress_lines = []
-    for rec in job_records.values():
-        progress_lines.append(json.dumps(rec))
-
-    if progress_lines:
-        sections["PROGRESS"] = "\n".join(progress_lines)
+    if job_records:
+        sections["PROGRESS"] = "\n".join(map(_local_snapshot, tuple(job_records.values())))
 
     return sections
 

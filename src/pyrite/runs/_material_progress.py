@@ -114,7 +114,8 @@ class MaterialProgress:
         self.last_completed_case: dict[str, Any] = {}
         self.latest_cost: dict[str, Any] = {}
         self.initial_done_cost = None
-        self.timer = _ProgressTimer(self.progress_file) if self.progress_file is not None else None
+        timed = self.progress_file is not None or self.has_dashboard
+        self.timer = _ProgressTimer(self.progress_file) if timed else None
         self.runtime_info: dict[str, Any] = {}
         self.timing_info: dict[str, Any] = {
             "checkpoint_count": 0,
@@ -245,8 +246,11 @@ class MaterialProgress:
         progress_snapshot = dict(self.latest_progress)
         cost_snapshot = dict(self.latest_cost)
         case_snapshot = dict(self.latest_case) or None
+        phase = self.activity_info.get("phase")
         activity_snapshot = {
-            "activity": self.activity_info.get("phase"),
+            # A cache hit may report counts before any driver activity. The
+            # private "setup" sentinel is not part of the progress format.
+            "activity": None if phase == "setup" else phase,
             "activity_stage": self.activity_info.get("activity_stage"),
             "activity_started_at": self.activity_info.get("activity_started_at"),
         }
@@ -298,6 +302,7 @@ class MaterialProgress:
             rec.update(
                 self._timer_snapshot(progress_snapshot["completed_new_cases"], cost_snapshot)
             )
+            rec["_sampled_at"] = time.monotonic()
         self.args._job_records[self.material] = rec
 
     def record_runtime(self, info):
