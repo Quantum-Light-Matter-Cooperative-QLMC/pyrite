@@ -114,12 +114,15 @@ uses its own rectangle/ray geometry.
 
 ### Resolved entrance slit
 
-For a physical slit, the source is the target reference point. Each
+For a physical slit, the default source is the target reference point. Each
 pixel-centre ray crosses a finite plate with a rectangular opening.
 Subtracting the chord through the clear box from the chord through the
 outer plate counts only the material in the jaws and ends. A ray can
 enter through the opening and leave through a jaw. Rays missing the whole
 plate are clear, so choose an outer size that covers the field of interest.
+Place the entire slit before the scoring plane and forward of the source
+along either the plane normal or the line of sight to its centre. The latter
+accommodates a grazing pupil. The source must be upstream of the entrance face.
 The [slit derivation](../../validation/detectors/slit-aperture-transmission.md)
 gives the limiting cases and the edge convention.
 
@@ -129,9 +132,24 @@ preserves the spread of line energies within each row. Variation along
 local y can then move the peak between rows of the
 [dispersed image](../../guides/flat-field-spectrometer.md#resolve-the-entrance-slit-by-row).
 The slit width can admit different emission angles even for a point source.
-The model uses no transverse source or emission-depth convolution.
 
-Validation: `slit-aperture-transmission`,
+With [`SlitSampling`](../../reference/python-api/config.md#experimental-finite-source-slit-sampling),
+each source node has a separate direction, solid angle and material chord
+to the **same** physical pixel. An electron at transverse beam coordinates
+$(u,v)$ reaches normal depth $h$ on a flat slab of inward normal
+$\mathbf n$ at lab $z=(h-n_xu-n_yv)/n_z$. Integrate the resulting
+attenuated pixel spectra over the spot and depth. A fixed-direction
+opening probability answers a different question. For example, a pixel
+immediately behind the opening samples a spread of directions even when
+the source has almost no effect on which rays reach it through the jaws.
+
+The approximation requires a collimated beam, negligible sample-edge
+clipping and an escaped spectrum independent of emission position.
+Refine the source quadrature near narrow jaw edges. The
+[independent derivation](../../validation/detectors/slit-finite-source-kernel.md)
+gives the probability integral, split rule and convergence limits.
+
+Validation: `slit-aperture-transmission`, `slit-finite-source-kernel`,
 [pixel angular interpolation](../../validation/detectors/pixel-angular-interpolation.md).
 
 ## Single-angle treatment

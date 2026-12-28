@@ -11,6 +11,12 @@ Compose `Observation` with an acquisition request and, when needed,
 response is independent of acquisition, and computed counts belong to
 [results](results.md#acquired-counts).
 
+For a physical slit, [`SlitSampling`](config.md#experimental-finite-source-slit-sampling)
+adds the spot, orientation, depth and quadrature to the observation identity.
+Finite-source true objects use schema v3 to retain per-origin solid-angle
+weights and material chords. Point-source writes keep v2. The reader also
+accepts v1. Reopening or rescoring a finite source needs no new transport.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary

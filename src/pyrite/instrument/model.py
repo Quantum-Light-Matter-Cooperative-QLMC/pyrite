@@ -669,8 +669,18 @@ def validate_downstream_scene(filters: tuple[FilterPlate, ...], detector: Planar
             raise ValueError(
                 "FilterPlate local +z must point downstream, with the source in its negative-z half-space"
             )
-        projections = plate.corners_mm() @ detector_normal
-        if float(np.min(projections)) <= tolerance:
+        corners = plate.corners_mm()
+        projections = corners @ detector_normal
+        nearest = float(np.min(projections))
+        if isinstance(plate, Slit):
+            # A grazing pupil normal can point almost across the slit.
+            # Either it or the centre sightline must separate the entire
+            # body from the source. The far bound is always the pupil plane.
+            if float(plate_center @ plate_normal) <= plate.thickness_mm / 2 + tolerance:
+                raise ValueError("the source must be upstream of the slit entrance face")
+            sightline = detector_center / np.linalg.norm(detector_center)
+            nearest = max(nearest, float(np.min(corners @ sightline)))
+        if nearest <= tolerance:
             raise ValueError("the full FilterPlate volume must lie downstream of the source")
         if float(np.max(projections)) >= detector_projection - tolerance:
             raise ValueError("the full FilterPlate volume must lie before the detector plane")

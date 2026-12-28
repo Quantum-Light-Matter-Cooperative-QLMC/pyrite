@@ -151,6 +151,35 @@ def test_overlap_checks_actual_jaws_including_ends():
         _scene(detector, (replace(slit, pose=detector.pose),))
 
 
+def test_grazing_pupil_uses_the_sightline_for_an_upstream_slit():
+    # Plane z - 8x = 50. The near jaw crosses the parallel plane z - 8x = 0
+    # through the source, but all material is safely inside 4 <= z <= 6.
+    pose = PlanarPose((0, 0, 50), normal=(-8, 0, 1), x_axis=(1, 0, 8))
+    pupil = PlanarDetector(pose, pixels=PixelGrid((1, 3), (1, 1)))
+    slit = _slit()
+    scene = _scene(pupil, (slit,))
+    rays = planar_detector_rays(pupil)
+    np.testing.assert_array_equal(filter_path_lengths(rays, scene.filter_plates), 0)
+    # The slit may neither touch the source nor cut through the tilted pupil.
+    with pytest.raises(ValueError, match="upstream of the slit"):
+        _scene(pupil, (replace(slit, pose=PlanarPose((0, 0, 1))),))
+    with pytest.raises(ValueError, match="before the detector plane"):
+        _scene(pupil, (replace(slit, size_mm=(12, 6)),))
+    with pytest.raises(ValueError, match="downstream of the source"):
+        _scene(pupil, (FilterPlate("silicon", 2, (4, 6), slit.pose),))
+
+
+def test_offset_plane_can_separate_the_whole_slit_along_its_normal():
+    # x=z clears both lips. Only the detector normal separates the whole
+    # plate from the source since one corner has x+z < 0.
+    plane = PlanarDetector(PlanarPose((10, 0, 10)), pixels=PixelGrid((1, 1), (1, 1)))
+    slit = replace(_slit(), pose=PlanarPose((5, 0, 5)), size_mm=(20, 6), width_mm=3)
+    scene = _scene(plane, (slit,))
+    np.testing.assert_array_equal(
+        filter_path_lengths(planar_detector_rays(plane), scene.filter_plates), 0
+    )
+
+
 def test_second_aperture_clips_the_projected_entrance():
     # At 100 mm the five rays are 10 µm apart. At 200 mm they are
     # 20 µm apart, so only the central ray clears the second 30 µm gap.

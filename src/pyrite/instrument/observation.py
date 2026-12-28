@@ -26,6 +26,7 @@ from .model import (
     Slit,
     validate_downstream_scene,
 )
+from .slit_source import SlitSampling
 
 if TYPE_CHECKING:
     from pint import Quantity
@@ -540,6 +541,13 @@ def _response_semantics(response: object) -> str:
     return "response-defined"
 
 
+def _emission_source_payload(scorer: PixelScorer) -> str | dict[str, Any]:
+    """Preserve the original point-source identity until explicitly opted in."""
+    if not isinstance(scorer, SlitSampling):
+        return "point-source-target-reference"
+    return {"model": "separable-slit-source-v1", **_canonical_value(scorer)}
+
+
 def true_spatial_payload(
     source_identity_digest: str,
     observation: ResolvedObservation,
@@ -573,11 +581,13 @@ def true_spatial_payload(
             }
             for plate in observation.filters
         ],
-        "scorer": _canonical_value(observation.scorer),
+        "scorer": _canonical_value(
+            PixelScorer(observation.scorer.angular_shape, observation.scorer.reconstruction)
+        ),
         "representative_directions_lab": _array_identity(representative_directions_lab),
         "attenuation_arrays": [_array_identity(array) for array in attenuation_arrays],
         "approximations": {
-            "emission_source": "point-source-target-reference",
+            "emission_source": _emission_source_payload(observation.scorer),
             "pixel_sampling": "centre-ray",
             "filter_interactions": "primary-attenuation-only",
         },

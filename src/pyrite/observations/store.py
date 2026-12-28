@@ -9,7 +9,9 @@ Layout under ``<root>/<stem>/``::
 A true object holds only factorized arrays -- pixel tile map, solid angles,
 filter paths, representative tile directions, per-tile intrinsic spectra, and
 attenuation coefficients, plus declared sampling and native bin-edge metadata
-in schema v2 -- never an ``(ny, nx, energy)`` cube. Schema v1 remains readable;
+in schema v2. Finite sources alone use v3, adding the source weights and
+chords so older readers cannot silently drop the integration. Neither
+stores an ``(ny, nx, energy)`` cube. Schema v1 remains readable;
 its CXR sampling is unknown until a resolved source plan restores it. It is shared by
 every response/acquisition choice over the same transport and geometry. An
 observation record holds the three canonical layer payloads that name it, from
@@ -62,12 +64,14 @@ from ..instrument.observation import (
     payload_digest,
     response_payload,
 )
+from ..instrument.slit_source import SlitSampling
 from ..results.model import PixelRayMap, Result, SpatialResult, SpectralFactors
 from ..results.spectral_support import _declared_line_sampling
 from .optical import OPTICAL_SCHEMA, StoredOpticalObservation, decode_optical, optical_record
 
 INDEX_SCHEMA = "pyrite.observation-index.v1"
 TRUE_SCHEMA = "pyrite.observation-true.v2"
+_SOURCE_SCHEMA = "pyrite.observation-true.v3"
 _LEGACY_TRUE_SCHEMA = "pyrite.observation-true.v1"
 RECORD_SCHEMA = "pyrite.observation-record.v1"
 
@@ -81,6 +85,7 @@ _FACTORS = {
     "transition_line": "transition",
 }
 _RAY_ARRAYS = ("tile_index", "solid_angle_sr", "path_length_mm")
+_SOURCE_ARRAYS = ("source_weights_sr", "source_paths_mm")
 _FACTOR_ARRAYS = ("energy_eV", "intrinsic_by_tile", "mu_by_filter_inv_mm")
 _PROVENANCE_KEYS = (
     "reporting_bins",
@@ -321,12 +326,24 @@ def observation_from_result(result: Result) -> StoredObservation:
     )
 
 
+def _decode_scorer(payload: Mapping[str, Any]) -> PixelScorer:
+    scorer = payload["scorer"]
+    source = payload["approximations"]["emission_source"]
+    if isinstance(source, Mapping):
+        if source.get("model") != "separable-slit-source-v1":
+            raise ObservationStoreError("unsupported emission source model")
+        return SlitSampling(**{key: value for key, value in source.items() if key != "model"})
+    return PixelScorer(
+        angular_shape=tuple(scorer["angular_shape"]),
+        reconstruction=scorer.get("reconstruction", "nearest_tile"),
+    )
+
+
 def _decode_detector(true_payload: Mapping[str, Any], response: DetectorResponse) -> PlanarDetector:
     geometry = true_payload["detector_geometry"]
     pose = geometry["pose"]
     pixels = geometry["pixels"]
     size = geometry["size_mm"]
-    scorer = true_payload["scorer"]
     return PlanarDetector(
         pose=PlanarPose(
             center_mm=tuple(pose["center_mm"]),
@@ -336,10 +353,7 @@ def _decode_detector(true_payload: Mapping[str, Any], response: DetectorResponse
         size_mm=tuple(size) if size else None,
         pixels=PixelGrid(shape=tuple(pixels["shape"]), pitch_mm=tuple(pixels["pitch_mm"])),
         response=response,
-        scorer=PixelScorer(
-            angular_shape=tuple(scorer["angular_shape"]),
-            reconstruction=scorer.get("reconstruction", "nearest_tile"),
-        ),
+        scorer=_decode_scorer(true_payload),
     )
 
 
@@ -453,7 +467,8 @@ class ObservationStore:
         tmp = self._temporary(path)
         try:
             with h5py.File(tmp, "w") as handle:
-                handle.attrs["schema"] = TRUE_SCHEMA
+                finite_source = spatial.ray_map.source_weights_sr is not None
+                handle.attrs["schema"] = _SOURCE_SCHEMA if finite_source else TRUE_SCHEMA
                 handle.attrs["true_spatial_digest"] = observation.identity.true_spatial_digest
                 handle.attrs["true_payload"] = json.dumps(
                     observation.identity.payload["true_spatial"], sort_keys=True
@@ -461,6 +476,9 @@ class ObservationStore:
                 arrays: dict[str, np.ndarray] = {
                     f"ray_map/{name}": getattr(spatial.ray_map, name) for name in _RAY_ARRAYS
                 }
+                if finite_source:
+                    for name in _SOURCE_ARRAYS:
+                        arrays[f"ray_map/{name}"] = getattr(spatial.ray_map, name)
                 assert spatial.tile_directions_lab is not None
                 arrays["ray_map/tile_directions_lab"] = spatial.tile_directions_lab
                 for group, attribute in _FACTORS.items():
@@ -498,7 +516,7 @@ class ObservationStore:
         try:
             with h5py.File(path, "r") as handle:
                 schema = handle.attrs.get("schema")
-                if schema not in {TRUE_SCHEMA, _LEGACY_TRUE_SCHEMA}:
+                if schema not in {TRUE_SCHEMA, _LEGACY_TRUE_SCHEMA, _SOURCE_SCHEMA}:
                     raise ObservationStoreError(f"unknown true-spatial schema in {path}")
                 payload = json.loads(handle.attrs["true_payload"])
                 arrays: dict[str, np.ndarray] = {}
@@ -512,7 +530,7 @@ class ObservationStore:
 
                 handle.visititems(collect)
                 metadata = {}
-                if schema == TRUE_SCHEMA:
+                if schema != _LEGACY_TRUE_SCHEMA:
                     for group in _FACTORS:
                         if f"factors/{group}" in handle:
                             attrs = handle[f"factors/{group}"].attrs
@@ -540,7 +558,11 @@ class ObservationStore:
             raise ObservationStoreError(f"true-spatial payload does not match digest for {path}")
         try:
             directions = arrays["ray_map/tile_directions_lab"]
-            ray_map = PixelRayMap(*(arrays[f"ray_map/{name}"] for name in _RAY_ARRAYS))
+            finite_source = isinstance(payload["approximations"]["emission_source"], Mapping)
+            if finite_source != (schema == _SOURCE_SCHEMA):
+                raise ObservationStoreError(f"emission source does not match schema in {path}")
+            names = _RAY_ARRAYS + _SOURCE_ARRAYS if finite_source else _RAY_ARRAYS
+            ray_map = PixelRayMap(*(arrays[f"ray_map/{name}"] for name in names))
             factors = {
                 group: _stored_factor(arrays, group, metadata.get(group))
                 for group in _FACTORS

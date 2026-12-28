@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from pyrite.instrument.model import (
         PixelScorer as PixelScorer,
     )
+    from pyrite.instrument.slit_source import SlitSampling as SlitSampling
 
 _EXPORTS = {
     "AbsorptionPruning": ("pyrite._absorption_pruning", "AbsorptionPruning"),
@@ -82,6 +83,7 @@ _EXPORTS = {
     "LineRoulette": ("pyrite._line_roulette", "LineRoulette"),
     "Physics": ("pyrite._numerics", "Physics"),
     "RadiationNumerics": ("pyrite._numerics_groups", "RadiationNumerics"),
+    "SlitSampling": ("pyrite.instrument.slit_source", "SlitSampling"),
     "TransportKernelTuning": ("pyrite._numerics_groups", "TransportKernelTuning"),
     "TransportNumerics": ("pyrite._numerics_groups", "TransportNumerics"),
     "VarianceReduction": ("pyrite._numerics_groups", "VarianceReduction"),
@@ -108,6 +110,7 @@ __all__ = [
     "Physics",
     "PixelScorer",
     "RadiationNumerics",
+    "SlitSampling",
     "TransportKernelTuning",
     "TransportNumerics",
     "Timepix3ResponseNumerics",

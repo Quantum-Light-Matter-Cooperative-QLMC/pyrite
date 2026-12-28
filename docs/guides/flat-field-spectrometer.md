@@ -225,6 +225,67 @@ for the integrated ADU spectrum. Replace the synthetic grating with
 - **Limits.** This ideal mapping preserves row-dependent line shapes and
   sums the spectra across the opening. It omits the position-dependent
   displacement of each column in the slit image, astigmatic mixing between
-  rows, finite-source blur and wave propagation. See
+  rows and wave propagation. This example uses a point source. See
   [slit transmission and sampling](../physics/detectors/detector-solid-angle.md#resolved-entrance-slit)
   for the physical assumptions.
+
+## Include a finite emitting spot
+
+Use `SlitSampling` when the spectrometer sees different parts of a
+collimated beam through the opening. The following continues the example
+above with Gaussian lab-plane FWHM values in mm. It approximates emission
+at the entrance face of the crystal. The default observation keeps its
+point source even when electron transport has a finite spot.
+
+```python
+from pyrite.beams import TransverseSpot
+from pyrite.config import SlitSampling
+
+beam = pr.Beam(
+    30.0,
+    transverse=TransverseSpot(0.12, 0.08),
+    longitudinal=PointBunch(),
+)
+scene = pr.Scene(beam, target, plane, filters=(entrance,))
+sampling = SlitSampling.from_beam(beam, target, angular_shape=pixels.shape, source_shape=(3, 3))
+observation = Observation(detector="detector", sampling=sampling)
+result = pr.simulate(scene, observation=observation, numerics=numerics)
+energy_eV, rows = result.spatial.row_spectra(component="cxr")
+print(rows.shape, sampling.opening_fraction(entrance, entrance.pose.normal))
+```
+
+Pass the new `rows` to the same frame calculation. The second printed
+value is the probability that an emitted ray travelling along the slit
+normal clears the opening. It omits leakage and bypass. **Do not multiply
+the rows by it.** The simulation already weights each pixel by the source
+probability, solid angle and transmission through the actual material.
+
+- **Spot and depth.** Use `depth_mm` for a uniform range of normal depths
+  starting at the surface. Explicit `depth_mm=None` uses the entire slab.
+  Check that the beam footprint and paths fit the sample. For an absorbing
+  slab, compare the escape depth with the projected spot before choosing
+  a source range. Energy-dependent emission depth and position-dependent
+  spectra require a more detailed model.
+- **Convergence.** Compare adjacent odd and even `source_shape` orders
+  (lab y, x), then refine the pixel grid, tile grid and `depth_nodes`.
+  For a narrow slit ahead of a distant pixel, first try
+  `sampling = sampling.with_slit_edges(entrance, plane.pose.center_mm)`
+  before constructing the observation. This inserts integration boundaries
+  at the two jaw faces for the central ray bundle. Check other rows too.
+  Each added interval increases the number of evaluated directions.
+- **Which plane.** A pixel row represents a strip on the chosen detector
+  plane. With a finite source there is no single magnification that turns
+  a distant pupil row back into a slit row. Keep the scoring plane close
+  to the entrance slit when its rows feed the CCD. A downstream grating
+  can still clip that illumination. This workflow does not trace photons
+  through the grating or predict astigmatic losses.
+
+For dispersion along the scattering plane, use the polar tangent across
+the gap and orient the long axis parallel to the grooves. Rotate both
+poses together if the instrument is rolled. Compare the projected source
+rms width divided by source distance with the gap divided by that distance.
+The single-slit first-minimum scale $\lambda/w$ concerns illumination of
+the grating. Applying it again as an independent CCD blur can double-count
+diffraction. Check the illuminated groove count and the projected slit
+image against pixel pitch. See [Howells, X-Ray Data Booklet section 4.3D following
+Eq. (23)](https://xdb.lbl.gov/Section4/Sec_4-3.pdf#page=8).
