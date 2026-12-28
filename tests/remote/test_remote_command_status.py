@@ -220,6 +220,28 @@ def test_status_collapses_legacy_tqdm_history_to_latest_material_bar(monkeypatch
     assert "cases:" not in output
 
 
+@pytest.mark.parametrize(
+    "batch",
+    [
+        "histories (scoring):  25%|██▌       | 128/512 [00:01<00:03, 128h/s]",
+        "histories:   7%|▋         | 65.5k/1.00M [00:01<00:15, 65.5kh/s]",
+        "electrons:  50%|█████     | 100/200 [00:01<00:01, 100e/s]",
+    ],
+)
+def test_status_keeps_nested_batches_out_of_case_counts_and_diagnostics(batch):
+    sections = {
+        "JOB": "j",
+        "STATE": "running hopg",
+        "LOG": (
+            "hopg cases:  40%|████      | 2/5 [00:03<00:04, 1.4s/case]\n"
+            f"\r{batch}\x1b[Ahistories: retry scheduled\n\r    \x1b[A"
+        ),
+    }
+    output = presentation.format_job_status(sections, detail=2)
+    assert "2/5" in output and "1.4s/case" in output
+    assert output.split("RECENT LOG (diagnostics only)")[-1].strip() == "histories: retry scheduled"
+
+
 def test_status_cli_repeats_verbose_for_case_progress(monkeypatch):
     calls = []
     monkeypatch.setattr(viewer, "job_status", lambda jobid, detail: calls.append((jobid, detail)))
