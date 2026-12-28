@@ -65,6 +65,142 @@ def _true_objects(store: ObservationStore) -> list:
     return sorted((store.path / "objects" / "true").glob("*.h5"))
 
 
+def _slit_request():
+    from pyrite.config import SlitSampling
+
+    beam = pr.Beam(
+        30, transverse=pr.beams.TransverseSpot(0.4, 0.2), longitudinal=pr.beams.PointBunch()
+    )
+    target = pr.geometry.Slab(
+        "hopg", 1e4, tilt_deg=60, tilt_azim_deg=180, footprint=pr.geometry.Footprint(6, 6)
+    )
+    slit = pr.geometry.Slit(
+        "silicon",
+        0.02,
+        (5, 6),
+        pr.detectors.PlanarPose.from_observation(30, 60, roll_deg=15),
+        width_mm=0.08,
+        length_mm=0.45,
+    )
+    detector = pr.detectors.PlanarDetector(
+        pr.detectors.PlanarPose.from_observation(40, 60, roll_deg=15),
+        pixels=pr.detectors.PixelGrid((3, 3), (0.15, 0.04)),
+    )
+    scene = pr.Scene(beam, target, detector, filters=(slit,))
+    source = SlitSampling.from_beam(
+        beam, target, angular_shape=(3, 2), source_shape=(2, 3), depth_nodes=2, depth_mm=None
+    )
+    obs = pr.observations.Observation(
+        detector="detector",
+        response=pr.detectors.IdealPhotonCounter(),
+        sampling=source,
+        acquisition=_acquisition(),
+    )
+    return scene, obs, pr.Numerics(sampling=FixedSampling(2, 2))
+
+
+def test_slit_source_round_trip_retains_each_node_and_identity(tmp_path):
+    scene, obs, numerics = _slit_request()
+    result = pr.simulate(scene, observation=obs, numerics=numerics)
+    stored = observation_from_result(result)
+    store = ObservationStore("finite-slit", root=tmp_path)
+    digest = store.put(stored)
+    loaded = store.load(digest)
+    assert loaded.identity == stored.identity
+    source = loaded.identity.payload["true_spatial"]["approximations"]["emission_source"]
+    assert source["model"] == "separable-slit-source-v1"
+    assert source["fwhm_mm"] == [0.4, 0.2]
+    assert source["depth_mm"] == pytest.approx(0.001)
+    assert loaded.spatial.detector.scorer == obs.sampling
+    assert loaded.spatial.ray_map.source_weights_sr.shape == (12, 3, 3)
+    assert loaded.spatial.ray_map.source_paths_mm.shape == (12, 3, 3, 1)
+    assert loaded.spatial.tile_directions_lab.shape == (72, 3)
+    assert np.ptp(loaded.spatial.ray_map.source_paths_mm[:, 1, 1, 0]) > 0
+    for component in ("cxr", "brem", "characteristic"):
+        np.testing.assert_array_equal(
+            loaded.spatial.row_spectra(component=component)[1],
+            result.spatial.row_spectra(component=component)[1],
+        )
+    np.testing.assert_array_equal(loaded.acquisition_image(), result.acquisition_image())
+    plan = api.observation_plan(scene, numerics, observation=obs)
+    assert plan.find_reusable(store).digest == digest
+    assert store.verify() == ()
+    for alternative in [
+        pr.config.AngularSampling((3, 2)),
+        replace(obs.sampling, depth_mm=0.0),
+        replace(obs.sampling, source_shape=(2, 4)),
+    ]:
+        other = api.observation_plan(
+            scene, numerics, observation=replace(obs, sampling=alternative)
+        )
+        assert other.source_identity_digest == stored.source_identity_digest
+        assert other.find_reusable(store) is None
+    with h5py.File(store.true_path(stored.identity.true_spatial_digest), "r+") as file:
+        assert file.attrs["schema"] == "pyrite.observation-true.v3"
+        del file["ray_map/source_weights_sr"]
+    with pytest.raises(ObservationStoreError, match="incomplete true-spatial"):
+        store.load(digest)
+
+
+def test_no_acquisition_uses_the_same_source_geometry_and_spectra():
+    scene, obs, numerics = _slit_request()
+    direct = replace(obs, acquisition=None)
+    result = pr.simulate(scene, observation=direct, numerics=numerics)
+    counted = pr.simulate(scene, observation=obs, numerics=numerics)
+    reference = pr.simulate(
+        scene,
+        observation=replace(direct, sampling=pr.config.AngularSampling((3, 2))),
+        numerics=numerics,
+    )
+    assert result.provenance["identity_digest"] == reference.provenance["identity_digest"]
+    assert (
+        result.provenance["observation_identity_digest"]
+        != reference.provenance["observation_identity_digest"]
+    )
+    expected = counted.provenance["observation"]["true_spatial"]["approximations"]
+    assert result.provenance["observation"]["approximations"] == expected
+    assert (
+        reference.provenance["observation"]["approximations"]["emission_source"]
+        == "point-source-target-reference"
+    )
+    assert reference.spatial.ray_map.source_weights_sr is None
+    np.testing.assert_array_equal(result.spatial.row_spectra()[1], counted.spatial.row_spectra()[1])
+    np.testing.assert_array_equal(
+        result.spatial.tile_directions_lab, counted.spatial.tile_directions_lab
+    )
+
+
+def test_split_source_reopens_with_its_quadrature(tmp_path):
+    scene, obs, numerics = _slit_request()
+    source = obs.sampling.with_slit_edges(scene.filters[0], scene.detector.pose.center_mm)
+    assert source.x_breaks_mm
+    obs = replace(obs, sampling=source)
+    stored = observation_from_result(pr.simulate(scene, observation=obs, numerics=numerics))
+    store = ObservationStore("split", root=tmp_path)
+    loaded = store.load(store.put(stored))
+    assert loaded.spatial.detector.scorer == source
+    np.testing.assert_array_equal(loaded.spatial.row_spectra()[1], stored.spatial.row_spectra()[1])
+
+
+def test_slit_sampling_rejects_stale_geometry_before_transport(monkeypatch):
+    scene, obs, numerics = _slit_request()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("incompatible source must fail before transport")
+
+    monkeypatch.setattr(api, "run_case_directions", forbidden)
+    for overrides, message in (
+        ({"tilt_deg": 50}, "target tilt"),
+        ({"fwhm_mm": (0.8, 0.3)}, "beam spot"),
+        ({"depth_mm": 1}, "exceeds"),
+    ):
+        mismatch = replace(obs, sampling=replace(obs.sampling, **overrides))
+        with pytest.raises(ValueError, match=message):
+            pr.simulate(scene, observation=mismatch, numerics=numerics)
+    with pytest.raises(ValueError, match="physical Slit"):
+        pr.simulate(replace(scene, filters=()), observation=obs, numerics=numerics)
+
+
 def test_round_trip_reopens_factors_and_counts_without_transport(tmp_path, monkeypatch) -> None:
     result = _simulate()
     store = ObservationStore("hopg", root=tmp_path)

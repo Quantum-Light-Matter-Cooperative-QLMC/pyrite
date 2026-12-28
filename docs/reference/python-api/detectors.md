@@ -105,7 +105,13 @@ slit, a flat-field grating and a greateyes ALEX-s 2k512 CCD (issue #1081).
 `alexs_response` holds its datasheet constants and frame realization.
 `Grating.from_catalog` builds a grating, its `FlatFieldMount` and its absolute
 `efficiency_curve` from a private catalog's `[gratings.NAME]` record. The
-slit-image kernel and the 2D image live in `grating_image`. See
+slit-image kernel and the 2D image live in `grating_image`. Both
+`detected_image_2d` and `alexs_spectrometer_image` also accept an array of
+accepted spectral densities with shape `(rows, energy)` on increasing,
+uniformly spaced positive energy nodes. For that input,
+omit `SlitImage` and `AlongSlitSpread`. `row_edges_mm` gives projected strip
+boundaries in mm relative to the sensor centre. By default the strips evenly
+cover the active height. See
 [model a private flat-field spectrometer](../../guides/flat-field-spectrometer.md)
 and the [grazing-incidence grating note](../../research/instrumentation/grazing-grating.md).
 
@@ -270,6 +276,12 @@ size, diffraction and grating coupling. Scoring multiplies the central
 direction by $\Omega$, and the Gaussian polar-span broadening treats the polar
 span as uniform, which is exact only at $\psi=0^\circ$ and $90^\circ$ (the true
 distribution is trapezoidal in between).
+
+For a finite plate with transmitting jaws or an angle-dependent spectrum,
+use {class}`~pyrite.geometry.Slit` and a `PlanarDetector` behind it.
+`result.spatial.row_spectra()` returns energies in eV and one accepted
+spectrum per row in photons per incident electron per eV. See
+[resolve the entrance slit by row](../../guides/flat-field-spectrometer.md#resolve-the-entrance-slit-by-row).
 
 ## Response contracts
 

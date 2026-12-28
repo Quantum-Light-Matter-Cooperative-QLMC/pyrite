@@ -23,8 +23,10 @@ from .model import (
     FilterPlate,
     PixelScorer,
     PlanarDetector,
+    Slit,
     validate_downstream_scene,
 )
+from .slit_source import SlitSampling
 
 if TYPE_CHECKING:
     from pint import Quantity
@@ -524,12 +526,26 @@ def _resolved_composition(material: str | MediumSpec) -> tuple[tuple[str, float]
     return resolve_composition(material, catalog=CATALOG)
 
 
+def _aperture_payload(plate: FilterPlate) -> dict[str, Any]:
+    """Identify an opening in both counting and response-free observations."""
+    if isinstance(plate, Slit):
+        return {"shape": "slit", "width_mm": plate.width_mm, "length_mm": plate.length_mm}
+    return {}
+
+
 def _response_semantics(response: object) -> str:
     if isinstance(response, Timepix3):
         return "clustered-photon-event-at-incident-ray-pixel"
     if isinstance(response, IdealPhotonCounter):
         return "ideal-energy-preserving-photon-event"
     return "response-defined"
+
+
+def _emission_source_payload(scorer: PixelScorer) -> str | dict[str, Any]:
+    """Preserve the original point-source identity until explicitly opted in."""
+    if not isinstance(scorer, SlitSampling):
+        return "point-source-target-reference"
+    return {"model": "separable-slit-source-v1", **_canonical_value(scorer)}
 
 
 def true_spatial_payload(
@@ -560,15 +576,18 @@ def true_spatial_payload(
                 "composition": _canonical_value(_resolved_composition(plate.material)),
                 "thickness_mm": plate.thickness_mm,
                 "size_mm": list(plate.size_mm),
+                **_aperture_payload(plate),
                 "pose": _canonical_value(plate.pose),
             }
             for plate in observation.filters
         ],
-        "scorer": _canonical_value(observation.scorer),
+        "scorer": _canonical_value(
+            PixelScorer(observation.scorer.angular_shape, observation.scorer.reconstruction)
+        ),
         "representative_directions_lab": _array_identity(representative_directions_lab),
         "attenuation_arrays": [_array_identity(array) for array in attenuation_arrays],
         "approximations": {
-            "emission_source": "point-source-target-reference",
+            "emission_source": _emission_source_payload(observation.scorer),
             "pixel_sampling": "centre-ray",
             "filter_interactions": "primary-attenuation-only",
         },

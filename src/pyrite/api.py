@@ -40,7 +40,8 @@ from .instrument import (
     PlanarDetector,
     ResolvedObservation,
 )
-from .instrument.observation import _array_identity
+from .instrument.observation import _aperture_payload, _array_identity, _emission_source_payload
+from .instrument.slit_source import SlitSampling
 from .materials import CATALOG, MediumSpec
 from .materials._composition import resolve_composition
 from .materials.photon_cross_sections import ATTENUATION_MODEL
@@ -125,6 +126,7 @@ def _observation_provenance(
             "composition": _canonical_value(_resolved_composition(plate.material)),
             "thickness_mm": plate.thickness_mm,
             "size_mm": list(plate.size_mm),
+            **_aperture_payload(plate),
             **({"shape": "cylinder"} if isinstance(plate, _CylinderPlate) else {}),
             **({"solid": plate.solid} if isinstance(plate, _BooleanPlate) else {}),
             "pose": _canonical_value(plate.pose),
@@ -139,7 +141,7 @@ def _observation_provenance(
         "angular_shape": list(scorer.angular_shape),
         "attenuation_arrays": [_array_identity(array) for array in coefficients],
         "approximations": {
-            "emission_source": "point-source-target-reference",
+            "emission_source": _emission_source_payload(scorer),
             "pixel_sampling": "centre-ray",
             "filter_interactions": "primary-attenuation-only",
         },
@@ -328,7 +330,8 @@ def simulate(
         Sampling and execution controls. ``None`` uses the scene's settings,
         or :class:`~pyrite.Numerics` for a component call.
     filters
-        Ordered ``Filter`` or ``FilterPlate`` values; require a physical planar detector.
+        Ordered ``Filter``, ``FilterPlate`` or :class:`~pyrite.geometry.Slit` values
+        before a physical planar detector.
     acquisition
         Concrete reporting edges or an ``Acquisition.native(...)`` request;
         requires a physical pixel detector with native response scoring.
@@ -693,7 +696,7 @@ def observation_plan(
     return ObservationPlan(
         ResolvedObservation(
             detector=detector,
-            scorer=_detector_scorer(detector),
+            scorer=_detector_scorer(detector, case),
             filters=scene.filter_plates,
             acquisition=scene.acquisition,
         ),
@@ -708,9 +711,12 @@ def observation_plan(
     )
 
 
-def _detector_scorer(detector: PlanarDetector) -> PixelScorer:
+def _detector_scorer(detector: PlanarDetector, case: Case) -> PixelScorer:
     """The detector's scorer; a pixel-free detector scores one whole-face tile."""
-    return PixelScorer() if detector.scorer is None else detector.scorer
+    scorer = detector.scorer
+    if isinstance(scorer, SlitSampling):
+        scorer._check_case(case)
+    return PixelScorer() if scorer is None else scorer
 
 
 def _cxr_grid_provenance(case, output) -> dict[str, object]:
@@ -751,13 +757,15 @@ def _simulate_planar(
         directional = partial(_execute_planar, request, case, xsgen_tables)
     detector = scene.detector
     assert isinstance(detector, PlanarDetector)
-    scorer = _detector_scorer(detector)
+    scorer = _detector_scorer(detector, case)
     source_digest = case_content_key(case, xsgen_tables=xsgen_tables)
     tilt_deg = float(case.get("tilt_deg", 0.0))
     tilt_azim_deg = float(case.get("tilt_azim_deg", 0.0))
     identity_provenance: dict[str, Any] = {}
     if scene.acquisition is None or case.get("photon_transport") is not None:
-        sampling = PixelSampling.of(detector, scorer.angular_shape)
+        if isinstance(scorer, SlitSampling):
+            scorer._check_plates(scene._photon_plates())
+        sampling = PixelSampling.for_scorer(detector, scorer)
         directions = sampling.directions_sample(tilt_deg=tilt_deg, tilt_azim_deg=tilt_azim_deg)
         output = directional(directions)
         spatial = sampling.spatial(

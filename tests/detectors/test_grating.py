@@ -212,6 +212,16 @@ def test_bin_to_pixels_clips_light_outside_sensor():
     assert 0.0 < flux.sum() < flux_full
 
 
+def test_resolved_rows_share_interval_flux_at_partial_pixel_edges():
+    # Interpolating the cumulative integral shares a trapezoid uniformly
+    # over the interval. The first pixel cuts the second interval in half.
+    ccd = SimpleCCD(n_pix=3, pixel_mm=1.0)
+    x = np.array([0.0, 0.5, 1.5])
+    rows = np.array([[0, 4, 0], [2, 0, 2]])
+    _, flux = bin_to_pixels(x, rows, ccd, center_mm=1.5)
+    np.testing.assert_array_equal(flux, [[2, 1, 0], [1, 0.5, 0]])
+
+
 def test_bin_to_pixels_localizes_narrow_line_to_few_pixels():
     ccd = SimpleCCD.from_alexs("2k512")
     # a narrow synthetic peak, already in position/intensity space
@@ -266,6 +276,96 @@ def test_detected_image_matches_geometry_only_when_throughput_disabled():
     x, inten = disperse_spectrum(E, spec, g, distance_mm=200.0, weight_by_throughput=False)
     _, counts_manual = bin_to_pixels(x, inten, ccd)
     assert np.allclose(counts, counts_manual)
+
+
+def test_detected_image_preserves_row_flux_and_curved_lines():
+    energy = np.linspace(100, 200, 1001)
+    grating = Grating(1000, np.deg2rad(86), efficiency_curve=_EFFICIENCY)
+    ccd = SimpleCCD(n_pix=501, pixel_mm=0.05)
+    peaks = np.array([125, 142, 150, 142, 125, 150])
+    spectra = np.exp(-0.5 * ((energy - peaks[:, None]) / 0.4) ** 2)
+    spectra[-1] = 0
+    x, image = detected_image(energy, spectra, grating, ccd, 200)
+    # Every row shares the centroid of the whole dispersed frame. Centring
+    # separately on each peak would straighten the curved line.
+    x_total, total = detected_image(energy, spectra.sum(axis=0), grating, ccd, 200)
+    np.testing.assert_allclose(x, x_total, atol=1e-13)
+    np.testing.assert_allclose(image.sum(axis=0), total, atol=1e-13)
+    expected = np.trapezoid(spectra * _EFFICIENCY(energy), energy, axis=1)
+    np.testing.assert_allclose(image.sum(axis=1), expected, rtol=1e-10)
+    left, mid, right, mid2, left2 = image[:-1].argmax(axis=1)
+    assert left == left2 > mid == mid2 > right
+    assert not image[-1].any()
+
+
+def test_detected_image_single_row_is_exact_and_off_sensor_rows_are_lost():
+    energy = np.linspace(100, 200, 1001)
+    grating = Grating(1000, np.deg2rad(86))
+    ccd = SimpleCCD(n_pix=41, pixel_mm=0.05)
+    first = np.exp(-0.5 * ((energy - 125) / 0.4) ** 2)
+    second = np.exp(-0.5 * ((energy - 180) / 0.4) ** 2)
+    x, flux = detected_image(energy, first, grating, ccd, 200)
+    columns, image = detected_image(energy, first[None, :], grating, ccd, 200)
+    np.testing.assert_array_equal(columns, x)
+    np.testing.assert_array_equal(image, flux[None, :])
+    _, clipped = detected_image(energy, [first, second], grating, ccd, 200, center_mm=x[20])
+    _, fixed = detected_image(energy, first, grating, ccd, 200, center_mm=x[20])
+    np.testing.assert_array_equal(clipped[0], fixed)
+    assert clipped[0].sum() > 0
+    assert not clipped[1].any()
+
+
+def test_detected_image_evanescent_rows_are_dark():
+    energy = np.array([100, 200, 300])
+    grating = Grating(1000, np.deg2rad(86), order=-1)
+    ccd = SimpleCCD(n_pix=11, pixel_mm=0.05)
+    x, image = detected_image(energy, np.ones((2, 3)), grating, ccd, 200, center_mm=2.0)
+    np.testing.assert_array_equal(x, ccd.pixel_centers_mm(2.0))
+    np.testing.assert_array_equal(image, np.zeros((2, ccd.n_pix)))
+
+
+@pytest.mark.parametrize("shape", [(0, 3), (2, 1), (1, 3, 1)])
+def test_detected_image_rejects_incompatible_spectra(shape):
+    with pytest.raises(ValueError, match="rows, energy"):
+        detected_image([100, 150, 200], np.ones(shape), Grating(1000, 1.5), SimpleCCD(7, 1), 200)
+
+
+@pytest.mark.parametrize("energy", [[1.0], [0, 100], [100, 100], [100, np.nan]])
+def test_detected_image_rejects_invalid_slit_energy_grid(energy):
+    with pytest.raises(ValueError, match="increasing energies"):
+        detected_image(energy, np.ones((2, len(energy))), Grating(1000, 1.5), SimpleCCD(7, 1), 200)
+
+
+def test_resolved_remap_rejects_nondispersive_order():
+    # Every energy lands at the same coordinate in specular reflection.
+    grating = Grating(1000, np.deg2rad(86), order=0)
+    with pytest.raises(ValueError, match="monotonic dispersion"):
+        disperse_spectrum([100, 150, 200], [[0, 1, 0]], grating, 200)
+
+
+def test_resolved_remap_rejects_unequal_steps_that_change_line_flux():
+    # The middle node carries 50 photons by trapezoidal integration. The
+    # unequal-step derivative of the legacy 1D map would deliver only ~29.
+    energy = [100, 101, 200]
+    grating = Grating(1000, np.deg2rad(86))
+    with pytest.raises(ValueError, match="uniform energy nodes"):
+        detected_image(
+            energy, [[0, 1, 0]], grating, SimpleCCD(2048, 0.05), 200, weight_by_throughput=False
+        )
+
+
+def test_detected_image_physical_preserves_rows_under_dispersion_blur():
+    energy = np.linspace(500, 1200, 1001)
+    grating = Grating(1200, np.deg2rad(86))
+    ccd = SimpleCCD(n_pix=201, pixel_mm=0.05)
+    spectra = np.exp(-0.5 * ((energy - np.array([[780], [950]])) / 6) ** 2)
+    _, image = detected_image_physical(energy, spectra, grating, ccd, 200, center_mm=0.0)
+    _, total = detected_image_physical(
+        energy, spectra.sum(axis=0), grating, ccd, 200, center_mm=0.0
+    )
+    assert image.shape == (2, ccd.n_pix)
+    assert image[0].argmax() > image[1].argmax()
+    np.testing.assert_allclose(image.sum(axis=0), total, atol=1e-13)
 
 
 # ---- physical CCD: QE, charge sharing, energy resolution (phased-plan step 5) --
@@ -471,6 +571,31 @@ def test_flat_field_rays_that_miss_the_plane_are_nan():
     assert np.isfinite(mount.position_mm(0.5))
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_flat_field_directed_normal_can_cross_grazing(sign):
+    # A plane at signed distance h with the normal at 120 degrees
+    # intercepts a 60-degree ray after 2h. Mirroring reverses only the offset.
+    mount = FlatFieldMount(100, 10, sign * np.deg2rad(120))
+    beta = sign * np.deg2rad(60)
+    assert mount.exit_arm_mm(beta) == pytest.approx(20)
+    assert mount.position_mm(beta) == pytest.approx(-sign * 10 * np.sqrt(3))
+    grazing = FlatFieldMount(100, 10, sign * np.pi / 2)
+    assert grazing.position_mm(beta) == pytest.approx(-10 / np.tan(beta))
+    assert grazing.exit_arm_mm(beta) == pytest.approx(10 / abs(np.sin(beta)))
+    # Include a parallel ray, a backward intersection and angles outside
+    # the principal diffraction branch. A 180 degree fold swaps visibility.
+    missed = sign * np.deg2rad([30, -70, 110, 420])
+    assert np.isnan(mount.position_mm(missed)).all()
+    assert np.isnan(mount.exit_arm_mm(missed)).all()
+    assert np.isnan(grazing.position_mm(0))
+
+
+@pytest.mark.parametrize("invalid", [np.pi, -np.pi, np.inf, np.nan])
+def test_flat_field_rejects_invalid_normal(invalid):
+    with pytest.raises(ValueError, match="focal_normal_rad"):
+        FlatFieldMount(100, 10, invalid)
+
+
 # Synthetic mount (arbitrary values): 1000/mm, m = +1, alpha = 86 deg, band 6-24 nm. Its tabulated
 # betas and focal-plane length are this module's equations rounded to the
 # precision a vendor table prints, so the check is a consistency check.
@@ -504,13 +629,13 @@ y = [0.05, 0.12, 0.08]
 """
 
 
-def _write_synthetic_grating(root, convention):
+def _write_synthetic_grating(root, convention, normal=-86.5):
     sign = 1.0 if convention == "sum" else -1.0
     (root / "gratings").mkdir(exist_ok=True)
     (root / "curves").mkdir(exist_ok=True)
     (root / "curves" / "synthetic-eta.toml").write_text(_SYNTH_ETA)
     text = _SYNTH_GRATING.format(
-        convention=convention, b1=sign * -82.5525, b2=sign * -76.7963, bh=sign * -86.5
+        convention=convention, b1=sign * -82.5525, b2=sign * -76.7963, bh=sign * normal
     )
     (root / "gratings" / "synthetic-ff.toml").write_text(text)
     load_material_catalog.cache_clear()
@@ -534,6 +659,19 @@ def test_from_catalog_builds_a_flat_field_grating(_isolate_user_catalog, convent
     assert max(abs(e) for e in residuals["beta_error_deg"]) < 0.05
     assert abs(residuals["focal_plane_length_rel_error"]) < 0.01
     assert max(abs(e) for e in residuals["exit_arm_rel_error"]) < 0.01
+
+
+@pytest.mark.parametrize("convention", ["sum", "difference"])
+@pytest.mark.parametrize("normal", [-90.0, -120.0])
+def test_catalog_preserves_directed_focal_normal(_isolate_user_catalog, convention, normal):
+    _write_synthetic_grating(_isolate_user_catalog, convention, normal)
+    try:
+        grating = Grating.from_catalog("synthetic-ff")
+    finally:
+        load_material_catalog.cache_clear()
+    assert grating.mount is not None
+    assert grating.mount.focal_normal_rad == pytest.approx(np.deg2rad(normal))
+    assert np.isfinite(grating.mount.exit_arm_mm(grating.mount.band_beta_rad)).all()
 
 
 def test_from_catalog_without_focal_plane_has_no_mount(_isolate_user_catalog):

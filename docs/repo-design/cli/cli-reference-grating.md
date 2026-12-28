@@ -45,13 +45,15 @@ Options:
   --blank-mm <FLOAT FLOAT>...     Blank width and length in mm.
   --efficiency-curve TEXT         Curve name in curves/ or 'none' to remove the
                                   reference.
-  --r-mm FLOAT                    Source distance in mm.
+  --r-mm FLOAT                    Entrance slit to grating distance in mm.
   --alpha-deg FLOAT               Incidence angle from the normal in degrees.
   --band-nm <FLOAT FLOAT>...      Increasing wavelength limits in nm.
   --r-prime-mm <FLOAT FLOAT>...   Image distances in mm at the band ends.
   --beta-deg <FLOAT FLOAT>...     Diffraction angles in degrees at the band ends.
-  --beta-h-deg FLOAT              Central diffraction angle in degrees.
-  --r-h-prime-mm FLOAT            Central image distance in mm.
+  --beta-h-deg FLOAT              Focal-plane normal from the grating normal, in (-180,
+                                  180) degrees.
+  --r-h-prime-mm FLOAT            Perpendicular distance from grating to focal plane in
+                                  mm.
   --focal-plane-length-mm FLOAT   Focal plane length in mm.
   -o, --output [table|json|wide]  Output format; only json is a stable automation
                                   contract.  [default: table]
@@ -119,13 +121,15 @@ Options:
   --blank-mm <FLOAT FLOAT>...     Blank width and length in mm.
   --efficiency-curve TEXT         Curve name in curves/ or 'none' to remove the
                                   reference.
-  --r-mm FLOAT                    Source distance in mm.
+  --r-mm FLOAT                    Entrance slit to grating distance in mm.
   --alpha-deg FLOAT               Incidence angle from the normal in degrees.
   --band-nm <FLOAT FLOAT>...      Increasing wavelength limits in nm.
   --r-prime-mm <FLOAT FLOAT>...   Image distances in mm at the band ends.
   --beta-deg <FLOAT FLOAT>...     Diffraction angles in degrees at the band ends.
-  --beta-h-deg FLOAT              Central diffraction angle in degrees.
-  --r-h-prime-mm FLOAT            Central image distance in mm.
+  --beta-h-deg FLOAT              Focal-plane normal from the grating normal, in (-180,
+                                  180) degrees.
+  --r-h-prime-mm FLOAT            Perpendicular distance from grating to focal plane in
+                                  mm.
   --focal-plane-length-mm FLOAT   Focal plane length in mm.
   -o, --output [table|json|wide]  Output format; only json is a stable automation
                                   contract.  [default: table]

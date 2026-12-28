@@ -1,11 +1,11 @@
 """Analytic point-source geometry for bounded downstream photon objects."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from .._planar_geometry import PixelRays, planar_rays, solid_angle_sr
-from .model import FilterPlate, PlanarDetector
+from .model import FilterPlate, PlanarDetector, Slit
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,8 @@ def _round_filter(box):
 def _photon_region(plate, rotation):
     from ..montecarlo.transport.photon_histories import photon_box_from_pose
 
+    if isinstance(plate, Slit):
+        raise ValueError("Slit supports primary attenuation only, not photon transport")
     box = photon_box_from_pose(
         plate.pose, plate.size_mm, plate.thickness_mm, plate.material, rotation
     )
@@ -76,6 +78,33 @@ def _boolean_paths(rays, plate):
     return np.asarray(paths).reshape(rays.shape)
 
 
+def _slit_paths(rays: PixelRays, slit: Slit) -> np.ndarray:
+    """Return homogeneous slit material lengths in mm on finite pixel rays.
+
+    Source: line integral of the material indicator, outer box minus the
+    nested clear box. Bouguer–Beer attenuation gives T(E) = exp(-μ(E) ℓ),
+    with μ in inverse mm. For straight rays, subtracting the two clipped
+    chords includes both side jaws and the closed ends, even on their shared
+    seams. A ray wholly within the opening or missing the body has ℓ = 0
+    and T = 1. The clear box includes its boundary. No diffraction or scatter.
+
+    Validation: slit-aperture-transmission
+    """
+    plate = FilterPlate(slit.material, slit.thickness_mm, slit.size_mm, slit.pose)
+    opening = replace(plate, size_mm=(slit.width_mm, slit.length_mm))
+    outer = ray_box_path_lengths(rays, plate)
+    paths = np.maximum(outer - ray_box_path_lengths(rays, opening), 0.0)
+    if np.any(paths > 0):
+        # At a lip, roundoff in the lab-to-local projection can turn a
+        # tangent into a positive chord. Its error grows as 1 / ray slope,
+        # so test containment in transverse mm, before that amplification.
+        # Only snap clear rays. Keep actual partial chords at the exact size.
+        tol = slit._edge_tolerance_mm()
+        padded = replace(opening, size_mm=(slit.width_mm + 2 * tol, slit.length_mm + 2 * tol))
+        paths[ray_box_path_lengths(rays, padded) >= outer] = 0.0
+    return paths
+
+
 def planar_detector_rays(detector: PlanarDetector) -> PixelRays:
     """Construct lab-frame source-to-pixel-centre rays.
 
@@ -104,6 +133,8 @@ def ray_box_path_lengths(rays: PixelRays, plate: FilterPlate) -> np.ndarray:
         raise TypeError("rays must be PixelRays")
     if not isinstance(plate, FilterPlate):
         raise TypeError("plate must be a FilterPlate")
+    if isinstance(plate, Slit):
+        return _slit_paths(rays, plate)
     if isinstance(plate, _CylinderPlate):
         return _round_paths(rays, plate)
     if isinstance(plate, _BooleanPlate):

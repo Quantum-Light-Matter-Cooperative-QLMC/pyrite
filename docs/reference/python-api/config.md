@@ -106,6 +106,28 @@ See the [observation request](observations.md#measurement-requests) for composit
    pyrite.config.AngularSampling
 ```
 
+### Experimental finite-source slit sampling
+
+Pass `SlitSampling.from_beam(beam, target)` to `Observation(sampling=...)`
+for a pixelated detector behind a physical `Slit`. It reads one flat slab
+and a collimated Gaussian or point beam. Widths and normal depths are in mm,
+tilt and azimuth in degrees. Surface emission is the default. A separately
+prescribed rectangular source takes `uniform_size_mm=(width_x, width_y)`
+and matching slab angles. It changes downstream weights only.
+
+Use nearest-tile reconstruction. The number of directions is the product of
+the tile count and the source-node count. See the
+[convergence example](../../guides/flat-field-spectrometer.md#include-a-finite-emitting-spot)
+and [model limits](../../physics/detectors/detector-solid-angle.md#resolved-entrance-slit).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.config.SlitSampling
+```
+
 ## Advanced local kernel controls
 
 `KernelTuning` is the `Numerics(execution=...)` section. It selects local

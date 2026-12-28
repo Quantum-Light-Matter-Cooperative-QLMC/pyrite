@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from pyrite.campaign.target_presets import load_target as load_target
     from pyrite.instrument import Filter as Filter
     from pyrite.instrument.model import FilterPlate as FilterPlate
+    from pyrite.instrument.model import Slit as Slit
 
 _EXPORTS = {
     "prepare_photon_geometry": ("pyrite.campaign.assembly_photons", "prepare_photon_geometry"),
@@ -77,6 +78,7 @@ _EXPORTS = {
     "load_filters": ("pyrite.campaign.filter_presets", "load_filters"),
     "RectangularBody": ("pyrite.bodies", "RectangularBody"),
     "Slab": ("pyrite.campaign.geometry", "Slab"),
+    "Slit": ("pyrite.instrument", "Slit"),
     "Stack": ("pyrite.campaign.geometry", "Stack"),
     "SubstanceRef": ("pyrite.bodies", "SubstanceRef"),
     "Target": ("pyrite.campaign.target", "Target"),
@@ -106,6 +108,7 @@ __all__ = [
     "load_target",
     "RectangularBody",
     "Slab",
+    "Slit",
     "Stack",
     "SubstanceRef",
     "Target",

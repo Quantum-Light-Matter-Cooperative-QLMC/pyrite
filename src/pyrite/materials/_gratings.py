@@ -64,9 +64,12 @@ def _angle(row: Mapping[str, object], key: str, path: str, errors: _Errors) -> f
     value = _unit_number(
         row.get(key), f"{path}.{key}", errors, "degree", expected="angle", kind="angle"
     )
-    if value is None or not -90.0 < value < 90.0:
+    # The directed detector-plane normal is independent of the propagating
+    # ray angles. Its perpendicular foot can lie behind the grating plane.
+    limit = 180 if key == "beta_H_deg" else 90
+    if value is None or not -limit < value < limit:
         if not errors.has(f"{path}.{key}"):
-            errors.add(f"{path}.{key}", "must lie strictly between -90 and 90 degrees")
+            errors.add(f"{path}.{key}", f"must lie strictly between -{limit} and {limit} degrees")
         return None
     return value
 

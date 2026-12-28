@@ -195,7 +195,8 @@ class Scene:
         Scalar observation model or physical planar detector. ``None`` requests
         detector-free source lowering (use ``directional_source`` to score it).
     filters
-        Ordered :class:`~pyrite.geometry.Filter` or :class:`~pyrite.geometry.FilterPlate` instances
+        Ordered :class:`~pyrite.geometry.Filter`, :class:`~pyrite.geometry.FilterPlate`
+        or :class:`~pyrite.geometry.Slit` instances
         between the source and a planar detector.
     assembly
         Experimental lab-frame assembly of filter boxes or rectangular Boolean
@@ -321,7 +322,7 @@ class Scene:
 
     @property
     def filter_plates(self) -> tuple[FilterPlate, ...]:
-        """Ordered rectangular plates. Nonrectangular assemblies cannot be converted."""
+        """Ordered plates, including slits. Nonrectangular assemblies cannot be converted."""
         return tuple(
             plate.to_plate() if isinstance(plate, Filter) else plate
             for plate in self._resolved_filters

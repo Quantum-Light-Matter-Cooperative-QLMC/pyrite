@@ -68,7 +68,12 @@ class PixelRayMap:
     solid_angle_sr
         Positive per-pixel solid angle in sr with shape ``(ny, nx)``.
     path_length_mm
-        Non-negative filter path lengths with shape ``(ny, nx, n_filter)``.
+        Filter chords for the reference origin, shape ``(ny, nx, n_filter)``.
+    source_weights_sr, source_paths_mm
+        For finite-source slit scoring only, per-origin weighted solid angles
+        and actual chords. Each has an extra leading source axis. Each origin
+        occupies a consecutive block of angular tiles in the spectral factors.
+        The sum over source weights is ``solid_angle_sr``.
 
     Notes
     -----
@@ -78,6 +83,8 @@ class PixelRayMap:
     tile_index: np.ndarray
     solid_angle_sr: np.ndarray
     path_length_mm: np.ndarray
+    source_weights_sr: np.ndarray | None = None
+    source_paths_mm: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         tile_index = _readonly_array(self.tile_index, dtype=np.int64)
@@ -98,6 +105,31 @@ class PixelRayMap:
         object.__setattr__(self, "tile_index", tile_index)
         object.__setattr__(self, "solid_angle_sr", solid_angle)
         object.__setattr__(self, "path_length_mm", paths)
+        if self.source_weights_sr is not None or self.source_paths_mm is not None:
+            self._validate_source()
+
+    def _validate_source(self) -> None:
+        if self.source_weights_sr is None or self.source_paths_mm is None:
+            raise ValueError("finite source requires both weights and paths")
+        weights = _readonly_array(self.source_weights_sr, dtype=float)
+        chords = _readonly_array(self.source_paths_mm, dtype=float)
+        if weights.ndim != 3 or weights.shape[1:] != self.tile_index.shape:
+            raise ValueError("source_weights_sr must have shape (n_source, ny, nx)")
+        if chords.shape != (len(weights), *self.path_length_mm.shape):
+            raise ValueError("source_paths_mm must include the same source and filter axes")
+        if not np.all(np.isfinite(chords)) or np.any(chords < 0):
+            raise ValueError("source paths must be finite and nonnegative")
+        if np.any(weights < 0) or not np.allclose(
+            weights.sum(axis=0), self.solid_angle_sr, rtol=1e-12, atol=0
+        ):
+            raise ValueError("source weights must be nonnegative and sum to solid_angle_sr")
+        object.__setattr__(self, "source_weights_sr", weights)
+        object.__setattr__(self, "source_paths_mm", chords)
+
+    @property
+    def _tile_count(self) -> int:
+        sources = 1 if self.source_weights_sr is None else len(self.source_weights_sr)
+        return sources * (int(np.max(self.tile_index)) + 1)
 
 
 @dataclass(frozen=True)
@@ -188,12 +220,12 @@ class PixelMetadata:
     solid_angle_sr
         ``(n_pixel,)`` scored pixel solid angle in sr.
     tile_index
-        ``(n_pixel,)`` angular tile containing the pixel: its sole intrinsic
-        spectrum under ``"nearest_tile"``, one of up to four blended tiles
-        under ``"bilinear_tile"``.
+        ``(n_pixel,)`` angular tile containing the pixel. For a finite source
+        this index is local to each origin's block. Otherwise it selects the
+        nearest spectrum or one of up to four blended tiles.
     tile_direction_lab
         ``(n_pixel, 3)`` representative tile direction, or ``None`` when the
-        result does not retain tile directions.
+        result has multiple origins or does not retain tile directions.
     path_length_mm
         ``(n_pixel, n_filter)`` filter path lengths in mm, in filter order.
 
@@ -334,9 +366,11 @@ class SpatialResult:
             )
         if self.reconstruction == "bilinear_tile" and self.tile_directions_lab is None:
             raise ValueError("bilinear_tile reconstruction requires tile_directions_lab")
+        if self.ray_map.source_weights_sr is not None and self.reconstruction != "nearest_tile":
+            raise ValueError("source quadrature requires nearest_tile reconstruction")
         if self.tile_directions_lab is not None:
             directions = _readonly_array(self.tile_directions_lab, dtype=float)
-            n_tile = int(np.max(self.ray_map.tile_index)) + 1
+            n_tile = self.ray_map._tile_count
             if directions.shape != (n_tile, 3):
                 raise ValueError("tile_directions_lab must have shape (n_tile, 3)")
             if not np.all(np.isfinite(directions)):
@@ -382,7 +416,7 @@ class SpatialResult:
         require_optical_ownership({}, {"spec_transition": self.transition}, spectral_axes=axes)
 
     def _validate_factor(self, factor: SpectralFactors) -> None:
-        n_tile = int(np.max(self.ray_map.tile_index)) + 1
+        n_tile = self.ray_map._tile_count
         if factor.intrinsic_by_tile.shape[0] != n_tile:
             raise ValueError("spectral tile count must match ray_map.tile_index")
         if factor.mu_by_filter_inv_mm.shape[0] != self.ray_map.path_length_mm.shape[2]:
@@ -419,9 +453,13 @@ class SpatialResult:
     def pixel_metadata(self, *, pixels=None, region=None) -> PixelMetadata:
         """Return geometry and filter factors for selected pixels.
 
-        Geometry is recomputed from ``detector``; it reproduces the stored
-        ``ray_map`` solid angles, so a reopened observation reports the same
-        values that scored it.
+        For a finite source, positions, directions and paths refer to the
+        target reference point. Solid angle is source-averaged and no single
+        tile direction represents the contributing rays. Each source uses
+        the same local tile index within its block.
+
+        Reference geometry is recomputed from ``detector``. Solid angles
+        come from the stored ``ray_map``, including any source weights.
 
         Parameters
         ----------
@@ -457,13 +495,17 @@ class SpatialResult:
             solid_angle_sr=self.ray_map.solid_angle_sr[rows, columns],
             tile_index=tile,
             tile_direction_lab=(
-                None if self.tile_directions_lab is None else self.tile_directions_lab[tile]
+                None
+                if self.tile_directions_lab is None or self.ray_map.source_weights_sr is not None
+                else self.tile_directions_lab[tile]
             ),
             path_length_mm=self.ray_map.path_length_mm[rows, columns],
         )
 
     def filter_coverage(self) -> np.ndarray:
-        """Return ``(ny, nx, n_filter)`` booleans: the centre ray crosses the filter."""
+        """Return whether any contributing centre ray crosses each filter."""
+        if self.ray_map.source_paths_mm is not None:
+            return np.any(self.ray_map.source_paths_mm > 0, axis=0)
         return self.ray_map.path_length_mm > 0.0
 
     def _energy_node(self, energy_eV: float, component: str) -> int:
@@ -495,12 +537,21 @@ class SpatialResult:
         grid (:meth:`energy_node`); attenuation coefficients are stored only
         at those nodes, so no value is interpolated, and an energy outside the
         grid is rejected rather than snapped to its end. Uncovered pixels and
-        the no-filter case are 1.
+        the no-filter case are 1. For a finite source, return geometric
+        transmission weighted by source probability and pixel solid angle,
+        independent of the intrinsic angular spectrum.
         """
         from ..instrument import primary_transmission
 
         factor = self._factor(component)
         node = self._energy_node(energy_eV, component)
+        if self.ray_map.source_weights_sr is not None:
+            assert self.ray_map.source_paths_mm is not None
+            transmissions = primary_transmission(
+                self.ray_map.source_paths_mm, factor.mu_by_filter_inv_mm[:, node : node + 1]
+            )[..., 0]
+            weighted = self.ray_map.source_weights_sr * transmissions
+            return weighted.sum(axis=0) / self.ray_map.solid_angle_sr
         return primary_transmission(
             self.ray_map.path_length_mm, factor.mu_by_filter_inv_mm[:, node : node + 1]
         )[..., 0]
@@ -605,11 +656,40 @@ class SpatialResult:
             raise ValueError("pixel selection must not be empty")
         return coordinates
 
+    def _source_spectra(self, factor, rows, columns):
+        """Sum w_i Ω_ip I_ik(E) exp(-μ(E)·ℓ_ip) at fixed pixels p.
+
+        Reuse one pixel chunk per source node. Neither the chord nor the
+        direction may be averaged ahead of attenuation and spectral scoring.
+        At a single unit-weight origin this reduces to the centre-ray rule.
+
+        Validation: slit-finite-source-kernel
+        """
+        from ..instrument import primary_transmission
+
+        rays = self.ray_map
+        assert rays.source_weights_sr is not None and rays.source_paths_mm is not None
+        count = factor.intrinsic_by_tile.shape[0] // len(rays.source_weights_sr)
+        tile = rays.tile_index[rows, columns]
+        spectra = np.zeros((len(rows), len(factor.energy_eV)))
+        for i, (weight, chords) in enumerate(
+            zip(rays.source_weights_sr, rays.source_paths_mm, strict=True)
+        ):
+            transmission = primary_transmission(chords[rows, columns], factor.mu_by_filter_inv_mm)
+            spectra += (
+                factor.intrinsic_by_tile[tile + i * count]
+                * weight[rows, columns, None]
+                * transmission
+            )
+        return spectra
+
     def _materialize(self, factor: SpectralFactors, coordinates: np.ndarray) -> np.ndarray:
         """Validation: pixel-angular-interpolation"""
         from ..instrument import primary_transmission
 
         rows, columns = coordinates.T
+        if self.ray_map.source_weights_sr is not None:
+            return self._source_spectra(factor, rows, columns)
         paths = self.ray_map.path_length_mm[rows, columns]
         transmission = primary_transmission(paths, factor.mu_by_filter_inv_mm)
         if self.reconstruction == "bilinear_tile":
@@ -669,6 +749,40 @@ class SpatialResult:
             )
             if spectra.shape[1:] != (factor.energy_eV.size,):
                 raise ValueError("detector response must preserve the requested energy grid")
+        return factor.energy_eV, spectra
+
+    def row_spectra(
+        self, *, component: str = "cxr", pixel_chunk: int = 1024
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Sum accepted photon spectra over columns, keeping each detector row.
+
+        For a slit-plane detector, align local x across the opening and y
+        along it. Each pixel contributes its own solid angle and transmission
+        before summation. No sensor response or exposure is applied.
+
+        Parameters
+        ----------
+        component
+            One of :data:`COMPONENTS`, as in :meth:`spectra`.
+        pixel_chunk
+            Positive maximum number of pixel spectra materialized at once.
+
+        Returns
+        -------
+        energy_eV, spectra
+            Native photon energies in eV and an ``(ny, n_energy)`` array in
+            photons per incident electron per eV. Summation preserves the
+            component's energy sampling and the detector's row order.
+        """
+        chunk = _positive_integer("pixel_chunk", pixel_chunk)
+        factor = self._factor(component)
+        ny, nx = self.shape
+        spectra = np.zeros((ny, factor.energy_eV.size))
+        for start in range(0, ny * nx, chunk):
+            flat = np.arange(start, min(start + chunk, ny * nx))
+            rows, columns = np.unravel_index(flat, (ny, nx))
+            pixels = self._materialize(factor, np.column_stack((rows, columns)))
+            np.add.at(spectra, rows, pixels)
         return factor.energy_eV, spectra
 
     def quantify_spectra(

@@ -164,7 +164,7 @@ def test_grating_create_and_set_in_user_layer(_isolate_user_catalog):
         "10",
         "30",
         "--beta-h-deg",
-        "-75",
+        "-120",
     )
     diff = _json(*create, "--dry-run")["diff"]
     assert "+[gratings.lab]" in diff and "E_grid" not in diff
@@ -173,7 +173,7 @@ def test_grating_create_and_set_in_user_layer(_isolate_user_catalog):
     before = path.read_bytes()
     row = tomllib.loads(before.decode())
     assert row["blank_mm"] == [10, 30]
-    assert row["mount"] == {"r_mm": 350, "alpha_deg": 85, "beta_H_deg": -75}
+    assert row["mount"] == {"r_mm": 350, "alpha_deg": 85, "beta_H_deg": -120}
     edit = ("grating", "set", "lab", "--r-mm", "400", "--coating", "Au")
     assert "+r_mm = 400" in _ok(*edit, "--dry-run")
     for args in (("--order", "0"), ("--efficiency-curve", "missing")):

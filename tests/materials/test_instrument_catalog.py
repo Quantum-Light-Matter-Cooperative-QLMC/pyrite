@@ -196,6 +196,17 @@ def test_toml_curve_validates_lengths(tmp_path):
         ("band_nm = [5.0, 20.0]\n", "", "requires band_nm (values at the band ends)"),
         ("r_mm = 350.0", "r_mm = -1", "r_mm: must be a finite positive number"),
         ("alpha_deg = 85.0", 'alpha_deg = "2 rad"', "alpha_deg: must lie strictly between"),
+        (
+            "beta_H_deg = -78.0",
+            "beta_H_deg = -180",
+            "beta_H_deg: must lie strictly between -180 and 180",
+        ),
+        (
+            "beta_H_deg = -78.0",
+            "beta_H_deg = 180",
+            "beta_H_deg: must lie strictly between -180 and 180",
+        ),
+        ("[-80.0, -75.0]", "[-90.0, -75.0]", "beta_deg: must lie strictly between -90 and 90"),
         ("coating", "coatng", "gratings.synthetic-ff.coatng: unknown key"),
         ("groove_density_per_mm = 1200", 'groove_density_per_mm = "1200 mm"', "1/mm"),
     ],

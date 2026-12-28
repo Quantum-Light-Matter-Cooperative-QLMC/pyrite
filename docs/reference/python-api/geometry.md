@@ -29,6 +29,7 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.geometry.SubstanceRef
    pyrite.geometry.RectangularBody
    pyrite.geometry.Filter
+   pyrite.geometry.Slit
    pyrite.geometry.Layer
    pyrite.geometry.Footprint
    pyrite.geometry.BlazedGrooves
@@ -39,6 +40,21 @@ The entries below use generated docstrings, signatures, and source links. API su
 [generated class reference](../../_autosummary/pyrite.detectors.FilterPlate.rst). Its
 `pyrite.detectors.FilterPlate` compatibility import retains identity and
 advanced-stable status; neither spelling is a response or acquisition request.
+
+## Experimental entrance slit
+
+Use {py:class}`pyrite.geometry.Slit` in `Scene.filters` with a planar detector.
+The plate's outer `size_mm` is ordered along local x and y. Its centred
+opening measures `width_mm` along x and `length_mm` along y. Place the entire
+plate between source and scoring plane. Other plates may pass through the
+opening if the material interiors remain disjoint.
+
+The opening, body, material composition and pose enter observation identity.
+The name is a display label. This primary-attenuation model excludes
+photon transport and the electron navigator. Promotion needs review of
+sampling convergence and measured instrument comparisons. See the
+[resolved spectrometer recipe](../../guides/flat-field-spectrometer.md#resolve-the-entrance-slit-by-row)
+and [chord validation](../../validation/detectors/slit-aperture-transmission.md).
 
 ## Shared bodies and explicit roles
 

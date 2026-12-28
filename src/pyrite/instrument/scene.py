@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from .model import FilterPlate, PlanarDetector
+from .model import FilterPlate, PlanarDetector, _material_boxes
 
 
 def scene_payload(
@@ -38,7 +38,8 @@ def scene_payload(
                 "thickness_mm": plate.thickness_mm,
                 "corners_mm": plate.corners_mm().tolist(),
             }
-            for plate in filters
+            for body in filters
+            for plate in _material_boxes(body)
         ],
         "detector": None
         if detector is None

@@ -60,7 +60,15 @@ Both transverse dimensions must be supplied together, or neither. With a finite 
 
 An electron whose projected entry point falls outside the footprint is counted in `n_missed` and produces no segment — but it stays in $N_e$. This is deliberate: every yield in the package is normalized per *incident* electron, so overrunning the sample reduces the yield rather than being renormalized away. Grazing-incidence overlap loss is a physical effect here, not a bookkeeping artifact.
 
-The laterally infinite limit is not merely a large prism. With no footprint, no downstream model reads the transverse position — not the scattering, not the stopping, not the escape path — so a finite beam spot rigidly translates each trajectory and cannot change the spectrum. Once a footprint exists, transverse position feeds missed incidence, side escape, and the six-face escape attenuation, and beam size becomes a spectral parameter.
+In a laterally infinite slab, translating a trajectory across the surface
+leaves scattering, stopping and the escape path unchanged. A finite spot
+therefore leaves the intrinsic spectrum unchanged for this geometry. With
+a footprint, beam size affects missed incidence, side escape and attenuation
+through the six faces. A downstream
+[resolved slit](../detectors/detector-solid-angle.md#resolved-entrance-slit)
+can still select different parts of the spot. Its optional finite-source
+model assumes the illuminated paths fit the sample and the escaped spectrum
+is independent of emission position.
 
 ## Layer stacks
 

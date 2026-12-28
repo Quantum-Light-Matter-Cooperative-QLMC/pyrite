@@ -57,6 +57,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from .._grid_semantics import NonuniformEnergyGridError, is_uniform_grid
 from ..materials.crystal import (
     HC_EV_ANG,
     absorption_length_ang,
@@ -140,7 +141,10 @@ class FlatFieldMount:
         Perpendicular distance ``r_H'`` from the grating centre to the focal
         plane [mm].
     focal_normal_rad
-        Direction ``beta_H`` of that perpendicular from the grating normal [rad].
+        Signed direction ``beta_H`` of that perpendicular from the grating
+        normal [rad], strictly between ``-pi`` and ``pi``. A tilted detector
+        can have its normal beyond grazing incidence even when all its
+        incident rays have diffraction angles inside ``(-pi/2, pi/2)``.
     focal_plane_length_mm
         Optional tabulated distance between the band-end foci [mm].
     band_nm
@@ -166,8 +170,25 @@ class FlatFieldMount:
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"FlatFieldMount.{name} must be finite and positive")
             object.__setattr__(self, name, value)
-        if not abs(float(self.focal_normal_rad)) < 0.5 * np.pi:
-            raise ValueError("FlatFieldMount.focal_normal_rad must lie inside (-pi/2, pi/2)")
+        normal = float(self.focal_normal_rad)
+        if not abs(normal) < np.pi:
+            raise ValueError("FlatFieldMount.focal_normal_rad must lie inside (-pi, pi)")
+        object.__setattr__(self, "focal_normal_rad", normal)
+
+    def _forward_cosine(self, beta_rad):
+        """Ray projection on the directed plane normal for forward intersections.
+
+        The plane has positive signed distance, so reversing its normal
+        changes which rays can reach it. Treat a dot product within four
+        binary64 epsilons of zero as parallel to cover roundoff in angular
+        conversion and subtraction at grazing contact.
+
+        Validation: flat-field-focal-plane
+        """
+        beta = np.asarray(beta_rad, float)
+        cosine = np.cos(beta - self.focal_normal_rad)
+        forward = (np.abs(beta) <= np.pi / 2) & (cosine > 4 * np.finfo(float).eps)
+        return np.where(forward, cosine, np.nan)
 
     def position_mm(self, beta_rad):
         """Dispersion-axis position on the flat focal plane [mm].
@@ -182,8 +203,8 @@ class FlatFieldMount:
         For a plane perpendicular to the grating surface (``beta_H -> +-90``
         deg) this is ``s = -r_H' cot(beta)`` for either sign (``tan`` has period
         ``pi``), measured from the grating plane: the usual flat-field
-        statement. Rays that cannot reach the plane (``|beta - beta_H| >= 90``
-        deg) return NaN. It is the existing
+        statement. Ray angles outside the principal arcsine range, parallel
+        rays and rays meeting the plane behind the origin return NaN. It is the existing
         :func:`detector_position_mm` map with ``L = r_H'`` and
         ``beta_ref = beta_H``. Limiting case: ``beta = beta_H`` lands at the
         foot, ``s = 0``. Source: plane-line intersection; flat-field mount
@@ -193,17 +214,14 @@ class FlatFieldMount:
         """
         beta = np.asarray(beta_rad, float)
         position = detector_position_mm(beta, self.focal_normal_rad, self.focal_distance_mm)
-        return np.where(np.cos(beta - self.focal_normal_rad) > 0.0, position, np.nan)
+        return np.where(np.isfinite(self._forward_cosine(beta)), position, np.nan)
 
     def exit_arm_mm(self, beta_rad):
         """Grating-to-focal-plane path ``r'(beta) = r_H'/cos(beta - beta_H)`` [mm].
 
         Validation: flat-field-focal-plane
         """
-        cosine = np.cos(np.asarray(beta_rad, float) - self.focal_normal_rad)
-        return np.where(
-            cosine > 0.0, self.focal_distance_mm / np.where(cosine > 0.0, cosine, 1.0), np.nan
-        )
+        return self.focal_distance_mm / self._forward_cosine(beta_rad)
 
 
 @dataclass(frozen=True)
@@ -465,12 +483,35 @@ def _focal_plane(grating, beta, distance_mm, beta_ref_rad):
         if grating.mount is None:
             raise ValueError("distance_mm is required for a grating without a FlatFieldMount")
         mount = grating.mount
-        slope = mount.focal_distance_mm / np.cos(beta - mount.focal_normal_rad) ** 2
+        slope = mount.focal_distance_mm / mount._forward_cosine(beta) ** 2
         return mount.position_mm(beta), slope
     distance = float(distance_mm)
-    reference = float(np.nanmean(beta)) if beta_ref_rad is None else beta_ref_rad
+    reference = beta_ref_rad
+    if reference is None:
+        reference = float(np.nanmean(beta)) if np.isfinite(beta).any() else 0.0
     position = detector_position_mm(beta, reference, distance)
     return position, distance / np.cos(beta - reference) ** 2
+
+
+def _validate_row_spectra(energy: np.ndarray, spec: np.ndarray) -> None:
+    """Check resolved slit spectra before any weighting can broadcast them."""
+    if spec.ndim != 2 or spec.shape[0] == 0 or spec.shape[1:] != energy.shape:
+        raise ValueError("slit spectra must have shape (rows, energy) with at least one row")
+    if (
+        energy.size < 2
+        or not np.isfinite(energy).all()
+        or energy[0] <= 0
+        or np.any(np.diff(energy) <= 0)
+    ):
+        raise ValueError("slit spectra require at least two finite, positive, increasing energies")
+    # On a uniform grid the centred dx/dE is the ratio of the trapezoid
+    # weights in x and E. The unequal-step gradient lacks that cancellation.
+    if not is_uniform_grid(energy):
+        raise NonuniformEnergyGridError(
+            "resolved slit spectra require uniform energy nodes for the grating remap"
+        )
+    if not np.isfinite(spec).all():
+        raise ValueError("slit spectra must be finite")
 
 
 def disperse_spectrum(
@@ -479,15 +520,18 @@ def disperse_spectrum(
     """Map an energy spectrum onto detector positions through ``grating``.
 
     Returns ``(position_mm, intensity_per_mm)`` for the input energies whose order
-    propagates (NaN-beta energies dropped). Flux-conserving: the per-eV spectrum
-    is reweighted by the Jacobian ``|dE/dx|`` so that integral(I dx) == integral(spec dE).
+    propagates (NaN-beta energies dropped). The per-eV spectrum is reweighted
+    by the Jacobian ``|dE/dx|``. On uniform energy nodes and a monotonic map
+    the trapezoidal integrals agree over the propagating interval. A single
+    spectrum on irregular nodes retains the original finite-difference
+    approximation, which need not conserve its integral.
     ``beta_ref_rad`` (the detector-normal direction) defaults to the mean
     diffraction angle, centring the dispersed band on the detector.
 
     ``weight_by_throughput`` (default False -- preserves the existing purely-
     geometric behavior): when True, ``spec`` is first multiplied by
-    ``grating.throughput(E)`` (Fresnel reflectivity x groove_efficiency, see
-    ``Grating.throughput``) before the Jacobian remap below, so the returned
+    ``grating.throughput(E)`` (absolute efficiency if supplied, otherwise
+    reflectivity times groove efficiency) before the remap, so the returned
     intensity is a throughput-weighted (still flux-conserving, now w.r.t. the
     *weighted* input) profile rather than a purely geometric one. This only
     rescales the input spectrum; the Jacobian math itself is untouched.
@@ -497,7 +541,10 @@ def disperse_spectrum(
     E_grid_eV
         One-dimensional photon-energy coordinate in eV.
     spec
-        Spectral density per eV on ``E_grid_eV``.
+        Spectral density per eV on ``E_grid_eV``. A matrix of shape
+        ``(rows, energy)`` uses one shared grid of at least two finite,
+        positive, uniformly spaced, increasing energy nodes for all slit rows.
+        The propagating order must disperse monotonically across the sensor.
     grating
         Reflection-grating geometry and throughput model.
     distance_mm
@@ -512,8 +559,9 @@ def disperse_spectrum(
     Returns
     -------
     position_mm, intensity_per_mm
-        Propagating detector positions and flux density per mm. Their integral
-        equals the input integral after any requested throughput weighting.
+        Propagating detector positions and flux density per mm after any
+        requested throughput weighting.
+        Rows are preserved in the density, with one common position axis.
 
     Notes
     -----
@@ -521,14 +569,20 @@ def disperse_spectrum(
     """
     E = np.asarray(E_grid_eV, float)
     spec = np.asarray(spec, float)
+    if spec.ndim != 1:
+        _validate_row_spectra(E, spec)
     if weight_by_throughput:
         spec = spec * grating.throughput(E)
     beta = grating.diffraction_angle_rad(E)
     x, _ = _focal_plane(grating, beta, distance_mm, beta_ref_rad)
     ok = np.isfinite(x)
-    E, spec, x = E[ok], spec[ok], x[ok]
+    E, spec, x = E[ok], spec[..., ok], x[ok]
     if E.size < 2:
-        return x, np.zeros_like(x)
+        return x, np.zeros_like(spec)
+    if spec.ndim == 2:
+        steps = np.diff(x)
+        if not (np.all(steps > 0) or np.all(steps < 0)):
+            raise ValueError("resolved slit spectra require a strictly monotonic dispersion map")
     dxdE = np.gradient(x, E)
     inten = np.where(np.abs(dxdE) > 0, spec / np.abs(dxdE), 0.0)
     inten[~np.isfinite(inten)] = 0.0
@@ -585,36 +639,48 @@ def bin_to_pixels(position_mm, intensity_per_mm, ccd, center_mm=None):
     """Rebin a dispersed ``(position_mm, intensity_per_mm)`` profile (e.g. from
     `disperse_spectrum`) onto ``ccd``'s fixed pixel grid.
 
-    Each pixel's value is the integral of ``intensity_per_mm`` across the
-    physical span (equivalently the polar-angle span, via the grating's flat-
-    detector map) that pixel subtends -- no QE or charge-sharing yet (that is
-    step 5; see docs/research/instrumentation/grazing-grating.md "What is NOT modelled yet"). The
-    integral is done on the cumulative-trapezoid of the (sorted) input curve,
-    interpolated at the pixel edges, so it is exact for a piecewise-linear
-    input and needs no assumption that ``position_mm`` already lies on a
-    uniform grid. Light landing outside the sensor's physical extent is
-    dropped, like any real finite detector -- so
-    ``sum(flux_per_pixel) <= trapz(intensity_per_mm, position_mm)``, with
-    equality when the whole dispersed profile fits within the sensor.
+    Each interval between sorted positions carries its trapezoidal flux.
+    Linear interpolation of the cumulative flux at pixel edges distributes
+    that flux uniformly within the interval. A fully contained profile
+    therefore retains its trapezoidal integral even on an irregular position
+    grid. For partially covered intervals, refine the input sampling to
+    resolve the shape within a pixel. Light outside the sensor is dropped.
+    This step applies neither QE nor charge sharing.
 
     ``center_mm`` (default: the flux-weighted centroid of the input profile)
-    positions the fixed pixel grid relative to the dispersed light.
+    positions the fixed pixel grid relative to the dispersed light. For a
+    matrix ``(rows, positions)`` the centroid uses the sum over all rows.
 
-    Returns ``(pixel_centers_mm, flux_per_pixel)``, both length ``ccd.n_pix``.
+    Returns ``(pixel_centers_mm, flux_per_pixel)`` with ``ccd.n_pix`` centres
+    and one integrated flux profile per input spectrum.
 
     Validation: grating-flux-remap
     """
     x = np.asarray(position_mm, dtype=float)
     inten = np.asarray(intensity_per_mm, dtype=float)
+    if x.ndim != 1 or inten.ndim not in (1, 2) or inten.shape[-1] != x.size:
+        raise ValueError("intensity must have shape (positions,) or (rows, positions)")
+    if inten.ndim == 2 and inten.shape[0] == 0:
+        raise ValueError("intensity must include at least one row")
+    if x.size == 0:
+        center = 0.0 if center_mm is None else center_mm
+        return ccd.pixel_centers_mm(center), np.zeros((*inten.shape[:-1], ccd.n_pix))
     order = np.argsort(x)
-    x, inten = x[order], inten[order]
+    x, inten = x[order], inten[..., order]
     if center_mm is None:
-        total = np.trapezoid(inten, x)
-        center_mm = float(np.trapezoid(inten * x, x) / total) if total > 0 else 0.0
+        profile = inten if inten.ndim == 1 else inten.sum(axis=0)
+        total = np.trapezoid(profile, x)
+        center_mm = float(np.trapezoid(profile * x, x) / total) if total > 0 else 0.0
     edges = ccd.pixel_edges_mm(center_mm)
-    cum = np.concatenate([[0.0], np.cumsum(0.5 * (inten[1:] + inten[:-1]) * np.diff(x))])
-    cum_at_edges = np.interp(edges, x, cum, left=cum[0], right=cum[-1])
-    flux_per_pixel = np.diff(cum_at_edges)
+    widths = np.diff(x)
+
+    def integrate(row):
+        cum = np.concatenate([[0.0], np.cumsum(0.5 * (row[1:] + row[:-1]) * widths)])
+        return np.diff(np.interp(edges, x, cum, left=cum[0], right=cum[-1]))
+
+    flux_per_pixel = (
+        integrate(inten) if inten.ndim == 1 else np.stack([integrate(row) for row in inten])
+    )
     return ccd.pixel_centers_mm(center_mm), flux_per_pixel
 
 
@@ -649,15 +715,18 @@ def detected_image(
     ``beta_ref_rad``/``center_mm`` forward to `disperse_spectrum`/`bin_to_pixels`
     respectively (both default to auto-centering on the dispersed light).
 
-    Returns ``(pixel_centers_mm, counts_per_pixel)``, both length ``ccd.n_pix`` --
-    same contract as `bin_to_pixels`.
+    For a resolved entrance slit, supply one spectrum per along-slit row,
+    already integrated across the width and weighted by the admitted solid
+    angle. Use positive, uniformly spaced energy nodes in increasing order.
+    All rows use the same column grid. Each retains its own line
+    profile and integrated flux up to throughput and sensor clipping.
 
     Parameters
     ----------
     E_grid_eV
         Photon-energy coordinate in eV.
     spec
-        Input spectral density per eV.
+        Input spectral density per eV, shape ``(energy,)`` or ``(rows, energy)``.
     grating
         Reflection-grating geometry and throughput model.
     ccd
@@ -669,12 +738,14 @@ def detected_image(
     beta_ref_rad
         Optional detector-normal diffraction direction in radians.
     center_mm
-        Optional detector-grid centre in mm.
+        Optional detector-grid centre in mm. The default is the centroid
+        of the dispersed flux summed over all rows.
 
     Returns
     -------
     pixel_centers_mm, counts_per_pixel
-        Arrays of length ``ccd.n_pix``. Counts use the integral units of ``spec``.
+        One array of ``ccd.n_pix`` centres and counts with shape
+        ``(ccd.n_pix,)`` or ``(rows, ccd.n_pix)`` in the integral units of ``spec``.
 
     Notes
     -----
@@ -872,13 +943,17 @@ def detected_image_physical(
     "real finite detector" behavior `bin_to_pixels` already has for light
     landing outside the sensor outright.
 
-    Returns ``(pixel_centers_mm, counts_per_pixel)``, same contract as
-    `detected_image`.
+    Returns ``(pixel_centers_mm, counts_per_pixel)`` as in `detected_image`.
+    With resolved rows the mean energy spans the whole frame and the
+    one-dimensional blur acts along dispersion in each row independently.
 
     Validation: grating-ccd-diffusion-blur
     """
     E = np.asarray(E_grid_eV, dtype=float)
-    spec = np.asarray(spec, dtype=float) * qe_absorption(E, active_um=active_um, peak=peak_qe)
+    spec = np.asarray(spec, dtype=float)
+    if spec.ndim != 1:
+        _validate_row_spectra(E, spec)
+    spec = spec * qe_absorption(E, active_um=active_um, peak=peak_qe)
     x, inten = disperse_spectrum(
         E,
         spec,
@@ -890,6 +965,8 @@ def detected_image_physical(
     centers, counts = bin_to_pixels(x, inten, ccd, center_mm=center_mm)
 
     weighted_spec = spec * grating.throughput(E) if weight_by_throughput else spec
+    if weighted_spec.ndim == 2:
+        weighted_spec = weighted_spec.sum(axis=0)
     total = np.trapezoid(weighted_spec, E)
     E_mean = float(np.trapezoid(weighted_spec * E, E) / total) if total > 0 else float(np.mean(E))
     sigma_um = float(charge_cloud_sigma_um(E_mean, active_um=active_um, v_dep=v_dep, temp_c=temp_c))

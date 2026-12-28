@@ -154,8 +154,7 @@ def _observation_directions(detector, case):
     """Actual detector tile rays, in the same sample frame as the Maxwell solve."""
     if not isinstance(detector, PlanarDetector):
         return None
-    shape = (1, 1) if detector.scorer is None else detector.scorer.angular_shape
-    return PixelSampling.of(detector, shape).directions_sample(
+    return PixelSampling.for_scorer(detector, detector.scorer).directions_sample(
         tilt_deg=case["tilt_deg"], tilt_azim_deg=case["tilt_azim_deg"]
     )
 

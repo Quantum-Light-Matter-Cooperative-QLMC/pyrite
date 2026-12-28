@@ -14,7 +14,7 @@ Result records, derived line metrics, ranking/selection. Split from single modul
 - `model` — in-memory `Result` with `CxrSpectra`/`SpectralDensity` families; polars views `to_dataframe` (long, native grids) (the legacy `spectral_flux` table was removed in 0.29.0; `FLUX_UNITS` remains exported). `accepted_spectra` owns matching acceptance; existing `quantified*` carriers own explicit current transforms and native numeric tables, with shared boundary rules in `_spectral_rate`; re-exports the `spatial` names.
 - `spectral_support` — support-aware yields (#954): `SpectralYield` (inside/below/above mass, declared support, uncovered window parts), `BinnedSpectrum`, and the pure node/bin-mean integrators behind `SpectralDensity.integrate`/`.rebin`/`.interpolate` and `Result.integrated_yield`. `SpectralDensity.sampling` (`nodes`/`bin-mean`/`mixed`) is declared by `api.py::_line_sampling`; never inferred. Bin-mean rebinning reuses `_grid_semantics.rebin_piecewise_constant_density`.
 - `provenance` — `Provenance`: typed read-only `Mapping` of `Result.provenance` (inputs, identity digests, physics-model markers, run diagnostics, environment); unknown keys kept in `extra`.
-- `spatial` — factorized planar-detector data: `SpatialResult`, `PixelRayMap`, `SpectralFactors`, `PixelMetadata`, `COMPONENTS`; the `"characteristic"` component preserves the separately auditable EEDL line contribution. Selected pixel spectra and images materialize in bounded chunks and are not checkpoint schema fields.
+- `spatial` — factorized planar-detector data: `SpatialResult`, `PixelRayMap`, `SpectralFactors`, `PixelMetadata`, `COMPONENTS`; the `"characteristic"` component preserves the separately auditable EEDL line contribution. `SpatialResult.row_spectra()` sums accepted pixel spectra across each row before sensor response. Row spectra and images materialize in bounded chunks and are omitted from the checkpoint schema.
 - Deps: `montecarlo`, `sweep`.
 
 ### `observations/` (package)
@@ -41,7 +41,7 @@ Renderer-neutral data preparation plus backend packages under `mpl/` and `plotly
 ## Downstream instrument and detector forward models
 
 ### `instrument/`
-Closed, analytic post-emission photon geometry. `model.py` owns frozen `FilterPlate`, physical `PlanarDetector`, and the narrow `PixelScorer` request, re-exporting `PlanarPose` and `PixelGrid` from `_planar_geometry`; `geometry.py` owns `planar_detector_rays` (delegating to `_planar_geometry.planar_rays`), solid-angle weights, coarse angular partitions, and exact finite-box path lengths; `attenuation.py` owns stacked per-filter attenuation coefficients and primary-photon transmission. `Scene` owns ordered plates and accepts either the legacy scalar `Detector` or physical `PlanarDetector`; instrument objects never enter the electron-transport navigator. Deps: `_planar_geometry`, `detectors.spec`, `materials`.
+Closed, analytic post-emission photon geometry. `model.py` owns frozen `FilterPlate` and `Slit` (finite plate with a centred opening), physical `PlanarDetector`, and the narrow `PixelScorer` request, re-exporting `PlanarPose` and `PixelGrid` from `_planar_geometry`; `geometry.py` owns `planar_detector_rays` (delegating to `_planar_geometry.planar_rays`), solid-angle weights, coarse angular partitions, and exact box and slit material chords; `attenuation.py` owns stacked per-filter attenuation coefficients and primary-photon transmission. `slit_source.py` owns experimental `pyrite.config.SlitSampling`, including the projected opening integral in `_slit_overlap.py` and edge-aware source quadrature. `Scene` owns ordered plates and accepts either the legacy scalar `Detector` or physical `PlanarDetector`; instrument objects never enter the electron-transport navigator. Deps: `_planar_geometry`, `detectors.spec`, `materials`.
 
 ### `detectors/`
 Detector configuration, read-time scoring, and detector-adjacent forward models. `acceptance.py` owns frozen `AngularAcceptance` (any two of full polar/azimuthal spans and solid angle), source-facing `SensorAcceptance` (distance and size), and rolled `SlitAcceptance` (distance, width, length, roll); `Detector` resolves all three onto the unchanged scalar case acceptance fields. `spec.py` owns `Detector`, re-exports the source-grid `EnergyBins` compatibility type from `_energy_bins.py`, and owns the `Timepix3`/`EagleXO`/`LegacyEDS` response adapters, and the deprecated `DetectorSpec` spelling. Stored arrays remain response-free; plots and result tables call `Detector.score`. Deps: `materials.crystal`, `montecarlo` (legacy analytic response only), `DATA_DIR`.
@@ -60,12 +60,12 @@ Eagle XO detector forward model (geometry/solid angle, QE table, energy resoluti
 - Deps: `materials.crystal`, `_si_sensor`.
 
 #### `grating.py`
-**Exploratory** grazing-incidence soft-X-ray grating spectrometer forward model (dispersion geometry, coating reflectivity, simple CCD pixel grid; not wired into pipeline). See [grazing-grating model](../research/instrumentation/grazing-grating.md).
-- Public: `Grating` (optional `efficiency_curve`, `mount`, `from_catalog`), `FlatFieldMount`, `wavelength_angstrom`, `groove_spacing_angstrom`, `coating_number_density_per_ang3`, `detector_position_mm`, `disperse_spectrum`, `resolving_power`, `ALEXS_SENSORS` (re-export), `SimpleCCD`, `bin_to_pixels`.
+**Exploratory** grazing-incidence soft-X-ray grating spectrometer forward model. `detected_image` disperses one spectrum or resolved slit rows on a shared column grid after source scoring. See [grazing-grating model](../research/instrumentation/grazing-grating.md).
+- Public: `Grating` (optional `efficiency_curve`, `mount`, `from_catalog`), `FlatFieldMount`, `wavelength_angstrom`, `groove_spacing_angstrom`, `coating_number_density_per_ang3`, `detector_position_mm`, `disperse_spectrum`, `resolving_power`, `ALEXS_SENSORS` (re-export), `SimpleCCD`, `bin_to_pixels`, `detected_image`, `detected_image_physical`.
 - Deps: `materials.crystal` (`HC_EV_ANG`, `optical_constants`), `alexs_response`, `_tabulated`; `materials` catalog lazily in `from_catalog`.
 
 #### `grating_image.py`
-Flat-field spectrometer image (#1081): analytic slit-image kernel, along-slit astigmatic spread, 2D `(rows, columns)` image and the spectrum → slit → grating → ALEX-s ADU frame.
+Flat-field spectrometer image and ALEX-s ADU frame. Accepts a single spectrum with analytic slit-image kernel and along-slit spread, or resolved strip spectra with optional projected row edges.
 - Public: `SlitImage`, `AlongSlitSpread`, `SpectrometerImage`, `slit_image_width_mm`, `slit_image_pixels`, `detected_image_2d`, `alexs_spectrometer_image`.
 - Deps: `grating`, `alexs_response`.
 

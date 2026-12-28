@@ -21,8 +21,10 @@ from typing import Any
 
 import numpy as np
 
+from .._planar_geometry import planar_rays
 from ..instrument import (
     FilterPlate,
+    PixelScorer,
     PlanarDetector,
     ResolvedObservation,
     observation_identity,
@@ -36,11 +38,30 @@ from ..instrument.geometry import (
     planar_detector_rays,
 )
 from ..instrument.observation import payload_digest, true_spatial_payload
+from ..instrument.slit_source import SlitSampling
 from ..montecarlo.geometry import directions_to_sample_frame
 from ..results.model import PixelRayMap, SpatialResult, SpectralFactors
 from ..results.spectral_support import _declared_line_sampling
 from ..results.store import DEFAULT_BUNCH_CHARGE_PC, DEFAULT_REP_RATE_HZ
 from .store import ObservationStore, ObservationStoreError, StoredObservation
+
+
+def _translated(pose, origin):
+    return replace(pose, center_mm=tuple(np.asarray(pose.center_mm) - origin))
+
+
+def _source_rays(detector, source):
+    """Keep every pixel fixed in the lab and translate the origin to zero.
+
+    For a centre P and emission point r, the ray is (P-r)/|P-r| and its
+    solid angle is pixel area times projected cosine over |P-r|². The
+    original point-source ray is recovered when r=0.
+
+    Validation: slit-finite-source-kernel
+    """
+    for origin, weight in source._origins():
+        pose = _translated(detector.pose, origin)
+        yield origin, weight, planar_rays(pose, pixels=detector.pixels, size_mm=detector.size_mm)
 
 
 @dataclass(frozen=True)
@@ -54,12 +75,15 @@ class PixelSampling:
     tile_index
         ``(ny, nx)`` pixel-to-tile map.
     directions_lab
-        ``(n_tile, 3)`` solid-angle-weighted representative lab directions.
+        ``(n_tile, 3)`` representative lab directions, one tile block per origin.
+    source
+        Optional finite source. Keep physical pixel indices fixed across origins.
     """
 
     rays: PixelRays
     tile_index: np.ndarray
     directions_lab: np.ndarray
+    source: SlitSampling | None = None
 
     @classmethod
     def of(cls, detector: PlanarDetector, angular_shape: tuple[int, int]) -> PixelSampling:
@@ -67,6 +91,40 @@ class PixelSampling:
         rays = planar_detector_rays(detector)
         tile_index, directions_lab = angular_tiles(rays, angular_shape)
         return cls(rays, tile_index, directions_lab)
+
+    @classmethod
+    def for_scorer(cls, detector: PlanarDetector, scorer: PixelScorer | None) -> PixelSampling:
+        """Resolve the requested point or finite source for the directional runner."""
+        shape = (1, 1) if scorer is None else scorer.angular_shape
+        reference = cls.of(detector, shape)
+        if not isinstance(scorer, SlitSampling):
+            return reference
+        if detector.pixels is None:
+            raise ValueError("SlitSampling requires a pixelated detector")
+        directions = np.concatenate(
+            [angular_tiles(rays, shape)[1] for _, _, rays in _source_rays(detector, scorer)]
+        )
+        directions.setflags(write=False)
+        return cls(reference.rays, reference.tile_index, directions, scorer)
+
+    def _ray_map(self, detector, filters):
+        """Evaluate each filter chord in the same translated frame as its ray.
+
+        Validation: slit-finite-source-kernel
+        """
+        reference = filter_path_lengths(self.rays, filters)
+        if self.source is None:
+            return PixelRayMap(self.tile_index, self.rays.solid_angle_sr, reference)
+        self.source._check_plates(filters)
+        # Rebuild one origin at a time. Only weights and chords need to
+        # survive scoring, not a source × pixel array of three-vectors.
+        weights, paths = [], []
+        for origin, weight, rays in _source_rays(detector, self.source):
+            plates = tuple(replace(p, pose=_translated(p.pose, origin)) for p in filters)
+            paths.append(filter_path_lengths(rays, plates))
+            weights.append(weight * rays.solid_angle_sr)
+        omega = np.stack(weights)
+        return PixelRayMap(self.tile_index, omega.sum(axis=0), reference, omega, np.stack(paths))
 
     def directions_sample(self, *, tilt_deg: float, tilt_azim_deg: float) -> np.ndarray:
         """Representative directions in the sample frame of a tilted target."""
@@ -102,11 +160,7 @@ class PixelSampling:
             background = np.zeros_like(background)
         cxr_sampling, characteristic_sampling = _declared_line_sampling(line_quadrature, energy)
         return SpatialResult(
-            ray_map=PixelRayMap(
-                tile_index=self.tile_index,
-                solid_angle_sr=self.rays.solid_angle_sr,
-                path_length_mm=filter_path_lengths(self.rays, filters),
-            ),
+            ray_map=self._ray_map(detector, filters),
             cxr=SpectralFactors(
                 energy, np.asarray(output["spec_by_direction"]), line_mu, **cxr_sampling
             ),
@@ -183,11 +237,19 @@ class ObservationPlan:
     line_quadrature: str | None = None
 
     def __post_init__(self) -> None:
+        scorer = self.observation.scorer
+        if isinstance(scorer, SlitSampling):
+            scorer._check_tilt(self.tilt_deg, self.tilt_azim_deg)
+            scorer._check_plates(self.observation.filters)
+        if self.sampling is not None and self.sampling.source != (
+            scorer if isinstance(scorer, SlitSampling) else None
+        ):
+            raise ValueError("pixel sampling does not match the requested source")
         if self.sampling is None:
             object.__setattr__(
                 self,
                 "sampling",
-                PixelSampling.of(self.observation.detector, self.observation.scorer.angular_shape),
+                PixelSampling.for_scorer(self.observation.detector, scorer),
             )
 
     @property
@@ -330,7 +392,7 @@ class SweepObservation:
     @cached_property
     def sampling(self) -> PixelSampling:
         """Pixel sampling shared by every case of the sweep."""
-        return PixelSampling.of(self.observation.detector, self.observation.scorer.angular_shape)
+        return PixelSampling.for_scorer(self.observation.detector, self.observation.scorer)
 
     def provenance(self, case: Mapping[str, Any]) -> dict[str, Any]:
         """Record provenance of one case's observation, including the case name.
@@ -344,6 +406,8 @@ class SweepObservation:
 
     def plan(self, case: Mapping[str, Any]) -> ObservationPlan:
         """Plan this observation for one sweep case."""
+        if isinstance(self.observation.scorer, SlitSampling):
+            self.observation.scorer._check_case(case)
         return ObservationPlan(
             self.observation,
             source_identity_digest=self.content_key_fn(case),
