@@ -65,10 +65,11 @@ across paired seeds. Missing crossings leave width unavailable. The highest
 peak can switch families. Inspect its energy before comparing heights.
 Native roulette/analog ratios use paired 90% Fieller intervals. These are
 pointwise diagnostics. An unresolved analog mean precludes a bounded ratio.
-JSON gives #879 RSE quantiles on bins >=1e-3 of the analog mean peak and
+JSON gives #879 RSE quantiles and the equal-wall roulette/analog SE ratios
+on bins >=1e-3 of the analog mean peak and on weak bins. It also reports
 weak-bin errors of the paired mean. NPZ stores per-bin mean density, sample
 variance across seeds, paired difference and its SE, and analog/roulette
-variance-times-mean-wall ratios (NaN for zero roulette variance). These are
+variance-times-mean-wall ratios (NaN for zero variance in either arm). These are
 noisy estimates with few seeds. Inspect VOV before interpreting them.
 
 Yield-level prediction only: per-bin variance can concentrate differently.
@@ -350,6 +351,9 @@ def _production_pair_summary(outputs, arms):
     energy = analog["E_grid"]
     grid_matches = np.array_equal(energy, roulette["E_grid"])
     prefix_matches = left.get("selection_histories") == right.get("selection_histories")
+    segments_match = bool(
+        analog.get("n_segments") is not None and analog["n_segments"] == roulette.get("n_segments")
+    )
     continuum_matches = analog.get("brem_lattice_share") == roulette.get("brem_lattice_share")
     components_match = all(_components_match(output) for output in (analog, roulette))
     unchanged = {
@@ -374,6 +378,7 @@ def _production_pair_summary(outputs, arms):
         and converged
         and grid_matches
         and prefix_matches
+        and segments_match
         and continuum_matches
         and all(unchanged.values())
         and spectrum_errors is not None
@@ -389,6 +394,7 @@ def _production_pair_summary(outputs, arms):
         selected_sets_match=digests_match,
         selection_converged=converged,
         selection_prefix_matches=prefix_matches,
+        segment_counts_match=segments_match,
         grid_matches=grid_matches,
         continuum_share_matches=continuum_matches,
         unchanged_arrays=unchanged,
@@ -654,6 +660,14 @@ def _paired_densities(stem, edges, *, component="spec", seed=None):
         return densities, excluded, metrics
 
 
+def _equal_wall_fom(analog_variance, roulette_variance, wall):
+    """Both arms need observed variation. Every draw could miss a rare feature."""
+    analog = analog_variance * wall["analog"]
+    roulette = roulette_variance * wall["roulette"]
+    observed = np.isfinite(analog) & np.isfinite(roulette) & (analog > 0) & (roulette > 0)
+    return np.divide(analog, roulette, out=np.full_like(roulette, np.nan), where=observed)
+
+
 def _native_summary(metrics, wall):
     """Compare nonlinear observables before cropping or rebinning each seed."""
     # Reuse the paired interval only. The cone check's equivalence margin
@@ -673,7 +687,7 @@ def _native_summary(metrics, wall):
             continue
         analog, roulette = values
         delta = roulette - analog
-        cost = roulette.var(ddof=1) * wall["roulette"]
+        fom = _equal_wall_fom(analog.var(ddof=1), roulette.var(ddof=1), wall)
         interval = paired(analog, roulette)
         summary[key] = dict(
             analog_mean=float(analog.mean()),
@@ -681,7 +695,7 @@ def _native_summary(metrics, wall):
             paired_mean_delta=float(delta.mean()),
             paired_se=float(delta.std(ddof=1) / np.sqrt(delta.size)),
             ratio_ci90=interval["ratio_ci90"] if interval else None,
-            equal_wall_fom=float(analog.var(ddof=1) * wall["analog"] / cost) if cost > 0 else None,
+            equal_wall_fom=float(fom) if np.isfinite(fom) else None,
         )
     return summary
 
@@ -735,6 +749,8 @@ def _pair_workload(record):
     ):
         raise ValueError("need pinned warmed runs with a named backend")
     arms = record["arms"]
+    if arms["analog"].get("n_segments") != arms["roulette"].get("n_segments"):
+        raise ValueError("mismatched transport segment counts")
     route = arms["analog"]["leftover_reduction"]
     for name in ("analog", "roulette"):
         arm = arms[name]
@@ -779,6 +795,10 @@ def replicates(edges_npy, out_stem, *stems, component="spec"):
 
     def read_pair(path, record):
         digest = record.get("spectra_sha256")
+        # Separate CXR and DBR captures always carry a digest. Only older
+        # combined spectra predate the seed and archive checks.
+        if "components_match" in record["comparison"] and not digest:
+            raise ValueError(f"{path}: missing spectrum archive digest")
         if digest is not None and file_sha256(path.with_suffix(".npz")) != digest:
             raise ValueError(f"{path}: spectrum archive digest mismatch")
         seed = record["seed"] if digest is not None else None
@@ -802,26 +822,28 @@ def replicates(edges_npy, out_stem, *stems, component="spec"):
         whole_profile_mass_diagnostics=tails,
     )
     arrays = dict(edges_eV=edges)
+    supported_rse, weak_rse = {}, {}
     _, weak = analysis["spectral_masks"](reference)
     for name in wall:
         values = np.stack([p[name] for p in pairs])
-        report[name], _ = analysis["bin_rse_summary"](values, reference, wall[name], wall["analog"])
+        report[name], supported_rse[name] = analysis["bin_rse_summary"](
+            values, reference, wall[name], wall["analog"]
+        )
         arrays[name + "_mean"] = values.mean(axis=0)
         variance = values.var(axis=0, ddof=1)
         arrays[name + "_variance"] = variance
+        scaled = np.sqrt(variance[weak] * wall[name] / (len(seeds) * wall["analog"]))
+        weak_rse[name] = scaled / reference[weak]
         if weak.any():
-            scaled = np.sqrt(variance[weak] * wall[name] / (len(seeds) * wall["analog"]))
             report[name]["weak_equal_wall_rse_q50_q95"] = np.quantile(
-                scaled / reference[weak], [0.5, 0.95]
+                weak_rse[name], [0.5, 0.95]
             ).tolist()
-    # Zero sample variance can also mean every rare feature was missed.
-    # Leave the ratio undefined, and retain the paired differences separately.
-    cost = arrays["roulette_variance"] * wall["roulette"]
-    arrays["equal_wall_fom"] = np.divide(
-        arrays["analog_variance"] * wall["analog"],
-        cost,
-        out=np.full_like(cost, np.nan),
-        where=cost > 0,
+    report["equal_wall_se_ratio"] = {
+        "supported": analysis["se_ratio_summary"](**supported_rse),
+        "weak": analysis["se_ratio_summary"](**weak_rse),
+    }
+    arrays["equal_wall_fom"] = _equal_wall_fom(
+        arrays["analog_variance"], arrays["roulette_variance"], wall
     )
     delta = np.stack([p["roulette"] - p["analog"] for p in pairs])
     arrays["paired_mean_delta"] = delta.mean(axis=0)

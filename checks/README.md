@@ -602,9 +602,10 @@ It reports q50 and q95 absolute bin differences relative to the analog
 peak for both the returned spectrum and CXR alone. The whole-profile FOM
 uses the estimated analog variance and the additional conditional roulette
 variance. It requires positive finite times and RSEs, converged selections,
-matching reflection sets, prefixes, grids, continuum shares, continuum,
-characteristic lines and diffracted bremsstrahlung (DBR). The selected CXR
-and DBR components must sum to the returned spectrum in each arm.
+matching transport segment counts, reflection sets, prefixes, grids,
+continuum shares, continuum, characteristic lines and diffracted
+bremsstrahlung (DBR). The selected CXR and DBR components must sum
+to the returned spectrum in each arm.
 Check the per-arm grid audits and heavy-tail guards separately.
 
 Each completed arm updates the JSON and NPZ outside its timed interval.
@@ -625,6 +626,17 @@ It requires separate components. Older combined-only archives still
 support `replicates`. Keep device, precision, code, profiling mode and
 resolved case settings fixed across seeds. A two-pair variance estimate
 has only one degree of freedom.
+
+`equal_wall_se_ratio` compares roulette to analog **within each bin**
+before taking the 5th, 50th and 95th percentiles. A ratio below one
+means less estimated noise at equal wall time. The supported bins start
+at 0.1% of the analog peak. The weak bins span $[10^{-6},10^{-2})$ of
+the peak. Each summary counts bins with zero or unavailable SE in either
+arm as `undefined` and excludes them from the quantiles. A null quantile
+list means no ratios could be estimated. With zero sample variance in
+either arm, `equal_wall_fom` is also unavailable (NaN for bins, null
+for native observables). The paired differences and their SE remain
+available.
 
 For each native observable, `ratio_ci90` gives the paired 90% Fieller
 interval for the ratio of means (roulette over analog). A null interval

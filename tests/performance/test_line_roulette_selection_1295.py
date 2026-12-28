@@ -161,6 +161,7 @@ def test_reducers_require_matched_weighted_runs(tmp_path, monkeypatch, fault):
         "spec_dbr",
         "spec_cxr",
         "unconverged",
+        "n_segments",
         "wall",
         "production_time",
     ],
@@ -173,6 +174,7 @@ def test_production_pair_resolves_weak_errors_and_guards_fom(fault):
         summarize = runpy.run_path(str(script))["_production_pair_summary"]
     analog = dict(
         reflection_selection=dict(radiators=[dict(selected_set_sha256="abc", converged=True)]),
+        n_segments=17,
         brem_lattice_share=0.5,
         E_grid=np.arange(1.0, 5.0),
         spec=np.array([1.0, 1e-2, 1e-4, 0.0]),
@@ -195,6 +197,8 @@ def test_production_pair_resolves_weak_errors_and_guards_fom(fault):
     )
     if fault == "wall":
         arms["roulette"]["wall_s"] = -1
+    elif fault == "n_segments":
+        roulette["n_segments"] += 1
     elif fault == "production_time":
         arms["analog"]["analog_scoring_s"] = float("inf")
     elif fault == "unconverged":
@@ -319,6 +323,16 @@ def test_production_pair_saves_unprofiled_components_and_draws(tmp_path, monkeyp
     assert summary["component"] == "spec_cxr"
     assert summary["seeds"] == [13, 14]
     assert summary["native_spectrum"]["peak_eV"]["analog_mean"] == 2
+    # A missing digest must not downgrade a current capture to a legacy one.
+    missing_digest = {key: value for key, value in report.items() if key != "spectra_sha256"}
+    stem.with_suffix(".json").write_text(json.dumps(missing_digest))
+    with pytest.raises(ValueError, match="missing spectrum archive digest"):
+        compare(edges, out, stem, other, component="spec_cxr")
+    report["arms"]["analog"]["n_segments"] += 1
+    stem.with_suffix(".json").write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="segment counts"):
+        compare(edges, out, stem, other, component="spec_cxr")
+    report["arms"]["analog"]["n_segments"] -= 1
     # Copying a pair and changing only its label cannot create a new draw.
     stem.with_suffix(".json").write_text(json.dumps(dict(report, seed=15)))
     with pytest.raises(ValueError, match="seed mismatch"):
@@ -359,10 +373,13 @@ def test_native_ratio_interval_uses_paired_seeds():
     analog = np.array([3, 6, 4, 5])
     roulette = np.array([3.1, 6, 4, 4.9])
     pairs = [
-        dict(analog=dict(height=a), roulette=dict(height=r))
+        dict(analog=dict(height=a, fixed=1), roulette=dict(height=r, fixed=r))
         for a, r in zip(analog, roulette, strict=True)
     ]
-    low, high = summarize(pairs, dict(analog=1, roulette=1))["height"]["ratio_ci90"]
+    summary = summarize(pairs, dict(analog=1, roulette=1))
+    assert summary["fixed"]["equal_wall_fom"] is None
+    assert summary["fixed"]["paired_se"] > 0
+    low, high = summary["height"]["ratio_ci90"]
     assert low < 1 < high
     for endpoint in (low, high):
         contrast = roulette - endpoint * analog
@@ -389,7 +406,8 @@ def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
             ("roulette", 1 + 4 * i, 0, 2),
         ):
             arrays[name + "_E_grid"] = (np.arange(4 * (i + 1)) + 0.5) / (i + 1)
-            arrays[name + "_spec"] = np.repeat([peak, satellite, satellite, 0.125], i + 1)
+            tail = 0.25 if name == "roulette" and i else 0.125
+            arrays[name + "_spec"] = np.repeat([peak, satellite, satellite, tail], i + 1)
             for key in ("brem", "brem_wide", "E_grid_brem", "spec_characteristic"):
                 arrays[name + "_" + key] = np.ones(3)
             arms[name] = dict(
@@ -431,6 +449,9 @@ def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
     report = json.loads(out.with_suffix(".json").read_text())
     assert report["analog"]["equal_wall_rse_q95"] == pytest.approx(0.5)
     assert report["roulette"]["equal_wall_rse_q95"] == pytest.approx(0.5)
+    ratios = report["equal_wall_se_ratio"]
+    assert ratios["supported"]["q05_q50_q95"] == pytest.approx([1, 1, 1])
+    assert ratios["weak"] == {"bins": 1, "undefined": 1, "improved": 0, "q05_q50_q95": None}
     assert report["weak_relative_max"] == pytest.approx(1)
     native = report["native_spectrum"]
     assert native["peak_density"]["paired_mean_delta"] == 1
@@ -438,7 +459,8 @@ def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
     assert native["peak_density"]["ratio_ci90"] is None
     assert report["unbounded_ratio_bins_90"] == {"supported": 1, "weak": 0}
     assert native["peak_density"]["equal_wall_fom"] == 1
-    assert native["yield_in_axis"]["paired_mean_delta"] == pytest.approx(1 - 2**-11)
+    # Native yield includes the tail beyond the common bins.
+    assert native["yield_in_axis"]["paired_mean_delta"] == pytest.approx(1 + 0.125 / 2 - 2**-11)
     assert native["peak_eV"]["paired_mean_delta"] == 0
     assert native["fwhm_eV"] is None  # Peak at left edge, no lower crossing.
     assert not report["all_vov_pass"]
@@ -448,6 +470,13 @@ def test_replicates_compare_matched_seeds_on_common_energy_bins(tmp_path):
         assert np.isnan(data["equal_wall_fom"][1])
         np.testing.assert_allclose(data["paired_mean_delta"], [1, -(2**-12)])
         np.testing.assert_allclose(data["paired_se"], [1, 0])
+    # The last bin is constant only in analog. A zero sample variance
+    # cannot establish a zero FOM, even if the other arm varied.
+    np.save(edges, [0, 1, 3, 4])
+    compare(edges, out, *stems)
+    with np.load(out.with_suffix(".npz")) as data:
+        assert np.isnan(data["equal_wall_fom"][2])
+        assert data["paired_se"][2] == 0.0625
     with pytest.raises(ValueError, match="distinct"):
         compare(edges, out, stems[0], stems[0])
     with pytest.raises(ValueError, match="overwrite"):

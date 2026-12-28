@@ -225,6 +225,20 @@ def test_bin_rse_uses_the_analog_bins_and_rescales_to_equal_wall():
         analysis.bin_rse_summary(batches[:1], reference, 1.0, 1.0)
 
 
+def test_equal_wall_se_ratios_pair_bins_before_taking_quantiles():
+    # Marginal quantiles are identical. The second bin gets four times noisier.
+    analog = np.array([4.0, 1.0, 0.0, 2.0])
+    roulette = np.array([1.0, 4.0, 2.0, 0.0])
+    result = analysis.se_ratio_summary(analog, roulette)
+    assert result["bins"] == 4
+    assert result["undefined"] == 2
+    assert result["improved"] == 1
+    assert result["q05_q50_q95"] == pytest.approx([0.4375, 2.125, 3.8125])
+    assert analysis.se_ratio_summary(analog[2:], roulette[2:])["q05_q50_q95"] is None
+    with pytest.raises(ValueError, match="matching bins"):
+        analysis.se_ratio_summary(analog, roulette[:1])
+
+
 def test_pilot_targets_protect_narrow_lines_and_weak_bands():
     # A narrow satellite dominates its own bin but barely moves total mass.
     # The third bin is below spectral support yet owns a declared weak band.

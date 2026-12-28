@@ -310,6 +310,25 @@ def bin_rse_summary(batches, reference, wall_s, reference_wall_s, *, support=1e-
     }, scaled
 
 
+def se_ratio_summary(analog, roulette):
+    """Compare equal-wall standard errors in matched bins, as in #879.
+
+    The two vectors must use the same reference and support. A constant
+    sample can mean that every replicate missed the feature. Keep that bin
+    out of both the quantiles and the count of improvements.
+    """
+    if analog.shape != roulette.shape:
+        raise ValueError("need matching bins for the SE ratio")
+    observed = np.isfinite(analog) & np.isfinite(roulette) & (analog > 0) & (roulette > 0)
+    ratios = roulette[observed] / analog[observed]
+    return {
+        "bins": int(analog.size),
+        "undefined": int(analog.size - ratios.size),
+        "improved": int(np.count_nonzero(ratios < 1)),
+        "q05_q50_q95": np.quantile(ratios, [0.05, 0.5, 0.95]).tolist() if ratios.size else None,
+    }
+
+
 def pilot_feature_shares(spectra, widths, bands, families):
     """Each pilot primary's largest share of yield, a family, a band or a supported bin.
 

@@ -374,9 +374,15 @@ PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
 Primary 159 carried 99.61% of in-axis yield. Across 256 conditional draws
 (seed 879), the q95 worst-bin errors relative to the analog peak were
 3.846% for the mass screen and 3.828% for the feature predictor. Both
-exceeded the 1% limit despite integrated absolute errors below 0.05%
-at q95. Median projected supported-bin FOM ratios including screening
-were 0.985 and 0.641 respectively. The projections use separately timed
+exceeded the original 1% diagnostic threshold despite integrated
+absolute errors below 0.05% at q95. The
+[resolved-spectrum test](../../computation/statistical-methods.md#line-scoring-roulette)
+in #879 superseded this threshold. In job 4098, the equal-wall
+roulette-to-analog standard error ratio passed at the median (0.25)
+and failed at q95 (1.78).
+
+For the frozen population, median projected supported-bin FOM ratios
+including screening were 0.985 and 0.641 respectively. The projections use separately timed
 stages on a single frozen population. The independent runs below use a fixed grid.
 
 ### Peak and detector bands on the frozen population
@@ -460,6 +466,20 @@ failed tail guards, these measurements support neither a performance gain
 nor a resolved-spectrum precision claim. They do not test automatic
 reflection selection.
 
+To compare precision in the same bins, take the ratio of equal-wall
+standard errors in each bin before computing quantiles. A ratio below
+one favors roulette. All bins in both masks had positive estimated
+standard errors in both arms.
+
+| Analog density relative to the peak | Bins with lower roulette error | Median ratio | q95 ratio |
+|---|---:|---:|---:|
+| At least 0.1% | 1,374 of 41,038 | 1.047 | 1.242 |
+| Weak, $[10^{-6},10^{-2})$ | 2,848 of 74,364 | 1.047 | 1.154 |
+
+Keeping the supported bins fixed and omitting each pair in turn gave
+median ratios of 1.042–1.056 and q95 ratios of 1.237–1.373. No single
+seed accounts for the loss at either quantile.
+
 The eight pairs constrain mean yield more tightly than peak shape.
 For each observable, form the ratio of the roulette and analog means.
 Invert the paired t test on the eight differences between roulette and
@@ -518,6 +538,13 @@ so these block estimates have different variances. All block sums
 reproduced their stored spectra. The width-weighted yield changed by
 at most 0.045%, despite peak changes up to 2.13%.
 FP32 also limited the width measurement.
+
+The within-bin equal-wall SE ratios (median / q95) were
+0.787 / 0.795 and 0.765 / 0.766 for job 17931, and 0.678 / 0.678
+and 0.697 / 0.699 for job 23417, in table order. In the second
+17931 pair, 652 of 85,891 supported bins still had larger standard
+errors with roulette, with a maximum ratio of 14.24. An improvement
+at q95 cannot establish precision for individual features.
 
 Omitting the pilot leaves 15 paired block integrals per seed. The
 roulette-to-analog yield ratios all lie within 0.05% of one. Using the
