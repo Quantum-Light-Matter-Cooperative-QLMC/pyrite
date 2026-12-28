@@ -443,6 +443,18 @@ Design decisions (#1462):
   These timings exclude the 662 s first-use pack setup on shared storage.
   See [the replay results and runtime identities](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1550).
 
+- **GPU checks on gfx1151.** For scripts that source `checks/rocm/env.sh`,
+  `pyrite_gpu_sync` builds CuPy with the host toolchain and runs the
+  checks with the locked ROCm 7.14.1 SDK. This avoids the
+  `SharedSignalPool` shutdown warning observed with HIP 7.1. A job
+  with `PYRITE_PACK_DEPENDENCY_PREFIX` uses its unpacked SDK. Otherwise,
+  Pixi installs the locked `rocm-wheel-gfx1151` environment on first
+  use. The developer dependencies stay in `amd`. The check verifies
+  the allocated GPU and loaded HIP version before scoring, and uses
+  a separate CuPy kernel cache. For a host comparison set
+  `PYRITE_ROCM_USE_HOST=1` before sourcing the script. Other GPU
+  architectures keep their usual environments.
+
 - **Developer tests on gfx1151.** In a pinned AMD allocation, use the
   unpacked `runtime-amd-gfx1151` dependency environment as the SDK prefix.
   This keeps the test dependencies in `amd`. After deployment preflight,
@@ -457,7 +469,7 @@ Design decisions (#1462):
 
   For a standalone allocation, pass the absolute path of the unpacked
   environment containing `bin/rocm-sdk` as the second argument. The test
-  subshell selects ROCm 7.14.1, checks the loaded HIP runtime and GPU,
+  process selects ROCm 7.14.1, checks the loaded HIP runtime and GPU,
   and isolates the CuPy kernel cache. A mismatched runtime stops the test.
   On the Radeon 8060S the same 51 geometry and photon checks passed in
   both precisions on host HIP 7.1 and wheel HIP 7.14.1. Only the host
