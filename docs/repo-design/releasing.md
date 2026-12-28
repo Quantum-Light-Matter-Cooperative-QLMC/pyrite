@@ -172,6 +172,72 @@ and Intel macOS select the universal wheel. These foreign-target checks
 skip dependencies and do not execute the wheels. Review the matrix and
 upgrade results before enabling platform uploads in the PyRITE release workflow.
 
+### Test the conda-forge recipes locally
+
+The {source}`packaging/conda-forge/recipes/pyrite-mc/recipe.yaml` and
+{source}`packaging/conda-forge/recipes/pyrite-ferrite/recipe.yaml` recipes
+are local candidates. Tagging a release does not publish them. Before
+submission, confirm with UCLA that the software and bundled data can be
+distributed publicly through conda-forge and its mirrors. Review the
+[conda-forge license requirement](https://conda-forge.org/docs/maintainer/guidelines/#generalities)
+and [Anaconda.org terms, sections 4–5](https://www.anaconda.com/legal/terms/anaconda-org).
+The {source}`LICENSE.txt` grant limits free redistribution to other academic
+or nonprofit researchers for educational or academic research.
+
+For each release, compare the recipe with the published sdist's `PKG-INFO`,
+`pyproject.toml` and license files. Update the source version and SHA-256 together.
+The `pyrite-mc` package owns the Python files and both entry points. It
+already depends on Pint, so the empty `units` extra needs no metapackage.
+For 0.42.0, each `pyrite-mc-<extra>` metapackage pulls in the matching build
+and the dependencies for `dask`, `optimization`, `external-db`, `plots`, `apps`,
+`ferrite`, `intel` or `nvidia`. The `apps` output includes `plots`.
+
+Check accelerator dependencies against the corresponding Pixi runtime.
+The NVIDIA output uses a single CUDA 13 stack. Check the installed cuFINUFFT
+version in both conda and Python. The [2.5.1 source tag](https://github.com/flatironinstitute/finufft/blob/v2.5.1/python/cufinufft/cufinufft/__init__.py)
+reports 2.5.0 to Python. Ordinary `pip check` skips optional requirements.
+AMD requires a HIP build of CuPy for the target GPU and has no output here.
+
+Ferrite has its own version. Verify that the tag used by its recipe contains
+the same `native/ferrite/` tree as the published wheels' source revision.
+Keep the locked Cargo notices and ABI checks when updating it.
+
+On Linux x86-64, build and test the candidates in a local channel from the
+repository root. The variant arguments supply the compiler and minimum
+Python settings normally provided by conda-forge. The prerequisite recipes
+use Python 3.11 as their minimum. Both PyRITE recipes require 3.13 or newer.
+
+```bash
+pixi exec -c conda-forge rattler-build build --no-config -c conda-forge \
+  --recipe-dir packaging/conda-forge --output-dir scratch/conda/channel \
+  --variant c_compiler=gcc --variant c_compiler_version=15 \
+  --variant c_stdlib=sysroot --variant c_stdlib_version=2.17 \
+  --variant rust_compiler=rust --variant python_min=3.11
+```
+
+This includes three temporary recipes under `prerequisites/`. The local
+`pyshortcuts` rebuild restores its Python version metadata for `xraydb`.
+Send that fix to the [existing feedstock](https://github.com/conda-forge/pyshortcuts-feedstock).
+For 0.42.0, the `apps` output targets Python 3.13 and 3.14. Its
+`marimo[recommended]` bundle needs `marimo-lens`, which in turn needs
+`agent-plugins`. Remove local prerequisites as channel packages become
+available or the released requirements change.
+
+Check an installed candidate outside the development environment. For
+example, verify that the optional native extension loads with the base.
+
+```bash
+pixi exec -c "file://$PWD/scratch/conda/channel" -c conda-forge \
+  --spec "python=3.13" --spec pyrite-mc-ferrite pyrite doctor
+```
+
+Before [staged-recipes submission](https://github.com/conda-forge/staged-recipes),
+collect each maintainer's consent and fill in `recipe-maintainers`. The empty
+lists deliberately fail lint. Land any missing dependencies first, including
+`pyrite-ferrite` before `pyrite-mc-ferrite`. Retest each candidate in a fresh
+output directory with only conda-forge as the upstream channel. Keep the
+installation guide on published packages until channel installs pass.
+
 ### Zenodo authorship
 
 The Zenodo GitHub integration archives repository releases under concept

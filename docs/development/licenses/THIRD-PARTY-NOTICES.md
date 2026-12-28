@@ -190,10 +190,10 @@ require derived or adapted material to be marked as such.
 - **Archive**: DOI [10.17632/w4hm5vymym.1](https://doi.org/10.17632/w4hm5vymym.1)
   (version-pinned). Program article: DOI
   [10.1016/j.cpc.2020.107704](https://doi.org/10.1016/j.cpc.2020.107704).
-- **Nature of PyRITE's use**: PyRITE **redistributes** the ELSEPA Fortran
-  source and its `database/` directory in its source distribution (the
-  repository checkout and the sdist, under `vendor/xsgen/elsepa/`; not the
-  wheel), so that elastic-table generation works offline. The upstream
+- **Nature of PyRITE's use**: The repository **redistributes** the ELSEPA
+  Fortran source and its `database/` directory under `vendor/xsgen/elsepa/`
+  for offline elastic-table generation. The PyPI source distribution and
+  wheel exclude this directory. The upstream
   test-run output `dcs_1p000e03.dat` is redistributed unchanged as a test
   fixture under `tests/data/xsgen/elsepa/`. PyRITE compiles that source
   and invokes the `elscata` program to generate elastic scattering
@@ -210,9 +210,9 @@ require derived or adapted material to be marked as such.
   the Mendeley Data deposit's own license metadata (verified 2026-09-21).
 - **Archive**: DOI [10.17632/7zw25f428t.2](https://doi.org/10.17632/7zw25f428t.2)
   (version-pinned), <https://data.mendeley.com/datasets/7zw25f428t/2>.
-- **Nature of PyRITE's use**: PyRITE **redistributes** the SBETHE Fortran
-  source `sbethe.f` in its source distribution (the repository checkout and
-  the sdist, under `vendor/xsgen/sbethe/`; not the wheel), compiles it, and invokes
+- **Nature of PyRITE's use**: The repository **redistributes** the SBETHE
+  Fortran source under `vendor/xsgen/sbethe/sbethe.f`. The PyPI source
+  distribution and wheel exclude this file. PyRITE compiles it and invokes
   the resulting program to generate material-scoped stopping-power and
   related inelastic cross-section tables. PyRITE does **not** bundle the
   accompanying `sdbase/` database, the prebuilt Windows binary, or the
