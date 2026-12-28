@@ -173,16 +173,15 @@ def _process_runtime_plan(cases, max_workers, engine):
 _TRANSPORT_ACTIVITY_INTERVAL_S = 1.0
 
 
-def _progress_bar(**kwargs):
-    """A tqdm bar, or None when tqdm is unavailable."""
+def _progress_bar(*, unit="case", **kwargs):
+    """Check the time throttle on every completion, even after a fast burst."""
+    kwargs.update(unit=unit, miniters=1, dynamic_ncols=True)
     try:
         from tqdm.auto import tqdm
 
         return tqdm(**kwargs)
     except ImportError:
-        # tqdm.auto picks the widget bar inside Jupyter, and that bar raises
-        # ImportError AT CONSTRUCTION if ipywidgets is missing -- fall back to
-        # the plain-text console bar before giving up.
+        # The Jupyter widget can fail at construction when ipywidgets is missing.
         try:
             from tqdm import tqdm
 
@@ -219,13 +218,10 @@ class _SpectrumActivity:
 class _TransportProgress:
     """Within-case electron-batch progress for one in-process transport.
 
-    Called as ``(electrons_done, Ne)`` once per completed transport batch (see
-    ``transport.batching._drive_per_electron_batches``). Drives a nested
-    ``leave=False`` bar, created only once a pass is seen to need a second batch
-    (its first report falls short of ``Ne``), and throttled ``on_activity``
-    updates. A report below the previous count, or with a different ``Ne``,
-    starts a new pass (a secondary-cascade generation or a transport retry).
-    Host-side bookkeeping only; nothing here touches transport state.
+    Called as ``(electrons_done, Ne)`` after each batch. A rewind, changed
+    total or explicit announcement starts a new pass. Its temporary bar opens
+    at the first completed count only if another batch remains. Host-side
+    ``on_activity`` updates are throttled independently of the bar.
     """
 
     def __init__(
@@ -253,15 +249,17 @@ class _TransportProgress:
         new_pass = done < self._done or total != self._total
         self._done, self._total = done, total
         if self._show_bar:
+            if new_pass and self._bar is not None:
+                # An obsolete target would mark the old notebook widget as failed.
+                self._bar.total = self._bar.n
+                self.close()
             if self._bar is None and done < total:
+                desc = f"histories ({self.pass_label})" if self.pass_label else "histories"
                 self._bar = _progress_bar(
-                    total=total, desc="histories", unit="h", unit_scale=True, leave=False
+                    initial=done, total=total, desc=desc, unit="h", unit_scale=True, leave=False
                 )
-                if self._bar is None:
-                    self._show_bar = False
-            elif self._bar is not None and new_pass:
-                self._bar.reset(total=total)
-            if self._bar is not None:
+                self._show_bar = self._bar is not None
+            elif self._bar is not None:
                 self._bar.update(done - self._bar.n)
                 if done >= total:
                     self.close()

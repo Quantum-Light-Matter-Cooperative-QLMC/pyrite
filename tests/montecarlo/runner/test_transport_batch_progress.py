@@ -167,10 +167,59 @@ def _run(monkeypatch, batches, **kwargs):
     return runner.run_cases([{"name": "c0", "Ne": 6}], max_workers=0, transport_only=True, **kwargs)
 
 
-def test_multi_batch_case_shows_a_nested_electron_bar(monkeypatch, capsys):
+@pytest.mark.parametrize("missing_widget", [False, True])
+def test_multi_batch_case_shows_a_nested_electron_bar(monkeypatch, capsys, missing_widget):
+    def unavailable(**_kwargs):
+        raise ImportError("ipywidgets unavailable")
+
+    if missing_widget:
+        monkeypatch.setattr("tqdm.auto.tqdm", unavailable)
     monkeypatch.delenv("PYRITE_LOCAL_DASHBOARD", raising=False)
     _run(monkeypatch, [(2, 6), (4, 6), (6, 6)])
-    assert "histories" in capsys.readouterr().err
+    stdout, stderr = capsys.readouterr()
+    assert stdout == ""
+    assert "mixed cases" in stderr and "1/1" in stderr
+    assert "histories" in stderr and "33%" in stderr
+
+
+def test_history_bar_opens_at_completed_count_on_each_pass(monkeypatch, capsys):
+    # No time elapses between the first batch and the next slow one starting.
+    monkeypatch.setattr("tqdm.std.time", lambda: 0.0)
+    sink = scheduling._TransportProgress(True, None)
+    try:
+        sink(4, 8)
+        assert "50%" in capsys.readouterr().err
+        sink(2, 8)  # retry with the same target
+        assert "25%" in capsys.readouterr().err
+        sink(3, 5)  # a new target, without rewinding the count
+        assert "60%" in capsys.readouterr().err
+        sink.transport_pass("scoring")
+        sink(4, 5)
+        frame = capsys.readouterr().err
+        assert "scoring" in frame and "80%" in frame
+        sink.finish_transport(4, 4)
+        assert "histories" not in capsys.readouterr().err
+    finally:
+        sink.close()
+
+
+def test_case_bar_shows_slow_completions_after_a_fast_burst(monkeypatch, capsys):
+    now = 0.0
+
+    def transport(case, **_kwargs):
+        nonlocal now
+        now += case["duration"]
+
+    monkeypatch.delenv("PYRITE_LOCAL_DASHBOARD", raising=False)
+    monkeypatch.setattr("tqdm.std.time", lambda: now)
+    monkeypatch.setattr(scheduling, "_transport_case", transport)
+    cases = [{"name": f"c{i}", "duration": 0.011 if i < 10 else 1.0} for i in range(14)]
+    runner.run_cases(cases, max_workers=0, engine="cpu", transport_only=True)
+    stdout, stderr = capsys.readouterr()
+    assert stdout == ""
+    assert "9/14" not in stderr  # the time throttle still applies
+    assert all(f"{done}/14" in stderr for done in range(10, 15))
+    assert "case/s" in stderr
 
 
 @pytest.mark.parametrize(
@@ -187,7 +236,11 @@ def test_no_electron_bar_when_not_wanted(monkeypatch, capsys, batches, progress,
     else:
         monkeypatch.setenv("PYRITE_LOCAL_DASHBOARD", dashboard)
     _run(monkeypatch, batches, progress=progress)
-    assert "electrons" not in capsys.readouterr().err
+    stdout, stderr = capsys.readouterr()
+    assert stdout == ""
+    assert "histories" not in stderr
+    if not progress or dashboard:
+        assert stderr == ""
 
 
 def test_progress_false_without_listeners_installs_no_sink(monkeypatch):
@@ -260,27 +313,28 @@ def test_transport_error_closes_bar_and_restores_sink(monkeypatch):
 
 
 def test_each_multibatch_pass_gets_a_bar_but_single_batch_passes_do_not(monkeypatch):
-    bars = []
+    closed = []
 
     class Bar:
-        n = 0
-        closed = False
-
-        def __init__(self, total):
+        def __init__(self, *, total, initial=0, **_kwargs):
+            self.n = initial
             self.total = total
-            bars.append(self)
 
         def update(self, delta):
             self.n += delta
 
         def close(self):
-            self.closed = True
+            # tqdm.notebook keeps an error widget for any unfinished target.
+            closed.append((self.n, self.total))
 
-    monkeypatch.setattr(scheduling, "_progress_bar", lambda **kwargs: Bar(kwargs["total"]))
+    monkeypatch.setattr(scheduling, "_progress_bar", Bar)
     sink = scheduling._TransportProgress(True, None)
     for done, total in [(2, 6), (6, 6), (1, 1), (1, 3), (3, 3)]:
         sink(done, total)
-    assert [(bar.total, bar.n, bar.closed) for bar in bars] == [(6, 6, True), (3, 3, True)]
+    sink(4, 10)
+    sink(2, 10)  # retry
+    sink.finish_transport(2, 2)  # adaptive stop
+    assert closed == [(6, 6), (3, 3), (4, 4), (2, 2)]
 
 
 def test_fast_chunk_boundaries_and_realized_stop_bypass_throttle(monkeypatch):

@@ -26,6 +26,7 @@ _TQDM_FRAME_RE = re.compile(
     r"(?P<percent>\d{1,3})%\|.*?\s(?P<completed>\d+)/(?P<total>\d+)\s+"
     r"\[(?P<timing>[^\]]*)\]"
 )
+_TQDM_BATCH_RE = re.compile(r"^\s*(?:histories|electrons)(?: \([^)]+\))?:\s*\d{1,3}%\|")
 _FRAME_PREFIX = _state._FRAME_PREFIX
 _FRAME_SECTIONS = _state._FRAME_SECTIONS
 
@@ -914,15 +915,20 @@ def _active_work_label(state):
     return _material_label(label.strip())
 
 
+def _outer_log_lines(log):
+    """Skip nested bars, keeping diagnostics after tqdm's cursor-up escape."""
+    for line in log.replace("\x1b[A", "\n").splitlines():
+        if not _TQDM_BATCH_RE.match(line):
+            yield line
+
+
 def _legacy_progress(log, state):
-    frames = []
-    for line in log.splitlines():
-        match = _TQDM_FRAME_RE.match(line)
-        if match is not None:
-            frames.append(match.groupdict())
-    if not frames:
+    frame = None
+    for line in _outer_log_lines(log):
+        if match := _TQDM_FRAME_RE.match(line):
+            frame = match.groupdict()
+    if frame is None:
         return None
-    frame = frames[-1]
     completed = int(frame["completed"])
     total = int(frame["total"])
     label = (frame["label"] or "").strip()
@@ -953,7 +959,7 @@ def _legacy_progress(log, state):
 
 
 def _clean_recent_log(log, *, limit=12):
-    lines = [line for line in log.splitlines() if _TQDM_FRAME_RE.match(line) is None]
+    lines = [line for line in _outer_log_lines(log) if _TQDM_FRAME_RE.match(line) is None]
     diagnostics = [line.strip() for line in compact_warning_lines(lines) if line.strip()]
     if not diagnostics:
         return "  (no recent diagnostic messages)"
