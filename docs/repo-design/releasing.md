@@ -108,8 +108,8 @@ if publication should proceed without manual approval.
 
 ### Ferrite wheel releases
 
-`pyrite-mc[ferrite]` pins a separately versioned Ferrite release. The initial
-pin is `pyrite-ferrite==0.1.0`, with private module `_pyrite_ferrite` and native
+`pyrite-mc[ferrite]` pins a separately versioned Ferrite release. The current
+pin is `pyrite-ferrite==0.2.0`, with private module `_pyrite_ferrite` and native
 ABI 1. A version pin controls installation. The runtime still checks the ABI
 and the capabilities of each route so manually installed or packed wheels
 receive the same compatibility checks.
