@@ -8,7 +8,7 @@ from .._options import target_commands
 from . import remote as remote_cli
 from ._remote_actions import _cli_jobs, _cli_logs, _cli_stack, _cli_status
 
-_DETAIL_HELP = "Add allocation and stopping checks. Repeat for runtime details and logs."
+_DETAIL_HELP = "Show allocation and stopping checks, or repeat -v for runtime details and logs."
 
 
 @click.group("job", no_args_is_help=True)
