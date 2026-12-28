@@ -409,19 +409,25 @@ def test_numba_online_shards_run_every_primary_suite_once(dev_module) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("shard", "module"),
+    [
+        ("runner-adaptive-cutoffs", "test_adaptive_cutoffs_cache.py"),
+        ("runner-cone-split", "test_cone_split_option.py"),
+        ("runner-cone-recovery", "test_cone_split_recovery.py"),
+    ],
+)
 def test_test_suite_passes_only_the_selected_online_module_to_pytest(
-    dev_module, monkeypatch
+    dev_module, monkeypatch, shard, module
 ) -> None:
     calls = []
-    monkeypatch.setenv("PYRITE_ONLINE_TEST_SHARD", "runner-adaptive-cutoffs")
+    monkeypatch.setenv("PYRITE_ONLINE_TEST_SHARD", shard)
     monkeypatch.setenv("PYRITE_TEST_WORKERS", "1")
     monkeypatch.setattr(dev_module, "run", lambda *args: calls.append(args))
 
     dev_module.main(["test-suite", "transport-runner"])
 
-    assert calls == [
-        ("-m", "pytest", "tests/montecarlo/runner/test_adaptive_cutoffs_cache.py"),
-    ]
+    assert calls == [("-m", "pytest", f"tests/montecarlo/runner/{module}")]
 
 
 @pytest.mark.parametrize(
