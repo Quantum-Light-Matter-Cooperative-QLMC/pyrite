@@ -587,13 +587,14 @@ def _format_activity(record):
     if not label:
         return ""
     stage = record.get("activity_stage")
-    if isinstance(stage, str) and stage:
-        stage = f" · {sanitize_terminal(stage[:64])}"
-    else:
-        stage = ""
-    if activity == "computing" and (histories := _format_electron_progress(record)):
-        label = histories
-    label += stage
+    stage = sanitize_terminal(stage[:64]) if isinstance(stage, str) else ""
+    if activity == "computing":
+        histories = _format_electron_progress(record)
+        label = histories or stage or label
+        if not histories:
+            stage = ""
+    if stage:
+        label += f" · {stage}"
     started = record.get("activity_started_at")
     if type(started) in (float, int) and 0 < started < math.inf:
         label += f" · {max(0, time.time() - started):.0f}s elapsed"
@@ -1105,6 +1106,8 @@ def _status_summary_rows(context):
     profile = _profile_summary(context["fields"])
     if profile is not None:
         rows.append(("Profile", profile))
+    if execution := context["fields"].get("execution"):
+        rows.append(("Execution", execution))
     return rows
 
 

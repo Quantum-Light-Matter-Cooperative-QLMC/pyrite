@@ -27,6 +27,24 @@ _LAST_TIMING_KEYS = frozenset({"transport_seconds", "spectrum_seconds", "driver_
 _NON_COMPUTING_PHASES = frozenset({"loading", "saving", "handoff"})
 
 
+def _dask_stage(info):
+    """Fit coordinator events into the existing human-readable activity field."""
+    if info["phase"] == "dask_retry":
+        count = len(info["pending_work_units"])
+        units = "work unit" if count == 1 else "work units"
+        return f"Dask · attempt {info['attempt']} · retrying {count} {units}"
+    if "total_work_units" in info:
+        total = info["total_work_units"]
+        units = "work unit" if total == 1 else "work units"
+        return f"Dask · {info['completed_work_units']}/{total} {units} · attempt {info['attempt']}"
+    count = info.get("completed_shard_tasks", 0)
+    stage = info.get("last_shard_stage")
+    if not stage:
+        return "Dask · preparing history shards"
+    tasks = "task" if count == 1 else "tasks"
+    return f"Dask shards · {count} {tasks} complete · last {stage}"
+
+
 def _resumed_progress(progress_file, material, total_cases):
     """Case counters, resumed from a compatible previous progress record."""
     latest = {"total_cases": total_cases, "cached_cases": 0, "completed_new_cases": 0}
@@ -347,6 +365,11 @@ class MaterialProgress:
         info = dict(info)
         active = info.pop("case", None)
         raw_phase = info.get("phase")
+        if raw_phase in {"dask_progress", "dask_retry"}:
+            info["activity_stage"] = _dask_stage(info)
+            info["activity_step"] = info.get("attempt")
+        if raw_phase == "idle":
+            raw_phase = "handoff"
         phase = raw_phase if raw_phase in _NON_COMPUTING_PHASES | {"spectrum"} else "computing"
         with self.lock:
             previous = self.activity_info

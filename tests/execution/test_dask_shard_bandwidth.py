@@ -77,6 +77,7 @@ def test_dask_extension_round(tmp_path, monkeypatch, resume):
         old_keys = dask_shards._spectrum_keys(entry, initial.digest)
         for key in old_keys:
             store.publish("hopg", key, {"plan": initial.digest})
+        events = []
         if resume:
             # Simulate a crash after publishing the extended plan, and after
             # scoring one successor shard, but before the final merge.
@@ -90,10 +91,15 @@ def test_dask_extension_round(tmp_path, monkeypatch, resume):
             pending = dask_shards._PendingShards(deque(), {}, {}, True)
             dask_shards._resume_after_transport(pending, store, "hopg", entry, 0)
             assert list(pending.ready) == [(0, "score", 1), (0, "score", 2)]
-            [ref] = executor.execute([plain])
+            [ref] = executor.execute([plain], on_activity=events.append)
         else:
             with pytest.warns(CxrGridTruncationWarning, match="extended axis"):
-                [ref] = executor.execute([plain])
+                [ref] = executor.execute([plain], on_activity=events.append)
+        stages = [event["last_shard_stage"] for event in events[:-1]]
+        extension = [] if resume else ["rescore", "score"]
+        assert stages == [None, *extension, "score", "score", "join"]
+        assert all(event["completed_cases"] == 0 for event in events[:-2])
+        assert events[-2]["completed_cases"] == 1
         got = executor.store.load(ref)
         np.testing.assert_array_equal(got["E_grid"], [50.0, 200.0])
     assert fed == [{"test_shard": i} for i in range(3)]

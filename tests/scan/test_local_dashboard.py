@@ -1,9 +1,11 @@
+import json
 import os
 
 import pytest
 
 from pyrite.console.dashboard import format_job_status, mode_summary
 from pyrite.runs import scan
+from pyrite.runs._material_progress import MaterialProgress
 from pyrite.runs.scan import _build_sections
 
 
@@ -11,6 +13,51 @@ class MockArgs:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
             setattr(self, k, v)
+
+
+def test_dask_coordinator_activity_survives_snapshot_and_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    path = tmp_path / "progress.json"
+    args = MockArgs(_job_records={}, progress_file=path, execution="site-cpu")
+    meter = MaterialProgress(args, "hopg", 100)
+    meter.record_progress(10, 100, 3)
+
+    def frame(event):
+        meter.record_activity(event)
+        sections = _build_sections(args, ["hopg"], args._job_records, 0)
+        assert (
+            json.loads(path.read_text())["activity_stage"]
+            == args._job_records["hopg"]["activity_stage"]
+        )
+        return format_job_status(sections, 0)
+
+    view = frame(
+        dict(
+            phase="dask_progress",
+            completed_work_units=2,
+            total_work_units=18,
+            in_flight_case_count=87,
+            attempt=1,
+        )
+    )
+    assert "site-cpu" in view and "Dask" in view and "2/18 work units" in view
+    assert "13/100" in view and "transport / scoring" not in view and "87 workers" not in view
+    retry = frame(dict(phase="dask_retry", pending_work_units=[2, 9, 12], attempt=2))
+    assert "attempt 2" in retry and "retrying 3 work units" in retry
+    assert "[2, 9, 12]" not in retry and "2/18" not in retry
+    shards = frame(
+        dict(
+            phase="dask_progress",
+            completed_cases=0,
+            total_sharded_cases=87,
+            completed_shard_tasks=8,
+            last_shard_stage="score",
+        )
+    )
+    assert "Dask" in shards and "8 tasks" in shards and "score" in shards and "13/100" in shards
+    meter.record_activity({"phase": "handoff"})
+    assert "activity_stage" not in json.loads(path.read_text())
+    assert "activity_stage" not in args._job_records["hopg"]
 
 
 def test_emitter_produces_valid_sections():

@@ -137,6 +137,8 @@ def _build_sections(args, materials, job_records, detail):
         meta.append(f"slice_minutes: {args.max_minutes}")
     if getattr(args, "catalog_profile", None) is not None:
         meta.append(f"profile: {args.catalog_profile}")
+    if getattr(args, "execution", None) is not None:
+        meta.append(f"execution: {args.execution}")
 
     slurm_job = os.environ.get("SLURM_JOB_ID")
     if slurm_job:
