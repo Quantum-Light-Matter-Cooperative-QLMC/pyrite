@@ -1,5 +1,6 @@
 """Live job viewers: attach, status, list, logs."""
 
+import shutil
 import subprocess
 import sys
 import time
@@ -298,12 +299,15 @@ def stack_dump(jobid=None, wait_seconds=2.0):
 
 
 def _disconnect_hint(jobid):
-    print(
-        f"\n\nVIEWER DISCONNECTED · job {jobid} keeps running on {config.remote_host()}\n"
-        f"  Reconnect  pyrite remote job attach {jobid}\n"
-        f"  Status     pyrite remote job status {jobid} -vv\n"
-        "  Stop       pyrite remote job stop --profile <profile> -y"
-    )
+    width = shutil.get_terminal_size((80, 24)).columns if presentation.interactive() else None
+    rows = [
+        ("Job", f"{jobid} keeps running"),
+        ("SSH host", config.remote_host()),
+        ("Reconnect", f"pyrite remote job attach {jobid}"),
+        ("Status", f"pyrite remote job status {jobid} -vv"),
+        ("Stop", f"pyrite remote job stop {jobid}"),
+    ]
+    print("\n\nVIEWER DISCONNECTED\n" + presentation.format_fields(rows, width=width))
 
 
 _STATUS_FRAME_END = "CXR_REMOTE_FRAME_END"
@@ -388,18 +392,29 @@ _CANCEL_CONFIRM_KEY = "y"
 _CANCEL_ARM_SECONDS = 6.0
 
 
-def _attach_header(refresh, *, armed=False, cancel_hint=True, frozen=False):
+def _attach_header(refresh, *, armed=False, cancel_hint=True, frozen=False, compact=False):
     """Banner above each live frame; the counter proves it's polling."""
+    host = presentation.sanitize_terminal(config.remote_host())
+    if compact:
+        if frozen:
+            return "DISPLAY FROZEN · f resumes · Ctrl-C detaches"
+        if armed:
+            action = "PULL" if armed == "pull" else "CANCEL"
+            return f"{action} ARMED · {_CANCEL_CONFIRM_KEY} confirms · any other key aborts"
+        header = f"ATTACHED  Ctrl-C detaches  poll {refresh}  {host}"
+        if cancel_hint:
+            header += f"\nv detail  f freeze  {_PULL_ARM_KEY} pull  {_CANCEL_ARM_KEY} cancel"
+        return header
     if frozen:
         return presentation.paint(
-            f"DISPLAY FROZEN · {config.remote_host()} · refresh {refresh}\n"
+            f"DISPLAY FROZEN · {host} · refresh {refresh}\n"
             "  Copy text freely · f resumes updates · Ctrl-C detaches (job keeps running)",
             "warning",
         )
     if armed:
         action = "PULL" if armed == "pull" else "CANCEL"
         return presentation.paint(
-            f"ATTACHED · {config.remote_host()} · refresh {refresh} · "
+            f"ATTACHED · {host} · refresh {refresh} · "
             f"{action} ARMED -- press {_CANCEL_CONFIRM_KEY} to confirm, any other key aborts",
             "warning",
         )
@@ -410,8 +425,7 @@ def _attach_header(refresh, *, armed=False, cancel_hint=True, frozen=False):
         else ""
     )
     return presentation.paint(
-        f"ATTACHED · {config.remote_host()} · refresh {refresh} · "
-        f"Ctrl-C detaches (job keeps running){hint}",
+        f"ATTACHED · {host} · refresh {refresh} · Ctrl-C detaches (job keeps running){hint}",
         "inactive",
     )
 
@@ -421,6 +435,7 @@ class _AttachControls:
 
     def __init__(self, detail):
         self.detail = detail
+        self.view = presentation.LiveView()
         self.frozen = False
         self.armed_until: float | None = None
         self.armed_action: str | None = None
@@ -431,32 +446,35 @@ class _AttachControls:
         self.armed_until = None
         self.armed_action = None
 
-    def _handle_key(self, key):
+    def _handle_key(self, key, *, can_confirm):
         if self.armed_until is not None:
             action = self.armed_action
             self._disarm()
-            if key == _CANCEL_CONFIRM_KEY:
+            if can_confirm and key == _CANCEL_CONFIRM_KEY:
                 self.cancelled = action == "cancel"
                 self.pull_requested = action == "pull"
-        elif key == "v":
-            self.detail = (self.detail + 1) % 3
         elif key in (_CANCEL_ARM_KEY, _PULL_ARM_KEY):
             self.armed_until = time.monotonic() + _CANCEL_ARM_SECONDS
             self.armed_action = "cancel" if key == _CANCEL_ARM_KEY else "pull"
+        else:
+            self.view.key(key)
+            if key == "v":
+                self.detail = (self.detail + 1) % 3
 
     def poll(self, keys):
         """Apply buffered keys and report whether the stream detail changed."""
         previous = self.detail
         if self.armed_until is not None and time.monotonic() >= self.armed_until:
             self._disarm()
-        for key in keys:
+        for index, key in enumerate(keys):
             key = key.lower()
             if key == "f":
                 self.frozen = not self.frozen
                 self._disarm()
                 break
             if not self.frozen:
-                self._handle_key(key)
+                # Only confirm an action advertised on a previous frame.
+                self._handle_key(key, can_confirm=index == 0)
             if self.cancelled:
                 break
         return self.detail != previous
@@ -492,16 +510,24 @@ def _pull_attached_progress(jobid, sections):
 
 
 def _render_attach_snapshot(jobid, sections, refresh, controls, *, keys_active, tty):
-    frame = (
-        _attach_header(
-            refresh,
-            armed=controls.armed_action or False,
-            cancel_hint=keys_active,
-            frozen=controls.frozen,
-        )
-        + "\n\n"
-        + presentation.style_states(presentation.format_job_status(sections, controls.detail))
+    header = _attach_header(
+        refresh,
+        armed=controls.armed_action or False,
+        cancel_hint=keys_active,
+        frozen=controls.frozen,
+        compact=tty,
     )
+    if tty:
+        frame = controls.view.frame(
+            sections,
+            controls.detail,
+            header,
+            keys_active=keys_active,
+            role="warning" if controls.frozen or controls.armed_action else "inactive",
+        )
+    else:
+        full = presentation.format_job_status(sections, controls.detail)
+        frame = header + "\n\n" + presentation.style_states(full)
     render_frame(frame, tty=tty)
     if not controls.pull_requested:
         return
@@ -549,7 +575,7 @@ class _LiveStatus:
     def __init__(self, jobid, detail):
         self.jobid = jobid
         self.remote = _status_remote_command(scripts._job_assign(jobid), detail)
-        self.tty = presentation.color_enabled()
+        self.tty = presentation.interactive()
         self.refresh = 0
         self.missed = 0
         self.state = ""

@@ -6,6 +6,7 @@ import pickle
 import time
 from pathlib import Path
 
+from .._progress import sweep_message
 from ..checkpoints import _checkpoint_store
 from ..checkpoints.persistence import (
     _cas_payload_from_record,
@@ -152,7 +153,7 @@ class SweepResume:
         if resume and _checkpoint_exists(self.checkpoint_path):
             if self.on_activity is not None:
                 self.on_activity({"phase": "loading", "case": None, "in_flight_case_count": 0})
-            print(f"checkpoint: loading {self.checkpoint_path}")
+            sweep_message(f"checkpoint: loading {self.checkpoint_path}")
             resume_started = time.perf_counter()
             manifest_path = _manifest_path_for(self.checkpoint_path)
             path = Path(self.checkpoint_path)
@@ -166,13 +167,13 @@ class SweepResume:
                     self.on_timing({"resume_seconds": time.perf_counter() - resume_started})
                 return True
             loaded = self.checkpoint.load()
-            print(f"checkpoint: loaded in {time.perf_counter() - resume_started:.3f} s")
+            sweep_message(f"checkpoint: loaded in {time.perf_counter() - resume_started:.3f} s")
             if self.on_timing is not None:
                 self.on_timing({"resume_seconds": time.perf_counter() - resume_started})
             self.validate_restored(loaded)
             self.results.update(loaded)
             self.loaded = True
-            print(
+            sweep_message(
                 f"resumed {sum(len(v) for v in loaded.values())} {self.material} cases from {self.checkpoint_path}"
             )
 
@@ -323,7 +324,7 @@ class SweepResume:
                 self.checkpoint.record_finished(c)
                 reused += 1
             if reused:
-                print(f"reused {reused} {self.material} cases from shared content cache")
+                sweep_message(f"reused {reused} {self.material} cases from shared content cache")
                 self.checkpoint.cache_replayed()  # publish reused cases for this profile
 
         # Thin per-profile pointer table: (name, E0_keV) -> content_key, plus label
@@ -358,7 +359,9 @@ class SweepResume:
             recovered += 1
         if recovered:
             self.checkpoint.cache_replayed()
-            print(f"recovered {recovered} {self.material} case artifacts from distributed inbox")
+            sweep_message(
+                f"recovered {recovered} {self.material} case artifacts from distributed inbox"
+            )
 
     def store_transport(self, case, out):
         if self.cache_write:
@@ -398,7 +401,7 @@ class SweepWork:
                 self.observation_plans[key] = plan
                 if has_record(results, case):
                     self.observation_only.add(key)
-            print(
+            sweep_message(
                 f"observations: {len(self.observation_plans)} to produce, {reused} reused "
                 f"({observation.store.path})"
             )

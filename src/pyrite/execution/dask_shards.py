@@ -534,6 +534,7 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
     cluster = None
     state = "failed"
     try:
+        _report_shards(options.get("on_activity"), len(cases), 0, 0)
         if managed:
             executor._client, cluster = executor._open_client()
         pending = _submit(executor, cases, entries, results, callback, options)
@@ -718,18 +719,39 @@ def _completed_tasks(executor, run_dir, pending):
                 future.release()
 
 
+def _report_shards(on_activity, total, done, tasks, stage=None):
+    """A task can finish long before any case is ready for delivery."""
+    if on_activity is not None:
+        on_activity(
+            {
+                "phase": "dask_progress",
+                "case": None,
+                "completed_cases": done,
+                "total_sharded_cases": total,
+                "completed_shard_tasks": tasks,
+                "last_shard_stage": stage,
+            }
+        )
+
+
 def _collect(executor, run_dir, pending, cases, keys, results, callback, options) -> None:
     errors: dict[int, str] = {}
     on_activity = options.get("on_activity")
-    done = 0
+    # _submit already delivered cases with a published receipt. Shared tasks
+    # can have several consumers, even when keep_results=False.
+    done = len(cases) - sum(map(len, pending.consumers.values()))
+    tasks = 0
+    if done:
+        _report_shards(on_activity, len(cases), done, tasks, "reuse")
     with closing(_completed_tasks(executor, run_dir, pending)) as completed:
         for (index, stage, shard), future in completed:
             try:
                 outcome = future.result()
                 if stage == "join" and outcome.get("rescore") is True:
                     pending.scores(index, range(pending.shards[index]))
-                    continue
-                pending.succeeded(index, stage, shard)
+                    stage = "rescore"
+                else:
+                    pending.succeeded(index, stage, shard)
                 if stage == "join":
                     # The worker has committed the receipt. A second lookup can
                     # still see a cached negative entry on a shared filesystem.
@@ -746,17 +768,11 @@ def _collect(executor, run_dir, pending, cases, keys, results, callback, options
                             options,
                         )
                         done += 1
+                tasks += 1
             except Exception as exc:  # report every case, then fail the run
                 errors[index] = f"case {index}: {type(exc).__name__}: {exc}"
-            if on_activity is not None:
-                on_activity(
-                    {
-                        "phase": "dask_progress",
-                        "case": None,
-                        "completed_cases": done,
-                        "total_sharded_cases": len(cases),
-                    }
-                )
+                stage = f"{stage} failed"
+            _report_shards(on_activity, len(cases), done, tasks, stage)
     if executor._cancelled.is_set():
         raise RuntimeError("Dask execution cancelled; published shards and cases are kept")
     if errors:

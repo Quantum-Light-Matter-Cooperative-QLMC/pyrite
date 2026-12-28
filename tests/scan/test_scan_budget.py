@@ -59,6 +59,87 @@ def test_scan_budget_complete_exits_normally(monkeypatch, tmp_path):
     assert json.loads(locks[0].read_text())["profile"] == "standard"
 
 
+def test_execution_plan_is_never_overwritten_by_a_dashboard(monkeypatch, tmp_path):
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    output = tmp_path / "checkpoints"
+    result = _invoke(
+        "hopg",
+        None,
+        None,
+        "--checkpoint-dir",
+        str(output),
+        "--execution",
+        "dask-local",
+        "--execution-plan",
+    )
+    assert result.exit_code == 0
+    assert "pyrite.execution.plan.v1" in result.stdout and "JOB local" not in result.stdout
+    assert "\033[2J" not in result.stdout and not list(output.glob("*"))
+
+
+def test_checkpoint_path_is_printed_after_the_final_repaint(monkeypatch, tmp_path):
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    monkeypatch.setattr(scan, "run_sweep", lambda *a, **kw: False)
+    result = _invoke("hopg", 5.0, None, "--checkpoint-dir", str(tmp_path))
+    assert result.exit_code == 75
+    assert result.stdout.count("paused (budget) ->") == 1
+    final = result.stdout.split("\033[2J")[-1]
+    assert "JOB local" in final and str(tmp_path) in final
+
+
+def test_sweep_messages_stay_inside_the_local_dashboard(monkeypatch, tmp_path):
+    from tests.helpers import stub_run_cases
+    from tests.scan.test_run import _fake_case
+
+    case = _fake_case("cfg0", 30.0)
+    case["hkl_list"] = [(0, 0, i) for i in range(1, 9)]
+    monkeypatch.setattr(scan, "build_cases", lambda *_: [case])
+    monkeypatch.setattr(scan, "gate_cases_by_penetration", lambda cases: (cases, []))
+    monkeypatch.setattr(
+        scan, "format_penetration_watchdog_summary", lambda *_a, **_k: "drop notice"
+    )
+    monkeypatch.setattr("pyrite.runs.run.run_cases", stub_run_cases)
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: True)
+    monkeypatch.setattr(scan, "_dashboard_loop", lambda *_args: None)
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    args = ("hopg", None, None, "--checkpoint-dir", str(tmp_path))
+    first = _invoke(*args, "-vv")
+    assert first.exit_code == 0
+    before, final = first.stdout.split("\033[2J")
+    assert before == "\033[H"
+    assert "RECENT LOG" in final and "crystal orientation" in final
+    assert "1 of 1 cases to run" in final and "checkpoint: saving" in final
+    assert final.count("drop notice") == 1 and "(1 record)" in final
+
+    cached = _invoke(*args)
+    assert cached.exit_code == 0 and cached.stdout.startswith("\033[H\033[2J")
+    assert "crystal orientation" not in cached.stdout and "checkpoint: loading" not in cached.stdout
+    assert "(1 record)" in cached.stdout
+
+    monkeypatch.setattr(scan._dashboard, "interactive", lambda: False)
+    plain = _invoke(*args)
+    assert plain.exit_code == 0 and "JOB local" not in plain.stdout
+    assert "crystal orientation" in plain.stdout and "checkpoint: loading" in plain.stdout
+    assert "0 of 1 cases to run" in plain.stdout
+
+
+def test_quiet_metadata_only_completion_reports_the_proven_case_count(monkeypatch, tmp_path):
+    def cached(_cases, results, **kwargs):
+        assert kwargs["metadata_only_complete"] and kwargs["on_progress"] is None
+        assert not results  # a complete manifest leaves the record store unloaded
+        return True
+
+    _stub_cases(monkeypatch)
+    monkeypatch.setattr(scan, "run_sweep", cached)
+    result = _invoke("hopg", None, None, "--checkpoint-dir", str(tmp_path), "--no-progress")
+    assert result.exit_code == 0 and "(1 record)" in result.stdout
+    assert "JOB local" not in result.stdout and not result.stderr
+
+
 def test_scan_budget_writes_paused_progress_state(monkeypatch, tmp_path):
     monkeypatch.setattr(scan, "run_sweep", lambda *a, **kw: False)
     _stub_cases(monkeypatch)

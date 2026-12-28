@@ -5,8 +5,21 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+
+_SWEEP_LOG: ContextVar[deque[str] | None] = ContextVar("sweep_log", default=None)
+
+
+def sweep_message(message: str) -> None:
+    """Keep routine sweep messages off a live screen without redirecting stdout."""
+    log = _SWEEP_LOG.get()
+    if log is None:
+        print(message)
+    else:
+        log.append(message)
 
 
 @contextmanager
@@ -135,7 +148,8 @@ class _ProgressTimer:
         if self._started is None:
             self._started = self._time_fn()
 
-    def snapshot(self, *, completed_new_cases=0, computed_cost=None):
+    def snapshot(self, *, completed_new_cases=0, computed_cost=None, sample=True):
+        """Report every case, updating the rate only at a completion boundary."""
         with self._lock:
             now = self._time_fn() if self._started is not None else None
             elapsed = 0.0
@@ -145,7 +159,7 @@ class _ProgressTimer:
             cost = max(0.0, float(computed_cost or 0.0))
             # The first completion anchors the rate after startup/JIT/cache loading.
             # Repeated heartbeat snapshots never charge unfinished work to this rate.
-            if now is not None and cases > self._last_cases:
+            if sample and now is not None and cases > self._last_cases:
                 if self._last_completion is not None:
                     self._sample_seconds += max(0.0, now - self._last_completion)
                     self._sample_cases += cases - self._last_cases

@@ -43,6 +43,18 @@ def test_job_attach_delegates_to_shared_viewer(monkeypatch):
     assert seen == {"jobid": "job-7", "detail": 2}
 
 
+def test_job_help_distinguishes_detail_and_guarded_live_controls():
+    for command in ("status", "attach"):
+        result = invoke(job.command, [command, "--help"])
+        assert_clean_result(result)
+        help_text = " ".join(result.stdout.split())
+        assert "allocation and stopping checks" in help_text
+        assert "runtime details and logs" in help_text
+        assert ("b/n changes pages" in help_text) == (command == "attach")
+        if command == "attach":
+            assert "Ctrl-C detaches" in help_text and "press y to confirm" in help_text
+
+
 def test_job_stop_by_id_previews_then_stops_with_yes(monkeypatch):
     stopped = []
     monkeypatch.setattr(lifecycle, "_stop_jobid", stopped.append)

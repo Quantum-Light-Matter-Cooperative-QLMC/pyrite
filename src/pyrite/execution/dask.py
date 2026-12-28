@@ -229,6 +229,21 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
     return refs
 
 
+def _report_units(on_activity, completed, total, outstanding_cases, attempt):
+    """Only receipt-validated work counts as complete, including after a retry."""
+    if on_activity is not None:
+        on_activity(
+            {
+                "phase": "dask_progress",
+                "case": None,
+                "completed_work_units": completed,
+                "total_work_units": total,
+                "in_flight_case_count": outstanding_cases,
+                "attempt": attempt,
+            }
+        )
+
+
 class DaskExecutor:
     """Coordinator-owned Dask Futures submission, retries, and cancellation.
 
@@ -520,6 +535,7 @@ class DaskExecutor:
         cluster = None
         state = "failed"
         try:
+            _report_units(options.get("on_activity"), 0, unit_count, n, 1)
             if managed_client:
                 self._client, cluster = self._open_client()
             assert self._client is not None
@@ -596,17 +612,13 @@ class DaskExecutor:
                     # Even a worker that failed before returning may have
                     # published valid case artifacts on shared disk.
                     collection.deliver(unit)
-                    if on_activity is not None:
-                        on_activity(
-                            {
-                                "phase": "dask_progress",
-                                "case": None,
-                                "completed_work_units": collection.completed_units,
-                                "total_work_units": unit_count,
-                                "in_flight_case_count": collection.in_flight,
-                                "attempt": attempt,
-                            }
-                        )
+                    _report_units(
+                        on_activity,
+                        collection.completed_units,
+                        unit_count,
+                        collection.in_flight,
+                        attempt,
+                    )
             for unit in collection.pending_units():
                 collection.deliver(unit)
             if self._cancelled.is_set() or collection.complete:

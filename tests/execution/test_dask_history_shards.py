@@ -317,7 +317,10 @@ def test_sharded_dask_case_equals_the_single_run_and_resumes(tmp_path, client):
 
     # A published case is delivered without submitting any work.
     again = _executor(tmp_path, client, shard_electrons=4)
-    assert again.execute([case])[0] == refs[0]
+    events = []
+    assert again.execute([case], on_activity=events.append)[0] == refs[0]
+    assert events[-2]["completed_cases"] == 1
+    assert events[-2]["completed_shard_tasks"] == 0
 
     # Without keep_shards the join removes its consumed shards.
     case_path = executor.store.path_for("hopg", KEY)
@@ -374,7 +377,17 @@ def test_submission_is_bounded_and_identical_cases_share_work(tmp_path, client, 
 
     monkeypatch.setattr(client, "submit", bounded_submit)
     delivered = []
-    refs = executor.execute([case, case], callback=lambda i, *_: delivered.append(i))
+    events = []
+    refs = executor.execute(
+        [case, case], callback=lambda i, *_: delivered.append(i), on_activity=events.append
+    )
+    assert events[0]["completed_shard_tasks"] == 0
+    assert events[-1]["phase"] == "idle"
+    assert [
+        (event["completed_shard_tasks"], event["completed_cases"]) for event in events[:-1]
+    ] == [(0, 0), (1, 0), (2, 0), (3, 0), (4, 2)]
+    assert events[1]["last_shard_stage"] == "transport"
+    assert events[-2]["last_shard_stage"] == "join"
     assert refs[0] == refs[1]
     assert delivered == [0, 1]
     assert tasks.count("_worker_run_shard") == 3

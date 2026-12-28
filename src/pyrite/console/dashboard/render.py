@@ -10,6 +10,16 @@ import time
 
 from ...console import output as _cli_core
 from . import state as _state
+from .layout import (
+    _table_widths,
+    cells,
+    format_fields,
+    format_metrics,
+    format_table,
+    material_lines,
+    pack,
+    wrap_cell,
+)
 from .warning_lines import compact_warning_lines
 
 # ``@`` is permitted so ``<material>@<label>-<digest>`` checkpoint @-stems pass
@@ -27,88 +37,20 @@ _TQDM_FRAME_RE = re.compile(
     r"\[(?P<timing>[^\]]*)\]"
 )
 _TQDM_BATCH_RE = re.compile(r"^\s*(?:histories|electrons)(?: \([^)]+\))?:\s*\d{1,3}%\|")
+
+# Keep the historical render-module names while state owns parsing and sanitization.
 _FRAME_PREFIX = _state._FRAME_PREFIX
 _FRAME_SECTIONS = _state._FRAME_SECTIONS
-
-
-def sanitize_terminal(value, *, multiline=False):
-    return _state.sanitize_terminal(value, multiline=multiline)
-
-
-def _encode_sections(sections):
-    return _state._encode_sections(sections)
-
-
-_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def _plain(text):
-    return _SGR_RE.sub("", text)
-
-
-def _wrap_cell(text, width):
-    """Wrap long cells, without counting or splitting SGR color sequences."""
-    lines = []
-    for line in text.split("\n"):
-        plain = _plain(line)
-        if len(plain) <= width:
-            lines.append(line)
-        else:
-            # Wrapped cells are plain; state labels are recolored after layout.
-            lines.extend(textwrap.wrap(plain, width, break_on_hyphens=False) or [""])
-    return lines
-
-
-def _table_widths(headers, rows, available):
-    natural = [
-        max(len(_plain(line)) for row in (headers, *rows) for line in row[i].split("\n"))
-        for i in range(len(headers))
-    ]
-    if available is None or sum(natural) <= available:
-        return natural
-    # Preserve short numeric cells and header words before squeezing long text.
-    minimum = [
-        min(size, max([5, *(len(word) for word in header.split())]))
-        for size, header in zip(natural, headers, strict=True)
-    ]
-    if sum(minimum) > available:
-        return None
-    widths = natural.copy()
-    while sum(widths) > available:
-        i = max(range(len(widths)), key=lambda i: widths[i] - minimum[i])
-        widths[i] -= 1
-    return widths
-
-
-def _table_row(row, widths, indent):
-    cells = [_wrap_cell(value, width) for value, width in zip(row, widths, strict=True)]
-    lines = []
-    for index in range(max(map(len, cells))):
-        values = [cell[index] if index < len(cell) else "" for cell in cells]
-        padded = [
-            value + " " * (width - len(_plain(value)))
-            for value, width in zip(values, widths, strict=True)
-        ]
-        lines.append((indent + "  ".join(padded)).rstrip())
-    return lines
-
-
-def format_table(headers, rows, *, indent="", width=None):
-    """Aligned columns with hanging cell wraps and a narrow-screen fallback."""
-    headers = tuple(str(header) for header in headers)
-    string_rows = [tuple(str(value) for value in row) for row in rows]
-    available = None if width is None else width - len(indent) - 2 * (len(headers) - 1)
-    widths = _table_widths(headers, string_rows, available)
-    if widths is None:
-        return "\n\n".join(
-            format_fields(list(zip(headers, row, strict=True)), indent=indent, width=width)
-            for row in string_rows
-        )
-    lines = _table_row(headers, widths, indent)
-    lines.extend(_table_row(tuple("-" * w for w in widths), widths, indent))
-    for row in string_rows:
-        lines.extend(_table_row(row, widths, indent))
-    return "\n".join(lines)
+sanitize_terminal = _state.sanitize_terminal
+metadata_fields = _state.metadata_fields
+marked_sections = _state.marked_sections
+scheduler_fields = _state.scheduler_fields
+parse_progress_records = _state.parse_progress_records
+_encode_sections = _state._encode_sections
+_pending_queue_context = _state._pending_queue_context
+_metadata_value = _state._metadata_value
+_sanitize_cost_fields = _state._sanitize_cost_fields
+_sanitize_timing_fields = _state._sanitize_timing_fields
 
 
 def style_states(text):
@@ -154,31 +96,6 @@ def paint(text, group):
     return _cli_core.paint(text, group, stream=sys.stdout)
 
 
-def format_fields(rows, *, indent="  ", width=None):
-    """Aligned labels and values with hanging continuation lines."""
-    if not rows:
-        return ""
-    label_width = max(len(str(label)) for label, _value in rows)
-    pad = indent + " " * (label_width + 2)
-    available = None if width is None else width - len(pad)
-    lines = []
-    for label, value in rows:
-        if width is not None and available is not None and available < 12:
-            lines.extend(
-                indent + line for line in _wrap_cell(str(label), max(1, width - len(indent)))
-            )
-            lines.extend(
-                indent + "  " + line
-                for line in _wrap_cell(str(value), max(1, width - len(indent) - 2))
-            )
-            continue
-        wrapped = str(value).split("\n") if available is None else _wrap_cell(str(value), available)
-        head, *rest = wrapped
-        lines.append(f"{indent}{label:<{label_width}}  {head}")
-        lines.extend(f"{pad}{extra}" for extra in rest)
-    return "\n".join(lines)
-
-
 def _format_material_roster(materials, *, include_count=True):
     """Compact, readable material list for the status header.
 
@@ -194,10 +111,6 @@ def _format_material_roster(materials, *, include_count=True):
         return joined
     prefix = f"{len(materials)} total\n" if include_count else ""
     return prefix + textwrap.fill(joined, width=60)
-
-
-def metadata_fields(metadata):
-    return _state.metadata_fields(metadata)
 
 
 def mode_summary(metadata):
@@ -254,7 +167,7 @@ def mode_summary(metadata):
     if chunk_minutes > 0:
         return f"{speed} · chunked into {chunk_minutes:g} min slices{floor_suffix}"
     parallel = fields.get("parallel_materials")
-    suffix = f" · {parallel} materials at once" if parallel not in {None, "None"} else ""
+    suffix = f" · {parallel} materials at once" if parallel not in {None, "None", "1"} else ""
     mode = f"{speed} · monolithic{suffix}{floor_suffix}"
     if nsys:
         mode += " · Nsight"
@@ -263,14 +176,14 @@ def mode_summary(metadata):
     return mode
 
 
-def _profile_summary(fields):
+def _profile_summary(fields, jobid, *, compact=False):
     """Standalone profile field for scan and component-recompute jobs."""
     profile = fields.get("profile")
     if profile in (None, "None"):
         profile = fields.get("catalog_profile")
-    if profile in (None, "None"):
+    if profile in (None, "None") or (jobid != "local" and profile == jobid):
         return None
-    return profile if fields.get("job") == "local" else f"profile={profile}"
+    return profile if compact or fields.get("job") == "local" else f"profile={profile}"
 
 
 def _material_label(material):
@@ -350,7 +263,9 @@ def _has_cost_data(records):
     )
 
 
-def _overall_progress_line(records, materials=(), *, use_cost=False, state_override=None):
+def _overall_progress_line(
+    records, materials=(), *, use_cost=False, state_override=None, track_width=16, compact=False
+):
     """One job-wide progress bar for the status header, shown at every level.
 
     ``materials`` is the full roster from job metadata. The bar is material-
@@ -385,12 +300,15 @@ def _overall_progress_line(records, materials=(), *, use_cost=False, state_overr
     overall = 0.0 if n_materials == 0 else min(1.0, frac_sum / n_materials)
     percent = round(100 * overall)
     glyph = _STATE_GLYPHS.get(state, "●")
-    accent = paint(f"{glyph} {_progress_track(percent, 100)}", _progress_group(state))
+    track = _progress_track(percent, 100, width=track_width)
+    accent = paint(f"{glyph} {track}", _progress_group(state))
     if use_cost:
         return f"{accent}  {percent:>3}%"
     missing = max(0, n_materials - len(records))
     typical_total = round(recorded_total / len(records)) if records else 0
     job_total = recorded_total + missing * typical_total
+    if compact:
+        return f"{accent}  {percent:>3}%  {completed}/{'~' if missing else ''}{job_total}"
     return f"{accent}  {percent:>3}%  {completed}/{job_total} cases"
 
 
@@ -523,14 +441,17 @@ def _format_duration(seconds):
     return f"{secs}s"
 
 
-def _compute_time_suffix(estimate):
+def _compute_time_suffix(estimate, *, detail=None):
+    """Omit unknown estimates on screen, retaining fixed fields in plain reports."""
+    elapsed = f"elapsed {_format_duration(estimate['elapsed'])}"
+    if detail is not None and not estimate["remaining"]:
+        return elapsed
     remaining = _format_duration(estimate["remaining"])
-    total = _format_duration(estimate["total"])
-    return (
-        f"elapsed {_format_duration(estimate['elapsed'])} · "
-        f"ETA {'~' + remaining if remaining != '—' else remaining} · "
-        f"est total {'~' + total if total != '—' else total}"
-    )
+    times = [elapsed, f"ETA {'~' + remaining if remaining != '—' else remaining}"]
+    if detail is None or detail >= 2:
+        total = _format_duration(estimate["total"])
+        times.append(f"est total {'~' + total if total != '—' else total}")
+    return " · ".join(times)
 
 
 def _format_now_testing(current):
@@ -566,15 +487,15 @@ def _format_electron_progress(record):
         counts = f"histories {done:,}/{total:,} ({round(100 * done / total)}%)"
         eta = record.get("transport_eta_seconds")
         if type(eta) in (float, int) and 0 <= eta < math.inf:
-            counts += f" · ETA {eta:.0f}s"
+            counts += f" · transport ETA {eta:.0f}s"
         if label in ("grid", "scoring"):
-            counts += " transported; radiation may still be processing"
+            counts += " · radiation may still be processing"
     if label is None:
         return counts
     return f"pass {record.get('transport_pass_index')} · {label} · {counts}"
 
 
-def _format_activity(record):
+def _format_activity(record, *, compact=False):
     """Render additive phase fields shared by the dashboard and plain log."""
     activity = record.get("activity")
     label = {
@@ -587,16 +508,18 @@ def _format_activity(record):
     if not label:
         return ""
     stage = record.get("activity_stage")
-    if isinstance(stage, str) and stage:
-        stage = f" · {sanitize_terminal(stage[:64])}"
-    else:
-        stage = ""
-    if activity == "computing" and (histories := _format_electron_progress(record)):
-        label = histories
-    label += stage
+    stage = sanitize_terminal(stage[:64]) if isinstance(stage, str) else ""
+    if activity == "computing":
+        histories = _format_electron_progress(record)
+        label = histories or stage or label
+        if not histories:
+            stage = ""
+    if stage:
+        label += f" · {stage}"
     started = record.get("activity_started_at")
     if type(started) in (float, int) and 0 < started < math.inf:
-        label += f" · {max(0, time.time() - started):.0f}s elapsed"
+        scope = "in step" if compact else "elapsed"
+        label += f" · {max(0, time.time() - started):.0f}s {scope}"
     return label
 
 
@@ -604,17 +527,20 @@ def _format_case_progress(records, materials=(), *, width=None, local_state=None
     """Render the latest validated atomic case snapshots."""
     if not records:
         if local_state == "running":
+            if width is not None:
+                return "  Waiting for local case progress."
             return "  Waiting for local case progress. Press Ctrl+C to interrupt."
         if local_state is not None:
             return "  No case progress recorded."
+        if width is not None:
+            parts = ("No case progress yet.", "See `pyrite remote job logs`.")
+            return "\n".join("  " + line for line in pack(parts, width - 2, separator=" "))
         return "  No case progress reported yet. Use `pyrite remote job logs` for diagnostics."
-    order = []
-    for material in materials:
-        order.extend(key for key, record in records.items() if record["material"] == material)
-    order.extend(key for key in records if key not in order)
-    rows = []
-    for key in order:
-        rows.append(_case_progress_row(records[key], width))
+    rank = {material: i for i, material in enumerate(materials)}
+    ordered = sorted(records.values(), key=lambda r: rank.get(r["material"], len(rank)))
+    rows = [_case_progress_row(record, width) for record in ordered]
+    if width is not None:
+        return material_lines(rows, width)
     return format_table(
         ("MATERIAL", "PROGRESS", "CASES", "DONE", "STATE", "ACTIVITY / NOW TESTING"),
         rows,
@@ -634,29 +560,15 @@ def _case_progress_row(record, width):
     glyph = _STATE_GLYPHS.get(state, "●")
     track = _progress_track(completed, total, width=10 if width is not None and width < 100 else 16)
     accent = paint(f"{glyph} {track}", _progress_group(state))
-    activity = record.get("activity")
-    computing = state == "running" and activity in {"computing", "spectrum"}
-    now = _format_now_testing(record.get("current")) if computing else ""
-    electrons = (
-        _format_activity(record)
-        if computing and (activity == "spectrum" or record.get("activity_started_at") is not None)
-        else _format_electron_progress(record)
-        if computing
-        else ""
-    )
-    if electrons:
-        now = f"{now} · {electrons}" if now else electrons
-    activity_label = ""
-    if activity in {"loading", "saving", "handoff"}:
-        # A finished row keeps its last label but no longer accrues time.
-        activity_label = _format_activity(
-            record if state == "running" else {**record, "activity_started_at": None}
-        )
-    tail = (
-        activity_label
-        or now
-        or f"{record['cached_cases']} cached · {record['completed_new_cases']} new"
-    )
+    now = activity = ""
+    if state == "running":
+        if record.get("activity") in {"computing", "spectrum"}:
+            now = _format_now_testing(record.get("current"))
+        activity = _format_activity(record, compact=width is not None)
+    separator = "\n" if width is not None else " · "
+    tail = separator.join(filter(None, (now, activity)))
+    if not tail and (record["cached_cases"] or width is None):
+        tail = f"{record['cached_cases']} cached · {record['completed_new_cases']} new"
     return label, accent, f"{completed}/{total}", f"{percent:>3}%", state, tail
 
 
@@ -703,29 +615,40 @@ _ADAPTIVE_BATCH = (
 )
 
 
-def _adaptive_metric_table(populations, metrics, width):
+def _adaptive_metric_table(populations, metrics, width, *, inline):
+    metrics = [
+        metric
+        for metric in metrics
+        if any(row.get(metric[1]) is not None for row in populations.values())
+    ]
+    if not metrics:
+        return ""
     headers = ("POP", *(label for label, _, _ in metrics))
     rows = [
         (name.upper(), *(_adaptive_value(row, key, fmt) for _, key, fmt in metrics))
         for name, row in populations.items()
     ]
-    # Transpose a wide table instead of squeezing nine numbers into narrow columns.
-    natural = _table_widths(headers, rows, None)
-    if width is not None and natural is not None and sum(natural) + 2 * len(headers) > width:
-        headers = ("METRIC", *(name.upper() for name in populations))
-        rows = [
-            (label, *(_adaptive_value(row, key, fmt) for row in populations.values()))
-            for label, key, fmt in metrics
-        ]
-    return format_table(headers, rows, indent="  ", width=width)
+    return format_metrics(headers, rows, width, inline=inline)
 
 
-def _adaptive_status(populations, width):
-    rows = []
+def _adaptive_status(populations, width, *, final):
+    labels = {
+        "relative_se": "RSE",
+        "effective_sample_size": "ESS",
+        "max_electron_share": "max share",
+    }
+    groups = {}
     for name, row in populations.items():
-        failed = ", ".join(key for key, passed in row.get("passes", {}).items() if not passed)
-        status = row.get("stop_reason") or ("waiting: " + failed if failed else "checking")
-        rows.append((name.upper(), status))
+        unmet = [key for key, passed in row.get("passes", {}).items() if not passed]
+        if width is not None:
+            unmet = [labels.get(key, key.replace("_", " ")) for key in unmet]
+        failed = ", ".join(unmet)
+        if final:
+            status = row.get("stop_reason") or ("unmet: " + failed if failed else "stopped")
+        else:
+            status = row.get("stop_reason") or ("waiting: " + failed if failed else "checking")
+        groups.setdefault(status, []).append(name.upper())
+    rows = [(", ".join(names), status) for status, names in groups.items()]
     return format_fields(rows, indent="  ", width=width)
 
 
@@ -733,6 +656,8 @@ def _adaptive_batch(data, width):
     rows = [(label, f"{data[key]:.5g}") for label, key in _ADAPTIVE_BATCH if key in data]
     if not rows:
         return ""
+    if width is not None and len(rows) <= 3:
+        return "\n".join("  " + line for line in pack([f"{k} {v}" for k, v in rows], width - 2))
     headers, values = zip(*rows, strict=True)
     natural = _table_widths(headers, [values], None)
     if width is None or (natural is not None and sum(natural) + 2 * len(headers) <= width):
@@ -740,7 +665,7 @@ def _adaptive_batch(data, width):
     return format_fields(rows, indent="  ", width=width)
 
 
-def _format_adaptive_progress(records, detail, *, width=None):
+def _format_adaptive_progress(records, detail, *, width=None, inline=False):
     """Latest folded estimates; never label unmeasured histories as samples."""
     sections = []
     for record in records.values():
@@ -762,23 +687,26 @@ def _format_adaptive_progress(records, detail, *, width=None):
             if final
             else "latest stopping check"
         )
+        if final and width is not None and width < 72:
+            heading = "stopped · replaying histories"
         lines = [
             f"  {label} · {heading}",
-            _adaptive_metric_table(populations, _ADAPTIVE_SUMMARY, width),
-            _adaptive_status(populations, width),
+            _adaptive_metric_table(populations, _ADAPTIVE_SUMMARY, width, inline=inline),
+            _adaptive_status(populations, width, final=final),
         ]
         if detail >= 2:
-            lines.extend(
-                [
-                    "  Policy / next decision",
-                    _adaptive_metric_table(populations, _ADAPTIVE_POLICY, width),
-                    "  Diagnostics",
-                    _adaptive_metric_table(populations, _ADAPTIVE_DIAGNOSTICS, width),
-                ]
-            )
+            metrics = _ADAPTIVE_POLICY
+            if final:
+                metrics = [m for m in metrics if m[1] != "next_point"]
+            if policy := _adaptive_metric_table(populations, metrics, width, inline=inline):
+                lines.extend(["  Stopping policy" if final else "  Policy / next decision", policy])
+            if diagnostics := _adaptive_metric_table(
+                populations, _ADAPTIVE_DIAGNOSTICS, width, inline=inline
+            ):
+                lines.extend(["  Diagnostics", diagnostics])
             if batch := _adaptive_batch(data, width):
                 lines.extend(["  Batch plan", batch])
-        sections.append("\n".join(lines))
+        sections.append("\n".join(filter(None, lines)))
     return "\n\n".join(sections)
 
 
@@ -799,15 +727,16 @@ def _format_case_numerics(records, *, width=None):
             rows.append((label, *fields))
     if not rows:
         return ""
-    return format_table(
-        ("MATERIAL", "CXR chunk", "Brem chunk", "Line bins", "Brem bins"),
-        rows,
-        indent="  ",
-        width=width,
-    )
+    headers = ("MATERIAL", "CXR chunk", "Brem chunk", "Line bins", "Brem bins")
+    columns = [col for col in zip(headers, *rows, strict=True) if any(v != "—" for v in col[1:])]
+    if width is not None and len(rows) == 1:
+        values = " · ".join(f"{name} {value}" for name, value in columns[1:])
+        return format_fields([(rows[0][0], values)], width=width)
+    header, *values = zip(*columns, strict=True)
+    return format_table(header, values, indent="  ", width=width)
 
 
-def _format_compute_usage(payload):
+def _format_compute_usage(payload, *, width=None):
     """Render optional host/GPU utilization sampled by the remote status probe."""
     fields = scheduler_fields(payload)
     specs = [
@@ -819,9 +748,12 @@ def _format_compute_usage(payload):
     lines = []
     for label, percent_key, absolute_keys, color in specs:
         try:
-            percent = min(100.0, max(0.0, float(fields[percent_key])))
+            percent = float(fields[percent_key])
         except (KeyError, ValueError):
             continue
+        if not math.isfinite(percent):
+            continue
+        percent = min(100.0, max(0.0, percent))
         suffix = ""
         if absolute_keys is not None:
             try:
@@ -836,9 +768,17 @@ def _format_compute_usage(payload):
                     suffix = f"  {used:.1f}/{total:.1f} GiB"
                 else:
                     suffix = f"  {used:.0f}/{total:.0f} MiB"
-        track = paint(_progress_track(round(percent), 100), color)
-        lines.append(f"  {label:<11} {track}  {percent:>5.1f}%{suffix}")
-    return "\n".join(lines) if lines else "  Resource metrics unavailable."
+        size = 16 if width is None else min(16, width - 39)
+        track = (
+            paint(_progress_track(round(percent), 100, width=size), color) + "  "
+            if size >= 5
+            else ""
+        )
+        line = f"  {label:<11} {track}{percent:>5.1f}%"
+        if width is not None and cells(line + suffix) > width:
+            suffix = "\n    " + suffix.strip()
+        lines.append(line + suffix)
+    return "\n".join(lines) if lines or width is not None else "  Resource metrics unavailable."
 
 
 def _format_performance_profiles(payload, *, width=None):
@@ -882,8 +822,10 @@ def _format_performance_profiles(payload, *, width=None):
 
     rows = []
     for record in sorted(records, key=lambda item: str(item["material"])):
-        workers = record.get("effective_workers", "-")
-        chunks = f"{record.get('spec_chunk', '-')}/{record.get('brem_chunk', '-')}"
+        workers = sanitize_terminal(record.get("effective_workers", "-"))
+        chunks = sanitize_terminal(
+            f"{record.get('spec_chunk', '-')}/{record.get('brem_chunk', '-')}"
+        )
         rows.append(
             (
                 _material_label(record["material"]),
@@ -922,7 +864,7 @@ def _outer_log_lines(log):
             yield line
 
 
-def _legacy_progress(log, state):
+def _legacy_progress(log, state, *, width=None):
     frame = None
     for line in _outer_log_lines(log):
         if match := _TQDM_FRAME_RE.match(line):
@@ -937,7 +879,7 @@ def _legacy_progress(log, state):
     else:
         if label.lower().endswith(" cases"):
             label = label[: -len(" cases")]
-        label = _material_label(label)
+        label = _material_label(sanitize_terminal(label))
     if completed >= total:
         progress_state = "done"
     elif state.lower().startswith(("failed", "cancelled")):
@@ -952,30 +894,22 @@ def _legacy_progress(log, state):
         f"{glyph} {_progress_track(completed, total)}",
         _progress_group(progress_state),
     )
+    timing = sanitize_terminal(frame["timing"])
+    if width is not None:
+        row = label, accent, f"{completed}/{total}", f"{percent:>3}%", progress_state, timing
+        return material_lines([row], width)
     return (
         "  MATERIAL / WORK      PROGRESS          CASES  DONE  TIMING\n"
-        f"  {label:<20} {accent}  {completed}/{total}  {percent:>3}%  {frame['timing']}"
+        f"  {label:<20} {accent}  {completed}/{total}  {percent:>3}%  {timing}"
     )
 
 
-def _clean_recent_log(log, *, limit=12):
+def _clean_recent_log(log, *, limit=12, empty="  (no recent diagnostic messages)"):
     lines = [line for line in _outer_log_lines(log) if _TQDM_FRAME_RE.match(line) is None]
     diagnostics = [line.strip() for line in compact_warning_lines(lines) if line.strip()]
     if not diagnostics:
-        return "  (no recent diagnostic messages)"
+        return empty
     return sanitize_terminal("\n".join(diagnostics[-limit:]), multiline=True)
-
-
-def marked_sections(output):
-    return _state.marked_sections(output)
-
-
-def scheduler_fields(payload):
-    return _state.scheduler_fields(payload)
-
-
-def _pending_queue_context(payload, target_job_id):
-    return _state._pending_queue_context(payload, target_job_id)
 
 
 def _status_phase_records(records, *, cpu_phase):
@@ -1088,62 +1022,77 @@ def _status_diagnostic_rows(context):
     ]
 
 
-def _status_summary_rows(context):
+def _status_summary_rows(context, *, compact=False):
     """Material and mode rows common to scan and material-based remote jobs."""
     records = context["phase_records"]
     materials = context["materials"]
     done_materials = sum(1 for record in records.values() if record["state"] == "done")
     material_count = len([material for material in materials if material != "-"])
-    roster = _format_material_roster(materials, include_count=False)
+    mode = mode_summary(context["metadata"])
+    profile = _profile_summary(context["fields"], context["jobid"], compact=compact)
     material_summary = f"{done_materials}/{material_count} complete"
-    if roster != "-":
-        material_summary += f"\n{roster}"
-    rows = [
-        ("Materials", material_summary),
-        ("Mode", mode_summary(context["metadata"])),
-    ]
-    profile = _profile_summary(context["fields"])
-    if profile is not None:
-        rows.append(("Profile", profile))
+    rows = []
+    if compact:
+        if profile:
+            rows.append(
+                ("Profile", profile if mode in ("unspecified", profile) else f"{profile} · {mode}")
+            )
+        elif mode != "unspecified":
+            rows.append(("Mode", mode))
+        if material_count > 1:
+            rows.append(("Materials", material_summary))
+        elif material_count and not records:
+            rows.append(("Material", materials[0]))
+    else:
+        roster = _format_material_roster(materials, include_count=False)
+        if roster != "-":
+            material_summary += f"\n{roster}"
+        rows.extend([("Materials", material_summary), ("Mode", mode)])
+        if profile is not None:
+            rows.append(("Profile", profile))
+    if execution := context["fields"].get("execution"):
+        rows.append(("Execution", execution))
     return rows
 
 
-def _status_progress_rows(context, detail):
-    """Compute-weighted base bar and optional case-count comparison at -v."""
+def _status_progress_rows(context, detail, width):
+    """Keep weighted compute, case completion and measured time distinct."""
     records = context["phase_records"]
+    if not records:
+        return []
     materials = context["materials"]
-    progress_state = context["progress_state"]
-    parallel = context["fields"].get("parallel_materials", 1)
-    if _has_cost_data(records):
-        timing = _compute_time_estimate(
-            records, materials, use_cost=True, parallel_materials=parallel
-        )
-        overall_compute = _overall_progress_line(
-            records, materials, use_cost=True, state_override=progress_state
-        )
-        overall_cases = _overall_progress_line(
-            records, materials, use_cost=False, state_override=progress_state
-        )
-        rows = []
-        if detail >= 1:
-            if overall_compute is not None:
-                rows.append(
-                    ("Progress (compute)", f"{overall_compute}  ·  {_compute_time_suffix(timing)}")
-                )
-            if overall_cases is not None:
-                rows.append(("Progress (cases)", overall_cases))
-        elif overall_compute is not None:
-            rows.append(("Progress", f"{overall_compute}  ·  {_compute_time_suffix(timing)}"))
-        return rows
-    timing = _compute_time_estimate(records, materials, parallel_materials=parallel)
-    overall = _overall_progress_line(records, materials, state_override=progress_state)
-    if overall is not None:
-        return [("Progress", f"{overall}  ·  {_compute_time_suffix(timing)}")]
-    return []
+    has_cost = _has_cost_data(records)
+    timing = _compute_time_estimate(
+        records,
+        materials,
+        use_cost=has_cost,
+        parallel_materials=context["fields"].get("parallel_materials", 1),
+    )
+    bars = dict(
+        state_override=context["progress_state"],
+        track_width=16 if width is None or width >= 60 else 8,
+        compact=width is not None,
+    )
+    overall = _overall_progress_line(records, materials, use_cost=has_cost, **bars)
+    # Piped status keeps the established comparison rows. In the terminal
+    # a single material already has exact case counts and a bar of its own.
+    single = width is not None and len(materials) <= 1 and len(context["records"]) == 1
+    rows = []
+    if width is None:
+        label = "Progress (compute)" if has_cost and detail >= 1 else "Progress"
+        rows.append((label, f"{overall}  ·  {_compute_time_suffix(timing)}"))
+    elif not single or (has_cost and next(iter(records.values()))["total_cases"] > 1):
+        rows.append(("Compute" if has_cost else "Cases", overall))
+    if has_cost and detail >= 1 and not single:
+        label = "Progress (cases)" if width is None else "Cases"
+        rows.append((label, _overall_progress_line(records, materials, **bars)))
+    if width is not None and timing["elapsed"] is not None:
+        rows.append(("Time", _compute_time_suffix(timing, detail=detail)))
+    return rows
 
 
-def _status_header_rows(sections, context, detail):
-    rows = [("State", context["display_state"])]
+def _status_header_rows(sections, context, detail, width):
+    rows = [("State", context["display_state"])] if width is None else []
     capture_sizes = sanitize_terminal(sections.get("TRAJECTORIES", ""), multiline=True).strip()
     if capture_sizes:
         rows.append(("Trajectory bytes / stem", capture_sizes))
@@ -1156,92 +1105,125 @@ def _status_header_rows(sections, context, detail):
     if context["diagnostic"]:
         rows.extend(_status_diagnostic_rows(context))
     else:
-        rows.extend(_status_summary_rows(context))
-        rows.extend(_status_progress_rows(context, detail))
+        rows.extend(_status_summary_rows(context, compact=width is not None))
+        rows.extend(_status_progress_rows(context, detail, width))
     return rows
 
 
 def _status_allocation_rows(context):
     scheduler = context["scheduler"]
-    return [
+    rows = [
         ("SLURM job", context["scheduler_id"]),
         ("Partition", scheduler.get("partition", "-")),
         ("Elapsed", scheduler.get("elapsed", "-")),
         ("Remaining", scheduler.get("left", "-")),
-        ("Nodes", scheduler.get("nodes", "-")),
-        ("Reason", scheduler.get("reason", "-")),
-        ("Workers", context["fields"].get("workers", "-")),
     ]
+    nodes = scheduler.get("nodes", "-")
+    reason = scheduler.get("reason", "-")
+    # squeue %R is a node list while running and a reason while pending.
+    if scheduler.get("state") == "RUNNING" and reason not in ("", "-", "None"):
+        rows.append(("Nodes", f"{nodes} ({reason})" if nodes != "-" else reason))
+    else:
+        rows.extend([("Nodes", nodes), ("Reason", reason)])
+    rows.append(("Workers", context["fields"].get("workers", "-")))
+    return rows
 
 
-def _status_detail_sections(sections, context, detail, width=None):
-    """Assemble optional sections in the original CLI ordering and verbosity."""
-    output = []
+def _case_groups(context, width):
+    """Keep work needing attention above a compact summary of completed materials."""
+    records = context["records"]
+    completed = []
+    if width is not None and len(records) > 1:
+        rank = {m: i for i, m in enumerate(context["materials"])}
+        done = [r for r in records.values() if r["state"] == "done"]
+        for record in sorted(done, key=lambda r: rank.get(r["material"], len(rank))):
+            label, _, count, _, _, split = _case_progress_row(record, width)
+            if width < 48:
+                split = f"{record['cached_cases']}/{record['completed_new_cases']}"
+            completed.append((label, " · ".join(filter(None, (count, split)))))
+        records = {k: r for k, r in records.items() if r["state"] != "done"}
+    return records, completed
+
+
+def _case_sections(sections, context, detail, width):
+    """Group material activity, scientific detail and still-unreported names."""
+    records, completed = _case_groups(context, width)
+    progress = _format_case_progress(
+        records,
+        context["materials"],
+        width=width,
+        local_state=context["state_text"] if context["jobid"] == "local" else None,
+    )
+    if not context["records"] and detail >= 2:
+        progress = (
+            _legacy_progress(sections.get("LOG", ""), context["state_text"], width=width)
+            or progress
+        )
+    if records or not completed:
+        yield "CASE PROGRESS", progress
+    if detail >= 1 and (
+        adaptive := _format_adaptive_progress(records, detail, width=width, inline=context["live"])
+    ):
+        yield "ADAPTIVE STOPPING", adaptive
+    if detail >= 2 and (numerics := _format_case_numerics(records, width=width)):
+        yield "CASE NUMERICS (runtime plan)", numerics
+    if performance := _format_performance_profiles(sections.get("PERFORMANCE", ""), width=width):
+        yield "PERFORMANCE PROFILE", performance
+    if completed:
+        heading = "COMPLETED · cases · cached/new" if width < 48 else "COMPLETED MATERIALS"
+        yield heading, format_fields(completed, width=width)
+    if width is not None and len(context["materials"]) > 1:
+        waiting = [m for m in context["materials"] if m not in context["phase_records"]]
+        if waiting:
+            yield "AWAITING PROGRESS", "  " + ", ".join(waiting)
+
+
+def _status_sections(sections, context, detail, width):
+    """Give both full and paged views the same headings, order and content."""
+    if rows := _status_header_rows(sections, context, detail, width):
+        yield "", format_fields(rows, width=width)
     if not context["diagnostic"]:
-        records = context["records"]
-        progress = _format_case_progress(
-            records,
-            context["materials"],
-            width=width,
-            local_state=context["state_text"] if context["jobid"] == "local" else None,
-        )
-        if not records and detail >= 2:
-            progress = _legacy_progress(sections.get("LOG", ""), context["state_text"]) or progress
-        output.extend(["", "CASE PROGRESS", progress])
-        if detail >= 1 and (adaptive := _format_adaptive_progress(records, detail, width=width)):
-            output.extend(["", "ADAPTIVE STOPPING", adaptive])
-        if detail >= 2 and (numerics := _format_case_numerics(records, width=width)):
-            output.extend(["", "CASE NUMERICS (runtime plan)", numerics])
-        performance = _format_performance_profiles(sections.get("PERFORMANCE", ""), width=width)
-        if performance is not None:
-            output.extend(["", "PERFORMANCE PROFILE", performance])
+        yield from _case_sections(sections, context, detail, width)
     if detail >= 1:
-        output.extend(
-            ["", "ALLOCATION", format_fields(_status_allocation_rows(context), width=width)]
-        )
+        allocation = _status_allocation_rows(context)
+        if width is None:
+            yield "ALLOCATION", format_fields(allocation)
+        elif parts := [f"{k} {v}" for k, v in allocation if v not in {"", "-", "None"}]:
+            yield "ALLOCATION", "\n".join("  " + line for line in pack(parts, width - 2))
     if detail >= 2:
-        output.extend(["", "COMPUTE USAGE", _format_compute_usage(sections.get("RESOURCES", ""))])
-        output.extend(
-            ["", "RECENT LOG (diagnostics only)", _clean_recent_log(sections.get("LOG", ""))]
+        if usage := _format_compute_usage(sections.get("RESOURCES", ""), width=width):
+            heading = "COMPUTE USAGE"
+            if context["fields"].get("execution"):
+                heading = "COORDINATOR USAGE"
+            elif context["jobid"] != "local":
+                heading += " · SSH host"
+            yield heading, usage
+        log = sections.get("LOG", "")
+        diagnostics = (
+            _clean_recent_log(log, empty="") if width is not None else _clean_recent_log(log)
         )
-    return output
+        if diagnostics:
+            yield "RECENT LOG (diagnostics only)", diagnostics
+
+
+def _status_blocks(sections, detail, width, *, live=False):
+    context = _status_context(sections)
+    context["live"] = live
+    title = f"JOB {context['jobid']}"
+    if width is not None:
+        title += f" · {context['display_state']}"
+    return title, _status_sections(sections, context, detail, width)
 
 
 def format_job_status(sections, detail, *, width=None):
     """Render shared status, fitting tables to the current terminal width."""
     if width is None and sys.stdout.isatty():
         width = shutil.get_terminal_size((100, 24)).columns
-    context = _status_context(sections)
-    rows = _status_header_rows(sections, context, detail)
-    output = [f"JOB {context['jobid']}", format_fields(rows, width=width)]
-    output.extend(_status_detail_sections(sections, context, detail, width))
-    return "\n".join(output)
-
-
-def _metadata_value(metadata, key):
-    return _state._metadata_value(metadata, key)
-
-
-def parse_progress_records(payload):
-    return _state.parse_progress_records(payload)
-
-
-def _sanitize_cost_fields(record):
-    return _state._sanitize_cost_fields(record)
-
-
-def _sanitize_timing_fields(record):
-    return _state._sanitize_timing_fields(record)
-
-
-def render_frame(frame, *, tty):
-    """Repaint one attach frame: in place on a tty, appended when piped."""
-    if tty:
-        # Home the cursor, clear the screen and scrollback so each poll
-        # overwrites the previous frame instead of scrolling -- the
-        # "continually updating" status view.
-        sys.stdout.write("\x1b[H\x1b[2J\x1b[3J" + frame + "\n")
-        sys.stdout.flush()
-    else:
-        print(frame)
-        print("─" * 60)
+    title, blocks = _status_blocks(sections, detail, width)
+    output = [title]
+    for heading, body in blocks:
+        if heading:
+            output.extend(["", heading])
+        output.append(body)
+    # Cover free text too: diagnostics, queue notes, legacy bars and headings.
+    return "\n".join(wrap_cell("\n".join(output), width))

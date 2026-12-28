@@ -32,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from contextvars import copy_context
@@ -43,8 +44,10 @@ import click
 from .._catalog_keys import material_keys
 from .._physics_fallback import PhysicsFallbackWarning, fallback_cases
 from .._progress import (  # noqa: F401  (re-exported: progress helpers' historical scan import path)
+    _SWEEP_LOG,
     _ProgressTimer,
     _write_progress_record,
+    sweep_message,
 )
 from .._util.env import GENERATED_INVOCATION_ENV, set_canonical_env
 from ..console import dashboard as _dashboard
@@ -123,6 +126,15 @@ def _local_probe():
     return "|".join(fields)
 
 
+def _local_snapshot(record):
+    """Advance the displayed clock without sampling unfinished work for ETA."""
+    snapshot = record.copy()
+    sampled_at = snapshot.pop("_sampled_at", None)
+    if sampled_at is not None and snapshot["state"] == "running":
+        snapshot["active_compute_seconds"] += max(0.0, time.monotonic() - sampled_at)
+    return json.dumps(snapshot)
+
+
 def _build_sections(args, materials, job_records, detail):
     quick = bool(getattr(args, "quick", False))
     meta = [
@@ -137,16 +149,17 @@ def _build_sections(args, materials, job_records, detail):
         meta.append(f"slice_minutes: {args.max_minutes}")
     if getattr(args, "catalog_profile", None) is not None:
         meta.append(f"profile: {args.catalog_profile}")
+    if getattr(args, "execution", None) is not None:
+        meta.append(f"execution: {args.execution}")
 
     slurm_job = os.environ.get("SLURM_JOB_ID")
     if slurm_job:
         meta.append(f"slurm_job_id: {slurm_job}")
 
-    sections = {
-        "META": "\n".join(meta),
-        "STATE": "running",
-        "RESOURCES": _local_probe(),
-    }
+    sections = {"META": "\n".join(meta), "STATE": "running"}
+    if detail >= 2:
+        sections["RESOURCES"] = _local_probe()
+        sections["LOG"] = "\n".join(tuple(getattr(args, "_sweep_log", ())))
 
     if slurm_job and shutil.which("squeue"):
         try:
@@ -164,32 +177,43 @@ def _build_sections(args, materials, job_records, detail):
         except Exception:
             pass
 
-    progress_lines = []
-    for rec in job_records.values():
-        progress_lines.append(json.dumps(rec))
-
-    if progress_lines:
-        sections["PROGRESS"] = "\n".join(progress_lines)
+    if job_records:
+        sections["PROGRESS"] = "\n".join(map(_local_snapshot, tuple(job_records.values())))
 
     return sections
 
 
 def _dashboard_loop(args, materials, job_records, detail, stop):
     keys = _dashboard.KeyListener()
+    view = _dashboard.LiveView()
     frozen = False
     try:
         while not stop.is_set():
             was_frozen = frozen
             for key in keys.poll():
-                if key.lower() == "f":
+                key = key.lower()
+                if key == "f":
                     frozen = not frozen
-                elif not frozen and key.lower() == "v":
-                    detail = (detail + 1) % 3
+                elif not frozen:
+                    view.key(key)
+                    if key == "v":
+                        detail = (detail + 1) % 3
             if not frozen or not was_frozen:
                 sections = _build_sections(args, materials, job_records, detail)
-                frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
-                hint = "DISPLAY FROZEN · f resumes" if frozen else "v detail · f freeze/copy"
-                _dashboard.render_frame(f"{hint}\n\n{frame}", tty=True)
+                hint = "Ctrl+C interrupts"
+                if keys.active:
+                    controls = (
+                        "DISPLAY FROZEN · f resumes" if frozen else "v detail · f freeze/copy"
+                    )
+                    hint = f"{controls} · {hint}"
+                frame = view.frame(
+                    sections,
+                    detail,
+                    hint,
+                    keys_active=keys.active,
+                    role="warning" if frozen else "inactive",
+                )
+                _dashboard.render_frame(frame, tty=True)
             stop.wait(1.0)
     finally:
         keys.stop()
@@ -462,13 +486,15 @@ def run(args):
     job_records = {}
     use_dashboard = (
         not getattr(args, "no_progress", False)
-        and sys.stdout.isatty()
-        and not os.environ.get("NO_COLOR")
+        and not getattr(args, "execution_plan", False)
+        and _dashboard.interactive()
     )
 
     if use_dashboard:
         args._job_records = job_records
         args._phase_summaries = []
+        args._result_messages = []
+        args._sweep_log = deque(maxlen=12)
         previous = os.environ.get("PYRITE_LOCAL_DASHBOARD")
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
@@ -480,6 +506,7 @@ def run(args):
             daemon=True,
         )
         t.start()
+        log_token = _SWEEP_LOG.set(args._sweep_log)
 
     state = "failed"
     try:
@@ -533,20 +560,27 @@ def run(args):
         if hasattr(args, "detector_id"):
             del args.detector_id
         if use_dashboard:
+            _SWEEP_LOG.reset(log_token)
             stop.set()
             t.join(timeout=2.0)
             if previous is None:
                 os.environ.pop("PYRITE_LOCAL_DASHBOARD", None)
             else:
                 set_canonical_env("PYRITE_LOCAL_DASHBOARD", previous)
-            sections = _build_sections(args, materials, job_records, getattr(args, "verbose", 0))
-            sections["STATE"] = state
-            frame = _dashboard.style_states(
-                _dashboard.format_job_status(sections, getattr(args, "verbose", 0))
-            )
-            _dashboard.render_frame(frame, tty=True)
-            for line in args._phase_summaries:
-                print(line, file=sys.stderr)
+            _print_final_report(args, materials, state)
+
+
+def _print_final_report(args, materials, state):
+    """Leave one full, scrollable report after keyboard polling has stopped."""
+    detail = getattr(args, "verbose", 0)
+    sections = _build_sections(args, materials, args._job_records, detail)
+    sections["STATE"] = state
+    frame = _dashboard.style_states(_dashboard.format_job_status(sections, detail))
+    _dashboard.render_frame(frame, tty=True)
+    for line in args._result_messages:
+        print(line)
+    for line in args._phase_summaries:
+        print(line, file=sys.stderr)
 
 
 def _run_json(args):
@@ -901,7 +935,7 @@ def _run_material(args, material, max_seconds=None):
     cases, dropped = gate_cases_by_penetration(cases)
     summary = format_penetration_watchdog_summary(dropped, material=material)
     if summary is not None:
-        print(summary)
+        _report_result(args, summary)
     _print_sweep_header(args, material, cases, settings, identity)
     _print_axial_notice(cases)
     if getattr(args, "execution_plan", False):
@@ -1019,18 +1053,33 @@ def _run_material(args, material, max_seconds=None):
     if performance_logger is not None:
         performance_logger.close(state)
     progress.finish(state)
+    # A complete metadata proof can leave results unloaded. Quiet mode also
+    # skips count callbacks, so use run_sweep's completion guarantee.
     n = max(
+        len(cases) if complete else 0,
         sum(len(v) for v in results.values()),
         progress.latest_progress["cached_cases"] + progress.latest_progress["completed_new_cases"],
     )
-    if complete:
-        print(f"{_cli_core.paint('done', 'done')} -> {args.checkpoint_dir}/{stem}/ ({n} records)")
-    else:
-        print(
-            f"{_cli_core.paint('paused', 'warning')} (budget) -> "
-            f"{args.checkpoint_dir}/{stem}/ ({n} records)"
-        )
+    _report_checkpoint(args, stem, n, complete)
     return complete
+
+
+def _report_checkpoint(args, stem, count, complete):
+    """Keep the result path on stdout after the dashboard's final repaint."""
+    status = (
+        _cli_core.paint("done", "done")
+        if complete
+        else _cli_core.paint("paused", "warning") + " (budget)"
+    )
+    unit = "record" if count == 1 else "records"
+    _report_result(args, f"{status} -> {args.checkpoint_dir}/{stem}/ ({count} {unit})")
+
+
+def _report_result(args, message):
+    if hasattr(args, "_result_messages"):
+        args._result_messages.append(message)
+    else:
+        print(message)
 
 
 def _max_case_failures(args, execution_kwargs):
@@ -1039,7 +1088,7 @@ def _max_case_failures(args, execution_kwargs):
 
 
 def _print_sweep_header(args, material, cases, settings, identity):
-    print(
+    sweep_message(
         f"{material} [{getattr(args, 'detector_id', 'default')}]: {len(cases)} cases across "
         f"{len({c['name'] for c in cases})} configs "
         f"[profile={identity.get('catalog_profile', 'standard')}, "
@@ -1050,7 +1099,7 @@ def _print_sweep_header(args, material, cases, settings, identity):
     # read the RESOLVED orientation off the first case, not the Sweep request:
     # HOPG/h-BN hand-pin hkl_list and bypass dominant_reflections entirely, so
     # echoing sweep.n_families would claim a knob that's actually inert for them.
-    print(
+    sweep_message(
         f"crystal orientation: beam_uvw={cases[0]['beam_uvw']} "
         f"hkl_list ({len(cases[0]['hkl_list'])} reflections)={cases[0]['hkl_list']}"
     )

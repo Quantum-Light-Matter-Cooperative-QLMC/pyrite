@@ -27,6 +27,24 @@ _LAST_TIMING_KEYS = frozenset({"transport_seconds", "spectrum_seconds", "driver_
 _NON_COMPUTING_PHASES = frozenset({"loading", "saving", "handoff"})
 
 
+def _dask_stage(info):
+    """Fit coordinator events into the existing human-readable activity field."""
+    if info["phase"] == "dask_retry":
+        count = len(info["pending_work_units"])
+        units = "work unit" if count == 1 else "work units"
+        return f"Dask · attempt {info['attempt']} · retrying {count} {units}"
+    if "total_work_units" in info:
+        total = info["total_work_units"]
+        units = "work unit" if total == 1 else "work units"
+        return f"Dask · {info['completed_work_units']}/{total} {units} · attempt {info['attempt']}"
+    count = info.get("completed_shard_tasks", 0)
+    stage = info.get("last_shard_stage")
+    if not stage:
+        return "Dask · preparing history shards"
+    tasks = "task" if count == 1 else "tasks"
+    return f"Dask shards · {count} {tasks} complete · last {stage}"
+
+
 def _resumed_progress(progress_file, material, total_cases):
     """Case counters, resumed from a compatible previous progress record."""
     latest = {"total_cases": total_cases, "cached_cases": 0, "completed_new_cases": 0}
@@ -96,7 +114,9 @@ class MaterialProgress:
         self.last_completed_case: dict[str, Any] = {}
         self.latest_cost: dict[str, Any] = {}
         self.initial_done_cost = None
-        self.timer = _ProgressTimer(self.progress_file) if self.progress_file is not None else None
+        timed = self.progress_file is not None or self.has_dashboard
+        self.timer = _ProgressTimer(self.progress_file) if timed else None
+        self._dask_active = False
         self.runtime_info: dict[str, Any] = {}
         self.timing_info: dict[str, Any] = {
             "checkpoint_count": 0,
@@ -142,10 +162,12 @@ class MaterialProgress:
             return None
         return max(0.0, cost["done_cost"] - self.initial_done_cost)
 
-    def _timer_snapshot(self, completed_new_cases, cost):
+    def _timer_snapshot(self, completed_new_cases, cost, *, delivered=False):
         assert self.timer is not None
         return self.timer.snapshot(
-            completed_new_cases=completed_new_cases, computed_cost=self._computed_cost(cost)
+            completed_new_cases=completed_new_cases,
+            computed_cost=self._computed_cost(cost),
+            sample=delivered or not self._dask_active,
         )
 
     def set_checkpoint_stem(self, stem, checkpoint_dir):
@@ -227,8 +249,11 @@ class MaterialProgress:
         progress_snapshot = dict(self.latest_progress)
         cost_snapshot = dict(self.latest_cost)
         case_snapshot = dict(self.latest_case) or None
+        phase = self.activity_info.get("phase")
         activity_snapshot = {
-            "activity": self.activity_info.get("phase"),
+            # A cache hit may report counts before any driver activity. The
+            # private "setup" sentinel is not part of the progress format.
+            "activity": None if phase == "setup" else phase,
             "activity_stage": self.activity_info.get("activity_stage"),
             "activity_started_at": self.activity_info.get("activity_started_at"),
         }
@@ -280,6 +305,7 @@ class MaterialProgress:
             rec.update(
                 self._timer_snapshot(progress_snapshot["completed_new_cases"], cost_snapshot)
             )
+            rec["_sampled_at"] = time.monotonic()
         self.args._job_records[self.material] = rec
 
     def record_runtime(self, info):
@@ -347,8 +373,24 @@ class MaterialProgress:
         info = dict(info)
         active = info.pop("case", None)
         raw_phase = info.get("phase")
+        dask_event = raw_phase in {"dask_progress", "dask_retry"}
+        if dask_event:
+            info["activity_stage"] = _dask_stage(info)
+            info["activity_step"] = info.get("attempt")
+        if raw_phase == "idle":
+            raw_phase = "handoff"
         phase = raw_phase if raw_phase in _NON_COMPUTING_PHASES | {"spectrum"} else "computing"
         with self.lock:
+            # One future can deliver multiple cases. Time the interval between
+            # deliveries, excluding the gaps between receipts from one result.
+            if dask_event or (self._dask_active and raw_phase == "handoff"):
+                self._dask_active = dask_event
+                if self.timer is not None:
+                    self._timer_snapshot(
+                        self.latest_progress["completed_new_cases"],
+                        self.latest_cost,
+                        delivered=True,
+                    )
             previous = self.activity_info
             stage = info.get("activity_stage")
             activity_key = (

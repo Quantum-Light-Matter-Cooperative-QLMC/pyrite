@@ -11,13 +11,71 @@ This recipe diagnoses an existing run using its execution telemetry.
 
 ## Interpret progress and phase summaries
 
-Interactive runs show the active phase in the dashboard. Non-interactive runs
-report activity periodically on stderr, including elapsed time while a phase is
-waiting on an opaque operation. Fixed-total transport can estimate remaining
-time from completed batches. Adaptive stopping shows histories completed
-against the configured ceiling. Scoring reports work only at host boundaries
-that have returned completed results. Use `--no-progress` to suppress these
-messages and the phase summary. JSON output also suppresses them.
+Use the live dashboard in `pyrite run` or `pyrite remote job attach JOBID`.
+Read the job state first, then the active material under **Case progress**.
+Completed materials retain their case counts and cache split. Materials
+without a progress record appear separately.
+
+| Display | How to read it |
+| --- | --- |
+| Compute | Estimated fraction of work completed, weighted by case cost within each material. A slow case can move this further than a cheap case. |
+| Cases | Completed cases include cache hits. A `~` before a total means some materials have yet to report their grid size. |
+| Time | Active compute time across material slots. The job ETA uses completed intervals when available. The time in the current step can keep increasing while the counts stay fixed. |
+| Histories | Progress within a pass of the active case. Adaptive stopping shows the configured ceiling. A transport ETA covers fixed-total batches only. Scoring can continue afterwards. |
+
+Case progress appears at the default detail level. **v** cycles through
+the default, `-v` (allocation and adaptive checks) and `-vv` (runtime plan,
+resource samples and recent diagnostics when available). **b** and **n**
+move back and forward when the report spans multiple pages. From the first
+page, **b** jumps to the last. **f** freezes the display for copying. Press
+it again to resume updates. The work continues while the display is frozen.
+
+For a local sweep, use `-vv` to see recent messages about crystal orientation,
+cache reuse and checkpoint saves. After the last update, the terminal keeps
+the checkpoint paths and any cases dropped by the penetration watchdog.
+Piping stdout preserves the ordinary line-by-line sweep log.
+
+**Ctrl+C** interrupts a foreground local run. In the SSH attachment it
+detaches and leaves the job running. In an attachment, **p** requests a
+partial checkpoint pull and **x** requests cancellation. Wait for the
+confirmation prompt, then press **y** within six seconds. Any other key
+disarms the request. Use `pyrite remote job status JOBID -vv` for a full
+snapshot without interactive paging.
+
+In a remote report, **Nodes** shows the running allocation. A pending job
+can show a **Reason** instead. **Compute usage · SSH host** samples the host
+serving the SSH connection. It can show activity from other jobs, including
+GPU activity during a CPU run. The allocated nodes may be elsewhere.
+
+### Check a distributed run
+
+With a [Dask execution profile](running-on-a-cluster.md#preview-then-run),
+read the coordinator's **Execution** and activity lines together. For example,
+`Dask · 7/36 work units · attempt 2` means the coordinator has verified
+seven complete units and is on its second attempt. A unit can cover several
+cases. Retries cover pending units.
+
+Case counts advance as each result is verified. The ETA uses the time
+between deliveries that add cases. If one Dask task returns two cases
+together, a fresh run still needs another delivery to estimate its rate.
+
+The experimental Python
+[`ShardedDaskExecutor`](../reference/cluster-execution.md#mixed-cuda-and-rocm-history-shards)
+also reports task completions and the latest stage through its activity
+callback. Multiple tasks can finish before a single case is available.
+
+**Coordinator usage** describes the machine running the driver. For worker
+memory, task placement and the task stream, use the
+[Dask dashboard](https://docs.dask.org/en/stable/dashboard.html) if enabled
+at your site. PyRITE does not poll each worker for within-case histories.
+
+### Read the final summary
+
+Non-interactive runs report activity periodically on stderr, including elapsed
+time while a phase is waiting on an opaque operation. Scoring reports work
+at host boundaries that have returned completed results. Use `--no-progress`
+to suppress the dashboard, periodic messages and the phase summary. JSON
+output also suppresses them.
 
 The end-of-run summary reports elapsed time from material-run initialization
 through checkpoint publication and the available host timings and work counts

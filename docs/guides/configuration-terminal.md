@@ -97,6 +97,9 @@ ordinary foreground runner. It can reuse compatible checkpoints and cache
 entries. The default workspace may relocate legacy outputs into
 `pyrite-output/`. A budget pause returns exit status `75`. Repeat the reviewed
 command in the same environment to resume. **Ctrl+C** interrupts.
+The runner uses the same [live dashboard and keyboard controls](performance-profile-analysis.md#interpret-progress-and-phase-summaries)
+as `pyrite run`. To choose a Dask execution profile, use the
+[cluster guide](running-on-a-cluster.md#preview-then-run) with the saved profile.
 
 ## Other starting points
 

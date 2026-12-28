@@ -1,9 +1,11 @@
+import json
 import os
 
 import pytest
 
 from pyrite.console.dashboard import format_job_status, mode_summary
 from pyrite.runs import scan
+from pyrite.runs._material_progress import MaterialProgress
 from pyrite.runs.scan import _build_sections
 
 
@@ -11,6 +13,113 @@ class MockArgs:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
             setattr(self, k, v)
+
+
+def test_dask_coordinator_activity_survives_snapshot_and_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(scan, "_local_probe", lambda: "")
+    path = tmp_path / "progress.json"
+    args = MockArgs(_job_records={}, progress_file=path, execution="site-cpu")
+    meter = MaterialProgress(args, "hopg", 100)
+    meter.record_progress(10, 100, 3)
+
+    def frame(event):
+        meter.record_activity(event)
+        sections = _build_sections(args, ["hopg"], args._job_records, 0)
+        assert (
+            json.loads(path.read_text())["activity_stage"]
+            == args._job_records["hopg"]["activity_stage"]
+        )
+        return format_job_status(sections, 0)
+
+    view = frame(
+        dict(
+            phase="dask_progress",
+            completed_work_units=2,
+            total_work_units=18,
+            in_flight_case_count=87,
+            attempt=1,
+        )
+    )
+    assert "site-cpu" in view and "Dask" in view and "2/18 work units" in view
+    assert "13/100" in view and "transport / scoring" not in view and "87 workers" not in view
+    retry = frame(dict(phase="dask_retry", pending_work_units=[2, 9, 12], attempt=2))
+    assert "attempt 2" in retry and "retrying 3 work units" in retry
+    assert "[2, 9, 12]" not in retry and "2/18" not in retry
+    shards = frame(
+        dict(
+            phase="dask_progress",
+            completed_cases=0,
+            total_sharded_cases=87,
+            completed_shard_tasks=8,
+            last_shard_stage="score",
+        )
+    )
+    assert "Dask" in shards and "8 tasks" in shards and "score" in shards and "13/100" in shards
+    meter.record_activity({"phase": "handoff"})
+    assert "activity_stage" not in json.loads(path.read_text())
+    assert "activity_stage" not in args._job_records["hopg"]
+
+
+@pytest.mark.parametrize("sharded", [False, True])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_dask_eta_times_deliveries_instead_of_individual_receipts(
+    tmp_path, monkeypatch, sharded, buffered
+):
+    path = tmp_path / "progress.json"
+    args = MockArgs(progress_file=path)
+    if not buffered:
+        args._job_records = {}
+    monkeypatch.setattr(scan.sys.stderr, "isatty", lambda: False)
+    meter = MaterialProgress(args, "hopg", 7)
+    assert meter.log_progress == buffered
+    now = 0.0
+    meter.timer = scan._ProgressTimer(None, time_fn=lambda: now)
+    meter.timer.start()
+    meter.record_cost(2, 17)
+    meter.record_progress(0, 7, 1)
+
+    def delivered(n):
+        if sharded:
+            event = dict(completed_shard_tasks=n, last_shard_stage="join" if n else None)
+        else:
+            event = dict(completed_work_units=n, total_work_units=3, attempt=1)
+        meter.record_activity(dict(phase="dask_progress", **event))
+
+    def receipt(count, cost):
+        meter.record_cost(cost, 17)
+        meter.record_progress(count, 7, 1)
+        if not buffered:
+            assert args._job_records["hopg"]["measured_new_cases"] == count
+            assert json.loads(path.read_text())["completed_new_cases"] == count
+
+    delivered(0)
+    now = 20.0
+    receipt(1, 4)
+    now = 20.01
+    receipt(2, 7)
+    delivered(1)
+    if not buffered:
+        frame = format_job_status({"PROGRESS": path.read_text()}, 0, width=80)
+        assert "3/7" in frame and "ETA" not in frame
+        assert args._job_records["hopg"]["sample_new_cases"] == 0
+
+    now = 29.9
+    receipt(3, 10)
+    now = 30.01
+    receipt(4, 12)
+    delivered(2)
+    if not buffered:
+        frame = format_job_status({"PROGRESS": path.read_text()}, 0, width=80)
+        assert "5/7" in frame and "ETA ~10s" in frame
+    now = 50.0  # Flushing a log later must not change the measured interval.
+    meter.record_activity({"phase": "idle"})
+    meter.finish("paused")
+    record = json.loads(path.read_text())
+    assert record["sample_new_cases"] == 2
+    assert record["sample_new_cost"] == 5
+    assert record["sample_compute_seconds"] == pytest.approx(10)
+    assert record["active_compute_seconds"] == 50
+    assert record["measured_new_cases"] == 4
 
 
 def test_emitter_produces_valid_sections():
@@ -52,6 +161,31 @@ def test_emitter_produces_valid_sections():
     assert "completed_new_cases" in sections["PROGRESS"]
 
     assert "RESOURCES" in sections
+
+
+def test_live_local_clock_and_eta_without_a_progress_file(monkeypatch):
+    now = 10
+    monkeypatch.setattr(scan.time, "monotonic", lambda: now)
+    monkeypatch.setattr(scan, "_local_probe", lambda: pytest.fail("unexpected resource probe"))
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    args = MockArgs(_job_records={})
+    meter = MaterialProgress(args, "hopg", 10)
+    assert meter.timer is not None
+    meter.timer.start()
+    meter.record_progress(0, 10, 2)
+    now = 17
+    meter.record_progress(1, 10, 2)
+    now = 22
+    meter.record_progress(2, 10, 2)
+    now = 25
+    sections = _build_sections(args, ["hopg"], args._job_records, 0)
+    view = format_job_status(sections, 0, width=80)
+    assert "15s" in view and "ETA ~30s" in view
+    assert "4/10" in view and view.count("4/10") == 1
+    assert "RESOURCES" not in sections
+    # An unfinished interval advances elapsed time but never changes the rate.
+    assert args._job_records["hopg"]["active_compute_seconds"] == 12
+    assert args._job_records["hopg"]["sample_compute_seconds"] == 5
 
 
 def test_partial_section_rendering_no_slurm_no_gpu(monkeypatch):
@@ -121,16 +255,29 @@ def test_dashboard_loop_cycles_detail_and_wraps(monkeypatch):
     fake_keys = FakeKeys()
     rendered = []
     monkeypatch.setattr(scan._dashboard, "KeyListener", lambda: fake_keys)
-    monkeypatch.setattr(scan, "_build_sections", lambda *_args: {})
-    monkeypatch.setattr(scan._dashboard, "format_job_status", lambda _sections, detail: detail)
-    monkeypatch.setattr(scan._dashboard, "style_states", lambda detail: detail)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(
+        scan,
+        "_build_sections",
+        lambda _args, _materials, _records, detail: {
+            "JOB": "local",
+            "STATE": "running",
+            "META": f"profile: level-{detail}\nworkers: 4",
+            "LOG": "verbose diagnostic",
+        },
+    )
     monkeypatch.setattr(
         scan._dashboard, "render_frame", lambda detail, *, tty: rendered.append((detail, tty))
     )
 
     scan._dashboard_loop(MockArgs(), ["hopg"], {}, detail=0, stop=fake_stop)
 
-    assert rendered == [(f"v detail · f freeze/copy\n\n{detail}", True) for detail in (1, 2, 0)]
+    assert len(rendered) == 3
+    for (frame, tty), level in zip(rendered, (1, 2, 0), strict=True):
+        assert tty and "v detail · f freeze/copy" in frame and "Ctrl+C interrupts" in frame
+        assert f"level-{level}" in frame
+        assert ("ALLOCATION" in frame) == (level >= 1)
+        assert ("verbose diagnostic" in frame) == (level == 2)
     assert fake_keys.stopped is True
 
 

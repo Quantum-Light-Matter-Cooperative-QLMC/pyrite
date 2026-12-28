@@ -9,6 +9,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from .._progress import sweep_message
 from ..console.outputs import output_dir
 from ..montecarlo.realization import common_realization, require_matching_realization
 from ..paths import cache_dir
@@ -734,7 +735,7 @@ class _SweepCheckpoint:
         path = Path(self.checkpoint_path)
         if not _checkpoint_store.has_parts(path.name, path.parent):
             return
-        print("checkpoint: saving completed material")
+        sweep_message("checkpoint: saving completed material")
         self.timed_save()
         _checkpoint_store.clear_parts(path.name, path.parent)
 

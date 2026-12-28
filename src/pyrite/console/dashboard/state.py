@@ -186,7 +186,7 @@ def parse_progress_records(payload):
             continue
         if total < 0 or cached < 0 or completed < 0 or cached + completed > total:
             continue
-        if state not in {"running", "done", "failed", "paused"}:
+        if state not in ("running", "done", "failed", "paused"):
             continue
         phase = record.get("phase")
         if phase not in (None, "primary", "cpu"):
@@ -292,7 +292,8 @@ def _sanitize_electron_fields(record):
     pass_keys = ("transport_pass", "transport_pass_index")
     index = record.get(pass_keys[1])
     if not (
-        record.get(pass_keys[0]) in TRANSPORT_PASSES
+        isinstance(record.get(pass_keys[0]), str)
+        and record[pass_keys[0]] in TRANSPORT_PASSES
         and type(index) is int
         and 0 < index < 1000
         and all(key in record for key in keys)
