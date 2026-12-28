@@ -54,6 +54,7 @@ physics/mos2-directional-loss-sources
 physics/transition-radiation-recommendations
 physics/optical-ir-emission
 physics/production-cherenkov
+physics/xray-cherenkov
 physics/photon-transport
 physics/cxr-boundary-photon-source
 physics/cxr-carbon-first-interaction-411

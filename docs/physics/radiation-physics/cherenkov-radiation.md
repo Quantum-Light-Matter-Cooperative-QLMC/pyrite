@@ -177,7 +177,9 @@ and keeps the bulk diagnostic outside escaped totals. The
 restrict detector predictions to two windows on a lossless disk. Strong
 absorption and resonant X-ray Cherenkov emission near absorption edges
 require a different treatment of the complex susceptibility. See
-[photon escape and dispersion](photon-escape-and-dispersion.md).
+[photon escape and dispersion](photon-escape-and-dispersion.md) and the
+[Be and Si edge study](../../research/physics/xray-cherenkov.md) for the
+separate research calculation.
 
 ## Validation
 

@@ -330,6 +330,7 @@ the same catalog, precision and GPU.
 | `coherent_window_excluded_dispersion.py` | Per-row window-excluded production power against the dispersive window certificate on one transport; `--case anchor` on CPU, `--case thick` (1 mm) on `pyrite remote`. |
 | `coherent_transverse_coherence.py` | Tests whether a single coherent transverse-direction draw is representative of the observable spectrum. |
 | `transition_radiation_omission.py` | Exact planar-stack transition radiation of every boundary crossing, bounded over the detector acceptance, against the production bremsstrahlung density for tens-of-keV and MeV scenes; per-band omission bias against `target_rse / 3` (#102). Small CPU runs. |
+| `xray_cherenkov_588.py` | [Be and Si near-edge study](../docs/research/physics/xray-cherenkov.md) (#588). Fold a single finite-stack field through the mirror, filter and detector. Compare all Fig. 11 readings and export CSV, JSON and a plot. |
 | `transverse_recoil_527.py` | Transverse-recoil PXR prototype and detector-resolution observability table against Shi 2024 Fig. 2 (#527). |
 | `shi_2024_matrix_elements_1103.py` | Independent per-reflection Shi 2024 PXR/CB matrix elements (SI Eqs. S12–S17) against production `A_PXR`/`A_CBS`: classical-limit calibration, Shi Fig. 2 predicted from Shi's inputs, and the CL-is-PXR-only attribution (#1103). |
 | `quantum_cb_elements_1134.py` | Production exact second-order PXR/CB elements (`_quantum_line_factors`) against independent momentum-vector elements and their ħ → 0 classical identity; sizes the line-yield change for Si (Shi Fig. 2 geometry) and HOPG/hBN (Huang 2023) against ±10 % B and f′ sensitivity (#1134). |
@@ -829,6 +830,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `soft_inelastic_deflection.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `substep_invariance.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `transition_radiation_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Gate (explicit mode where applicable) |
+| `xray_cherenkov_588.py` | Local CPU, 92 s and 340 MiB peak RSS with `--refine` | Fig. 11 digitization and pinned CXRO/EPDL97 tables (`--download` once) | Diagnostic only, no calibration gate |
 | `transport_core_goldens.py` | Remote CPU capture/check; unmeasured | Existing reviewed golden directory; capture is not a validation verdict | Gate (explicit mode where applicable) |
 | `transverse_recoil_527.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `shi_2024_matrix_elements_1103.py` | CPU analytic/table; ~10 s | Packaged physics/catalog data and `tests/data/recoil/shi-2024-fig2.json` | Gate (exit 1 on attribution or classical-limit failure) |

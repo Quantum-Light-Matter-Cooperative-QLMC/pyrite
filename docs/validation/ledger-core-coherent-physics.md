@@ -53,6 +53,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/spectrum/test_cherenkov.py` (analytic limits); `tests/montecarlo/spectrum/test_cherenkov_geant4_reference.py` (binned Geant4 references in `checks/cherenkov_geant4/reference`)
 - **Notes:** Issue #587. [Fresh-context verification](radiation-physics/frank-tamm-homogeneous-dielectric.md): `rederived` at `3cb78c29` (units, signs, limits, source-to-code and Geant4 setup; totals independently recomputed without PyRITE code); the owner applied `anchored` from the green analytic and Geant4 anchors. The `O(tan delta)` bound on the unmodelled absorptive correction is an order statement only, neither derived in coefficient nor tested. Standalone source term: no catalog support, transport coupling or detected optical/IR workflow (#533). The planar-stack TR solve already contains the Cherenkov pole of a Cherenkov-active layer, so this bulk term must not be added to a TR result for the same layer without a double-counting decision. Geant4 is an independent implementation of the same lossless formula, so it anchors normalization, dispersive threshold and cone, not the weak-loss treatment. Human sign-off belongs to #277.
 
+## `xray-cherenkov-uglov-vukolov-2021`
+
+- **Claim:** The planar outgoing field contains the absorption-broadened Cherenkov resonance and interface radiation. In the opaque-foil, normal-incidence limit it reproduces the three-medium spectral density of Uglov & Vukolov. Folding its polarization-resolved intensity through the specified optics gives a model of the total Be and Si mirror scans in counts per electron per sr.
+- **Code:** `checks/xray_cherenkov_588.py`
+- **Source:** [Uglov & Vukolov (2021)](https://arxiv.org/abs/2103.00579v4), §2, §§3–4 and Eqs. (A.1)–(A.9), [Parratt (1954)](https://doi.org/10.1103/PhysRev.95.359) recursion, [Henke et al. (1993)](https://doi.org/10.1006/adnd.1993.1013) forward scattering factors.
+- **Status:** rederived
+- **Assumptions:** Straight constant-speed charge, scalar passive local response, laterally infinite sharp layers, ideal periodic mirror, angular acceptance and beam spread averaged in intensity, surrogate oxide, filter and multiplier response.
+- **Checks:** `tests/checks/test_xray_cherenkov_588.py` covers matched media, zero thickness, single interface, absorbing oxide stack, polarization normalization, explicit Fresnel recursion and limiting detector responses.
+- **Anchor:** None. The measured scans constrain a research model with uncertain inputs.
+- **Notes:** [Independent derivation](radiation-physics/xray-cherenkov-uglov-vukolov-2021.md) matches the coherent field and the stated first-order optical model. [Be and Si comparison](../research/physics/xray-cherenkov.md) (#588). Peak heights depend strongly on the low-energy response and fitted pinhole fraction. No production support or experimental calibration claim.
+
 ## `cherenkov-track-integration`
 
 - **Claim:** The internal Cherenkov source of electron/positron histories in one homogeneous weak-loss dielectric layer is the sum over its midpoint transport rows of the Frank–Tamm law integrated exactly along each row, with kinetic energy (so `gamma`) linear in path length between the stored continuous-loss endpoints and the per-photon-energy threshold `gamma_t^2 = n^2/(n^2 - 1)` resolved inside the row; normalized per incident primary including zero-yield histories, secondaries and positrons as analog `z^2 = 1` tracks of their primary history
