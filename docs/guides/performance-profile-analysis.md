@@ -53,7 +53,13 @@ With a [Dask execution profile](running-on-a-cluster.md#preview-then-run),
 read the coordinator's **Execution** and activity lines together. For example,
 `Dask · 7/36 work units · attempt 2` means the coordinator has verified
 seven complete units and is on its second attempt. A unit can cover several
-cases. Retries cover pending units. The experimental Python
+cases. Retries cover pending units.
+
+Case counts advance as each result is verified. The ETA uses the time
+between deliveries that add cases. If one Dask task returns two cases
+together, a fresh run still needs another delivery to estimate its rate.
+
+The experimental Python
 [`ShardedDaskExecutor`](../reference/cluster-execution.md#mixed-cuda-and-rocm-history-shards)
 also reports task completions and the latest stage through its activity
 callback. Multiple tasks can finish before a single case is available.

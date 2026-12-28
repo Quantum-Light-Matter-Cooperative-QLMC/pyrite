@@ -60,6 +60,68 @@ def test_dask_coordinator_activity_survives_snapshot_and_retry(tmp_path, monkeyp
     assert "activity_stage" not in args._job_records["hopg"]
 
 
+@pytest.mark.parametrize("sharded", [False, True])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_dask_eta_times_deliveries_instead_of_individual_receipts(
+    tmp_path, monkeypatch, sharded, buffered
+):
+    path = tmp_path / "progress.json"
+    args = MockArgs(progress_file=path)
+    if not buffered:
+        args._job_records = {}
+    monkeypatch.setattr(scan.sys.stderr, "isatty", lambda: False)
+    meter = MaterialProgress(args, "hopg", 7)
+    assert meter.log_progress == buffered
+    now = 0.0
+    meter.timer = scan._ProgressTimer(None, time_fn=lambda: now)
+    meter.timer.start()
+    meter.record_cost(2, 17)
+    meter.record_progress(0, 7, 1)
+
+    def delivered(n):
+        if sharded:
+            event = dict(completed_shard_tasks=n, last_shard_stage="join" if n else None)
+        else:
+            event = dict(completed_work_units=n, total_work_units=3, attempt=1)
+        meter.record_activity(dict(phase="dask_progress", **event))
+
+    def receipt(count, cost):
+        meter.record_cost(cost, 17)
+        meter.record_progress(count, 7, 1)
+        if not buffered:
+            assert args._job_records["hopg"]["measured_new_cases"] == count
+            assert json.loads(path.read_text())["completed_new_cases"] == count
+
+    delivered(0)
+    now = 20.0
+    receipt(1, 4)
+    now = 20.01
+    receipt(2, 7)
+    delivered(1)
+    if not buffered:
+        frame = format_job_status({"PROGRESS": path.read_text()}, 0, width=80)
+        assert "3/7" in frame and "ETA" not in frame
+        assert args._job_records["hopg"]["sample_new_cases"] == 0
+
+    now = 29.9
+    receipt(3, 10)
+    now = 30.01
+    receipt(4, 12)
+    delivered(2)
+    if not buffered:
+        frame = format_job_status({"PROGRESS": path.read_text()}, 0, width=80)
+        assert "5/7" in frame and "ETA ~10s" in frame
+    now = 50.0  # Flushing a log later must not change the measured interval.
+    meter.record_activity({"phase": "idle"})
+    meter.finish("paused")
+    record = json.loads(path.read_text())
+    assert record["sample_new_cases"] == 2
+    assert record["sample_new_cost"] == 5
+    assert record["sample_compute_seconds"] == pytest.approx(10)
+    assert record["active_compute_seconds"] == 50
+    assert record["measured_new_cases"] == 4
+
+
 def test_emitter_produces_valid_sections():
     args = MockArgs(
         quick=True,

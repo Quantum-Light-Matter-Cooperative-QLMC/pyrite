@@ -148,7 +148,8 @@ class _ProgressTimer:
         if self._started is None:
             self._started = self._time_fn()
 
-    def snapshot(self, *, completed_new_cases=0, computed_cost=None):
+    def snapshot(self, *, completed_new_cases=0, computed_cost=None, sample=True):
+        """Report every case, updating the rate only at a completion boundary."""
         with self._lock:
             now = self._time_fn() if self._started is not None else None
             elapsed = 0.0
@@ -158,7 +159,7 @@ class _ProgressTimer:
             cost = max(0.0, float(computed_cost or 0.0))
             # The first completion anchors the rate after startup/JIT/cache loading.
             # Repeated heartbeat snapshots never charge unfinished work to this rate.
-            if now is not None and cases > self._last_cases:
+            if sample and now is not None and cases > self._last_cases:
                 if self._last_completion is not None:
                     self._sample_seconds += max(0.0, now - self._last_completion)
                     self._sample_cases += cases - self._last_cases

@@ -116,6 +116,7 @@ class MaterialProgress:
         self.initial_done_cost = None
         timed = self.progress_file is not None or self.has_dashboard
         self.timer = _ProgressTimer(self.progress_file) if timed else None
+        self._dask_active = False
         self.runtime_info: dict[str, Any] = {}
         self.timing_info: dict[str, Any] = {
             "checkpoint_count": 0,
@@ -161,10 +162,12 @@ class MaterialProgress:
             return None
         return max(0.0, cost["done_cost"] - self.initial_done_cost)
 
-    def _timer_snapshot(self, completed_new_cases, cost):
+    def _timer_snapshot(self, completed_new_cases, cost, *, delivered=False):
         assert self.timer is not None
         return self.timer.snapshot(
-            completed_new_cases=completed_new_cases, computed_cost=self._computed_cost(cost)
+            completed_new_cases=completed_new_cases,
+            computed_cost=self._computed_cost(cost),
+            sample=delivered or not self._dask_active,
         )
 
     def set_checkpoint_stem(self, stem, checkpoint_dir):
@@ -370,13 +373,24 @@ class MaterialProgress:
         info = dict(info)
         active = info.pop("case", None)
         raw_phase = info.get("phase")
-        if raw_phase in {"dask_progress", "dask_retry"}:
+        dask_event = raw_phase in {"dask_progress", "dask_retry"}
+        if dask_event:
             info["activity_stage"] = _dask_stage(info)
             info["activity_step"] = info.get("attempt")
         if raw_phase == "idle":
             raw_phase = "handoff"
         phase = raw_phase if raw_phase in _NON_COMPUTING_PHASES | {"spectrum"} else "computing"
         with self.lock:
+            # One future can deliver multiple cases. Time the interval between
+            # deliveries, excluding the gaps between receipts from one result.
+            if dask_event or (self._dask_active and raw_phase == "handoff"):
+                self._dask_active = dask_event
+                if self.timer is not None:
+                    self._timer_snapshot(
+                        self.latest_progress["completed_new_cases"],
+                        self.latest_cost,
+                        delivered=True,
+                    )
             previous = self.activity_info
             stage = info.get("activity_stage")
             activity_key = (
