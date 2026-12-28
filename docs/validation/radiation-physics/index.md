@@ -17,6 +17,7 @@ optical-finite-boundary-field
 optical-wavefront-propagation
 optical-ctr-population
 frank-tamm-homogeneous-dielectric
+xray-cherenkov-uglov-vukolov-2021
 cherenkov-track-integration
 cherenkov-optical-escape
 cherenkov-joint-slab-field

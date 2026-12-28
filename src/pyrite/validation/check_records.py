@@ -362,6 +362,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/multilayer_slice3_check.py": ("multilayer-stack", "self-absorption"),
     "checks/multilayer_validation_check.py": ("multilayer-stack", "self-absorption"),
     "checks/transition_radiation_omission.py": ("tr-detected-omission-bound",),
+    "checks/xray_cherenkov_588.py": (),  # #588 fitted research scans, no pass/fail gate
     "checks/optical_response_cuda.py": ("optical-material-response",),
     "checks/optical_stack_cuda.py": ("optical-stack-fast-solver",),
     "checks/optical_transition_cuda.py": ("optical-planar-tr", "optical-ctr-population"),
