@@ -21,11 +21,11 @@ rows can reveal a curved line that broadens in the row sum.
 | `Grating.diffraction_angle_rad(E)` | the grating equation `sinβ = mλ/d − sinα` (NaN if no propagating order) |
 | `Grating.angular_dispersion_rad_per_angstrom(E)` | `dβ/dλ = m/(d cosβ)` |
 | `Grating.reflectivity(E)` | small-angle Fresnel reflectivity `R(E)` of the coating (grazing angle, polarization-independent approximation) |
-| `Grating.throughput(E)` | `reflectivity(E) × groove_efficiency` (the latter a placeholder scalar, not a real groove-profile model) |
-| `disperse_spectrum(E, spec, grating, distance_mm, weight_by_throughput=False)` | **flux-conserving** map of a spectrum to detector position (`∫I dx = ∫spec dE`); optionally throughput-weighted |
+| `Grating.throughput(E)` | Tabulated absolute efficiency when supplied. Otherwise `reflectivity(E) × groove_efficiency` with a scalar groove factor. |
+| `disperse_spectrum(E, spec, grating, distance_mm, weight_by_throughput=False)` | Map spectra to detector position with optional throughput weighting. A monotonic map on uniform energy nodes preserves the trapezoidal integral over the propagating interval. The single-spectrum path on irregular nodes is approximate. |
 | `resolving_power(E, grating, distance_mm, pixel_mm)` | pixel-limited `λ/Δλ` |
 | `ALEXS_SENSORS` / `SimpleCCD.from_alexs(variant)` | greateyes ALEX-s `1k256`/`2k512` pixel-format registry + a fixed pixel grid built from it |
-| `bin_to_pixels(position_mm, intensity_per_mm, ccd, center_mm=None)` | rebin a dispersed profile onto `ccd`'s fixed pixels (each pixel integrates the polar-angle/position span it subtends); light outside the sensor is dropped |
+| `bin_to_pixels(position_mm, intensity_per_mm, ccd, center_mm=None)` | Distribute each interval's trapezoidal flux by the length overlapping each pixel. Light outside the sensor is lost. |
 | `detected_image(E_grid_eV, spec, grating, ccd, distance_mm, weight_by_throughput=True, ...)` | combined forward-model entry: `mc_cxr_spectrum` output → dispersed, detected image (counts vs pixel), chaining `disperse_spectrum` + `bin_to_pixels` |
 | `qe_absorption(E, active_um=ACTIVE_SI_UM, peak=ENTRANCE_QE_PEAK)` | Beer-Lambert absorption-efficiency QE of the active silicon |
 | `charge_cloud_sigma_um(E, active_um=..., v_dep=DEPLETION_VOLTAGE_V, temp_c=OPERATING_TEMP_C)` | lateral charge-cloud RMS spread [um] from drift-diffusion |
@@ -83,6 +83,15 @@ scoring, with no additional acceptance factor. This ideal projection
 omits the optical displacement of individual points across the opening
 and mixing between rows.
 
+By default, the slit sees a point at the target reference position. For a
+collimated beam on a flat slab, use
+[`SlitSampling`](../../guides/flat-field-spectrometer.md#include-a-finite-emitting-spot)
+to integrate over the spot and an optional range of emission depths. Each
+source position samples its own directions and paths to the same pixels.
+This assumes the escaped spectrum per steradian is independent of position.
+In a strongly absorbing sample, check the escape depth before choosing the
+depth range.
+
 Entrance-slit diffraction changes how many grooves receive coherent
 illumination. As {cite:t}`howells2001` explains in §4.3D after Eq. (23),
 a sufficiently large grating can reach the slit-limited resolution without
@@ -98,11 +107,10 @@ Dispersion geometry, coating reflectivity or a tabulated absolute efficiency, th
 - **Groove-profile diffraction efficiency** from first principles — a vendor absolute efficiency curve (`Grating.efficiency_curve`) replaces it for a real grating; without one, the groove factor is a placeholder scalar (`Grating.groove_efficiency`). A predictive model needs a scalar or rigorous-coupled-wave (RCWA) treatment of the ruled profile.
 - **Measured ALEX-s QE curve** — pending the user's digitization; the Beer-Lambert fallback uses the datasheet 15 µm epitaxial layer but a placeholder entrance-window peak (`ENTRANCE_QE_PEAK`) and no UV1 coating structure. `DEPLETION_VOLTAGE_V` is not in the datasheet and stays a placeholder for `charge_cloud_sigma_um`. Charge diffusion is not applied in `alexs_spectrometer_image`; `detected_image_physical`'s blur uses one sigma per frame. ADC saturation and register-well limits for on-chip binning are not modelled.
 - **Ray tracing and VLS aberrations** — beyond the optional Gaussian width from the vendor resolving power, no defocus, coma or VLS aberration model. The along-slit astigmatic height `H(λ)` (or capture fraction) is user-supplied from private spot-diagram data through `AlongSlitSpread`; the catalog has no field for it yet, and within one column the along-slit spread uses that column's height.
-- **Finite emission region and wave propagation.** Slit-plane rays start at
-  the target reference point. There is no convolution with the beam spot,
-  projected emission depth or a diffraction pattern. A separable source
-  profile would require a spectrum independent of emission position. Strong
-  depth-dependent absorption can invalidate this approximation.
+- **Position-dependent emission and wave propagation.** The slit model
+  omits correlations of the spectrum with emission position and coherent
+  propagation from the opening to the grating. It applies no independent
+  Fraunhofer blur to the CCD.
 
 ## Phased plan to a real modality
 
@@ -116,7 +124,7 @@ Dispersion geometry, coating reflectivity or a tabulated absolute efficiency, th
    - **Detectors**: Andor iKon-M/L/XL "SO" series and Newton "SO" series (windowless, open-front, direct-detection CCDs, 13-26 µm pixels, up to 4.2 MP, peak QE ~95%, CF152 UHV flange) and Princeton Instruments PIXIS-XO / PI-MTE (back-illuminated, no AR coating, 10 eV-30 keV quoted, rotatable ConFlat flange, up to 2048×2048) are catalog alternatives to the greateyes ALEX-s family in the same windowless direct-detection class. Note the visually-similar Andor Newton **BEX2-DD** variant has a fused-silica *window* and is NOT usable here — only the "SO" line is windowless.
    - Not yet actionable as code; this is groundwork for a future hardware-survey writeup, not a `Grating`/CCD implementation choice.
 7. **(done, #1081)** Lab-built flat-field spectrometer: ALEX-s 2k512 BI UV1 response with datasheet constants (`AlexS`, `alexs_response`, `PlanarDetector.alexs_2k512`, `response.kind = "alexs"` lowering), absolute grating efficiency and flat-field focal plane from the private catalog (`Grating.from_catalog`), and the analytic slit kernel with along-slit capture and 2D ADU image (`grating_image`). Ledger: `alexs-adu-conversion`, `flat-field-focal-plane`, `grating-slit-image-width`. Recipe: [model a private flat-field spectrometer](../../guides/flat-field-spectrometer.md).
-8. **(point source, #1076)** Finite entrance slit with primary attenuation and row-resolved dispersion. Finite-source modelling depends on the instrument geometry. The digitized ALEX-s QE curve and grating CLI (#1083) remain separate work.
+8. **(done, #1076)** Finite entrance slit with primary attenuation, optional separable source and row-resolved dispersion. The digitized ALEX-s QE curve and grating CLI (#1083) remain separate work.
 9. Optionally expose grating parameters as `Sweep` knobs and add a `plots/` panel; validate against a measured grating-spectrometer dataset when available (data-dependent, like P1's other gated items).
 
 The flat-field path reads its vendor data from the private catalog. Absolute throughput and image quality still need a comparison with a measured dataset.

@@ -344,6 +344,10 @@ class SlitSampling(PixelScorer):
         axes = np.array([slit.pose.x_axis, slit.pose.y_axis])
         slopes = (axes @ direction) / forward
         half = (np.array([slit.width_mm, slit.length_mm]) - np.abs(slopes) * slit.thickness_mm) / 2
+        if self.fwhm_mm is None and self.uniform_size_mm is None:
+            # A point can carry finite mass on a lip. Match the material
+            # chord convention without widening any continuous spot integral.
+            half += slit._edge_tolerance_mm()
         if np.any(half < 0):
             return 0.0
         tangent = axes - slopes[:, None] * normal

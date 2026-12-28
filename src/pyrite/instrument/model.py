@@ -302,6 +302,14 @@ class Slit(FilterPlate):
         """Return a slit with a validated opening length quantity."""
         return replace(self, length_mm=_slit_length_mm(length))
 
+    def _edge_tolerance_mm(self) -> float:
+        """Local projection roundoff for a ray on the clear boundary.
+
+        Validation: slit-aperture-transmission, slit-finite-source-kernel
+        """
+        scale = max(1.0, *self.size_mm, self.thickness_mm, np.linalg.norm(self.pose.center_mm))
+        return 16 * np.finfo(float).eps * scale
+
 
 def _material_boxes(plate: FilterPlate) -> tuple[FilterPlate, ...]:
     """Partition the material for overlap checks and trajectory snapshots.

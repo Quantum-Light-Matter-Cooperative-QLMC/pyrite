@@ -212,6 +212,16 @@ def test_bin_to_pixels_clips_light_outside_sensor():
     assert 0.0 < flux.sum() < flux_full
 
 
+def test_resolved_rows_share_interval_flux_at_partial_pixel_edges():
+    # Interpolating the cumulative integral shares a trapezoid uniformly
+    # over the interval. The first pixel cuts the second interval in half.
+    ccd = SimpleCCD(n_pix=3, pixel_mm=1.0)
+    x = np.array([0.0, 0.5, 1.5])
+    rows = np.array([[0, 4, 0], [2, 0, 2]])
+    _, flux = bin_to_pixels(x, rows, ccd, center_mm=1.5)
+    np.testing.assert_array_equal(flux, [[2, 1, 0], [1, 0.5, 0]])
+
+
 def test_bin_to_pixels_localizes_narrow_line_to_few_pixels():
     ccd = SimpleCCD.from_alexs("2k512")
     # a narrow synthetic peak, already in position/intensity space

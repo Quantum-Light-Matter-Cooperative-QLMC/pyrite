@@ -11,6 +11,7 @@ from pyrite.beams import PointBunch, PointSpot, TransverseSpot
 from pyrite.config import AngularSampling, SlitSampling
 from pyrite.detectors import PixelGrid, PlanarDetector, PlanarPose
 from pyrite.geometry import Footprint, Slab, Slit
+from pyrite.instrument.geometry import planar_detector_rays, ray_box_path_lengths
 from pyrite.observations.plan import PixelSampling
 
 
@@ -104,6 +105,31 @@ def test_jaw_shear_and_backward_ray():
     assert source.opening_fraction(slit, (0.6, 0, 1)) == 0
     with pytest.raises(ValueError, match="point through"):
         source.opening_fraction(slit, (1, 0, 0))
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_point_on_rolled_exit_lip_matches_the_clear_chord(axis):
+    pose = PlanarPose.from_observation(100, 45, roll_deg=35)
+    slit = replace(_slit(width=0.04, length=0.8), pose=pose)
+    tangent, width = (pose.x_axis, slit.width_mm) if axis == "x" else (pose.y_axis, slit.length_mm)
+    exit_centre = np.array(pose.center_mm) + np.array(pose.normal) * slit.thickness_mm / 2
+    for side in (-1, 1):
+        for offset, expected in ((0, 1), (1e-9, 0)):
+            ray = exit_centre + side * np.array(tangent) * (width / 2 + offset)
+            assert SlitSampling().opening_fraction(slit, ray) == expected
+            detector = PlanarDetector(replace(pose, center_mm=tuple(2 * ray)), size_mm=(1, 1))
+            chord = ray_box_path_lengths(planar_detector_rays(detector), slit)
+            assert (chord[0, 0] == 0) == expected
+
+
+def test_symmetric_spot_straddles_lip_even_as_it_shrinks():
+    slit = replace(_slit(width=1), pose=PlanarPose((0.5, 0, 5)))
+    ray = (0, 0, 1)
+    assert SlitSampling().opening_fraction(slit, ray) == 1
+    for width in (0.1, 1e-9):
+        spot = (width, 0.05)
+        for source in (SlitSampling(fwhm_mm=spot), SlitSampling(uniform_size_mm=spot)):
+            assert source.opening_fraction(slit, ray) == pytest.approx(0.5, abs=1e-14)
 
 
 def test_opening_requires_forward_intersection_for_each_emitter():

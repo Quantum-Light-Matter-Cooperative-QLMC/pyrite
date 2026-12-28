@@ -64,7 +64,11 @@ $$
 
 For a Gaussian $F(x)=\Phi(x/\sigma)$, and for a uniform width $w_s$ it is
 $\operatorname{clip}(1/2+x/w_s,0,1)$. In the zero-spot limit recover the
-rectangular indicator away from the lips. The point rule includes the lips.
+rectangular indicator away from the lips. The point rule includes the lips,
+using the material chord's transverse tolerance for projection roundoff.
+Continuous transverse spots use the physical opening without padding.
+For a symmetric shrinking spot centred on one straight lip, the fraction
+tends to one half while a point exactly on that lip is clear.
 As $A_j\to0^+$ the single-axis fraction divided by $2A_j$ approaches the
 density at $-b_j$ wherever continuous.
 
@@ -136,6 +140,9 @@ renormalized after clipping.
   geometries with the upstream condition.
 - Direct intersections checked 1,214 synthetic lip coordinates within
   $8\times10^{-16}$ mm. Coincident lips are merged at floating-point precision.
+- For 306 synthetic rays at six slit rolls, the point rule and material
+  chords agreed with the two-face test. These included entrance and exit
+  lips, rays touching opposite lips, and perturbations of $10^{-9}$ mm.
 - For a centred pixel at 10 mm, an opaque 0.1 mm thick slit at 5 mm with
   0.01 mm gap and a Gaussian of 0.1 mm rms width in the narrow direction,
   the admissible offsets satisfy $|u|\le0.01/1.01$ mm. Direct integration of

@@ -99,8 +99,7 @@ def _slit_paths(rays: PixelRays, slit: Slit) -> np.ndarray:
         # tangent into a positive chord. Its error grows as 1 / ray slope,
         # so test containment in transverse mm, before that amplification.
         # Only snap clear rays. Keep actual partial chords at the exact size.
-        scale = max(1.0, *plate.size_mm, plate.thickness_mm, np.linalg.norm(plate.pose.center_mm))
-        tol = 16 * np.finfo(float).eps * scale
+        tol = slit._edge_tolerance_mm()
         padded = replace(opening, size_mm=(slit.width_mm + 2 * tol, slit.length_mm + 2 * tol))
         paths[ray_box_path_lengths(rays, padded) >= outer] = 0.0
     return paths

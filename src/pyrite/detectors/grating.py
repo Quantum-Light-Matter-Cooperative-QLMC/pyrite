@@ -530,8 +530,8 @@ def disperse_spectrum(
 
     ``weight_by_throughput`` (default False -- preserves the existing purely-
     geometric behavior): when True, ``spec`` is first multiplied by
-    ``grating.throughput(E)`` (Fresnel reflectivity x groove_efficiency, see
-    ``Grating.throughput``) before the Jacobian remap below, so the returned
+    ``grating.throughput(E)`` (absolute efficiency if supplied, otherwise
+    reflectivity times groove efficiency) before the remap, so the returned
     intensity is a throughput-weighted (still flux-conserving, now w.r.t. the
     *weighted* input) profile rather than a purely geometric one. This only
     rescales the input spectrum; the Jacobian math itself is untouched.
@@ -639,17 +639,13 @@ def bin_to_pixels(position_mm, intensity_per_mm, ccd, center_mm=None):
     """Rebin a dispersed ``(position_mm, intensity_per_mm)`` profile (e.g. from
     `disperse_spectrum`) onto ``ccd``'s fixed pixel grid.
 
-    Each pixel's value is the integral of ``intensity_per_mm`` across the
-    physical span (equivalently the polar-angle span, via the grating's flat-
-    detector map) that pixel subtends -- no QE or charge-sharing yet (that is
-    step 5; see docs/research/instrumentation/grazing-grating.md "What is NOT modelled yet"). The
-    integral is done on the cumulative-trapezoid of the (sorted) input curve,
-    interpolated at the pixel edges, so it is exact for a piecewise-linear
-    input and needs no assumption that ``position_mm`` already lies on a
-    uniform grid. Light landing outside the sensor's physical extent is
-    dropped, like any real finite detector -- so
-    ``sum(flux_per_pixel) <= trapz(intensity_per_mm, position_mm)``, with
-    equality when the whole dispersed profile fits within the sensor.
+    Each interval between sorted positions carries its trapezoidal flux.
+    Linear interpolation of the cumulative flux at pixel edges distributes
+    that flux uniformly within the interval. A fully contained profile
+    therefore retains its trapezoidal integral even on an irregular position
+    grid. For partially covered intervals, refine the input sampling to
+    resolve the shape within a pixel. Light outside the sensor is dropped.
+    This step applies neither QE nor charge sharing.
 
     ``center_mm`` (default: the flux-weighted centroid of the input profile)
     positions the fixed pixel grid relative to the dispersed light. For a
