@@ -61,6 +61,8 @@ ONLINE_SPLIT_SHARDS = {
         "montecarlo/runner/test_adaptive_cutoffs_cache.py",
     ),
     "runner-cone-split": ("transport-runner", "montecarlo/runner/test_cone_split_option.py"),
+    # Recovery accounted for 2,651 of 5,007 cumulative seconds in run 52335112623.
+    "runner-cone-recovery": ("transport-runner", "montecarlo/runner/test_cone_split_recovery.py"),
 }
 
 
