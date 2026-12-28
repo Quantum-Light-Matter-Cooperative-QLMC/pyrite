@@ -270,8 +270,9 @@ class _CSV(click.ParamType):
         return value if self.preserve_text else values
 
     def _fail_domain(self, param, ctx):
-        if self.lower == 0 and self.lower_open and self.upper is None:
-            self.fail(f"{self.label} values must be finite and positive", param, ctx)
+        if self.lower == 0 and self.upper is None:
+            sign = "positive" if self.lower_open else "nonnegative"
+            self.fail(f"{self.label} values must be finite and {sign}", param, ctx)
         relation = "<=" if self.upper_inclusive else "<"
         self.fail(
             f"{self.label} values must satisfy {self.lower:g} <= value {relation} {self.upper:g}",
@@ -331,9 +332,8 @@ AZIMUTH_CSV_TEXT = _CSV(
 ENERGY_CSV_RANGE = _CSV("energy", lower=0, lower_open=True, ranges=True)
 THICKNESS_CSV_RANGE = _CSV("thickness", lower=0, lower_open=True, ranges=True)
 TILT_CSV_RANGE = _CSV("tilt", lower=0, upper=90, upper_inclusive=False, ranges=True)
-AZIMUTH_CSV_RANGE = _CSV(
-    "azimuth", lower=90, upper=270, lower_open=True, upper_inclusive=False, ranges=True
-)
+# Profile grids span the full catalog domain. The derivation CLI has its own selector.
+AZIMUTH_CSV_RANGE = _CSV("azimuth", lower=0, upper=360, ranges=True)
 
 
 def flatten_option_values(values: Sequence[Sequence[float]]) -> list[float] | None:

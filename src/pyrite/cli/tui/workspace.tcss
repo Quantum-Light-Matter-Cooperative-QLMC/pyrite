@@ -1,0 +1,52 @@
+.heading {
+    width: 100%;
+    height: 1;
+    content-align: left middle;
+    padding: 0 1;
+    color: $text;
+    background: $primary-background;
+    text-style: bold;
+}
+
+.catalog {
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    padding: 0 1;
+    background: $panel;
+    color: $text-muted;
+}
+
+#workspace { layout: horizontal; height: 1fr; }
+#objects { width: 2fr; height: 1fr; padding: 0 1; border: round $panel-lighten-2; }
+#summary { width: 3fr; border: round $panel-lighten-2; padding: 0 1; }
+#summary:focus, #objects:focus { border: round $accent; }
+OptionList > .option-list--option-highlighted { text-style: bold; }
+OptionList:focus > .option-list--option-highlighted { text-style: bold reverse; }
+#shortcuts { display: none; height: auto; text-align: center; background: $panel; }
+Profiles.narrow #shortcuts { display: block; }
+Profiles.narrow Footer { display: none; }
+#details { height: auto; }
+.narrow #workspace { layout: vertical; }
+.narrow #objects { width: 100%; height: 2fr; min-height: 4; }
+.narrow #summary { width: 100%; height: 3fr; }
+.short .catalog { display: none; }
+.short.narrow #objects { height: 5; }
+.body { height: 1fr; padding: 0 1; }
+.section {
+    width: 100%;
+    margin-top: 1;
+    color: $accent;
+    text-style: bold;
+}
+.group { height: auto; }
+.note { color: $text-muted; height: auto; }
+#form Input, #form Select { width: 1fr; margin-bottom: 1; }
+#materials { height: 6; }
+#chosen { height: auto; max-height: 3; }
+Input:focus:nocolor, Select:focus:nocolor, Button:focus:nocolor { text-style: reverse; }
+#message { height: auto; max-height: 4; background: $panel; padding: 0 1; }
+.error { color: $error; height: auto; }
+.buttons { height: 1; align-horizontal: center; }
+.buttons Button { width: 1fr; min-width: 1; }
+Footer { background: $panel; }

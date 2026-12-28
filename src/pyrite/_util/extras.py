@@ -15,6 +15,7 @@ _PLOTS_MODULES = (
     "imageio_ffmpeg",
 )
 EXTRA_MODULES: dict[str, tuple[str, ...]] = {
+    "tui": ("textual",),
     "plots": _PLOTS_MODULES,
     "apps": ("marimo", "anywidget", *_PLOTS_MODULES),
 }

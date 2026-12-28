@@ -9,6 +9,7 @@ For an editable Python parameter study, start with
 [Parameter sweeps](../notebooks/designing/08-parameter-sweeps.ipynb). Use this
 recipe when the scan needs a reusable named CLI profile; the
 [campaign reference](../reference/campaign-configuration.md) owns its settings.
+For interactive editing, see [Configure and run a campaign in the terminal](configuration-terminal.md).
 
 (select-defaults-for-this-machine)=
 (choose-an-output-home)=

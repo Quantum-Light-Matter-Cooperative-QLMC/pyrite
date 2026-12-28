@@ -100,7 +100,8 @@ def test_same_second_starters_use_unique_exclusive_job_directories(monkeypatch):
 
     suffixes = iter(["a" * 32, "b" * 32])
     uploads = []
-    monkeypatch.setattr(scripts.datetime, "datetime", FixedDatetime)
+    # Only freeze job IDs. Lazy imports still need the real datetime module.
+    monkeypatch.setattr(scripts, "datetime", SimpleNamespace(datetime=FixedDatetime))
     monkeypatch.setattr(
         scripts,
         "uuid",

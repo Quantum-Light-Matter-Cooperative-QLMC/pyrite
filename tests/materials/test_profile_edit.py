@@ -118,6 +118,17 @@ def test_profile_service_and_cli_resolve_identically_without_implicit_save(_isol
     assert actual.profile_numerics("batch") == proposed.profile_numerics("service")
 
 
+def test_equal_contents_in_a_different_user_layer_do_not_retarget_save(tmp_path, monkeypatch):
+    first, second = tmp_path / "first", tmp_path / "second"
+    monkeypatch.setenv("PYRITE_USER_CATALOG", str(first))
+    draft = CatalogDraft.open(bundled_catalog())
+    create(draft.document, "sample")
+    monkeypatch.setenv("PYRITE_USER_CATALOG", str(second))
+    with pytest.raises(ValueError, match="changed while editing"):
+        draft.save()
+    assert not first.exists() and not second.exists()
+
+
 @pytest.mark.parametrize("failure", ["invalid", "readonly", "stale"])
 def test_rejected_profile_drafts_leave_persistent_state_unchanged(_isolate_user_catalog, failure):
     selected = bundled_catalog()

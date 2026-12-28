@@ -72,6 +72,7 @@ def test_root_help_prefers_grouped_checkpoint_commands(capsys):
     )
     assert command_lines == {
         "run",
+        "tui",
         "app",
         "checkpoint",
         "config",

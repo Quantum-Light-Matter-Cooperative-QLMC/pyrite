@@ -61,6 +61,23 @@ def range_values(row, key):
     return [float(item) for item in value["values"]]
 
 
+def resolved_range_values(row, key):
+    """Decode scalar, generated and unit-bearing grids for read-only summaries.
+
+    Edits which merge explicit lists still use range_values. Reading a generated
+    grid must not implicitly turn it into a list in the saved profile.
+    """
+    from pyrite.materials._catalog_decode import _Errors
+    from pyrite.materials._scan_parse import _field_grid
+
+    value = row[key]
+    errors = _Errors()
+    grid = _field_grid(value.unwrap() if hasattr(value, "unwrap") else value, key, key, errors)
+    if grid is None or errors.items:
+        raise ValueError("; ".join(errors.items) or f"invalid grid for {key}")
+    return grid.tolist()
+
+
 def values_item(values):
     item = tomlkit.inline_table()
     item["values"] = values

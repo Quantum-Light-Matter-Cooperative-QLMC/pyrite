@@ -11,7 +11,7 @@ from ._profile_document import (
     energy_grid_refs,
     existing_profile,
     profile_overrides,
-    range_values,
+    resolved_range_values,
     unknown_detector,
 )
 from .config_presets import effective_profile
@@ -31,6 +31,37 @@ def _acceptance(detector):
     return {key: getattr(detector, key) for key, _label, _unit in ACTIVE_DETECTOR_FIELDS}
 
 
+def _geometry(row, *, planar=False):
+    """Normalize TOML quantities before projecting a detector's acceptance."""
+    from pyrite.materials._beam_detector_parse import (
+        _parse_physical_detector,
+        _parse_profile_detector,
+    )
+    from pyrite.materials._catalog_decode import _Errors
+
+    values = row.unwrap() if hasattr(row, "unwrap") else row
+    if planar:
+        keys = {
+            "distance_mm",
+            "polar_deg",
+            "azimuth_deg",
+            "roll_deg",
+            "offset_mm",
+            "shape",
+            "pitch_mm",
+            "size_mm",
+        }
+    else:
+        keys = {"kind", *(key for key, _, _ in ACTIVE_DETECTOR_FIELDS)}
+    geometry = {key: value for key, value in values.items() if key in keys}
+    errors = _Errors()
+    parse = _parse_physical_detector if planar else _parse_profile_detector
+    normalized = parse(geometry, "detector", errors)
+    if normalized is None or errors.items:
+        raise ValueError("; ".join(errors.items) or "invalid detector geometry")
+    return normalized
+
+
 def _legacy_detector_payload(document, profile):
     """Keep the legacy scalar summary even when a collection is declared."""
     raw_detector = profile.get("detector")
@@ -43,7 +74,7 @@ def _legacy_detector_payload(document, profile):
         raw_detector = named
     elif not isinstance(raw_detector, dict):
         raw_detector = {}
-    detector = _scalar_detector(raw_detector)
+    detector = _scalar_detector(_geometry(raw_detector))
     return {
         "detector_ref": detector_ref,
         "detector_present": detector_present,
@@ -60,7 +91,7 @@ def _detector_payload(document, entry):
             unknown_detector(document, reference)
     values = dict(entry.unwrap() if hasattr(entry, "unwrap") else entry)
     if "distance_mm" not in values:
-        acceptance = _acceptance(_scalar_detector(values))
+        acceptance = _acceptance(_scalar_detector(_geometry(values)))
         return {
             "kind": "point" if is_point_detector(values) else "scalar",
             "reference": reference,
@@ -69,12 +100,7 @@ def _detector_payload(document, entry):
         }
     from .observation import physical_detector_from_config
 
-    geometry = {
-        key: value
-        for key, value in values.items()
-        if key
-        in {"distance_mm", "polar_deg", "azimuth_deg", "roll_deg", "offset_mm", "shape", "pitch_mm"}
-    }
+    geometry = _geometry(values, planar=True)
     projection = physical_detector_from_config(geometry).scalar_detector()
     return {
         "kind": "pixel",
@@ -131,7 +157,11 @@ def profile_payload(document, name):
         **({"targets": dict(targets)} if targets else {}),
         "name": name,
         "ranges": [
-            {"name": label, "catalog_key": catalog_key(key), "values": range_values(profile, key)}
+            {
+                "name": label,
+                "catalog_key": catalog_key(key),
+                "values": resolved_range_values(profile, key),
+            }
             for label, key in range_keys
             if key in profile
         ],

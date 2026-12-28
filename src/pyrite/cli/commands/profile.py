@@ -12,7 +12,7 @@ from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
 from pyrite.cli._deprecations import canonical_option, removed_option
 from pyrite.cli._groups import LazyGroup
-from pyrite.cli._unit_params import unit_csv
+from pyrite.cli._profile_ranges import RANGE_OPTIONS
 from pyrite.cli.commands import (
     _calculation_options,
     _profile_detectors,
@@ -35,11 +35,7 @@ from pyrite.cli.commands._profile_shared import existing_profile as _existing_pr
 from pyrite.cli.commands._profile_shared import write as _write
 from pyrite.console import json as cli_json
 from pyrite.console.output import (
-    AZIMUTH_CSV_RANGE,
     COUNT_CSV,
-    ENERGY_CSV_RANGE,
-    THICKNESS_CSV_RANGE,
-    TILT_CSV_RANGE,
     CLIError,
     confirm_destructive,
     emit_json_result,
@@ -53,17 +49,6 @@ _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 #: Mirrors ``materials.catalog._EMISSION_VALUES`` (kept local, not imported,
 #: to avoid coupling this CLI module to that private catalog constant).
 _EMISSION_VALUES = ("incoherent", "coherent", "both")
-_RANGE_OPTIONS = (
-    (
-        "thickness",
-        "--thickness",
-        unit_csv(THICKNESS_CSV_RANGE, "angstrom", "length"),
-        "ANGSTROM,...",
-    ),
-    ("energy", "--energy", unit_csv(ENERGY_CSV_RANGE, "keV", "energy"), "KEV,..."),
-    ("polar", "--polar", unit_csv(TILT_CSV_RANGE, "deg", "angle", "angle"), "DEG,..."),
-    ("azimuth", "--azimuth", unit_csv(AZIMUTH_CSV_RANGE, "deg", "angle", "angle"), "DEG,..."),
-)
 _PROFILE_UPDATE_LABELS = {
     "ne_line": "cxr histories",
     "ne_brem": "brem histories",
@@ -122,7 +107,7 @@ def _transport_cli_options(function):
 
 
 def _range_cli_options(function):
-    for label, flag, param_type, metavar in reversed(_RANGE_OPTIONS):
+    for label, flag, param_type, metavar in reversed(RANGE_OPTIONS):
         help_text = {
             "thickness": "Crystal thicknesses in angstrom.",
             "energy": "Beam energies in keV.",

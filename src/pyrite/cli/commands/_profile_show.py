@@ -211,7 +211,7 @@ def emit_show(payload, target, resolution, numerics_names, grid_rows):
         ranges.append(
             (
                 "thickness-layers",
-                _display(_profile_document.range_values(target, "thickness_layers")),
+                _display(_profile_document.resolved_range_values(target, "thickness_layers")),
             )
         )
     materials = payload["materials"]

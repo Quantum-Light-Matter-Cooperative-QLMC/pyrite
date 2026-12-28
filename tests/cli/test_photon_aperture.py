@@ -75,6 +75,15 @@ def _json(result):
     return json.loads(result.stdout)["payload"]
 
 
+def test_terminal_review_keeps_aperture_profiles_on_their_dedicated_runner(aperture_catalog):
+    from pyrite.campaign.configuration_editor import ConfigurationEditor
+    from pyrite.cli.tui.runner import RunPlan
+
+    editor = ConfigurationEditor.open(aperture_catalog, "aperture")
+    with pytest.raises(ValueError, match="separate runner"):
+        RunPlan.prepare(editor)
+
+
 def test_profile_photon_transport_schema(aperture_catalog):
     catalog = load_material_catalog(aperture_catalog, profile="aperture")
     assert catalog.profile_photon_transports["aperture"] == pr.PhotonTransport(

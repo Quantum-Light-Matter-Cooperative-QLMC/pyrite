@@ -16,6 +16,7 @@ For an existing script or session, use [the one-scene recipe](../reference/pytho
 
 Python scene recipes <../reference/python-scene-recipes>
 configuration-cookbook
+configuration-terminal
 configuration-notebook
 physics-fallbacks
 directional-source-heatmap

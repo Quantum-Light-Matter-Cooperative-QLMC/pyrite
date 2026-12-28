@@ -49,6 +49,15 @@ def test_text_round_trip_is_byte_exact(tmp_path):
     assert split_text(text) == _MINIMAL
 
 
+@pytest.mark.parametrize("ending", ["", "\n\n"])
+def test_edit_preserves_unrelated_object_boundary_whitespace(tmp_path, ending):
+    beam = "\n" + _MINIMAL["beams/b.toml"].rstrip() + ending
+    root = _write_tree(tmp_path, {**_MINIMAL, "beams/b.toml": beam})
+    write_text(root, read_text(root).replace('materials = ["a"]', "materials = []"))
+    assert (root / "beams/b.toml").read_bytes() == beam.encode()
+    assert read_raw(root)["profiles"]["standard"]["materials"] == []
+
+
 def test_bundled_catalog_text_round_trip_is_byte_exact():
     files = {relative: content.decode() for relative, content in read_sources(bundled_catalog())}
 

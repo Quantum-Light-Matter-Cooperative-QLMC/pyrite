@@ -12,13 +12,13 @@ from tomlkit.exceptions import ParseError
 from pyrite._catalog_layout import object_sources
 from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
+from pyrite.cli._beam_fields import write_beam_fields
 from pyrite.cli._deprecations import DeprecatingGroup
 from pyrite.cli._unit_params import unit_float
 from pyrite.cli.commands._beam_shared import (
     beam_cli_options,
     collect_beam_updates,
     validate_gdf_fields,
-    write_beam_fields,
 )
 from pyrite.console import json as cli_json
 from pyrite.console.output import (
@@ -82,21 +82,14 @@ def _referencing_profiles(document, name):
 def _write(document, original, dry_run, done_message):
     """Validate, then print a diff (dry-run) or atomically write the catalog."""
     try:
-        proposed = tomlkit.dumps(document)
+        proposed = _catalog_io.render_catalog(document)
         _catalog_io.validate(_catalog_io.active_catalog_path(), proposed)
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
     if dry_run:
-        emit_result(
-            "".join(
-                difflib.unified_diff(
-                    original.splitlines(True),
-                    proposed.splitlines(True),
-                    "catalog (current)",
-                    "catalog (proposed)",
-                )
-            )
-        )
+        from pyrite.catalog_edit import catalog_diff
+
+        emit_result(catalog_diff(original, proposed))
         return 0
     _catalog_io.atomic_write(_catalog_io.active_catalog_path(), proposed)
     emit_result(done_message)

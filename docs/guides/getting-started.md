@@ -114,6 +114,7 @@ Combine any extras with commas in the same brackets:
 | --- | --- |
 | `nvidia` | NVIDIA CUDA/CuPy acceleration; requires a compatible GPU and driver. |
 | `apps` | Interactive Marimo apps, including the plotting dependencies. |
+| `tui` | [Terminal editor and local runner](configuration-terminal.md) for campaign profiles. |
 | `plots` | Python plotting and figure export without the full app stack. |
 | `dask` | Experimental Dask distributed execution. |
 | `optimization` | Optuna parameter studies and batch/chunk tuning. |

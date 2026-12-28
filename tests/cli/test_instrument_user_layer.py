@@ -28,6 +28,15 @@ def snapshot(root):
     }
 
 
+def test_detector_help_and_empty_catalog_hint_name_typed_commands(monkeypatch):
+    help_text = invoke(detector.command, ["--help"]).stdout
+    assert "create clone NAME --from SOURCE" in " ".join(help_text.split())
+    monkeypatch.setattr(_catalog_io, "catalog_listing", lambda _table: ({}, {}))
+    result = invoke(detector.command, ["list"])
+    assert_clean_result(result)
+    assert "pyrite detector create scalar NAME --observation-angle 90" in result.stdout
+
+
 @pytest.mark.parametrize(
     "kind,module,source,option",
     [
@@ -75,7 +84,8 @@ def test_bundled_instrument_edits_fail_with_copy_hint(bundled, module, source, o
     result = invoke(module.command, args)
     assert result.exit_code == 1
     assert "read-only" in result.stderr
-    assert f"create NAME --from {source}" in result.stderr
+    create = "detector create clone" if module is detector else "beam create"
+    assert f"pyrite {create} NAME --from {source}" in result.stderr
     assert snapshot(bundled) == before
 
 
@@ -143,7 +153,7 @@ def test_copy_preserves_nested_fields_and_applies_overrides(bundled, module, sou
 def test_bundled_detector_reset_and_machine_delete_report_copy_hint(bundled):
     result = invoke(detector.command, ["reset", "pixelated_reference", "response", "--yes"])
     assert result.exit_code == 1
-    assert "create NAME --from pixelated_reference" in result.stderr
+    assert "detector create clone NAME --from pixelated_reference" in result.stderr
     result = invoke(beam.command, ["delete", "example", "--yes", "-o", "json"])
     assert result.exit_code == 1
     document = json.loads(result.stdout)

@@ -580,6 +580,20 @@ def test_set_reports_a_new_profile_parameter(tmp_path, monkeypatch):
     )
 
 
+def test_profile_azimuth_uses_catalog_domain(tmp_path, monkeypatch):
+    catalog = _catalog(tmp_path, monkeypatch)
+    args = ["set", "sub_100keV", "--azimuth"]
+    assert_clean_result(invoke(profile.command, [*args, "0:360:90"]))
+    saved = catalog.read_text()
+    row = tomlkit.parse(saved)["profiles"]["sub_100keV"]
+    assert row["tilt_azim_deg"]["values"] == [0, 90, 180, 270, 360]
+    for value in ("-0.01", "361"):
+        result = invoke(profile.command, [*args, value])
+        assert result.exit_code == 2
+        assert "0 <= value <= 360" in result.stderr
+        assert catalog.read_text() == saved
+
+
 @pytest.mark.parametrize("verb", ["create", "set", "add"])
 @pytest.mark.parametrize(
     ("line_flag", "brem_flag"),

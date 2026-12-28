@@ -130,7 +130,16 @@ def _isolate_output_workspace(monkeypatch, tmp_path):
     """
     from pyrite.console import outputs
 
-    monkeypatch.setattr(outputs, "_cwd", lambda: tmp_path.resolve())
+    root = tmp_path.resolve()
+    discover = outputs._discovered_workspace
+
+    def discover_in_test(start):
+        # TMPDIR can itself be inside a developer's output workspace.
+        workspace = discover(start)
+        return workspace if workspace is not None and workspace.is_relative_to(root) else None
+
+    monkeypatch.setattr(outputs, "_cwd", lambda: root)
+    monkeypatch.setattr(outputs, "_discovered_workspace", discover_in_test)
     # The root ``pyrite`` callback opts its process into legacy moves; keep
     # one CLI test from moving another test's fixture ``checkpoints/``.
     monkeypatch.setattr(outputs, "_migration_enabled", False)

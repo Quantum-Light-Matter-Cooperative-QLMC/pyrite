@@ -148,6 +148,68 @@ def test_create_and_set_validate_names_fields_and_overwrites(tmp_path, monkeypat
     assert path.read_text() == original
 
 
+def test_preview_omits_unchanged_grid_aliases(_isolate_user_catalog):
+    result = invoke(
+        detector.command, ["create", "clone", "camera", "--from", "reference", "--dry-run"]
+    )
+    assert result.exit_code == 0
+    assert "+[detectors.camera]" in result.stdout
+    assert "-E_grid_line" not in result.stdout and "+E_grid_cxr" not in result.stdout
+    assert not (_isolate_user_catalog / "detectors" / "camera.toml").exists()
+
+
+def test_pixel_overwrite_confirms_and_dry_run_matches_change(tmp_path, monkeypatch):
+    text = (
+        _CATALOG
+        + """
+[detectors.camera]
+distance_mm = 400.0
+[detectors.camera.response]
+kind = "timepix3"
+bias_V = 10
+"""
+    )
+    path = _catalog(tmp_path, monkeypatch, text)
+    args = ["set", "camera", "--distance-mm", "0.5 m", "--response", "ideal"]
+    declined = invoke(detector.command, args, input="n\n")
+    assert declined.exit_code == 1
+    assert "overwrite distance_mm, response on detector camera" in declined.stderr
+    assert path.read_text() == text
+    dry_run = invoke(detector.command, [*args, "--dry-run"])
+    assert dry_run.exit_code == 0
+    assert "+distance_mm = 500" in dry_run.stdout
+    assert path.read_text() == text
+    assert_clean_result(
+        invoke(detector.command, [*args, "--yes"]), stdout="updated detector camera\n"
+    )
+    assert "distance_mm = 500" in path.read_text() and "bias_V" not in path.read_text()
+
+
+def test_pixel_addition_only_prompts_when_it_replaces_stored_keys(tmp_path, monkeypatch):
+    path = _catalog(
+        tmp_path,
+        monkeypatch,
+        _CATALOG
+        + """
+[detectors.camera]
+distance_mm = 400.0
+[detectors.camera.acquisition]
+hit_threshold_eV = 5.0
+reporting_bins = "native"
+""",
+    )
+    added = invoke(detector.command, ["set", "camera", "--exposure-s", "2"])
+    assert_clean_result(added, stdout="updated detector camera\n")
+    before = path.read_text()
+    assert "exposure_s = 2" in before
+    replace = invoke(
+        detector.command, ["set", "camera", "--measured-edges-ev", "0,50,100"], input="n\n"
+    )
+    assert replace.exit_code == 1
+    assert "overwrite acquisition on detector camera" in replace.stderr
+    assert path.read_text() == before
+
+
 def test_rename_updates_all_references_atomically(tmp_path, monkeypatch):
     path = _catalog(tmp_path, monkeypatch)
 
@@ -176,6 +238,16 @@ def test_delete_refuses_referenced_and_removes_orphan(tmp_path, monkeypatch):
     assert_clean_result(deleted)
     assert json.loads(deleted.stdout)["payload"] == {"deleted": "orphan"}
     assert "[detectors.orphan]" not in path.read_text()
+
+
+def test_negative_measured_edge_is_a_usage_error_not_a_traceback():
+    result = invoke(
+        detector.command,
+        ["create", "planar", "chip", "--distance-mm", "1", "--measured-edges-ev", "-1,5"],
+    )
+
+    assert result.exit_code == 2
+    assert "measured edges values must be finite and nonnegative" in result.stderr
 
 
 def test_set_point_replaces_acceptance_and_refuses_it_after(tmp_path, monkeypatch):

@@ -31,6 +31,8 @@ Reference physics tables are downloaded separately by `pyrite tables fetch`.
 For NVIDIA GPUs, install `pyrite-mc[nvidia]` with compatible CUDA drivers.
 For `pyrite.plots`, install `pyrite-mc[plots]`; for the interactive marimo apps
 (`pyrite app ...`), install `pyrite-mc[apps]`.
+For the terminal configuration editor and local runner, install
+`pyrite-mc[tui]` and open `pyrite tui quickstart`.
 
 ## Research status and license
 

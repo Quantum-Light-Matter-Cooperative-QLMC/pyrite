@@ -81,16 +81,9 @@ def _write(document, original, dry_run, done_message):
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
     if dry_run:
-        emit_result(
-            "".join(
-                difflib.unified_diff(
-                    original.splitlines(True),
-                    proposed.splitlines(True),
-                    "catalog (current)",
-                    "catalog (proposed)",
-                )
-            )
-        )
+        from pyrite.catalog_edit import catalog_diff
+
+        emit_result(catalog_diff(original, proposed))
         return 0
     _catalog_io.atomic_write(_catalog_io.active_catalog_path(), proposed)
     emit_result(done_message)
@@ -146,7 +139,7 @@ def command():
 
     With the bundled catalog selected, new detectors go to the user catalog
     layer (catalog.user / PYRITE_USER_CATALOG). Bundled names are read-only;
-    copy one with create NAME --from SOURCE. A complete external catalog is
+    copy one with create clone NAME --from SOURCE. A complete external catalog is
     edited in place. list reports bundled, user or catalog sources.
 
     \b
@@ -190,7 +183,7 @@ def list_command(json_output):
             for row in rows
         ),
         noun="detector",
-        create_hint="pyrite detector create NAME",
+        create_hint="pyrite detector create scalar NAME --observation-angle 90",
     )
     return 0
 
@@ -268,6 +261,19 @@ def create_command(
     return _write(document, original, dry_run, f"created detector {name}")
 
 
+def _stage_fields(target, updates, pixel):
+    """Report edits to stored pixel settings, including removed response or bin keys."""
+    existing = {
+        section: dict(target[section]) for section in PHYSICAL_SECTIONS if section in target
+    }
+    apply_detector_fields(target, updates, pixel)
+    return [
+        section
+        for section, fields in existing.items()
+        if any(target[section].get(key) != value for key, value in fields.items())
+    ]
+
+
 @command.command("set")
 @click.argument("name", shell_complete=_cli_completion.complete_detector)
 @click.option("--label", help="Display-only description; never affects parameter_sha256.")
@@ -298,13 +304,14 @@ def set_command(
         original, document = _catalog_io.catalog_text()
         target = _existing_detector(document, name)
         _catalog_io.require_writable_object("detectors", name)
-        overwriting = [key for key in updates if key in target]
+        overwriting = [key for key in (*updates, *pixel[0]) if key in target]
         if point:  # --point removes any stored acceptance
             overwriting += [
                 key for key in ("polar_acceptance_deg", "solid_angle_sr") if key in target
             ]
         if label is not None and "label" in target:
             overwriting.append("label")
+        overwriting.extend(_stage_fields(target, updates, pixel))
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
     if overwriting and not yes and not dry_run:
@@ -315,7 +322,6 @@ def set_command(
         )
     if label is not None:
         target["label"] = label
-    apply_detector_fields(target, updates, pixel)
     return _write(document, original, dry_run, f"updated detector {name}")
 
 

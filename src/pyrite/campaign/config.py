@@ -117,7 +117,11 @@ def catalog_detector(catalog_profile: str = "standard", detector_id: str | None 
     :class:`~pyrite.detectors.PointDetector` (on axis unless the spec names an
     observation angle).
     """
-    detectors = _catalog(catalog_profile).profile_detector_set(catalog_profile)
+    return _detector_from_catalog(_catalog(catalog_profile), catalog_profile, detector_id)
+
+
+def _detector_from_catalog(catalog, catalog_profile, detector_id):
+    detectors = catalog.profile_detector_set(catalog_profile)
     if detector_id is None:
         detector_id = next(iter(detectors))
     try:
@@ -130,8 +134,7 @@ def catalog_detector(catalog_profile: str = "standard", detector_id: str | None 
     if "distance_mm" in spec:
         from .observation import physical_detector_from_config
 
-        curves = _catalog(catalog_profile).curves
-        projection = physical_detector_from_config(spec, curves=curves).scalar_detector()
+        projection = physical_detector_from_config(spec, curves=catalog.curves).scalar_detector()
         return replace(
             DEFAULT_CATALOG_DETECTOR,
             observation_angle_deg=projection.observation_angle_deg,
@@ -149,21 +152,17 @@ def catalog_detector(catalog_profile: str = "standard", detector_id: str | None 
 
 def _catalog(catalog_profile: str = "standard"):
     """The bundled singleton for ``standard`` (avoids a re-parse), else the
-    profile-resolved catalog. Shared by :func:`_material_spec` and the beam-block
-    resolution in :func:`material_sweep`; both hit the same cached instance."""
+    profile-resolved catalog. A sweep reads all settings from the same snapshot."""
     return (
         CATALOG if catalog_profile == "standard" else load_material_catalog(profile=catalog_profile)
     )
 
 
-def _profile_cxr_grid_policy(catalog_profile: str) -> dict[str, str] | None:
-    """The profile's named line-grid policies as a ``Sweep.line_grid_policy``."""
-    policy = _catalog(catalog_profile).profile_cxr_grid_policy(catalog_profile)
-    return None if policy is None else dict(policy)
-
-
 def _material_spec(material: str, catalog_profile: str = "standard") -> MaterialSpec:
-    catalog = _catalog(catalog_profile)
+    return _material_from_catalog(_catalog(catalog_profile), material)
+
+
+def _material_from_catalog(catalog, material: str) -> MaterialSpec:
     try:
         return catalog.material(material)
     except KeyError:
@@ -265,14 +264,23 @@ def material_sweep(
     then rejected with ``ValueError``."""
     if profile is not None:
         catalog_profile = profile
-    spec = _material_spec(material, catalog_profile=catalog_profile)
-    scan = spec.scan
+    return _catalog_sweep(
+        _catalog(catalog_profile),
+        catalog_profile,
+        material,
+        detector_id=detector_id,
+        theta_obs_deg=theta_obs_deg,
+        detector=detector,
+        **overrides,
+    )
+
+
+def _catalog_beam(scan, beam_fields):
     # Energy is the per-material scan grid; the profile's optional
     # ``[profiles.*.beam]`` block supplies only the distribution fields
     # (transverse size, bunch, rep-rate/charge). ``standard`` has none -> the
     # BeamSpec defaults, bit-for-bit legacy.
     beam = BeamSpec(energy_keV=scan.energy_keV)
-    beam_fields = _catalog(catalog_profile).profile_beam(catalog_profile)
     if beam_fields:
         beam_changes = dict(beam_fields)
         longitudinal = beam_changes.get("longitudinal")
@@ -290,7 +298,11 @@ def material_sweep(
             beam_changes.setdefault("transverse_fwhm_x_mm", None)
             beam_changes.setdefault("transverse_fwhm_y_mm", None)
         beam = beam_replace(beam, **beam_changes)
-    resolved_catalog_detector = catalog_detector(catalog_profile, detector_id)
+    return beam
+
+
+def _sweep_detector(catalog, catalog_profile, detector_id, detector, theta_obs_deg, overrides):
+    resolved_catalog_detector = _detector_from_catalog(catalog, catalog_profile, detector_id)
     legacy_detector = {
         "observation_angle_deg": theta_obs_deg,
         "polar_acceptance_deg": overrides.pop("dtheta_obs_deg", None),
@@ -306,9 +318,7 @@ def material_sweep(
                 "conflicting detector= and legacy detector override(s): " + ", ".join(conflicts)
             )
     resolved_detector = _scalar_override(detector, resolved_catalog_detector, supplied_legacy)
-    observation = resolve_profile_observation(
-        _catalog(catalog_profile), catalog_profile, detector_id=detector_id
-    )
+    observation = resolve_profile_observation(catalog, catalog_profile, detector_id=detector_id)
     if observation is not None:
         # A counting physical detector is the one source of observation
         # geometry: the scalar acceptance the source cases are built with is
@@ -323,6 +333,11 @@ def material_sweep(
                 "physical detector pose instead"
             )
         resolved_detector = resolved_catalog_detector
+    return resolved_detector
+
+
+def _sweep_energy_bins(scan, overrides):
+    """Explicit grids take priority over bin defaults, then catalog grids."""
     current_bins = EnergyBins()
     missing = object()
     cxr_override = overrides.pop("E_grid_line", missing)
@@ -332,7 +347,7 @@ def material_sweep(
             "e_grid_eV is deprecated; use E_grid_line= "
             "or E_grid_line= during the D7 compatibility window",
             DeprecationWarning,
-            stacklevel=2,
+            stacklevel=4,
         )
     cxr_by_energy_override = overrides.pop("E_grid_line_by_energy", missing)
     brem_override = overrides.pop("E_grid_brem", missing)
@@ -361,16 +376,36 @@ def material_sweep(
             else declared_brem(scan)
         ),
     )
+    return bins, brem_override is missing
+
+
+def _catalog_sweep(
+    catalog,
+    catalog_profile,
+    material,
+    *,
+    detector_id=None,
+    theta_obs_deg=None,
+    detector=None,
+    **overrides,
+):
+    """Build from one validated snapshot, including an editor's uncommitted catalog."""
     from .target_presets import material_target
 
-    grade, fwhm_deg = _catalog(catalog_profile).profile_mosaic_selections.get(
-        spec.profile, (None, None)
+    spec = _material_from_catalog(catalog, material)
+    scan = spec.scan
+    beam = _catalog_beam(scan, catalog.profile_beam(catalog_profile))
+    resolved_detector = _sweep_detector(
+        catalog, catalog_profile, detector_id, detector, theta_obs_deg, overrides
     )
+    bins, brem_band = _sweep_energy_bins(scan, overrides)
+    grade, fwhm_deg = catalog.profile_mosaic_selections.get(spec.profile, (None, None))
+    policy = catalog.profile_cxr_grid_policy(catalog_profile)
     sweep = Sweep(
         material=spec.crystal_key,
         detector=resolved_detector,
         energy_bins=bins,
-        brem_band=brem_override is missing,
+        brem_band=brem_band,
         beam=beam,
         # The catalog speaks the flat geometry vocabulary, so the scan grid is
         # projected onto the target here rather than handed to Sweep's retired
@@ -380,9 +415,9 @@ def material_sweep(
         mosaic_fwhm_deg=fwhm_deg,
         n_electrons=scan.n_electrons,
         n_electrons_brem=scan.n_electrons_brem,
-        cxr_grid_policy=_profile_cxr_grid_policy(catalog_profile),
+        cxr_grid_policy=None if policy is None else dict(policy),
     )
-    numerics = resolve_numerics(_catalog(catalog_profile).profile_numerics(catalog_profile))
+    numerics = resolve_numerics(catalog.profile_numerics(catalog_profile))
     sweep = replace(
         sweep,
         **{key: numerics.effective[key] for key in CONVERGENCE_KEYS},

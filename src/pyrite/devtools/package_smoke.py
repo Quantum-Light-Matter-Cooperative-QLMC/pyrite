@@ -60,19 +60,21 @@ def _inspect_wheel(wheel: Path) -> None:
     assert metadata_name.startswith("pyrite_mc-")
     assert "Name: pyrite-mc" in metadata.splitlines()
     assert f"Version: {PROJECT_VERSION}" in metadata.splitlines()
-    assert "pyrite/__init__.py" in names
-    assert "pyrite/data/catalog/catalog.toml" in names
-    assert "pyrite/data/catalog/profiles/standard.toml" in names
-    assert "pyrite/apps/analysis_app.py" in names
-    assert "pyrite/apps/compare_app.py" in names
-    assert "pyrite/apps/pixel_app.py" in names
-    assert "pyrite/apps/_design.css" in names
-    assert "pyrite/apps/trace_app.py" in names
-    assert "pyrite/apps/validation_app.py" in names
-    assert "pyrite/apps/validation_defaults.json" in names
-    assert (
-        "pyrite/validation/reference_data/external_brem/v1/zhai_fig3b_25kev_1mm_brem.csv" in names
-    )
+    required = {
+        "pyrite/__init__.py",
+        "pyrite/data/catalog/catalog.toml",
+        "pyrite/data/catalog/profiles/standard.toml",
+        "pyrite/cli/tui/workspace.tcss",
+        "pyrite/apps/analysis_app.py",
+        "pyrite/apps/compare_app.py",
+        "pyrite/apps/pixel_app.py",
+        "pyrite/apps/_design.css",
+        "pyrite/apps/trace_app.py",
+        "pyrite/apps/validation_app.py",
+        "pyrite/apps/validation_defaults.json",
+        "pyrite/validation/reference_data/external_brem/v1/zhai_fig3b_25kev_1mm_brem.csv",
+    }
+    assert required <= names, f"missing wheel contents: {sorted(required - names)}"
     assert "pyrite = pyrite.cli:main" in entry_points
     assert "pyrite-dev = pyrite._dev:main" in entry_points
     extras = {
@@ -129,6 +131,8 @@ def _probe_install(source: Path, root: Path, label: str) -> None:
     env_home.mkdir()
     _run(pyrite, "--help", cwd=root)
     _run(pyrite, "run", "--help", cwd=root)
+    _run(pyrite, "tui", "--help", cwd=root)
+    _run_fails_with_hint(pyrite, "tui", cwd=root, hint="pyrite-mc[tui]")
     # Base install: app launches and plot backends must fail with an install hint.
     _run_fails_with_hint(
         pyrite, "app", "analysis", "launch", "--smoke", cwd=root, hint="pyrite-mc[apps]"
@@ -136,7 +140,8 @@ def _probe_install(source: Path, root: Path, label: str) -> None:
     _run_fails_with_hint(
         str(_python(venv)), "-c", "import pyrite.plots.mpl", cwd=root, hint="pyrite-mc[plots]"
     )
-    _pip(venv, "install", f"pyrite-mc[apps] @ {source.as_uri()}", cwd=root)
+    _pip(venv, "install", f"pyrite-mc[apps,tui] @ {source.as_uri()}", cwd=root)
+    _run(str(_python(venv)), "-c", "from pyrite.cli.tui.app import CampaignApp", cwd=root)
     _run(pyrite, "app", "analysis", "launch", "--smoke", cwd=root)
     _run(pyrite, "app", "pixels", "launch", "--smoke", cwd=root)
     _run(pyrite, "app", "compare", "launch", "--smoke", cwd=root)
