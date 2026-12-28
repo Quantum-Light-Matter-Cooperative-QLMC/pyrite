@@ -277,5 +277,6 @@ about:
     - docs/development/licenses/THIRD-PARTY-NOTICES.md
 
 extra:
-  # Local candidate only. Confirm public redistribution rights and maintainer consent first.
-  recipe-maintainers: []
+  recipe-maintainers:
+    - a-amador
+    - NFar20

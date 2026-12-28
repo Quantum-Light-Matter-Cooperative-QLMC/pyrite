@@ -231,11 +231,14 @@ pixi exec -c "file://$PWD/scratch/conda/channel" -c conda-forge \
   --spec "python=3.13" --spec pyrite-mc-ferrite pyrite doctor
 ```
 
-Before [staged-recipes submission](https://github.com/conda-forge/staged-recipes),
-collect each maintainer's consent and fill in `recipe-maintainers`. The empty
-lists deliberately fail lint. Land any missing dependencies first, including
-`pyrite-ferrite` before `pyrite-mc-ferrite`. Retest each candidate in a fresh
-output directory with only conda-forge as the upstream channel. Keep the
+Submit missing dependencies first, including `pyrite-ferrite` before
+`pyrite-mc-ferrite`. The temporary recipes need their own maintainers if
+submitted as new feedstocks. Retest each candidate in a fresh output
+directory with only conda-forge as the upstream channel.
+
+For each [staged-recipes pull request](https://github.com/conda-forge/staged-recipes/blob/main/.github/pull_request_template.md),
+include the redistribution permission and have each listed maintainer
+comment to confirm their willingness to maintain that feedstock. Keep the
 installation guide on published packages until channel installs pass.
 
 ### Zenodo authorship

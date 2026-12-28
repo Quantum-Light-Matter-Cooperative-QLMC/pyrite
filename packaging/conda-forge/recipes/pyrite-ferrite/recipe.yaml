@@ -74,5 +74,6 @@ about:
     - native/ferrite/LICENSE-*
 
 extra:
-  # Local candidate only. Confirm public redistribution rights and maintainer consent first.
-  recipe-maintainers: []
+  recipe-maintainers:
+    - a-amador
+    - NFar20
