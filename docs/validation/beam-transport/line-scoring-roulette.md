@@ -460,6 +460,25 @@ failed tail guards, these measurements support neither a performance gain
 nor a resolved-spectrum precision claim. They do not test automatic
 reflection selection.
 
+The eight pairs constrain mean yield more tightly than peak shape.
+For each observable, form the ratio of the roulette and analog means.
+Invert the paired t test on the eight differences between roulette and
+the candidate ratio times analog (seven degrees of freedom). The resulting
+90% Fieller intervals are pointwise diagnostics. Rare histories can
+invalidate the t approximation.
+
+| Native observable | Ratio of means | 90% interval |
+|---|---:|---:|
+| In-axis yield | 0.9981 | 0.9821–1.0085 |
+| Centroid | 1.0007 | 0.9977–1.0037 |
+| Peak height | 0.9952 | 0.9321–1.0604 |
+| FWHM | 1.0453 | 0.9332–1.1644 |
+
+On the common grid, the 90% t interval for the analog mean included
+zero in 19,546 of 41,038 supported bins and 31,495 of 74,364 weak bins.
+Those bins have no bounded ratio interval. The masks overlap, and the
+intervals give no simultaneous guarantee across bins.
+
 In 12.9% of the 41,038 supported bins, one seed supplied over 90% of
 the analog signal. To check sensitivity, omit each seed pair in turn
 and recompute each arm's sample variance and mean wall time from the
@@ -500,6 +519,14 @@ reproduced their stored spectra. The width-weighted yield changed by
 at most 0.045%, despite peak changes up to 2.13%.
 FP32 also limited the width measurement.
 
+Omitting the pilot leaves 15 paired block integrals per seed. The
+roulette-to-analog yield ratios all lie within 0.05% of one. Using the
+paired interval above, conditional on the pilot, gives 0.9964–1.0051
+for 138501 and 0.9971–1.0035 for 190002. The intervals for 138502
+and 190001 are unbounded. One block supplied 87% and 73% of their
+respective analog yields. This comparison uses in-axis integrals of
+the saved spectra, with no wall-time scaling.
+
 Replaying both saved mass vectors and every draw from 17931 gave
 $\mathrm{VOV}+1/N$ of 0.309 and 0.982 by seed, for both analog and
 roulette to three decimals. The limit is 0.01. Job 23417 preserved
@@ -532,6 +559,14 @@ mass RSE both rounded to 25.03%. Analog and realized weighted scores
 both gave $\mathrm{VOV}+1/N$ of 0.218 against a limit of 0.01.
 The run ended before the weighted spectral reduction.
 
+Job 26040 at `a62b19ed8a0e` screened seed 14 on the Radeon 8060S in
+FP64. The same 26,276 reflections gave 331,326 nodes, again reaching
+966,200 eV with a warning (upper bound 0.000300). The 991 s screen
+kept 119 of 256 primaries and 49.43% of the segment rows. Analog and
+combined mass RSE both rounded to 27.27%. Analog and realized weighted
+VOV plus $1/N$ were 0.44252 and 0.44222. Both failed. The screen
+timings on different seeds and devices are separate diagnostics.
+
 To test how often the monitor stops before sampling a rare history,
 supply one nonnegative whole-profile mass per primary. Use a raw NPY
 vector, a screen NPZ with `mass` or a timed pair NPZ with `primary_mass`.
@@ -557,6 +592,24 @@ pixi run --locked python checks/line_roulette_stopping_1534.py \
   primary-screen-mass.npy --pilot 4096 --keep 0.05 --floor 0.02 \
   --minimum 4096 --maximum 65536
 ```
+
+Job 26045 at `a62b19ed8a0e` replayed each population 512 times.
+Neither monitor converged in any trial. Each estimate used all 65,536
+histories and failed the variance-of-variance test on its scored masses.
+Changing the minimum from 4096 to 100 on the same draws gave the same
+stopping counts and errors. These are capped trials, unlike the
+converged groups below.
+
+| Source seed | Largest mass share | Trials missing the maximum | Relative RMSE, analog / roulette | Within 1.96 SE, each arm |
+|---|---:|---:|---:|---:|
+| 138501 | 22.0% | 187 | 32.80% / 32.81% | 456 |
+| 138502 | 86.1% | 174 | 82.03% / 82.03% | 338 |
+
+For 65,536 draws with replacement from 65,536 entries, the probability
+of missing the unique maximum is $(1-1/65536)^{65536}$, or 36.8%.
+Even at that fixed count, the exact analog RSE under each empirical
+distribution is 33.2% and 86.5% respectively, calculated as the
+population standard deviation divided by the mean and by $\sqrt{65536}$.
 
 A two-point control isolates the failure mode. Give 511 entries mass 1
 and one entry mass 513. The mean is 2. Before seeing the rare entry,
@@ -589,6 +642,19 @@ variance-of-variance threshold including $1/N$, even though the analog
 guards passed. For MoS₂ the root mean square predicted standard error
 was 4.89% of the reference for each converged group. One roulette trial
 reached the cap without converging.
+
+Job 26049 at `a62b19ed8a0e` repeated the 5 MeV test on each MoS₂
+population. The seed 13 results at 8192 histories reproduced job
+25586. For seed 14, neither arm converged in any trial by 8192.
+Both arms had 4.84% relative RMSE at the cap, but every scored
+sample failed the variance-of-variance test.
+
+With `--maximum 65536`, all 512 trials on each population converged
+in both arms. Median stopping counts were 6872 for seed 13 and 12,177
+for seed 14. Relative RMSE was 4.83% / 4.82% and 3.92% / 3.93%
+respectively. Changing the cap changes how many draws the generator
+consumes per trial. The arms are paired within each cap, and the
+two caps use different sequences of trials.
 
 For h-BN, one primary carried 99.61% of the input mass. At each minimum
 the only converged pair missed it entirely. The other 511 pairs reached
@@ -648,10 +714,10 @@ including the 823-history prefix and all 95,592 selected reflections.
 
 Job 25636 saved the last of 16 mass audits before running out of GPU
 memory during diffracted bremsstrahlung (DBR) scoring. Job 25717
-replayed the selection and all 16 audits. Computing the DBR depth
-weights in batches of four whole electrons, still normalized to 2048
-incident primaries, let the screen finish. The kinematic ceiling has
-no measured-bandwidth audit.
+replayed the selection and all 16 audits. The screen finished after
+splitting the DBR depth calculation into up to four batches per block.
+Each batch kept whole electrons and used the full 2048-primary
+normalization. The kinematic ceiling has no measured-bandwidth audit.
 
 The sum of absolute changes in primary mass was $5.25 \times 10^{-9}$
 of the original total mass. All keep probabilities and decisions

@@ -590,22 +590,55 @@ variables. Submit each independent seed separately. The wrapper takes
 Each pair uses the same seed and fixed history counts, warms both arms on
 16 histories per arm, and alternates timed arm order by seed offset.
 Set `PROBE_WARMUP_HISTORIES` to override the warm-up count.
+The discarded warm-up uses the next seed offset by default. Set
+`PROBE_WARMUP_OFFSET` to choose a different fixed warm-up when its
+measured bandwidth fails the truncation check. The measured case
+retains the requested seed, grid policy and tolerances.
 
 The JSON records synchronized whole-case and selected-production times,
 including the roulette screen, plus selection digests, continuum share
 agreement, mass diagnostics and in-axis yield, centroid, peak and FWHM.
 It reports q50 and q95 absolute bin differences relative to the analog
-peak when the grids agree. Both timings have a corresponding whole-profile
-mass FOM based on the estimated analog variance and additional conditional
-roulette variance, reported when the selection, prefix, grid and continuum
-share match. Use the saved NPZ spectra across independent seeds to assess
-resolved-spectrum statistical agreement.
+peak for both the returned spectrum and CXR alone. The whole-profile FOM
+uses the estimated analog variance and the additional conditional roulette
+variance. It requires positive finite times and RSEs, converged selections,
+matching reflection sets, prefixes, grids, continuum shares, continuum,
+characteristic lines and diffracted bremsstrahlung (DBR). The selected CXR
+and DBR components must sum to the returned spectrum in each arm.
+Check the per-arm grid audits and heavy-tail guards separately.
+
+Each completed arm updates the JSON and NPZ outside its timed interval.
+The JSON includes the archive digest. The NPZ stores the primary masses,
+rows, probabilities and draws from the roulette arm. To compare independent
+pairs on predefined common bin edges in eV, run these on the CPU with
+distinct output stems.
+
+```bash
+probe=checks/line_roulette_selection_1295.py
+pixi run --locked python "$probe" replicates edges.npy combined pair-2 pair-3
+pixi run --locked python "$probe" replicates-cxr edges.npy cxr pair-2 pair-3
+```
+
+Both reports include the complete wall cost. The second measures CXR
+before adding DBR, so a common DBR peak cannot mask a missed CXR line.
+It requires separate components. Older combined-only archives still
+support `replicates`. Keep device, precision, code, profiling mode and
+resolved case settings fixed across seeds. A two-pair variance estimate
+has only one degree of freedom.
+
+For each native observable, `ratio_ci90` gives the paired 90% Fieller
+interval for the ratio of means (roulette over analog). A null interval
+means the ratio has no finite bounds. An unavailable observable, such as
+width without two half-height crossings, has no summary.
+`unbounded_ratio_bins_90` counts bins whose analog mean lies within one
+90% t interval half-width of zero. The supported and weak masks overlap.
+These intervals describe individual observables. Inspect the tail guards
+before interpreting them.
 
 Set `PROBE_PROFILE_PRODUCTION=1` on CUDA for a diagnostic pair. The record
 adds CUDA-event times and call and line counts for the mass screen and
 bin reducers. Fourier and near/far entries can be nested within a
-segmented reduction and should not be added to its total. The NPZ also
-stores frozen per-primary masses and row counts. The JSON ranks a sweep
+segmented reduction and should not be added to its total. The JSON ranks a sweep
 over pilot sizes and probability settings under a free-screen, row-linear
 cost model. To time a candidate, set `PROBE_PILOT_HISTORIES` along with
 `ARM`. The default pilot is 128 histories.

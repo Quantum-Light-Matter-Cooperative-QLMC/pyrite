@@ -5,6 +5,7 @@ Usage:
   line_roulette_selection_1295.py production MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py reducers MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py replicates EDGES.npy OUT_STEM PAIR_STEM PAIR_STEM ...
+  line_roulette_selection_1295.py replicates-cxr EDGES.npy OUT_STEM PAIR_STEM PAIR_STEM ...
   line_roulette_selection_1295.py predict OUT_STEM.npz [KEEP:FLOOR ...]
   line_roulette_selection_1295.py table OUT_DIR
 
@@ -54,11 +55,16 @@ width-weighted relative L1. Repeated seeds measure timing spread only.
 CPU postprocessing via ``replicates`` takes completed production pairs and
 predeclared energy edges (eV) inside every grid. Exact bin overlap preserves
 mass within the chosen window. JSON records excluded mass per seed and arm.
+Use ``replicates-cxr`` for the selected lines before adding common diffracted
+bremsstrahlung (DBR). Both reports charge DBR to the whole-case cost.
+Legacy archives without separate components support only ``replicates``.
 Finer bins cannot recover unresolved peaks.
 Native-grid yield, centroid, highest peak position, height and FWHM use
 full spectra before cropping. Deltas are roulette minus analog, with SE
 across paired seeds. Missing crossings leave width unavailable. The highest
 peak can switch families. Inspect its energy before comparing heights.
+Native roulette/analog ratios use paired 90% Fieller intervals. These are
+pointwise diagnostics. An unresolved analog mean precludes a bounded ratio.
 JSON gives #879 RSE quantiles on bins >=1e-3 of the analog mean peak and
 weak-bin errors of the paired mean. NPZ stores per-bin mean density, sample
 variance across seeds, paired difference and its SE, and analog/roulette
@@ -79,6 +85,7 @@ import time
 import traceback
 from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -153,13 +160,27 @@ def _leftover_probe(stack, active):
 
 
 def _run_production_arm(case, *, profile=False, frozen=None):
-    from pyrite.montecarlo.runner import cxr_grid, reflection_cutoff
+    from pyrite.montecarlo.runner import cxr_grid, diffracted_brem, reflection_cutoff
     from pyrite.montecarlo.runner.scheduling import run_cases
 
     phase = {}
     timing = []
     screen = None
     in_production = False
+    components = {}
+    original_cxr = reflection_cutoff.selected_batch_spectrum
+    original_dbr = diffracted_brem.case_diffracted_brem
+
+    def capture_cxr(*args, **kwargs):
+        # Capture the final batch even for single-pass analog selection or a
+        # grid retry. Subtracting DBR from the total can lose weak CXR lines.
+        result = original_cxr(*args, **kwargs)
+        components["spec_cxr"] = result[0]
+        return result
+
+    def capture_dbr(*args, **kwargs):
+        components["spec_dbr"] = original_dbr(*args, **kwargs)
+        return components["spec_dbr"]
 
     def measured(name, fn):
         def call(*args, **kwargs):
@@ -187,6 +208,8 @@ def _run_production_arm(case, *, profile=False, frozen=None):
         for metric, name in routes.items():
             fn = getattr(reflection_cutoff, name)
             stack.enter_context(patch.object(reflection_cutoff, name, measured(metric, fn)))
+        stack.enter_context(patch.object(reflection_cutoff, "selected_batch_spectrum", capture_cxr))
+        stack.enter_context(patch.object(diffracted_brem, "case_diffracted_brem", capture_dbr))
         # Both arms must resolve the grid from their own transport, even if
         # their policy and seed produce the same grid cache key.
         stack.enter_context(patch.object(cxr_grid, "cached_coordinates", return_value=None))
@@ -213,7 +236,7 @@ def _run_production_arm(case, *, profile=False, frozen=None):
         }
     if finish_profile is not None:
         arm["production_profile"] = finish_profile()
-    return outputs[0], arm
+    return {**outputs[0], **components}, arm
 
 
 def _profile_production(stack, active):
@@ -303,55 +326,78 @@ def _production_spectrum_metrics(energy, density):
     )
 
 
+def _components_match(output):
+    cxr, dbr, total = (output[key] for key in ("spec_cxr", "spec_dbr", "spec"))
+    return (
+        cxr.shape == dbr.shape == total.shape == output["E_grid"].shape
+        and np.isfinite(total).all()
+        and np.array_equal(cxr + dbr, total)
+    )
+
+
+def _selection_converged(selection):
+    radiators = selection.get("radiators")
+    return bool(radiators) and all(r["converged"] for r in radiators)
+
+
 def _production_pair_summary(outputs, arms):
     analog, roulette = (outputs[name] for name in ("analog", "roulette"))
     left, right = analog["reflection_selection"], roulette["reflection_selection"]
     digests_match = [r["selected_set_sha256"] for r in left["radiators"]] == [
         r["selected_set_sha256"] for r in right["radiators"]
     ]
+    converged = _selection_converged(left) and _selection_converged(right)
     energy = analog["E_grid"]
     grid_matches = np.array_equal(energy, roulette["E_grid"])
     prefix_matches = left.get("selection_histories") == right.get("selection_histories")
     continuum_matches = analog.get("brem_lattice_share") == roulette.get("brem_lattice_share")
-    before, after = analog["spec"], roulette["spec"]
+    components_match = all(_components_match(output) for output in (analog, roulette))
     unchanged = {
-        key: np.array_equal(analog[key], roulette[key])
-        for key in ("E_grid_brem", "brem_wide", "brem", "spec_characteristic")
+        key: np.array_equal(analog[key], roulette[key]) and bool(np.isfinite(analog[key]).all())
+        for key in ("E_grid_brem", "brem_wide", "brem", "spec_characteristic", "spec_dbr")
     }
-    spectrum_errors = None
-    peak = float(np.max(np.abs(before)))
-    errors = None
-    if grid_matches and peak > 0 and np.isfinite(before).all() and np.isfinite(after).all():
-        spectrum_errors = _spectrum_errors(analog, roulette)
-        errors = np.quantile(np.abs(after - before) / peak, [0.5, 0.95]).tolist()
+    spectrum_errors = cxr_errors = None
+    if grid_matches and components_match:
+        if np.any(analog["spec"]):
+            spectrum_errors = _spectrum_errors(analog, roulette)
+        if np.any(analog["spec_cxr"]):
+            cxr_errors = _spectrum_errors(analog, roulette, component="spec_cxr")
 
     stats = roulette["line_roulette"]
     analog_rse, combined_rse = (stats[key] for key in ("mass_rse_analog", "mass_rse_combined"))
     analog_s = arms["analog"].get("analog_scoring_s")
     roulette_s = arms["roulette"].get("roulette_scoring_with_screen_s")
+    times = (analog_s, roulette_s, arms["analog"]["wall_s"], arms["roulette"]["wall_s"])
     production_fom = whole_case_fom = None
     if (
         digests_match
+        and converged
         and grid_matches
         and prefix_matches
         and continuum_matches
         and all(unchanged.values())
         and spectrum_errors is not None
-        and analog_s
-        and roulette_s
-        and combined_rse
+        and cxr_errors is not None
+        and all(
+            x is not None and np.isfinite(x) and x > 0 for x in (*times, analog_rse, combined_rse)
+        )
     ):
         variance_ratio = (analog_rse / combined_rse) ** 2
         production_fom = variance_ratio * analog_s / roulette_s
         whole_case_fom = variance_ratio * arms["analog"]["wall_s"] / arms["roulette"]["wall_s"]
     return dict(
         selected_sets_match=digests_match,
+        selection_converged=converged,
         selection_prefix_matches=prefix_matches,
         grid_matches=grid_matches,
         continuum_share_matches=continuum_matches,
         unchanged_arrays=unchanged,
+        components_match=components_match,
         spectrum_errors=spectrum_errors,
-        peak_scaled_absolute_bin_error_q50_q95=errors,
+        cxr_spectrum_errors=cxr_errors,
+        peak_scaled_absolute_bin_error_q50_q95=(
+            spectrum_errors["peak_scaled_q50_q95"] if spectrum_errors else None
+        ),
         whole_profile_mass_production_fom=production_fom,
         whole_profile_mass_whole_case_fom=whole_case_fom,
     )
@@ -371,8 +417,12 @@ def _logged_arm(case, phase, arm, **kwargs):
 
 def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     """Time the current runner's paired fixed-count production arms."""
-    from pyrite._backend import _to_cpu
+    from pyrite._backend import BACKEND, REAL, _to_cpu
     from pyrite._line_roulette import LineRoulette
+    from pyrite._util.hashing import file_sha256
+    from pyrite._util.io import atomic_write_text
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.montecarlo.runner.case_tables import case_table_markers
 
     n, offset = int(histories), int(seed)
     policy = LineRoulette(
@@ -384,7 +434,9 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
     case = _production_pair_case(*args, n, offset)
     warmup = int(os.environ.get("PROBE_WARMUP_HISTORIES", "16"))
     if warmup:
-        starter = _production_pair_case(*args, warmup, offset + 1)
+        starter = _production_pair_case(
+            *args, warmup, int(os.environ.get("PROBE_WARMUP_OFFSET", offset + 1))
+        )
         _logged_arm(starter, "warmup", "analog")
         _logged_arm({**starter, "line_roulette": policy}, "warmup", "roulette")
     cases = {"analog": case, "roulette": {**case, "line_roulette": policy}}
@@ -393,7 +445,13 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
         issue=1439,
         code_sha=os.environ.get("PROBE_SHA"),
         profile=os.environ["PROFILE"],
-        backend=os.environ.get("PYRITE_MC_BACKEND"),
+        backend=BACKEND.name,
+        device=BACKEND.device.name,
+        real_dtype=np.dtype(REAL).name,
+        # Compare the resolved fixture and its tables across seeds. This key
+        # is for grouping repetitions only, never for reusing a score.
+        workload_key=case_content_key(dict(case, seed=0), xsgen_tables=case_table_markers(case)),
+        grid_policy=case.get("line_grid_policy"),
         material=material,
         E0_keV=args[1],
         tilt_deg=args[2],
@@ -401,53 +459,71 @@ def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
         seed=case["seed"],
         seed_offset=offset,
         warmup_histories_per_arm=warmup,
+        warmup_seed=starter["seed"] if warmup else None,
         order=order,
         policy=policy,
         arms={},
     )
     stem = Path(out_stem)
     outputs = {}
-    arrays = {}
+    arrays = {"seed": case["seed"]}
     frozen = {}
     profile = os.environ.get("PROBE_PROFILE_PRODUCTION") == "1"
     for name in order:
-        output, timing = _logged_arm(
-            cases[name], "timed", name, profile=profile, frozen=frozen if profile else None
-        )
-        for key in ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide", "brem"):
+        output, timing = _logged_arm(cases[name], "timed", name, profile=profile, frozen=frozen)
+        for key in (
+            "E_grid",
+            "spec",
+            "spec_cxr",
+            "spec_dbr",
+            "spec_characteristic",
+            "E_grid_brem",
+            "brem_wide",
+            "brem",
+        ):
             output[key] = np.asarray(_to_cpu(output[key]))
             arrays[f"{name}_{key}"] = output[key]
         outputs[name] = output
         record["arms"][name] = {
             **timing,
             **_production_spectrum_metrics(output["E_grid"], output["spec"]),
+            "cxr": _production_spectrum_metrics(output["E_grid"], output["spec_cxr"]),
+            "grid_audit": (output.get("line_grid_resolved") or {}).get("truncation_audit"),
             "selection": output["reflection_selection"],
             "roulette": output.get("line_roulette"),
             "n_segments": output.get("n_segments"),
         }
-        np.savez(stem.with_suffix(".npz"), **arrays)
-        stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+        # Publish each completed arm outside the timer. An interrupted second
+        # write must leave either the first archive or a detectable mismatch.
+        temporary = stem.with_suffix(".pending.npz")
+        archive = stem.with_suffix(".npz")
+        np.savez(temporary, **arrays, **frozen)
+        temporary.replace(archive)
+        record["spectra_sha256"] = file_sha256(archive)
+        atomic_write_text(
+            stem.with_suffix(".json"), json.dumps(record, indent=2, default=str) + "\n"
+        )
     record["comparison"] = _production_pair_summary(outputs, record["arms"])
-    if frozen:
-        np.savez(stem.with_suffix(".npz"), **arrays, **frozen)
+    if profile and frozen:
         record["frozen_policy_sweep"] = _frozen_policy_sweep(
             frozen["primary_mass"], frozen["primary_rows"], case["seed"]
         )
-    stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+    atomic_write_text(stem.with_suffix(".json"), json.dumps(record, indent=2, default=str) + "\n")
 
 
-def _spectrum_errors(reference, current):
+def _spectrum_errors(reference, current, *, component="spec"):
     from pyrite._grid_semantics import node_bin_edges_and_widths
 
-    magnitude = np.abs(reference["spec"])
+    magnitude = np.abs(reference[component])
     peak = magnitude.max()
     if not peak > 0:
         raise ValueError("empty reference spectrum")
     _, widths = node_bin_edges_and_widths(reference["E_grid"])
-    delta = np.abs(reference["spec"] - current["spec"])
+    delta = np.abs(reference[component] - current[component])
     weak = (magnitude >= 1e-6 * peak) & (magnitude < 1e-2 * peak)
     errors = delta[weak] / magnitude[weak]
     return dict(
+        peak_scaled_q50_q95=np.quantile(delta / peak, [0.5, 0.95]).tolist(),
         peak_scaled_max=float(delta.max() / peak),
         relative_l1=float((delta @ widths) / (magnitude @ widths)),
         weak_bins=int(errors.size),
@@ -542,19 +618,36 @@ def reducers(material, e0_kev, tilt_deg, histories, seed, out_stem):
     path.write_text(json.dumps(record, indent=2, default=str) + "\n")
 
 
-def _paired_densities(stem, edges):
+def _paired_densities(stem, edges, *, component="spec", seed=None):
     from pyrite._grid_semantics import node_bin_edges_and_widths
     from pyrite.results.spectral_support import rebin_bin_means
 
     with np.load(stem.with_suffix(".npz")) as data:
-        for key in ("E_grid", "E_grid_brem", "brem", "brem_wide", "spec_characteristic"):
-            if not np.array_equal(data["analog_" + key], data["roulette_" + key]):
+        if seed is not None and ("seed" not in data or data["seed"].item() != seed):
+            raise ValueError(f"{stem}: spectrum archive seed mismatch")
+        fixed = ["E_grid", "E_grid_brem", "brem", "brem_wide", "spec_characteristic"]
+        split = any(k.endswith(("_spec_cxr", "_spec_dbr")) for k in data.files)
+        if split:
+            fixed.append("spec_dbr")
+        if split or component == "spec_cxr":
+            for name in ("analog", "roulette"):
+                if not all(f"{name}_{key}" in data for key in ("spec_cxr", "spec_dbr")):
+                    raise ValueError(f"{stem}: need separate CXR and DBR spectra")
+        for key in fixed:
+            a = data["analog_" + key]
+            if not np.isfinite(a).all() or not np.array_equal(a, data["roulette_" + key]):
                 raise ValueError(f"{stem}: within-pair mismatch in {key}")
         source, _ = node_bin_edges_and_widths(data["analog_E_grid"])
         densities, excluded, metrics = {}, {}, {}
         for name in ("analog", "roulette"):
-            density = data[name + "_spec"]
-            metrics[name] = _production_spectrum_metrics(data[name + "_E_grid"], density)
+            keys = ["E_grid", "spec", "spec_cxr", "spec_dbr"] if split else ["E_grid", "spec"]
+            values = {key: data[f"{name}_{key}"] for key in keys}
+            if split and not _components_match(values):
+                raise ValueError(f"{stem}: {name} components do not sum to the production spectrum")
+            density = values[component]
+            if not np.isfinite(density).all():
+                raise ValueError(f"{stem}: nonfinite {name} spectrum")
+            metrics[name] = _production_spectrum_metrics(values["E_grid"], density)
             bins = rebin_bin_means(source, density, edges, boundary="raise")
             densities[name] = bins.mass / np.diff(edges)
             excluded[name] = dict(below=bins.below, above=bins.above)
@@ -563,6 +656,11 @@ def _paired_densities(stem, edges):
 
 def _native_summary(metrics, wall):
     """Compare nonlinear observables before cropping or rebinning each seed."""
+    # Reuse the paired interval only. The cone check's equivalence margin
+    # does not apply to spectral features.
+    paired = runpy.run_path(str(Path(__file__).with_name("detector_cone_acceptance_379.py")))[
+        "paired_equivalence"
+    ]
     summary = {}
     for key in metrics[0]["analog"]:
         values = np.array(
@@ -576,14 +674,27 @@ def _native_summary(metrics, wall):
         analog, roulette = values
         delta = roulette - analog
         cost = roulette.var(ddof=1) * wall["roulette"]
+        interval = paired(analog, roulette)
         summary[key] = dict(
             analog_mean=float(analog.mean()),
             roulette_mean=float(roulette.mean()),
             paired_mean_delta=float(delta.mean()),
             paired_se=float(delta.std(ddof=1) / np.sqrt(delta.size)),
+            ratio_ci90=interval["ratio_ci90"] if interval else None,
             equal_wall_fom=float(analog.var(ddof=1) * wall["analog"] / cost) if cost > 0 else None,
         )
     return summary
+
+
+def _unbounded_ratios(reference, variance, n, support, weak):
+    """Count bins where the analog t interval includes zero (Fieller denominator)."""
+    from scipy.stats import t
+
+    unresolved = reference <= t.ppf(0.95, n - 1) * np.sqrt(variance / n)
+    return dict(
+        supported=int(np.count_nonzero(unresolved & (reference >= support * reference.max()))),
+        weak=int(np.count_nonzero(unresolved & weak)),
+    )
 
 
 def _pair_workload(record):
@@ -627,17 +738,31 @@ def _pair_workload(record):
     route = arms["analog"]["leftover_reduction"]
     for name in ("analog", "roulette"):
         arm = arms[name]
+        # Legacy reports could include a positive FOM after a failed selection.
+        if not _selection_converged(arm["selection"]):
+            raise ValueError("need converged reflection selections in both arms")
         if arm["leftover_reduction"] != route or (arm["leftover_overrides"] > 0) != (
             route == "pairs"
         ):
             raise ValueError("inconsistent reducer routes")
         if not np.isfinite(arm["wall_s"]) or arm["wall_s"] <= 0:
             raise ValueError("need positive finite whole-case wall times")
-    return dict(workload, leftover_reduction=route)
+    # Old combined-only pairs lack device and case metadata. Never mix them
+    # with the new captures or pool different precision settings.
+    for key in ("workload_key", "device", "real_dtype"):
+        if key in record:
+            workload[key] = record[key]
+    return dict(
+        workload,
+        leftover_reduction=route,
+        profiled=any("production_profile" in arm for arm in arms.values()),
+    )
 
 
-def replicates(edges_npy, out_stem, *stems):
+def replicates(edges_npy, out_stem, *stems, component="spec"):
     """Compare independent fixed-N pairs on prescribed bins, preserving seed pairing."""
+    from pyrite._util.hashing import file_sha256
+
     analysis = runpy.run_path(str(Path(__file__).with_name("roulette879_analysis.py")))
     edges = np.load(edges_npy)
     paths = [Path(s) for s in stems]
@@ -651,7 +776,16 @@ def replicates(edges_npy, out_stem, *stems):
     workload = _pair_workload(records[0])
     if any(_pair_workload(r) != workload for r in records[1:]):
         raise ValueError("mismatched fixed-N workload")
-    pairs, excluded, metrics = zip(*(_paired_densities(s, edges) for s in paths), strict=True)
+
+    def read_pair(path, record):
+        digest = record.get("spectra_sha256")
+        if digest is not None and file_sha256(path.with_suffix(".npz")) != digest:
+            raise ValueError(f"{path}: spectrum archive digest mismatch")
+        seed = record["seed"] if digest is not None else None
+        return _paired_densities(path, edges, component=component, seed=seed)
+
+    captures = [read_pair(s, r) for s, r in zip(paths, records, strict=True)]
+    pairs, excluded, metrics = zip(*captures, strict=True)
     reference = np.mean([p["analog"] for p in pairs], axis=0)
     if not reference.max() > 0:
         raise ValueError("empty analog reference")
@@ -659,6 +793,7 @@ def replicates(edges_npy, out_stem, *stems):
     tails = [r["arms"]["roulette"]["whole_profile_mass_diagnostics"] for r in records]
     report = dict(
         workload=workload,
+        component=component,
         seeds=seeds,
         independent_batches=len(seeds),
         excluded_mass_by_seed=excluded,
@@ -693,6 +828,13 @@ def replicates(edges_npy, out_stem, *stems):
     arrays["paired_se"] = delta.std(axis=0, ddof=1) / np.sqrt(len(seeds))
     errors = np.abs(arrays["paired_mean_delta"][weak]) / reference[weak]
     report.update(
+        unbounded_ratio_bins_90=_unbounded_ratios(
+            reference,
+            arrays["analog_variance"],
+            len(seeds),
+            report["analog"]["support_peak_fraction"],
+            weak,
+        ),
         weak_bins=int(errors.size),
         weak_relative_max=float(errors.max()) if errors.size else None,
         weak_relative_q95=float(np.quantile(errors, 0.95)) if errors.size else None,
@@ -1050,6 +1192,7 @@ if __name__ == "__main__":
         "production": production,
         "reducers": reducers,
         "replicates": replicates,
+        "replicates-cxr": partial(replicates, component="spec_cxr"),
         "predict": predict_cli,
         "table": table,
     }.get(command, lambda *_: sys.exit(__doc__))(*rest)
