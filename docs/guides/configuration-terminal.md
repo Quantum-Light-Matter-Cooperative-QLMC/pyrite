@@ -4,9 +4,8 @@ Use `pyrite tui` to choose a saved profile, change a sweep or its instruments,
 and review a local run. **Saving and running are separate actions.** Browsing
 and editing need no simulation or data download.
 
-Install the `tui` extra in the environment that provides `pyrite`, for example
-with `python -m pip install "pyrite-mc[tui]"`. The editor is tested with
-Textual 8.2.8. From a development checkout, use
+Every [PyRITE install](getting-started.md#install-pyrite-on-cpu) includes the
+editor. From a development checkout, use
 `pixi run --locked pyrite tui quickstart`.
 
 <!-- verify: skip (interactive terminal session) -->

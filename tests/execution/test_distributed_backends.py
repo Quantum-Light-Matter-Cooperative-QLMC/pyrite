@@ -87,6 +87,20 @@ def test_dask_profile_factory_and_optional_dependency(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("missing", ["distributed", "dask_jobqueue"])
+def test_missing_dask_dependency_names_the_install_command(tmp_path, monkeypatch, missing):
+    if missing == "dask_jobqueue":
+        # Reach the SLURM import even in an environment without distributed.
+        client = types.SimpleNamespace(Client=None, LocalCluster=None)
+        monkeypatch.setitem(sys.modules, "distributed", client)
+    monkeypatch.setitem(sys.modules, missing, None)
+    executor = DaskExecutor(
+        CaseArtifactStore(tmp_path), lambda _: KEY, config=DaskConfig(cluster="slurm")
+    )
+    with pytest.raises(RuntimeError, match=r'pip install "pyrite-mc\[dask\]"'):
+        executor._open_client()
+
+
 @pytest.mark.parametrize(
     "bad,message",
     [

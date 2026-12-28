@@ -1,1 +1,1 @@
-"""Optional terminal editor for PyRITE campaign configuration."""
+"""Terminal editor for PyRITE campaign configuration."""

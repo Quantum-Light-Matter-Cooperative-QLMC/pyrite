@@ -22,8 +22,8 @@ Usage: pyrite tui [OPTIONS] [PROFILE]
   leave the editor and run in the foreground with normal progress and checkpoint
   handling. No simulation starts while browsing.
 
-  Install with `pip install "pyrite-mc[tui]"`. Scripts can use `pyrite profile`, `pyrite
-  detector` and `pyrite run` directly.
+  Requires an interactive terminal. Scripts can use `pyrite profile`, `pyrite detector`
+  and `pyrite run` directly.
 
   Examples:
     pyrite tui quickstart

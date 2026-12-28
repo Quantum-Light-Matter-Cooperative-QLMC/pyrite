@@ -1,4 +1,4 @@
-"""Install hints for optional runtime extras (``pyrite-mc[plots]``, ``pyrite-mc[apps]``).
+"""Install hints for optional runtime extras.
 
 Availability is probed with :func:`importlib.util.find_spec`, which never imports
 the dependency, so callers can check before paying an import or spawning marimo.
@@ -15,20 +15,27 @@ _PLOTS_MODULES = (
     "imageio_ffmpeg",
 )
 EXTRA_MODULES: dict[str, tuple[str, ...]] = {
-    "tui": ("textual",),
     "plots": _PLOTS_MODULES,
     "apps": ("marimo", "anywidget", *_PLOTS_MODULES),
+    "optimization": ("optuna",),
 }
 
 
-#: Extras a development checkout gets from a dedicated pixi environment; every
-#: other extra is already in the ``default`` environment.
+#: Accelerator extras with dedicated Pixi environments.
 _EXTRA_ENVIRONMENTS = {"nvidia": "nvidia", "amd": "amd", "intel": "intel"}
 
 
 def checkout_environment(extra: str) -> str:
     """The pixi environment of a development checkout that provides ``extra``."""
     return _EXTRA_ENVIRONMENTS.get(extra, "default")
+
+
+def install_hint(extra: str) -> str:
+    """Give shell-safe install commands for a release and a checkout."""
+    return (
+        f'Install with `pip install "pyrite-mc[{extra}]"` or, in a checkout, '
+        f"`pixi install -e {checkout_environment(extra)}`."
+    )
 
 
 class MissingExtraError(ImportError):
@@ -40,8 +47,7 @@ class MissingExtraError(ImportError):
         self.missing = missing
         super().__init__(
             f"{feature} requires the optional '{extra}' extra (missing: {', '.join(missing)}). "
-            f'Install with `pip install "pyrite-mc[{extra}]"` or, in a checkout, '
-            f"`pixi install -e {checkout_environment(extra)}`."
+            f"{install_hint(extra)}"
         )
 
 

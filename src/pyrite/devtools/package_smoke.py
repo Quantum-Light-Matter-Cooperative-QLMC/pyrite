@@ -86,14 +86,21 @@ def _inspect_wheel(wheel: Path) -> None:
     assert all(name.startswith(("pyrite/", "pyrite_mc-")) for name in names)
 
 
-def _pip(venv: Path, *args: str, cwd: Path) -> None:
-    _run(str(_python(venv)), "-m", "pip", "--disable-pip-version-check", *args, cwd=cwd)
+def _install(venv: Path, source: Path, *, extra: str = "") -> None:
+    suffix = f"[{extra}]" if extra else ""
+    if source.is_dir():
+        requirement = ("--editable", f"{source}{suffix}")
+    else:
+        requirement = (f"pyrite-mc{suffix} @ {source.as_uri()}",)
+    pip = (str(_python(venv)), "-m", "pip", "--disable-pip-version-check")
+    _run(*pip, "install", *requirement, cwd=venv.parent)
+    _run(*pip, "check", cwd=venv.parent)
 
 
 def _probe_install(source: Path, root: Path, label: str) -> None:
     venv = root / label
     _run(sys.executable, "-m", "venv", str(venv), cwd=root)
-    _pip(venv, "install", str(source), cwd=root)
+    _install(venv, source)
     _run(
         str(_python(venv)),
         "-c",
@@ -132,20 +139,36 @@ def _probe_install(source: Path, root: Path, label: str) -> None:
     _run(pyrite, "--help", cwd=root)
     _run(pyrite, "run", "--help", cwd=root)
     _run(pyrite, "tui", "--help", cwd=root)
-    _run_fails_with_hint(pyrite, "tui", cwd=root, hint="pyrite-mc[tui]")
-    # Base install: app launches and plot backends must fail with an install hint.
-    _run_fails_with_hint(
-        pyrite, "app", "analysis", "launch", "--smoke", cwd=root, hint="pyrite-mc[apps]"
+    _run(
+        str(_python(venv)),
+        "-c",
+        """\
+import asyncio
+from pyrite._catalog_layout import bundled_catalog
+from pyrite.cli.tui.app import CampaignApp
+
+async def check_editor():
+    app = CampaignApp(bundled_catalog(), "quickstart")
+    async with app.run_test():
+        assert app.home.selected() == "quickstart"
+
+asyncio.run(check_editor())
+""",
+        cwd=root,
     )
     _run_fails_with_hint(
         str(_python(venv)), "-c", "import pyrite.plots.mpl", cwd=root, hint="pyrite-mc[plots]"
     )
-    _pip(venv, "install", f"pyrite-mc[apps,tui] @ {source.as_uri()}", cwd=root)
-    _run(str(_python(venv)), "-c", "from pyrite.cli.tui.app import CampaignApp", cwd=root)
-    _run(pyrite, "app", "analysis", "launch", "--smoke", cwd=root)
-    _run(pyrite, "app", "pixels", "launch", "--smoke", cwd=root)
-    _run(pyrite, "app", "compare", "launch", "--smoke", cwd=root)
-    _run(pyrite, "app", "viewer", "launch", "--smoke", cwd=root)
+    # Exercise plots alone in the editable install. The wheel must get them through apps.
+    if source.is_dir():
+        _install(venv, source, extra="plots")
+        _run(str(_python(venv)), "-c", "import pyrite.plots.mpl, pyrite.plots.plotly", cwd=root)
+    _run_fails_with_hint(
+        pyrite, "app", "analysis", "launch", "--smoke", cwd=root, hint="pyrite-mc[apps]"
+    )
+    _install(venv, source, extra="apps")
+    for app in ("configuration", "analysis", "pixels", "compare", "viewer"):
+        _run(pyrite, "app", app, "launch", "--smoke", cwd=root)
     _run(
         str(_python(venv)),
         "-c",

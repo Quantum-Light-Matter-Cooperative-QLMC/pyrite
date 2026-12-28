@@ -1,6 +1,7 @@
 """Getting Started and How-to navigation contracts for issue #759."""
 
 import re
+import tomllib
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -33,6 +34,15 @@ def test_getting_started_is_a_single_top_level_page() -> None:
     assert "orphan: true" in example.read_text()
     assert "[Interactive Tutorials](../notebooks/index.md)" in howtos.read_text()
     assert (DOCS / "notebooks/index.md").is_file()  # #758 owns the notebooks.
+
+
+def test_installation_guide_lists_extras_that_add_dependencies() -> None:
+    manifest = tomllib.loads((DOCS.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = manifest["project"]["optional-dependencies"]
+    guide = (DOCS / "guides/getting-started.md").read_text(encoding="utf-8")
+    table = guide.partition("| Extra | Adds |")[2].partition("\n\n")[0]
+    listed = set(re.findall(r"^\| `([\w-]+)` \|", table, re.MULTILINE))
+    assert listed == {name for name, requirements in extras.items() if requirements}
 
 
 def test_learning_path_targets_exist_and_reference_is_canonical() -> None:

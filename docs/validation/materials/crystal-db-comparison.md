@@ -2,7 +2,7 @@
 
 ## Goal
 
-Guard the local crystal catalog against silent drift and transcription error by diffing each entry's **lattice geometry** against an authoritative external structure database. COD CIF records are fetched directly and parsed with [Gemmi](https://gemmi.readthedocs.io/en/stable/chemistry.html); Materials Project records use its supported [`mp-api`](https://docs.materialsproject.org/downloading-data/using-the-api/) client through the opt-in `external-db` extra.
+Guard the local crystal catalog against silent drift and transcription error by diffing each entry's **lattice geometry** against an authoritative external structure database. COD CIF records are fetched directly and parsed with [Gemmi](https://gemmi.readthedocs.io/en/stable/chemistry.html). The default Pixi environment includes the Materials Project [`mp-api`](https://docs.materialsproject.org/downloading-data/using-the-api/) client through the `oracle` dependency group.
 
 ## What is and isn't comparable
 
@@ -60,7 +60,7 @@ Implementation status: structure provenance, external identifiers, and cross-dat
   - `wse2`: pinned Schutte et al.'s 1987 single-crystal refinement, COD 9012193 (doi:10.1016/0022-4596(87)90057-0); local geometry already matched it.
   - `res2`: Lamfers et al.'s 1996 doubled-cell single-crystal refinement (doi:10.1016/0925-8388(96)02313-4) is more authoritative than the bundled MP relaxation, but neither COD nor another openly licensed source provides its full fractional basis. The local internally consistent MP structure is retained; mixing Lamfers lattice constants with MP coordinates would not reproduce either structure.
   - `gese2`: deferred at user request. Current MP data do not reproduce the historical experimental initial cell or its documented setting transform, so geometry validation fails. Local source remains Dittmar & Schaefer (1976), doi:10.1107/S0567740876008704.
-- **Regeneration.** `scripts/refresh_external_cif.py` re-fetches COD and rewrites the JSON. It resolves `MP_API_KEY` from a repository-local `.env` when no non-empty exported value exists; the exported value wins. MP lookups use `mp_api.client.MPRester.get_structure_by_material_id`, not `crystals.Crystal.from_mp`'s unsupported legacy REST-v2 endpoint. Install its optional client with `uv sync --extra external-db`; then run `PYRITE_ONLINE_TESTS=1 uv run --extra external-db pyrite-dev test tests/materials/test_crystal_external_db.py`. Missing keys skip MP-only online cases; configured-key query failures fail with an actionable diagnostic and the refresh script retains cached values.
+- **Regeneration.** `scripts/refresh_external_cif.py` re-fetches COD and rewrites the JSON. It resolves `MP_API_KEY` from a local `.env` when no non-empty exported value exists. MP lookups use `mp_api.client.MPRester.get_structure_by_material_id`. From a checkout, run `PYRITE_ONLINE_TESTS=1 pixi run --locked test tests/materials/test_crystal_external_db.py` for the live cross-check. Missing keys skip MP-only online cases. A failed query with a configured key reports an error and the refresh script retains cached values.
 - Item #1 (Debye–Waller) untouched, as required.
 
 ## Out of scope

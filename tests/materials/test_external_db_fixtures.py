@@ -1,4 +1,5 @@
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,12 @@ def test_mp_only_fetch_without_key_skips(monkeypatch) -> None:
     monkeypatch.setattr("tests.helpers.external_db_fixtures._REPO_ROOT", Path("/nonexistent"))
 
     assert fetch_external(None, "mp-149") is None
+
+
+def test_missing_mp_client_points_to_the_checkout_environment(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "mp_api.client", None)
+    with pytest.raises(MPQueryError, match=r"mp-api.*pixi run --locked"):
+        fetch_mp_lattice("mp-149", "test-key")
 
 
 def test_fetch_mp_lattice_uses_supported_client_contract() -> None:

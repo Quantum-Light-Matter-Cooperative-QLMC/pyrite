@@ -332,7 +332,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 
 | Environment | Platforms | Contents |
 |---|---|---|
-| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13 with groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser` and extras `dask`, `optimization`, `openpmd`, `tui` |
+| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13 with groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser` and extras `dask`, `optimization`, `openpmd` |
 | `py314` | linux-64, linux-aarch64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
 | `py314t` | linux-64 (CUDA 13 driver) | Experimental free-threaded CPython 3.14 with TBB and CuPy 14 for the scoring lane trial in `checks/free_threaded_lanes.py`. Uses the default spreader. The pinned cuFINUFFT build has no compatible ABI. |
 | `py315` | linux-64 | Nonblocking Python 3.15 probe: every `default` group except `oracle` |
@@ -358,8 +358,9 @@ The `test` group includes Hypothesis for generated numerical cases. The
 derivations and Trimesh for mesh comparisons. Use `default`, `py314` or
 `test-physics` to exercise all three references.
 
-Production environments omit test, lint, documentation, notebook, browser and
-oracle groups and the `apps`, `plots`, `openpmd` and `tui` extras. The optional
+Production environments include the [terminal editor](../guides/configuration-terminal.md).
+They omit test, lint, documentation, notebook, browser and
+oracle groups and the `apps`, `plots` and `openpmd` extras. The optional
 BeamPhysics reader pulls in Matplotlib, so only `default` and `py314`
 include it for integration tests. A shared solve-group keeps common
 packages pinned to the same builds as the corresponding developer environment.
@@ -501,11 +502,13 @@ Design decisions (#1462):
   (`svml` 0.61, the rest 0.68). Numba names cache files by function, line
   and Python tag only, so PyRITE's managed Numba cache is one directory per
   interpreter environment (`~/.cache/pyrite/numba/env-<hash of sys.prefix>`).
-- **uv.** It is not used to manage environments. The `docs` feature carries a
-  `uv` binary only because marimo's HTML-WASM export runs Ruff through
-  `uv tool run`. Its tool and cache directories stay under `.pixi/`, so
-  sandboxed builds need no setup. Historical evidence records keep the `uv
-  run` commands that produced them; read them as `pixi run`.
+- **uv.** Pixi manages environments. The `docs` group requests
+  `marimo[sandbox]` for the `uv` executable used by the browser demo's
+  HTML-WASM export. The tool and cache directories stay under `.pixi/`.
+  Older locks installed both Conda and PyPI copies of this executable. If
+  an upgrade leaves it missing, run `pixi reinstall --locked -e default uv`,
+  substituting the affected environment name. Read historical `uv run`
+  commands as `pixi run`.
 
 Select an environment with `-e`, for example `pixi run -e nvidia pyrite-dev
 test tests/montecarlo/spectrum/test_sinc_bin_integration_cuda.py`. After
@@ -514,25 +517,33 @@ manifest.
 
 ## Extras versus dependency groups
 
-Dependencies imported by shipped code for a user-facing feature are package
-extras published in wheel metadata. Contributor, CI and validation tools are
-dependency groups that wheels never carry. Pixi turns each extra and group
-into a feature of the same name.
+Core dependencies include Textual for `pyrite tui` and Pint for quantities.
+The CLI loads Textual only when opening the editor. The empty `units` extra
+keeps existing install commands working.
+
+Wheel metadata publishes [optional features](../guides/getting-started.md#add-gpu-support-or-other-extras)
+as extras. Contributor, CI and validation tools live in dependency groups.
+Pixi turns each extra and group into a feature of the same name.
 
 - `plots` supplies the runtime of `pyrite.plots` and the lazily imported
   Matplotlib figures in `perf/` and `validation/`.
-- `apps` combines `pyrite-mc[plots]` with the marimo stack for `src/pyrite/apps/`.
-  The `notebooks` group adds conversion tools used only in development
-  (`nbconvert` and the conda-forge `pandoc` binary).
-- `tui` supplies Textual for [the terminal editor](../guides/configuration-terminal.md).
-  The `default`, `py314` and `quality` environments include it.
+- `apps` adds plain marimo and anywidget to `plots`. The apps use custom
+  widgets for the theme and material pickers. Launching, editing and
+  exporting HTML use the same runtime on every Python version.
+- `notebooks` adds `nbconvert` (including `nbformat`) and the conda-forge
+  `pandoc` binary for conversion. The `lint` group supplies Ruff. PyRITE's
+  notebooks use Python cells and plot with Matplotlib and Plotly. SQL cells,
+  built-in AI providers and Altair charts from `marimo[recommended]` are
+  optional editor features outside these workflows.
+- `oracle` supplies `mp-api` for the [Materials Project cross-check](../validation/materials/crystal-db-comparison.md).
+  The test and refresh script run from a checkout.
 
 Entry points check extras through `pyrite._util.extras.require_extra` or the
 CLI wrapper `pyrite.cli._extras.require_cli_extra`. These name both the extra
 and the checkout's Pixi environment without importing the dependency.
-`pyrite-dev package-smoke` checks clean wheel and source installs, first
-without extras to verify the hints, then with `[apps,tui]` to exercise app
-launchers and the terminal workspace import.
+`pyrite-dev package-smoke` opens the editor headlessly in clean wheel and
+editable installs. It checks missing-extra hints, exercises `plots` on its
+own in the editable install and launches the apps with `[apps]` in both.
 
 ## Why source was not split across distributions
 
@@ -703,12 +714,10 @@ modules, and `pyrite-dev package-smoke`, whose plain pip venvs build `h5py`,
 `gemmi` and `endf-parserpy` from source because none publishes cp315 wheels.
 Those builds inherit the environment's compilers, `HDF5_DIR` and `nanobind<3`
 build constraint, so a passing smoke does not show that an unconfigured
-`pip install` works on 3.15. On 3.15 the `apps` extra leaves out `marimo-lens`,
-which declares Python <3.15, and lists the rest of `marimo[recommended]` itself;
-`tests/dev/test_apps_extra.py` compares that list with the installed marimo. The
-`oracle` group is skipped (no cp315 pyFFTW), and the NVIDIA and Intel extras
-have no cp315 builds. Classifiers and install docs change only with an explicit
-support decision (#1421).
+`pip install` works on 3.15. The probe uses the same marimo dependencies as
+the supported versions. The `oracle` group is skipped (no cp315 pyFFTW),
+and the NVIDIA and Intel extras have no cp315 builds. Classifiers and install
+docs change only with an explicit support decision (#1421).
 
 ## Coverage
 

@@ -1,4 +1,4 @@
-"""Optional dependency, stream, selection and handoff contracts for pyrite tui."""
+"""Startup, stream, selection and handoff contracts for pyrite tui."""
 
 import os
 import subprocess
@@ -7,15 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyrite._util import extras
 from pyrite.cli import command
 from pyrite.cli.commands import tui
+from pyrite.cli.tui.app import CampaignApp
 from pyrite.console import config, outputs
 from tests.helpers.cli import assert_clean_result, invoke
 from tests.helpers.user_catalog import copy_full_catalog
 
 
-def test_help_is_lazy_even_when_textual_is_unavailable():
+def test_help_does_not_load_textual():
     probe = """\
 import sys
 from pyrite.cli import main
@@ -34,17 +34,7 @@ assert 'pyrite.cli.tui' not in sys.modules
     assert result.stderr == ""
     assert "tui [OPTIONS] [PROFILE]" in result.stdout
     assert "Review the TOML diff" in result.stdout
-    assert 'pip install "pyrite-mc[tui]"' in result.stdout
-
-
-def test_missing_extra_is_actionable(monkeypatch):
-    real = extras.find_spec
-    monkeypatch.setattr(extras, "find_spec", lambda name: None if name == "textual" else real(name))
-    result = invoke(command, ["tui"])
-    assert result.exit_code == 1
-    assert 'pip install "pyrite-mc[tui]"' in result.stderr
-    assert "pixi install -e default" in result.stderr
-    assert result.stdout == ""
+    assert "pyrite-mc[tui]" not in result.stdout
 
 
 def _terminal(monkeypatch, *, stdin=True, stdout=True, stderr=True):
@@ -62,7 +52,6 @@ def _terminal(monkeypatch, *, stdin=True, stdout=True, stderr=True):
 @pytest.mark.parametrize("stream", ["stdin", "stdout", "stderr"])
 def test_noninteractive_use_rejected_before_any_migration(monkeypatch, stream):
     _terminal(monkeypatch, **{stream: False})
-    monkeypatch.setattr(tui, "require_cli_extra", lambda *_a, **_k: None)
     result = invoke(command, ["tui"])
     assert result.exit_code == 2
     assert "interactive terminal" in result.stderr and "pyrite run" in result.stderr
@@ -73,9 +62,6 @@ def test_noninteractive_use_rejected_before_any_migration(monkeypatch, stream):
 
 @pytest.mark.parametrize("explicit", [False, True])
 def test_selection_and_cancel_in_a_complete_catalog(monkeypatch, tmp_path, explicit):
-    pytest.importorskip("textual")
-    from pyrite.cli.tui.app import CampaignApp
-
     _terminal(monkeypatch)
     selected = copy_full_catalog(tmp_path / "catalog")
     monkeypatch.setenv("PYRITE_CATALOG", str(tmp_path / "ignored"))
@@ -94,10 +80,8 @@ def test_selection_and_cancel_in_a_complete_catalog(monkeypatch, tmp_path, expli
 
 
 def test_catalog_override_survives_editor_exit_and_runner_handoff(monkeypatch, tmp_path):
-    pytest.importorskip("textual")
     from pyrite import materials
     from pyrite.campaign.configuration_editor import ConfigurationEditor
-    from pyrite.cli.tui.app import CampaignApp
     from pyrite.cli.tui.runner import RunPlan
     from pyrite.runs import scan
 
@@ -129,7 +113,6 @@ def test_catalog_override_survives_editor_exit_and_runner_handoff(monkeypatch, t
 
 
 def test_unrecognized_profile_fails_before_startup(monkeypatch):
-    pytest.importorskip("textual")
     _terminal(monkeypatch)
     result = invoke(command, ["tui", "missing_one"])
     assert result.exit_code == 2
@@ -138,9 +121,7 @@ def test_unrecognized_profile_fails_before_startup(monkeypatch):
 
 @pytest.mark.parametrize("mode", ["never", "always"])
 def test_scoped_color_and_catalog_policy_on_failed_exit(monkeypatch, mode):
-    pytest.importorskip("textual")
     from pyrite.cli import main
-    from pyrite.cli.tui.app import CampaignApp
 
     _terminal(monkeypatch)
     monkeypatch.setattr(config, "_catalog_migration_enabled", True)
@@ -163,9 +144,7 @@ def test_scoped_color_and_catalog_policy_on_failed_exit(monkeypatch, mode):
 
 @pytest.mark.parametrize("interrupt", [True, False])
 def test_launcher_returns_interrupt_or_run_status(monkeypatch, interrupt):
-    pytest.importorskip("textual")
     from pyrite.cli import main
-    from pyrite.cli.tui.app import CampaignApp
 
     _terminal(monkeypatch)
 

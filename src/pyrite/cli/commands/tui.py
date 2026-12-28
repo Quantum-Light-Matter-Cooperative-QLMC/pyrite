@@ -1,4 +1,4 @@
-"""Optional terminal configuration and execution front end."""
+"""Terminal configuration and execution front end."""
 
 import os
 import sys
@@ -7,7 +7,6 @@ import click
 from tomlkit.exceptions import ParseError
 
 from pyrite.cli import _catalog_io, _completion
-from pyrite.cli._extras import require_cli_extra
 from pyrite.console.config import defer_legacy_catalog_migration, resolve
 from pyrite.console.output import CLIError, color_enabled
 
@@ -46,7 +45,7 @@ def command(profile):
     Confirm to leave the editor and run in the foreground with normal progress
     and checkpoint handling. No simulation starts while browsing.
 
-    Install with `pip install "pyrite-mc[tui]"`. Scripts can use `pyrite profile`,
+    Requires an interactive terminal. Scripts can use `pyrite profile`,
     `pyrite detector` and `pyrite run` directly.
 
     \b
@@ -54,7 +53,6 @@ def command(profile):
       pyrite tui quickstart
       pyrite --catalog ./lab-catalog tui
     """
-    require_cli_extra("tui", feature="pyrite tui")
     if not all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
         raise click.UsageError(
             "pyrite tui needs an interactive terminal on stdin, stdout and stderr. For scripts use "

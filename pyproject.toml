@@ -40,6 +40,7 @@ dependencies = [
     "scipy>=1.17.1",
     "mpmath>=1.3,<2",
     "tabulate>=0.10.0",
+    "textual>=8.2.8,<9",
     "tomlkit>=0.13",
     "xraydb>=4.6.2",
     "psutil>=7.2.2",
@@ -54,14 +55,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tui = ["textual>=8.2.8,<9"]
 ferrite = ["pyrite-ferrite==0.1.0"]
 # Compatibility spelling: Pint is now installed by the core dependency set.
 units = []
 dask = ["distributed>=2025.1", "dask-jobqueue>=0.9"]
 optimization = ["optuna>=5.0,<6"]
 openpmd = ["openpmd-beamphysics>=0.18,<0.19"]
-external-db = ["mp-api>=0.46"]
 nvidia = [
     "cupy-cuda13x[ctk]>=14.1.1",
     # Fourier-domain incoherent line reduction (#1192). The only cuFINUFFT
@@ -89,18 +88,10 @@ plots = [
     "plotly>=6.8.0",
 ]
 # Runtime of the shipped marimo apps (``pyrite app ... launch|export``).
-# ``marimo-lens`` declares Python <3.15, so from 3.15 the extra spells out
-# marimo 0.26's ``recommended`` set without it (#1421).
 apps = [
     "pyrite-mc[plots]",
     "anywidget>=0.11.0",
-    "marimo[recommended]>=0.26.1,<0.27; python_version < '3.15'",
-    "marimo[sql,sandbox]>=0.26.1,<0.27; python_version >= '3.15'",
-    "altair>=5.4.0; python_version >= '3.15'",
-    "cryptography>=42.0.0; python_version >= '3.15'",
-    "nbformat>=5.7.0; python_version >= '3.15'",
-    "pydantic-ai-slim[openai]>=2.34.0,<3; python_version >= '3.15'",
-    "ruff; python_version >= '3.15'",
+    "marimo>=0.26.1,<0.27",
 ]
 
 [project.scripts]
@@ -164,8 +155,8 @@ docs = [
     "sphinx-autobuild>=2025.8.25",
     "pydata-sphinx-theme>=0.20.0",
     "sphinxcontrib-bibtex>=2.6",
-    # Exports the browser-only results demo (docs/demo/) during the HTML build.
-    "marimo>=0.26.1,<0.27",
+    # The HTML-WASM demo export uses uv for local module resolution.
+    "marimo[sandbox]>=0.26.1,<0.27",
     "sphinx-design>=0.6.1",
 ]
 
@@ -183,10 +174,13 @@ oracle = [
 
 # Browser-driven plotting evidence (checks/plotly_*_622.py): drives system
 # Firefox (geckodriver) and Chrome/Chromium; never imported by ``src/``.
-browser = ["selenium>=4.53.0"]
+browser = [
+    "selenium>=4.53.0",
+    # Selenium requests urllib3[socks]. Conda's urllib3 omits extra metadata.
+    "pysocks>=1.5.6,!=1.5.7,<2",
+]
 
-# Contributor checkout: the shipped app/plot extras plus notebook conversion
-# tools nothing in ``src/`` imports.
+# Notebook conversion uses nbformat from nbconvert and the apps' marimo runtime.
 notebooks = [
     "pyrite-mc[apps]",
     "nbconvert>=7.17.1",
@@ -758,12 +752,12 @@ polars = ">=1.44.2"
 psutil = ">=7.2.2"
 gemmi = ">=0.7.5,<0.8"
 
-# nbconvert's Markdown/LaTeX exporters shell out to the pandoc binary.
 [tool.pixi.feature.oracle.dependencies]
 matplotlib-base = ">=3.11.0"
 
 [tool.pixi.feature.notebooks.dependencies]
 matplotlib-base = ">=3.11.0"
+# nbconvert's Markdown/LaTeX exporters shell out to the pandoc binary.
 pandoc = "*"
 
 # Selenium drives Firefox through geckodriver (checks/plotly_*_622.py).
@@ -780,6 +774,8 @@ geckodriver = "*"
 
 [tool.pixi.pypi-dependencies]
 pyrite-mc = { path = ".", editable = true }
+# Textual requests markdown-it-py[linkify]. Conda's package omits extra metadata.
+linkify-it-py = ">=1,<3"
 
 # CPU-only environments: every contributor platform, never the CUDA row.
 [tool.pixi.feature.cpu]
@@ -849,14 +845,10 @@ pyrite-mc = { path = ".", editable = true }
 [tool.pixi.feature.py315.pypi-options]
 no-build-isolation = ["gemmi"]
 
-# marimo's HTML-WASM export (the docs results demo) shells out to the `uv`
-# binary to run Ruff's import graph. It is a tool marimo calls, not how this
-# workspace manages environments; its tool/cache dirs stay inside `.pixi/` so
-# read-only homes and sandboxes need no extra setup.
 [tool.pixi.feature.docs.dependencies]
 matplotlib-base = ">=3.11.0"
-uv = "*"
 
+# Keep marimo's internal uv tool/cache directories writable in sandboxes.
 [tool.pixi.feature.docs.activation.env]
 UV_TOOL_DIR = "$PIXI_PROJECT_ROOT/.pixi/uv-tools"
 UV_TOOL_BIN_DIR = "$PIXI_PROJECT_ROOT/.pixi/uv-tools/bin"
@@ -1068,13 +1060,13 @@ intel-cmplr-lib-rt = "*"
 
 [tool.pixi.environments]
 # Contributor default: every dependency group plus the pure-Python extras.
-default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd", "tui"], solve-group = "py313" }
-py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd", "tui"], solve-group = "py314" }
+default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py313" }
+py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization", "openpmd"], solve-group = "py314" }
 py314t = { features = ["py314t", "gpu-stack"] }
 docs = { features = ["cpu", "py313", "docs"], solve-group = "py313" }
 # Focused developer environments: full default/py314 remain the CI reference.
 # Quality retains runtime app/oracle imports for type checking and docs.
-quality = { features = ["cpu", "py314", "lint", "docs", "apps", "oracle", "dask", "optimization", "tui"], solve-group = "py314" }
+quality = { features = ["cpu", "py314", "lint", "docs", "apps", "oracle", "dask", "optimization"], solve-group = "py314" }
 # Focused numerical tests; do not use for full-suite coverage or app tests.
 test-physics = { features = ["cpu", "py313", "test", "oracle", "dask", "optimization"], solve-group = "py313" }
 # The package smoke creates its own plain pip venvs; the outer env needs build.

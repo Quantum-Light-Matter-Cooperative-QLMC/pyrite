@@ -92,8 +92,8 @@ def _mp_rester(api_key: str) -> object:
         from mp_api.client import MPRester
     except ImportError as exc:
         raise MPQueryError(
-            "Materials Project lookup requires the external-db extra; "
-            "run from the default pixi environment (`pixi run`), which includes it."
+            "Materials Project lookup requires mp-api. "
+            "Use the default Pixi environment (`pixi run --locked`), which includes it."
         ) from exc
     return MPRester(api_key)
 

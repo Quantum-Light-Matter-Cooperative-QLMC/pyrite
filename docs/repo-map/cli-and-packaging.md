@@ -64,9 +64,9 @@ Click layers for reusable `[filters.NAME]` plates/sequences and scalar `[targets
 
 ## Configuration editor services
 
-`cli/commands/tui.py` checks the terminal and loads the optional Textual
-[workspace](../guides/configuration-terminal.md) under `cli/tui/`. The profile,
-beam, detector and run models can be tested without Textual. `runner.RunPlan`
+`cli/commands/tui.py` checks the terminal before loading the built-in Textual
+[workspace](../guides/configuration-terminal.md) under `cli/tui/`. CLI help
+and the profile, beam, detector and run models avoid importing Textual. `runner.RunPlan`
 pins the catalog revision and output paths at review. After confirmation,
 `cli/_local_run.py` hands the plan to the same `runs.scan.run` as the CLI.
 

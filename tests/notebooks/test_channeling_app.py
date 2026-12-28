@@ -339,7 +339,10 @@ def test_stored_population_views_preserve_normalization_and_empty_ensembles():
     plt.close(empty)
 
 
-def test_metric_views_are_cached_array_consumers():
+@pytest.mark.parametrize(
+    ("plotter", "expected_views"), [("metric_figure", 2), ("population_figure", 3)]
+)
+def test_metric_views_are_cached_array_consumers(plotter, expected_views):
     tree = ast.parse(APP.read_text())
     views = []
     for cell in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
@@ -348,7 +351,7 @@ def test_metric_views_are_cached_array_consumers():
             for node in ast.walk(cell)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
-        if calls & {"metric_figure", "axial_metric_figure"}:
+        if plotter in calls:
             views.append(cell)
             assert not calls & {"solve_axial_demo", "propagate_axial", "DensityMatrixSolver"}
-    assert len(views) == 2
+    assert len(views) == expected_views

@@ -92,6 +92,7 @@ def _():
     import numpy as np
 
     from pyrite.apps.channeling import critical_angle_rad
+    from pyrite.apps.channeling_metrics import metric_figure, population_figure
     from pyrite.materials.channeling import planar_profile
     from pyrite.materials.crystal import HBAR2_2M_EV_ANG2, M_E_EV
     from pyrite.montecarlo.channeling import (
@@ -117,9 +118,11 @@ def _():
         electronic_kernel,
         entry_populations,
         longitudinal_kinematics,
+        metric_figure,
         np,
         planar_profile,
         plt,
+        population_figure,
         tds_kernel,
         transverse_states,
     )
@@ -735,7 +738,15 @@ def _(
 
 
 @app.cell
-def _(axial_conditional_ui, axial_demo_figure, axial_result, axial_sample_ui, axial_view_ui, mo):
+def _(
+    axial_conditional_ui,
+    axial_demo_figure,
+    axial_result,
+    axial_sample_ui,
+    axial_view_ui,
+    mo,
+    population_figure,
+):
     _index = axial_sample_ui.value
     _fig = axial_demo_figure(axial_result, _index, axial_conditional_ui.value, axial_view_ui.value)
     _notes = (
@@ -781,13 +792,12 @@ def _(axial_conditional_ui, axial_demo_figure, axial_result, axial_sample_ui, ax
         )
     if axial_result.spectral_populations is not None:
         from pyrite.apps.axial_channeling import axial_spectral_population_data
-        from pyrite.apps.channeling_metrics import population_figure as _population_figure
 
         _spectral, _labels, _description = axial_spectral_population_data(axial_result)
         _items.extend(
             [
                 mo.md("**Full-grid orthonormal transverse spectral projection.** " + _description),
-                _population_figure(
+                population_figure(
                     axial_result.depths_ang,
                     _spectral,
                     axial_result.surviving,
@@ -894,11 +904,8 @@ def _(
 
 
 @app.cell
-def _(conditional_ui, mo, result, sample_ui):
-    from pyrite.apps.channeling_metrics import metric_figure
-    from pyrite.apps.channeling_metrics import population_figure as _population_figure
-
-    _pop = _population_figure(
+def _(conditional_ui, metric_figure, mo, population_figure, result, sample_ui):
+    _pop = population_figure(
         result.z_ang,
         result.retained_band_populations,
         result.trace,
@@ -922,15 +929,13 @@ def _(conditional_ui, mo, result, sample_ui):
 
 
 @app.cell
-def _(axial_conditional_ui, axial_result, axial_sample_ui, mo):
+def _(axial_conditional_ui, axial_result, axial_sample_ui, metric_figure, mo, population_figure):
     from pyrite.apps.axial_channeling import axial_population_data
     from pyrite.apps.channeling_metrics import axial_accounting_figure
-    from pyrite.apps.channeling_metrics import metric_figure as axial_metric_figure
-    from pyrite.apps.channeling_metrics import population_figure as axial_population_figure
 
     _populations, _labels, _basis = axial_population_data(axial_result)
     _basis = "Restricted radiation-selected string-local projection: " + _basis
-    _pop = axial_population_figure(
+    _pop = population_figure(
         axial_result.depths_ang,
         _populations,
         axial_result.surviving,
@@ -942,7 +947,7 @@ def _(axial_conditional_ui, axial_result, axial_sample_ui, mo):
         _metrics = mo.md("**Ensemble metrics disabled for this run.**")
         _metric_note = "Enable ensemble metrics to record purity, coherence, and energy moments. "
     else:
-        _metrics = axial_metric_figure(axial_result.depths_ang, axial_result.metrics)
+        _metrics = metric_figure(axial_result.depths_ang, axial_result.metrics)
         _metric_note = (
             "Purity estimates the full position-grid ensemble, conditioned on survival. "
             "Error bars are one probe SEM (32 fixed probes), excluding finite-trajectory "
