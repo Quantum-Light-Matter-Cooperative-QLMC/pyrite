@@ -18,7 +18,7 @@ from ._jit_cache import apply_managed_cache_env
 from ._util.env import env_value
 from .paths import data_dir
 
-__version__ = "0.42.0"
+__version__ = "0.43.0"
 
 # Default the Numba/CuPy kernel caches to PyRITE's managed user-cache
 # directories (a non-empty NUMBA_CACHE_DIR / CUPY_CACHE_DIR always wins). This
@@ -48,7 +48,6 @@ if env_value("PYRITE_MC_DEBUG"):
 if TYPE_CHECKING:
     # Static declarations retain the approved remaining root objects.
     from pyrite._numerics import Physics as Physics
-    from pyrite._numerics_groups import ExecutionConfig as ExecutionConfig
     from pyrite._numerics_groups import KernelTuning as KernelTuning
     from pyrite._photon_config import PhotonTransport as PhotonTransport
     from pyrite.api import simulate as simulate
@@ -244,7 +243,6 @@ _PUBLIC_OBJECTS = {
     "Beam": ("pyrite.campaign.beam", "Beam"),
     "Physics": ("pyrite._numerics", "Physics"),
     "PhotonTransport": ("pyrite._photon_config", "PhotonTransport"),
-    "ExecutionConfig": ("pyrite._numerics_groups", "ExecutionConfig"),
     "KernelTuning": ("pyrite._numerics_groups", "KernelTuning"),
     "Channeling": ("pyrite.quantum", "Channeling"),
     "ChannelingNumerics": ("pyrite.quantum", "ChannelingNumerics"),
@@ -315,11 +313,6 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(name) from exc
 
     value = getattr(import_module(module_name), attribute)
-    if name == "ExecutionConfig":  # deprecated alias of KernelTuning (#1947)
-        from pyrite._util.deprecations import warn_public_export_deprecation
-
-        warn_public_export_deprecation(__name__, name)
-        return value
     globals()[name] = value
     return value
 

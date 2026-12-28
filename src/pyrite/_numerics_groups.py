@@ -340,6 +340,5 @@ class KernelTuning:
 
 
 # Pickles from before #1947 name this class ``ExecutionConfig``; keep that module
-# attribute so they load. The public ``pyrite.config.ExecutionConfig`` alias is
-# deprecated (#1947); the canonical name is ``KernelTuning``.
+# attribute so they load. The public ``ExecutionConfig`` aliases were removed in 0.43.0.
 ExecutionConfig = KernelTuning

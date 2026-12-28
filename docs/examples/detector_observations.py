@@ -6,7 +6,7 @@ import numpy as np
 
 from pyrite import Beam, Numerics, Scene, simulate
 from pyrite.beams import PointBunch, PointSpot
-from pyrite.config import AngularSampling, CxrReflections, FixedSampling
+from pyrite.config import AngularSampling, CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.detectors import IdealPhotonCounter, PixelGrid, PlanarDetector, PlanarPose
 from pyrite.geometry import Footprint, Slab
 from pyrite.observations import Acquisition, Observation
@@ -45,7 +45,7 @@ def calculate():
         observation=observation,
         numerics=Numerics(
             sampling=FixedSampling(cxr_histories=64, brem_histories=64),
-            cxr_reflections=CxrReflections(n_families=2),
+            radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=2)),
         ),
     )
     batch = result.acquire(

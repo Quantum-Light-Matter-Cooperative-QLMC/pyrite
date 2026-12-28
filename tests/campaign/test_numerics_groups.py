@@ -1,12 +1,12 @@
 """Grouped scientific vs kernel settings on the rebased #681 execution branch."""
 
 import pickle
-import warnings
 from dataclasses import replace
 
 import pytest
 
 import pyrite as pr
+from pyrite._numerics import FLAT_NUMERICS_FIELDS, numerics_from_flat
 from pyrite.campaign.lowering import build_case
 from pyrite.campaign.profiles import case_content_key
 from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics, TransportNumerics
@@ -36,38 +36,12 @@ def _same_case(a, b):
     assert case_content_key(a) == case_content_key(b)
 
 
-def test_defaults_are_section_instances_and_flat_reads_warn():
+def test_defaults_are_section_instances():
     n = pr.Numerics()
     assert n.transport == pr.config.TransportNumerics()
     assert n.radiation == pr.config.RadiationNumerics()
     assert n.execution == pr.config.KernelTuning()
     assert n.variance_reduction == pr.config.VarianceReduction()
-    with pytest.warns(DeprecationWarning, match=r"Numerics\.execution\.cxr_chunk"):
-        assert n.cxr_chunk is None
-    with pytest.warns(DeprecationWarning, match=r"Numerics\.execution"):
-        assert n.resolved_execution is n.execution
-    with pytest.warns(DeprecationWarning, match=r"Numerics\.execution"):
-        assert n.kernel_tuning is n.execution
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always", DeprecationWarning)
-        old = pr.Numerics(
-            sampling=pr.config.FixedSampling(31, 17),
-            cxr_chunk=4,
-            brem_chunk=8,
-            energy_model="midpoint",
-            max_dE_frac=0.01,
-            cxr_reflections=pr.config.CxrReflections(n_families=2),
-        )
-    assert {str(item.message).split(" ")[0] for item in record} == {
-        "Numerics(cxr_chunk=...)",
-        "Numerics(brem_chunk=...)",
-        "Numerics(energy_model=...)",
-        "Numerics(max_dE_frac=...)",
-        "Numerics(cxr_reflections=...)",
-    }
-    assert old.execution == pr.config.KernelTuning(cxr_chunk=4, brem_chunk=8)
-    assert old.transport.max_dE_frac == 0.01
-    assert old.radiation.cxr_reflections.n_families == 2
     _same_case(
         _case(n),
         _case(
@@ -81,48 +55,36 @@ def test_defaults_are_section_instances_and_flat_reads_warn():
     )
 
 
-def test_every_flat_spelling_builds_an_equal_numerics_and_names_its_section():
-    from pyrite._numerics import FLAT_NUMERICS_FIELDS
+@pytest.mark.parametrize("name", FLAT_NUMERICS_FIELDS)
+def test_removed_flat_spellings_name_their_section(name):
+    section = FLAT_NUMERICS_FIELDS[name]
+    value = getattr(getattr(pr.Numerics(), section), name)
+    with pytest.raises(TypeError, match=rf"use {section}=\w+\({name}="):
+        pr.Numerics(**{name: value})
+    with pytest.raises(TypeError, match=rf"use {section}=\w+\({name}="):
+        replace(pr.Numerics(), **{name: value})
+    assert not hasattr(pr.Numerics(), name)
+    assert numerics_from_flat({name: value}) == pr.Numerics()
 
-    values = {
-        "energy_model": "frozen",
-        "max_dE_frac": 0.0,
-        "cxr_reflections": pr.config.CxrReflections(n_families=2),
-        "energy_bins": pr.detectors.EnergyBins(cxr=[1000.0, 2000.0]),
-        "line_resolution": None,
-        "temporal_profile": True,
-        "transport_core": "per-electron",
-        "cxr_chunk": 4,
-        "brem_chunk": 8,
-        "line_roulette": pr.config.LineRoulette(floor=0.1),
-        "cone_split": pr.config.ConeSplitting(),
-        "absorption_pruning": pr.config.AbsorptionPruning(),
-    }
-    assert set(values) == set(FLAT_NUMERICS_FIELDS)
-    for name, value in values.items():
-        section = FLAT_NUMERICS_FIELDS[name]
-        with pytest.warns(DeprecationWarning, match=rf"Numerics\({section}=") as record:
-            flat = pr.Numerics(**{name: value})
-        assert len(record) == 1
-        grouped = pr.Numerics(
-            **{section: replace(getattr(pr.Numerics(), section), **{name: value})}
-        )
-        assert getattr(getattr(flat, section), name) is getattr(getattr(grouped, section), name)
-        if name != "energy_bins":  # array-valued: compared by identity above
-            assert flat == grouped
+
+def test_removed_section_views_and_helpers_are_gone():
+    for name in ("transport", "radiation", "execution"):
+        assert not hasattr(pr.Numerics, f"resolved_{name}")
+        assert not hasattr(pr.Numerics, f"with_{name}")
+    assert not hasattr(pr.Numerics, "kernel_tuning")
+    assert not hasattr(pr.Numerics, "with_kernel_tuning")
 
 
 def test_typed_sections_lower_to_identical_case_payload_and_hash():
-    with pytest.warns(DeprecationWarning, match="Numerics"):
-        old = pr.Numerics(
-            sampling=FixedSampling(cxr_histories=31, brem_histories=17),
-            energy_model="midpoint",
-            max_dE_frac=0.01,
-            cxr_reflections=pr.config.CxrReflections(n_families=2, mosaic_nodes=3),
-            transport_core="per-electron",
-            cxr_chunk=8,
-            brem_chunk=4,
-        )
+    flat = numerics_from_flat(
+        sampling=FixedSampling(cxr_histories=31, brem_histories=17),
+        energy_model="midpoint",
+        max_dE_frac=0.01,
+        cxr_reflections=pr.config.CxrReflections(n_families=2, mosaic_nodes=3),
+        transport_core="per-electron",
+        cxr_chunk=8,
+        brem_chunk=4,
+    )
     typed = pr.Numerics(
         sampling=pr.config.FixedSampling(31, 17),
         transport=pr.config.TransportNumerics(max_dE_frac=0.01),
@@ -131,8 +93,8 @@ def test_typed_sections_lower_to_identical_case_payload_and_hash():
         ),
         execution=pr.KernelTuning(transport_core="per-electron", cxr_chunk=8, brem_chunk=4),
     )
-    assert typed == old
-    _same_case(_case(old), _case(typed))
+    assert typed == flat
+    _same_case(_case(flat), _case(typed))
     assert pickle.loads(pickle.dumps(typed)) == typed
 
 
@@ -150,12 +112,13 @@ def test_adaptive_and_grouped_execution_remain_compatible():
         pr.Numerics(sampling=p, execution=pr.KernelTuning(transport_core="lockstep"))
 
 
-def test_flat_spelling_overrides_its_field_of_a_given_section():
-    """``dataclasses.replace(numerics, cxr_chunk=...)`` keeps working (deprecated)."""
-    base = pr.Numerics(execution=pr.config.KernelTuning(cxr_chunk=5, brem_chunk=2))
-    with pytest.warns(DeprecationWarning, match="cxr_chunk"):
-        changed = replace(base, cxr_chunk=4)
+def test_flat_lowering_overrides_its_field_of_a_given_section():
+    kernel = pr.config.KernelTuning(cxr_chunk=5, brem_chunk=2)
+    changed = numerics_from_flat(execution=kernel, cxr_chunk=4)
     assert changed.execution == pr.config.KernelTuning(cxr_chunk=4, brem_chunk=2)
+
+
+def test_section_types_and_unknown_arguments_are_rejected():
     with pytest.raises(TypeError, match="TransportNumerics"):
         pr.Numerics(transport={"energy_model": "midpoint"})
     with pytest.raises(TypeError, match="KernelTuning"):
@@ -167,15 +130,11 @@ def test_flat_spelling_overrides_its_field_of_a_given_section():
 
 
 def test_pre_1947_pickle_state_restores_sections():
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        expected = pr.Numerics(
-            transport=TransportNumerics(energy_model="frozen"),
-            radiation=RadiationNumerics(temporal_profile=True),
-            execution=KernelTuning(cxr_chunk=4),
-        )
+    expected = pr.Numerics(
+        transport=TransportNumerics(energy_model="frozen"),
+        radiation=RadiationNumerics(temporal_profile=True),
+        execution=KernelTuning(cxr_chunk=4),
+    )
     state = {
         "sampling": expected.sampling,
         "cxr_chunk": 4,
@@ -213,26 +172,14 @@ def test_group_validations():
         pr.config.RadiationNumerics(cxr_reflections=None)
 
 
-def test_deprecated_group_replace_helpers_and_describe():
+def test_section_replacement_and_describe():
     n = pr.Numerics(
         transport=pr.config.TransportNumerics(max_dE_frac=0.02),
         execution=pr.config.KernelTuning(cxr_chunk=3),
     )
-    with pytest.warns(DeprecationWarning, match=r"dataclasses\.replace"):
-        changed = n.with_transport(replace(n.transport, max_dE_frac=0.03))
+    changed = replace(n, transport=replace(n.transport, max_dE_frac=0.03))
     assert changed.transport.max_dE_frac == 0.03
     assert changed.execution == n.execution
-    with pytest.warns(DeprecationWarning, match=r"dataclasses\.replace"):
-        changed = changed.with_execution(replace(changed.execution, cxr_chunk=6))
-    assert changed.execution.cxr_chunk == 6
-    with pytest.warns(DeprecationWarning, match=r"dataclasses\.replace"):
-        changed = changed.with_kernel_tuning(replace(changed.execution, cxr_chunk=7))
-    assert changed.execution.cxr_chunk == 7
-    with pytest.warns(DeprecationWarning, match=r"dataclasses\.replace"):
-        changed = changed.with_radiation(
-            pr.config.RadiationNumerics(cxr_reflections=pr.config.CxrReflections(max_reflections=4))
-        )
-    assert changed.radiation.cxr_reflections.max_reflections == 4
     assert n.transport.max_dE_frac == 0.02
     described = changed.describe_numerics()
     assert described["transport"]["classification"] == "scientific"

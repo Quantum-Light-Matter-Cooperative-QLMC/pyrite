@@ -1,6 +1,6 @@
 [project]
 name = "pyrite-mc"
-version = "0.42.0"
+version = "0.43.0"
 description = "Monte Carlo electron transport and X-ray emission in crystalline and amorphous solids."
 readme = "docs/development/pypi.md"
 license = { file = "LICENSE.txt" }
@@ -56,7 +56,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ferrite = ["pyrite-ferrite==0.1.0"]
+ferrite = ["pyrite-ferrite==0.2.0"]
 # Compatibility spelling: Pint is now installed by the core dependency set.
 units = []
 dask = ["distributed>=2025.1", "dask-jobqueue>=0.9"]

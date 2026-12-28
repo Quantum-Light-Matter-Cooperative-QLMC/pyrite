@@ -483,12 +483,8 @@ class Sweep:
                 raise TypeError(f"axis {path!r} values must be a non-string iterable") from exc
             if not values:
                 raise ValueError(f"axis {path!r} must contain at least one value")
-            # ``numerics.energy_bins.*`` is the deprecated flat spelling (#1947).
             radiation = self.base.numerics.radiation
-            if (
-                path.startswith(("numerics.radiation.energy_bins.", "numerics.energy_bins."))
-                and radiation.energy_bins is None
-            ):
+            if path.startswith("numerics.radiation.energy_bins.") and radiation.energy_bins is None:
                 numerics = replace(
                     self.base.numerics, radiation=replace(radiation, energy_bins=EnergyBins())
                 )

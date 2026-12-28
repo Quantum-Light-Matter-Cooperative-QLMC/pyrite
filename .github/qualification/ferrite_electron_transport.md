@@ -216,8 +216,8 @@ other and share the core's trailing argument.
 
 Wheels advertise support in `transport_electron_cone_split`. The published
 `pyrite-ferrite` 0.1.0 lacks it, so `PYRITE_FERRITE_TRANSPORT=1` refuses
-cone cases on that wheel. A PyRITE release with this change needs a new
-Ferrite version and extra pin.
+cone cases on that wheel. PyRITE 0.43.0 pins `pyrite-ferrite` 0.2.0, the first
+version with it.
 
 Each analog elastic event at or above `E_min` calls the existing
 `cone_split_event` kernel. The call uses the incident direction, the

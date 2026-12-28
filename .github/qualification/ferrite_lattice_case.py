@@ -23,7 +23,7 @@ from threadpoolctl import threadpool_info
 import pyrite as pr
 from pyrite import api
 from pyrite._backend import BACKEND, REAL
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.datasets import require_verified
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import lattice_share as layer_share
@@ -80,11 +80,14 @@ def build_case(fixture):
         ),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-            cxr_reflections=CxrReflections(n_families=8),
-            seed=1793,
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.linspace(1e3, 2e4, 100), brem=np.geomspace(1e3, (energy_keV - 1) * 1e3, 96)
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(n_families=8),
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.linspace(1e3, 2e4, 100),
+                    brem=np.geomspace(1e3, (energy_keV - 1) * 1e3, 96),
+                ),
             ),
+            seed=1793,
         ),
     )
     return api.build_case(scene)

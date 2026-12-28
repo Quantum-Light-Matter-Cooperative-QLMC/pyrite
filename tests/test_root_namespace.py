@@ -105,9 +105,10 @@ def test_retained_and_deferred_root_exports_do_not_warn():
                 assert getattr(pyrite, name) is not None
 
 
-def test_deprecated_root_exports_warn_with_their_replacement():
-    with pytest.warns(DeprecationWarning, match=r"pyrite\.config\.KernelTuning"):
-        assert pyrite.ExecutionConfig is pyrite.KernelTuning
+def test_removed_execution_config_alias_is_gone():
+    assert not hasattr(pyrite, "ExecutionConfig")
+    with pytest.raises(ImportError, match=r"pyrite\.config\.KernelTuning"):
+        _ = pyrite.config.ExecutionConfig
 
 
 def test_documented_root_classification_matches_governed_inventory():

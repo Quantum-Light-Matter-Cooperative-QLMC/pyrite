@@ -259,8 +259,7 @@ Every `Physics`/`Numerics` field has exactly one owner in the import-light
 
 `Numerics` stores only `sampling`, `transport`, `radiation`, `execution`,
 `variance_reduction` and `seed`; every other setting lives on exactly one
-section. `KernelTuning` is the execution section's class; `ExecutionConfig` is
-its deprecated alias. Change a section with `dataclasses.replace`:
+section. `KernelTuning` is the execution section's class. Change a section with `dataclasses.replace`:
 
 ```python
 from dataclasses import replace
@@ -275,17 +274,16 @@ assert numerics.execution.cxr_chunk == 512
 The similarly named `ExecutionProfile` under `pyrite.execution` controls
 job scheduling and resources; it is **not** the local kernel selector.
 
-### Single resolution and deprecated flat spellings
+### Single resolution and flat profile keys
 
 Sections validate their own fields; `Numerics.__post_init__` checks only
 cross-section rules (adaptive sampling needs a per-electron or CUDA core).
 `campaign/lowering.py` reads the sections and emits the same case fields as
-before, so case identity is unchanged. During the deprecation window
-(0.41.0 to 0.43.0) the flat spellings `Numerics(cxr_chunk=...)` and
-`numerics.cxr_chunk`, the `resolved_*`/`kernel_tuning` views and the
-`with_*` helpers warn through `pyrite._util.deprecations`; a flat argument
-overrides that field of a section passed alongside it. Profile and TOML keys
-stay flat: `numerics_from_flat` maps them onto sections without warning.
+before, so case identity is unchanged. The flat Python
+spellings `Numerics(cxr_chunk=...)` and `numerics.cxr_chunk`, the
+`resolved_*`/`kernel_tuning` views and the `with_*` helpers were removed in
+0.43.0. Profile and TOML keys stay flat: `numerics_from_flat` maps them onto
+sections.
 
 `FixedSampling` conflicts with a non-default flat electron budget; an
 `AdaptiveSampling` policy rejects explicit non-default counts or differing

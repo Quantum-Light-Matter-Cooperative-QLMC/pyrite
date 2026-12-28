@@ -9,7 +9,7 @@ import numpy as np
 from pilot import ANG_PER_CM, BEAM_EV, PHOTON_CUTOFF_EV, RADIUS_CM, STACK_CM
 
 import pyrite as pr
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.geometry import Footprint, Layer, Stack
 from pyrite.transport import simulate_trajectories
@@ -44,9 +44,9 @@ def run_batch(batch_size, seed):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=batch_size, brem_histories=batch_size),
-        energy_bins=EnergyBins(brem=ENERGY_EV),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(brem=ENERGY_EV)),
         seed=seed,
-        transport_core="per-electron",
+        execution=KernelTuning(transport_core="per-electron"),
     )
     tracks = simulate_trajectories(beam, target, physics=physics, numerics=numerics)
     densities = []
