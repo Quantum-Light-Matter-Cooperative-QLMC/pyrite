@@ -767,6 +767,18 @@ acquisition file hashes in the frozen protocol. The new base shares rate
 lookups across identical compositions, including these two W bodies.
 Their separate region indices still determine each charged birth.
 
+The deployment `code_digest` also includes 11 user-catalog beam, detector
+and profile definitions. The scene uses an explicit beam and aperture and
+no material overrides. To compare clean checkouts independently of these
+presets, apply `inventory_digest` from
+`src/pyrite/remote/_deployment_files.py` to the `code` mapping in
+`.pyrite-deployment.json` after excluding `user-catalog/` paths.
+
+| Pin | Tracked inputs | SHA-256 of the tracked inventory |
+| --- | ---: | --- |
+| `aee470796` | 5,834 | `e6f68ac7592318ea8687568fd978a91fb6205ff177540d636f01f1f561ec001b` |
+| `e7d305f38` | 5,858 | `99f94df838839383d60d3a24d867c86c71dfa6ab92f7e60bbd744c4773f0b00f` |
+
 [Job 27380](named-filter-results/rebase-parity.json) repeated both
 PyRITE control pairs and every 120th held-out seed, starting at 20640000,
 on the rebased revision `e7d305f38`. All twelve compressed captures
@@ -808,3 +820,10 @@ rows retain the macro and log digests. The joined manifest digest covers
 the original `SHA256SUMS` files concatenated in shard order. Resource
 totals sum the timed commands across shards and report peak resident
 memory for one command. They exclude queue time.
+
+Job 27600 checked all 400 raw logs in TestEm5 coordinates. For a forward
+exit at `(X,Y,Z)` mm with direction `(u,v,w)`, the independent projection
+requires `u > 0`, `X < 102` and
+`max(abs(Y*u + (102-X)*v), abs(Z*u + (102-X)*w)) <= 50*u`.
+Grouping by `event_id // 250` reproduced all six tallies in each of the
+40,000 blocks. The joined manifest digest also matched.

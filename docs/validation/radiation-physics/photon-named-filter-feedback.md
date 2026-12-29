@@ -7,6 +7,11 @@ gap separates it from the 1 mm tungsten filter. Only primary bremsstrahlung
 created in the target starts a scored shower. Its descendants can return
 to either body.
 
+**The held-out comparison passes.** PyRITE predicts 141.61 photons per
+million incident electrons and Geant4 predicts 146.40. The difference is
+0.38 combined standard errors. The [decision and scope](#held-out-decision)
+apply to the integrated yield for this scene.
+
 ## Independent derivation
 
 Start with the [contiguous benchmark's block estimator](photon-coupled-shower-benchmark.md#estimator-and-decisions).
@@ -102,18 +107,28 @@ implement the same forward and edge conventions.
 ### PyRITE
 
 {source}`src/pyrite/montecarlo/runner/photon_aperture.py::score_photon_aperture`
-uses primary target segments with `primary_reentry=False`. The CPU run
-samples 1,280 BremsLib proposals for eight electrons together. The source
-weight already divides by the proposal count and the sampling density.
+uses primary target segments with `primary_reentry=False`. The per-electron
+CPU core supplies the primary histories. The scorer samples 1,280 weighted
+BremsLib proposals for each group of eight electrons. The source
+weight already accounts for the proposal count and the sampling density.
 Multiplying the production spectrum by its bin widths and the primary
 count recovers the sum of hit weights. The production histogram includes
 its final edge, whereas the comparison excludes 4.1 MeV. This edge lies
 above the 4 MeV source endpoint.
 
 {source}`src/pyrite/_photon_scene_feedback.py::prepare_feedback_scene`
-requires a catalog material matching the filter composition. The photon
-queue deposits electrons at or below 1 keV locally. The coupled stage
-admits the remaining electrons and all positrons in material.
+requires a named catalog material matching the filter composition. Both
+bodies use catalog tungsten. The photon queue deposits electrons with
+kinetic energy at or below 1 keV locally. The coupled stage admits
+electrons above 1 keV and all positrons in material. Positrons at or
+below 1 keV annihilate at rest. The photon cutoff is 1 keV.
+
+This run permits up to 64 coupling rounds, 64 material visits per charged
+lineage in a stage, 64 relaxation rounds per material stage and 1,000
+photon generations per photon transport call. A visit or relaxation
+overflow raises an error. Capture rejects an incomplete energy ledger,
+including unresolved photon or charged energy.
+
 {source}`src/pyrite/montecarlo/transport/photon_reentry.py::SceneFeedbackStage`
 preserves the original charged owner through subsequent material visits.
 {source}`checks/photon_full_track/filter_feedback.py::pyrite_block`
@@ -128,18 +143,19 @@ In [TestEm5 11.4.2](https://github.com/Geant4/geant4/tree/8cc04f65977807f1848da7
 with `empenelope`, the
 {source}`checks/photon_full_track/filter-lineage.patch` selects `eBrem`
 photons produced by track 1 in the target. This selection excludes primary
-radiation in the plate. It imposes no kill on track 1 at first exit.
+radiation in the plate. Geant4 continues tracking the primary after target exit.
 For each step of a selected descendant the patch uses the **pre-step**
 volume and only that step's children. The inherited mask gains a bit
 only on a photon-to-charge edge. A scattered photon and a recoil electron
 can therefore carry different masks. The scorer reads the photon's mask
 at the world boundary.
 
-The nominal 1 nm range cut gives reported production thresholds of
+At the nominal 1 nm range cut, TestEm5 reports production thresholds of
 990 eV for photons, electrons and positrons in tungsten. The lowest
-electron kinetic energy setting is 1 keV. Both runs disable energy-loss
-fluctuations. The catalog's two W atoms per 3.1648 Å cubic cell give
-0.06309445 atoms/Å³. TestEm5 uses 19.30 g/cm³ and 183.85 g/mol, giving
+electron kinetic energy setting is 1 keV. Fluorescence, Auger and PIXE
+are enabled and atomic de-excitation ignores production cuts. Both engines
+disable energy-loss fluctuations. The catalog's two W atoms per 3.1648 Å
+cubic cell give 0.06309445 atoms/Å³. TestEm5 uses 19.30 g/cm³ and 183.85 g/mol, giving
 0.06321856 atoms/Å³, about 0.20% higher. The cross-code comparison
 inherits the contiguous benchmark's 10% allowance for different source
 and secondary models, cuts and material definitions. The quoted standard
@@ -155,8 +171,8 @@ sum of tagged terms to avoid subtracting nearly equal counts. For equal
 $n$, the variance factor in `_mean_se` reduces to
 $n^2 B/[(nB)^2(B-1)] = 1/[B(B-1)]$ as required.
 
-The {source}`checks/photon_full_track/named-filter-results/setup.json.gz`
-record from job 26141 contains the setup controls. Forward and reverse
+The setup controls come from job 26141 in
+{source}`checks/photon_full_track/named-filter-results/setup.json.gz`. Forward and reverse
 neutral probes met both material faces in the expected order. A ray
 25.01 mm off axis missed both bodies. The physical veto in each engine
 suppresses charged daughters created by photons in the plate.
@@ -174,24 +190,87 @@ Geant4 veto used a distinct seed, so equality of the two control totals
 is unnecessary. Neither veto enters the held-out difference. The setup
 includes no PyRITE crossings and cannot establish re-entry coverage.
 
-The independent review reproduced the 19 acquisition file hashes at
-`aee470796`, both TestEm5 source tree hashes before and after the lineage
-patch, the setup manifest digest and the probe and control macros. The
-protocol frozen at `ec729c699` separates setup and sizing seeds from
-the held-out arrays. The compact
-record retains digests for remote binaries and logs.
+The extra crossing control in
+{source}`checks/photon_full_track/named-filter-results/crossing-control.json.gz`
+repeats sizing seed 20631004 in job 26226. This was the first sizing seed
+with target-only and filter-only signal and both crossing directions.
+The full and veto runs both recorded two charged entries into the filter
+and one into the target. The veto preserved the target-only weight
+(0.00284941), removed all filter-tagged weight (0.00364681) and recovered
+the matched control. This check and the sizing runs carry no weight in
+the decision.
 
-## What the comparison can establish
+## Held-out decision
 
-The decision requires 960 PyRITE blocks of eight electrons and 40,000
-Geant4 blocks of 250 electrons. Each engine must register electron and
-positron births in each body, charged crossings in both directions and
-nonzero target-only yield. Geant4 must supply at least 1,000 tagged hits.
-Each engine must satisfy $\widehat Y > 5s_Y$ with $s_Y>0$ before applying
-the agreement criterion. The 504–520 keV interval is diagnostic only.
+The protocol frozen at `ec729c699` requires all listed seeds, electron
+and positron births in each body, charged crossings in both directions,
+positive target-only yield in each engine and at least 1,000 tagged Geant4
+hits. Both engines must satisfy $\widehat Y > 5s_Y$ with $s_Y>0$.
+The 504–520 keV interval is diagnostic only.
 
-The crossings establish that the run exercises transport across the gap.
-The yield includes filter-born charges that radiate without crossing it.
-The comparison cannot isolate the fraction of detected photons that
-required a return visit, certify primary re-entry or establish agreement
-for individual spectral features, other filter materials or GPU transport.
+| Quantity | PyRITE (job 26207) | Geant4 (job 26208) |
+| --- | ---: | ---: |
+| Incident electrons | 7,680 | 10,000,000 |
+| Blocks × electrons per block | 960 × 8 | 40,000 × 250 |
+| Blocks with zero filter signal | 752 | 38,579 |
+| Electron / positron births in target | 4,548,569 / 8,112 | 122,910,341 / 35,531 |
+| Electron / positron births in filter | 222,884 / 1,082 | 2,508,196 / 5,242 |
+| Charged entries into target / filter | 1,887 / 2,329 | 15,768 / 19,183 |
+| Target only (photons per million electrons) | 420.50 ± 18.22 | 417.50 ± 6.48 |
+| **Filter increment (photons per million electrons)** | **141.61 ± 12.03** | **146.40 ± 3.87** |
+| Filter increment / standard error | 11.77 | 37.85 |
+| Filter increment in 504–520 keV (photons per million electrons) | 54.82 ± 6.77 | 56.00 ± 2.38 |
+
+Each uncertainty is one standard error. Geant4 recorded 1,455 filter-only
+and nine mixed hits. The PyRITE tagged weight was 1.08757937, with only
+one block contributing mixed ancestry. The birth and entry counts establish
+coverage. They count simulated particles and depend on the source sampling
+scheme, so their magnitudes are not comparable across engines.
+
+In photons per million incident electrons, the absolute difference is 4.79.
+The 10% allowance is 14.64 and three combined standard errors are 37.90.
+The difference fits both. The estimate is 3.27% lower in PyRITE, but the
+sampling error is too large to establish equivalence within 10%.
+
+### Independent replay and provenance
+
+The independent replay used
+{source}`checks/photon_full_track/named-filter-results/pyrite.json.gz`
+and {source}`checks/photon_full_track/named-filter-results/geant4.json.gz`.
+Subtracting the control in each block and adding the disjoint tagged
+weights gave the same result to floating-point precision. Both calculations
+retained every zero block. The replay reproduced all 63 values in
+{source}`checks/photon_full_track/named-filter-results/report.json`.
+{source}`tests/montecarlo/transport/test_named_filter_feedback.py::test_named_filter_held_out_gate`
+pins the tagged totals and repeats the decision from full minus control.
+
+- **Capture.** All 1,360 original reductions, seed assignments, revision
+  stamps and manifests matched the compact records and
+  {source}`checks/photon_full_track/named-filter-results/provenance.json`.
+  Independent reprojection of both setup logs and Geant4 shards 0000, 0199
+  and 0399 in TestEm5 coordinates recovered all six tallies by block and
+  all birth and crossing counters. A separate full-array audit (job 27600)
+  reproduced the totals from 3,928,025 photon exit records with the same
+  joined manifest digest.
+- **Source.** The review reproduced all 19 frozen acquisition file hashes
+  at `aee470796`, both deployment digests and the TestEm5 source tree
+  hashes before and after the lineage patch. Both deployments included
+  the same 11 extra beam, detector and profile definitions. The explicit
+  scene uses none of them. The scientific data inventory was identical across deployments.
+- **Rebase.** The rebased acquisition patch `5d2f271fa` has the same
+  stable patch ID. Photon navigation on the new base shares rate lookups
+  for identical materials while preserving region indices.
+  {source}`checks/photon_full_track/named-filter-results/rebase-parity.json`
+  records job 27380 at `e7d305f38`. Both control pairs and every 120th
+  PyRITE shard starting at seed 20640000 matched the original compressed
+  captures byte for byte. All 12 repeats are outside the qualifying sample.
+
+### Scope
+
+The independent derivation matches the implementation. The measured
+agreement covers the CPU forward aperture increment in this two-body
+tungsten scene. The crossings show that the run exercises transport across
+the gap. The tally also includes filter-born charges that radiate without
+crossing it. The result cannot isolate photons that required a return visit
+or establish agreement for mixed ancestry alone, individual spectral
+features, primary re-entry, other materials or GPU transport.

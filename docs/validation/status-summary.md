@@ -12,20 +12,20 @@ Formal sign-off requires human review of each claim. Independent derivations, au
 
 | Verdict | Claims |
 |---|---:|
-| `pass` | 35 |
+| `pass` | 36 |
 | `fail` | 0 |
 | `skip` | 0 |
-| `missing` | 432 |
+| `missing` | 431 |
 
 Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC timestamp; use it to assess evidence age).
 
 | Status | Claims |
 |---|---:|
 | `signed-off` | 0 |
-| `anchored` | 186 |
+| `anchored` | 187 |
 | `rederived` | 177 |
 | `filtered` | 25 |
-| `unverified` | 74 |
+| `unverified` | 73 |
 | `discrepancy` | 5 |
 | **Total** | **467** |
 

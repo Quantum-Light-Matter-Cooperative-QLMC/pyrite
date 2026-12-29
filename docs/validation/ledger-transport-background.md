@@ -748,7 +748,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Status:** anchored
 - **Checks:** Array 22995 passes all five photon gates at 100,000/1,000,000 primaries per engine per arm. Creator replay 23065 and the charged production-cut arm supply diagnostics. Held-out array 23151 passes all three electron gates at 768/2,400,000 primaries per engine per arm, with at least five standard errors of feedback sensitivity in both engines.
 - **Anchor:** `tests/montecarlo/transport/test_photon_full_track.py::{test_coupled_contiguous_comparison_retains_all_five_gates,test_held_out_contiguous_electron_replays_frozen_gates}`. Compact blocks and provenance under `checks/photon_full_track/coupled-contiguous-results/` and `checks/photon_full_track/coupled-electron-contiguous-results/`.
-- **Notes:** Issue #2048. Fresh-context verification rederived the estimator and reproduced all eight gate decisions. The 504–520 keV window includes continuum. Creator-resolved yield and energy accounting are diagnostics. The production-cut sensitivity test covers the photon case at fixed tracking cutoff. Named-filter re-entry has separate acceptance (#2063). [Comparison evidence](radiation-physics/photon-coupled-shower-benchmark.md).
+- **Notes:** Issue #2048. Fresh-context verification rederived the estimator and reproduced all eight gate decisions. The 504–520 keV window includes continuum. Creator-resolved yield and energy accounting are diagnostics. The production-cut sensitivity test covers the photon case at fixed tracking cutoff. See the [contiguous comparison](radiation-physics/photon-coupled-shower-benchmark.md) and the separate [named-filter measurement](#photon-named-filter-feedback).
 
 ## `photon-named-filter-feedback`
 
@@ -758,10 +758,10 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Equation:** In each independent history block subtract the matched aperture count with filter-born charged subtrees removed from the full count. Divide by all incident electrons in the block. A hit with several qualifying ancestors contributes its weight once.
 - **Assumptions:** Independent descendants in a static medium. Primary bremsstrahlung roots in a 4 mm W target, 2 mm vacuum gap, 1 mm named W plate, forward square aperture. Photon-born charged descendants may re-enter either body. PyRITE disables primary re-entry. Geant4 selects only primary emissions in the target and keeps tracking the primary after exit.
 - **Limiting cases:** With only target-born charges the paired difference vanishes, including when those charges radiate in the plate. Zero-score histories remain in the denominator.
-- **Status:** unverified
-- **Checks:** Controlled birth tags and zero-block tests. Qualification requires independent history blocks from both engines and a fresh-context review.
-- **Anchor:** `tests/montecarlo/transport/test_named_filter_feedback.py::test_target_only_feedback_cannot_become_a_filter_signal` checks attribution only.
-- **Notes:** #2063 extends the contiguous benchmark. Filtered-minus-contiguous spectra mix target and filter responses. Charged crossing counts establish coverage only. See the [independent derivation and scope](radiation-physics/photon-named-filter-feedback.md).
+- **Status:** anchored
+- **Checks:** PyRITE (QLMC 26207) and Geant4 (26208) give 141.61 ± 12.03 and 146.40 ± 3.87 photons per million incident electrons (one standard error). Both exceed five standard errors. Geant4 recorded 1,464 tagged hits. The difference of 4.79 per million passes the frozen limit of 37.90. This does not establish equivalence within 10%. Physical vetoes retained target-only feedback and removed the filter signal.
+- **Anchor:** `tests/montecarlo/transport/test_named_filter_feedback.py::test_named_filter_held_out_gate` pins the rates and decision. `test_target_only_feedback_cannot_become_a_filter_signal` in the same module checks attribution. Compact blocks, protocol and provenance in `checks/photon_full_track/named-filter-results/`.
+- **Notes:** Issue #2063. A fresh-context verifier rederived the estimator and reproduced the held-out decision from all 960 PyRITE and 40,000 Geant4 blocks, including zeros. Charged entries in both directions establish coverage. The result does not isolate hits that required re-entry. The 504–520 keV window is diagnostic. See the [independent derivation and scope](radiation-physics/photon-named-filter-feedback.md).
 
 ## `mev-full-track-transport`
 
