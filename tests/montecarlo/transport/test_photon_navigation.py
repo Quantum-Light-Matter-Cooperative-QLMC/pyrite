@@ -342,6 +342,59 @@ def test_repeated_visits_preserve_material_and_draws(rates):
     np.testing.assert_array_equal(result["channel"], [2, 2, 2, -1])
 
 
+def test_repeated_materials_and_line_energies_share_only_exact_rates(monkeypatch):
+    # A repeated region, a changed density and reversed element order must
+    # retain their own indices. Adjacent floats must remain distinct at edges.
+    a = [("Si", 0.05), ("C", 0.025)]
+    compositions = [a, [], list(reversed(a)), list(a), [("Si", 0.1), ("C", 0.025)]]
+    energies = np.tile([1740.0, 1840.0, np.nextafter(1840.0, np.inf), 8048.0], 64)
+    draws = np.random.default_rng(331).random((len(energies), 2))
+    start = np.broadcast_to(
+        np.arange(len(compositions)) * 40000.0, (len(energies), len(compositions))
+    )
+    args = (start, start + 40000.0, compositions, energies, draws)
+    # Smaller batches exercise the uncompressed table lookup.
+    batches = [
+        nav._interval_first_interactions(
+            start[part], start[part] + 40000.0, compositions, energies[part], draws[part]
+        )
+        for part in np.split(np.arange(len(energies)), 4)
+    ]
+    original = nav._coefficients
+    calls = []
+
+    def observe(composition, values):
+        calls.append((tuple(composition), len(values)))
+        return original(composition, values)
+
+    monkeypatch.setattr(nav, "_coefficients", observe)
+    result = nav._interval_first_interactions(*args)
+    for key, values in result.items():
+        np.testing.assert_array_equal(values, np.concatenate([x[key] for x in batches]))
+    assert len(calls) == len(set(map(tuple, compositions)))
+    assert all(count == 4 for _, count in calls)
+
+
+def test_line_lookup_does_not_expand_a_misleading_prefix():
+    energies = np.r_[np.ones(64), np.arange(2.0, 202.0)]
+    grid, inverse = nav._rate_energies(energies)
+    assert grid is energies and inverse is None
+
+
+def test_shared_material_rates_keep_device_packing_and_vacuum_offsets(rates):
+    from pyrite.montecarlo.transport._photon_cuda_kernel import _material_rates
+
+    a, b = [("C", 0.1)], [("Si", 0.05), ("C", 0.025)]
+    energies = np.array([1740.0, 8048.0])
+    table, mu, indices, offsets = _material_rates([a, [], a, b, []], energies)
+    columns = [nav._coefficients(comp, energies) for comp in (a, [], b)]
+    np.testing.assert_array_equal(table, np.concatenate(columns, axis=1))
+    np.testing.assert_array_equal(mu, np.stack([r.sum(axis=1) for r in columns], axis=1))
+    np.testing.assert_array_equal(indices, [0, 1, 0, 2, 1])
+    np.testing.assert_array_equal(offsets, [0, 5, 5, 15])
+    assert indices.dtype == offsets.dtype == np.int32
+
+
 def test_interleaved_visits_use_stable_region_rates(rates):
     # Columns in spatial order are 0, 2, 1. Region 1 surrounds region 0.
     lo = np.tile([0.0, 4.0, 2.0], (3, 1))
