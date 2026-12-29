@@ -191,7 +191,10 @@ already depends on Pint, so the empty `units` extra needs no metapackage.
 For 0.43.0, the terminal UI ships in the base. Each `pyrite-mc-<extra>`
 metapackage selects the matching build and the dependencies for `dask`,
 `optimization`, `openpmd`, `plots`, `apps`, `ferrite` or `intel`. The
-`apps` output includes `plots`.
+`apps` output includes `plots`. Build the `ferrite` and `intel` metapackages
+only on Linux and Windows x86-64, where the native extension and Intel
+dependencies are available. The base and the other five metapackages
+are `noarch`.
 
 Check accelerator dependencies against the corresponding Pixi runtime.
 Defer NVIDIA until the conda and Python versions of cuFINUFFT both meet
