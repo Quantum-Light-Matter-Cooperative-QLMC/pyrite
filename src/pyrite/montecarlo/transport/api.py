@@ -436,7 +436,7 @@ def _simulate_trajectories(
     _complete_hard_photons
         Internal (#864). ``False`` skips hard-photon direction completion and
         omits ``hard_radiative_direction``/``hard_radiative_target_momentum_eV_c``
-        for live streamed scoring, whose estimators never read them. Completion
+        for live streamed scoring and blocks finalized after a join. Completion
         draws from its own generator, so transport rows are unchanged bit for
         bit. Refused with pair conversion, which consumes the directions; a
         shell-only cascade keys directions by lineage (#923) and may skip it.

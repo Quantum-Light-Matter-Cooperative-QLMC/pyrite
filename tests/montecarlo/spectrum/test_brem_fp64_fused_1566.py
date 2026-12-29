@@ -595,3 +595,15 @@ def test_gpu_phase_instrumentation_is_bitwise_inert(monkeypatch, band, cupy_disp
     finally:
         monkeypatch.delenv(gp.PHASES_ENV, raising=False)
         gp.refresh_from_environment()
+
+
+def test_only_complete_band_tiles_can_certify_a_shorter_launch(monkeypatch):
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
+
+    monkeypatch.setattr(fused, "_ROW_TILE", 4)
+    complete = fused._complete_tiles
+    assert not complete(np.array([0, 1, 2]), 2, np)
+    assert complete(np.array([0, 0, 1, 1]), 2, np)
+    assert complete(np.array([0, 0, 1, 1, 2, 3]), 2, np)
+    assert not complete(np.array([0, 0, 1, 1, 1, 2]), 2, np)
+    assert not complete(np.array([0, 0, 1, 1, 2, 0]), 2, np)

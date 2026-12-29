@@ -20,6 +20,7 @@ from ._selection_zero_share import zero_share_spectrum
 
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
 _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
+_PREFIX: ContextVar[tuple[int, list[bool]] | None] = ContextVar("brem_fp64_prefix", default=None)
 _ROW_TILE = 65536
 #: Production compound mode (#1891); per-element scoring stays the trial default.
 _PRODUCTION_COMPOUND = "shared_each"
@@ -105,6 +106,28 @@ def fp64_fused_observe():
 def _resolve_device_counts(stats):
     # P0 depth admission counts on the device (#1634); resolve them once.
     stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
+
+
+@contextmanager
+def observe_band_prefix(histories):
+    """Check that a longer launch cannot change the prefix's tile arithmetic.
+
+    A check starts false for every attempted call. Only the production
+    band scorer can approve it, after coverage, dispatch and row selection.
+    """
+    checks = []
+    token = _PREFIX.set((histories, checks))
+    try:
+        yield checks
+    finally:
+        _PREFIX.reset(token)
+
+
+def _complete_tiles(ids, histories, xp):
+    # Shallow-depth admission depends on every row in a tile. No electron
+    # used in the stopping decision may have a piece in the partial tile.
+    complete = ids.size // _ROW_TILE * _ROW_TILE
+    return complete > 0 and bool(xp.all(ids[complete:] >= histories))
 
 
 def _fused_mode():
@@ -1023,6 +1046,9 @@ def try_fp64_spectrum(
     ``dispatch_rows`` is the unpruned row count of this call (default: the
     supplied rows); dispatch thresholds use it, never the pruned count.
     """
+    probe = _PREFIX.get()
+    if probe is not None:
+        probe[1].append(False)
     batch = active_share_batch()
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
@@ -1076,5 +1102,8 @@ def try_fp64_spectrum(
     # Unlike the spectrum, primary values are not divided by population size.
     assert row_ids is not None
     with phase("brems.ordered_accumulate"):
-        totals = ordered_bincount(row_ids(), values, minlength=int(options[4]))
+        ids = row_ids()
+        if probe is not None and production:
+            probe[1][-1] = _complete_tiles(ids, probe[0], xp)
+        totals = ordered_bincount(ids, values, minlength=int(options[4]))
     return totals.astype(band_dtype) / (4.0 * np.pi)

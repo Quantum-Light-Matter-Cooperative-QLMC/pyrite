@@ -160,3 +160,57 @@ def test_resident_result_equals_host_result(transports, monkeypatch, headroom_mi
     reference, candidate = expected.cxr.incoherent, actual.cxr.incoherent
     np.testing.assert_array_equal(candidate.photon_energy_eV, reference.photon_energy_eV)
     np.testing.assert_array_equal(candidate.density, reference.density)
+
+
+@pytest.mark.slow
+def test_retained_device_cut_equals_retransport(monkeypatch):
+    """Recover a realized prefix after a continuum freeze, including bunch times."""
+    from pyrite._precision import Precision
+    from pyrite.montecarlo.runner import block_transport
+    from pyrite.montecarlo.runner.adaptive import without_wall_clock
+    from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _case
+
+    # Only transport 120 histories. The default reserve for subsequent
+    # spectrum staging can by itself request streaming on a 2 GiB card.
+    monkeypatch.setenv("PYRITE_STREAMED_ADAPTIVE", "off")
+    policy = Precision(
+        target_rse=1.0,
+        min_histories=80,
+        max_histories=120,
+        observables=("cxr", "brem"),
+        brem_target_rse=1.0,
+        brem_min_histories=40,
+        brem_max_histories=120,
+        **_RULE_ONLY,
+    )
+    case = dict(
+        _case(energy_spread_frac=0.001, bunch_length_fs=5.0),
+        seed=8,
+        E_cut_lines_keV=29.0,
+        E_cut_brem_keV=1.0,
+        Ne=120,
+        Ne_brem=120,
+        adaptive_precision=policy.to_dict(),
+    )
+    recovered = []
+    original = block_transport._retained_device_prefix
+
+    def prefix(*args):
+        block = original(*args)
+        if block is not None:
+            assert isinstance(block["electron_id"], cupy.ndarray)
+            recovered.append(block["Ne"])
+        return block
+
+    def run():
+        out = runner._transport_case(case, transport_core="cuda", keep_segments_on_device=True)
+        assert not out.get("_recovery_events")
+        return out["segs"], without_wall_clock(out["adaptive_sampling"])
+
+    monkeypatch.setattr(block_transport, "_retained_device_prefix", prefix)
+    trimmed, actual = run()
+    assert recovered and recovered[-1] == 40
+    monkeypatch.setattr(block_transport, "_retained_device_prefix", lambda *a: None)
+    replayed, reference = run()
+    _assert_identical(replayed, trimmed)
+    _assert_identical(reference, actual)

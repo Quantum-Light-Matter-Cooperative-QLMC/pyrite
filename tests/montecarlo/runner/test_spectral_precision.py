@@ -53,6 +53,40 @@ def test_spectral_transport_chunk_bound_applies_after_row_admission():
     assert plan.next_stop(1_000, 65_536, 100_000_000) == 17_384
 
 
+def test_monitor_omits_axis_totals_but_keeps_whole_and_band_scores(monkeypatch):
+    from pyrite.montecarlo.spectrum._deferred_mass import settle_electron_mass
+    from pyrite.montecarlo.spectrum.cxr import _kernels
+
+    whole = {
+        "mass_only": True,
+        "start_eV": 500.0,
+        "stop_eV": 900.0,
+        "extension_stops_eV": (1000.0, 2000.0),
+        "n_electrons": 4,
+        "spectral_bands_eV": ((500.0, 700.0), (700.0, 900.0)),
+    }
+    monitor = dict(whole, _electron_only=True)
+    lines = (
+        xp.asarray([600.0, 700.0, 800.0]),
+        xp.asarray([0.1, 0.03, 0.02]),
+        xp.asarray([1.0, 2.0, 3.0]),
+        xp.asarray([0, 2, 0], dtype=np.int64),
+    )
+
+    def accumulate(audit):
+        _kernels._accumulate_edge_truncation(audit, *lines)
+        _kernels._accumulate_edge_truncation(audit, *lines)
+        settle_electron_mass(audit)
+
+    accumulate(whole)
+    monkeypatch.setattr(_kernels, "_edge_tail_sums", lambda *args: pytest.fail("unused tails"))
+    accumulate(monitor)
+    for key in ("line_mass", "mass_above", "mass_below", "mass_above_extension"):
+        assert key in whole and key not in monitor
+    for key in ("electron_mass", "electron_spectral_mass"):
+        np.testing.assert_array_equal(_to_cpu(monitor[key]), _to_cpu(whole[key]))
+
+
 @pytest.mark.parametrize("many_bands", [False, True])
 def test_band_scores_per_primary_and_missing_primary(monkeypatch, many_bands):
     monkeypatch.setenv("PYRITE_HISTORY_MANY_BANDS", str(int(many_bands)))

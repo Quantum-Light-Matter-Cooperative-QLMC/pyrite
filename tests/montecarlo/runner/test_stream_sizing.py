@@ -15,6 +15,8 @@ from pyrite.montecarlo.runner.stream_sizing import (
     MemoryBlockSizer,
 )
 
+_SLAB = dict(composition=[("C", 0.11)], bremsstrahlung_model="bremslib")
+
 
 def _rows(electrons, bytes_per_electron):
     return {"L_ang": np.zeros(electrons * bytes_per_electron // 8), "Ne": electrons}
@@ -77,15 +79,134 @@ def test_block_is_at_least_one_electron_and_rowless_runs_finish():
         ("per-electron", "cpu", {"secondary_threshold_eV": 50.0}, True, None),
         ("per-electron", "cpu", {"cone_split": {}}, True, None),
         ("per-electron", "cuda", {}, True, None),
-        ("cuda", "cuda", {}, True, None),
+        ("cuda", "cpu", {}, True, None),
+        ("cuda", "cuda", {}, False, None),
+        ("cuda", "rocm", {}, True, 301),
+        ("cuda", "cuda", {"cone_split": {}}, True, None),
+        ("cuda", "rocm", {"secondary_threshold_eV": 50.0}, True, None),
     ],
 )
 def test_first_block_preserves_other_schedules(monkeypatch, core, backend, case, retained, limit):
     monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name=backend))
-    settings = Precision(target_rse=0.1, min_histories=100, max_histories=100_000)
+    monkeypatch.setattr(stream_sizing, "REAL", np.float32)
+    settings = Precision(
+        target_rse=0.1, min_histories=100, max_histories=100_000, observables=("brem",)
+    )
     old = AdaptiveChunkPlan.for_core(core, block_limit=limit)
-    plan = AdaptiveChunkPlan.for_case(core, case, settings, block_limit=limit, retained=retained)
+    plan = AdaptiveChunkPlan.for_case(
+        core, _SLAB | case, settings, block_limit=limit, retained=retained
+    )
     assert plan.next_stop(0, 100, 100_000) == old.next_stop(0, 100, 100_000)
+
+
+@pytest.mark.parametrize(
+    "params,expected",
+    [
+        ({}, stream_sizing.CUDA_FILL_HISTORIES),
+        ({"observables": ("brem",), "target_rse": 1e-4}, stream_sizing.CUDA_FILL_HISTORIES),
+        ({"observables": ("brem",), "pilot_histories": 300}, stream_sizing.CUDA_FILL_HISTORIES),
+        ({"observables": ("cxr", "brem"), "brem_target_rse": 1e-4, "brem_max_histories": 500}, 500),
+    ],
+)
+def test_gpu_first_block_avoids_extra_launches_for_late_stops(monkeypatch, params, expected):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float32)
+    settings = Precision(
+        **({"target_rse": 0.1, "min_histories": 100, "max_histories": 8192} | params)
+    )
+    plan = AdaptiveChunkPlan.for_case("cuda", _SLAB, settings, block_limit=None, retained=True)
+    full = plan.next_stop(0, 100, settings.max_histories)
+    assert plan.device_stop(0, full, None) == expected
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"composition": [("Mo", 0.02), ("S", 0.04)]},
+        {"composition": [("Si", 0.05)]},
+        {"composition": [("W", 0.06)]},
+        {"abs_layers": [(0, 1, [("C", 0.11)])]},
+        {"shell_ionization_model": "bote-salvat"},
+        {"bremsstrahlung_model": "analytical"},
+    ],
+)
+def test_gpu_retains_monitor_schedule_for_other_emission_routes(monkeypatch, changes):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float32)
+    settings = Precision(
+        target_rse=0.1, min_histories=100, max_histories=8192, observables=("brem",)
+    )
+    plan = AdaptiveChunkPlan.for_case(
+        "cuda", _SLAB | changes, settings, block_limit=None, retained=True
+    )
+    assert plan.device_first is None
+    assert plan.after_brem is None
+
+
+def test_device_prefix_keeps_all_characteristic_lines_in_one_group(monkeypatch):
+    from pyrite.montecarlo.runner import chunking
+    from pyrite.montecarlo.spectrum import characteristic
+
+    table = characteristic.load_characteristic_cross_sections("C")
+    assert len(table.ionization_shell_labels) == 1 and table.line_energy_eV.size == 2
+    limit = characteristic._LINE_BATCH_ELEMENTS // table.line_energy_eV.size
+    settings = Precision(
+        target_rse=0.1, min_histories=100, max_histories=8192, observables=("brem",)
+    )
+    monkeypatch.setattr(chunking._RESOURCE_POLICY, "characteristic_chunk", limit + 1)
+    assert not stream_sizing._device_prefix_safe(_SLAB, settings)
+    assert stream_sizing._device_prefix_safe(dict(_SLAB, characteristic_chunk=limit), settings)
+
+
+def test_fp64_freeze_probe_only_for_loose_independent_wide_bands(monkeypatch):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="rocm"))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float64)
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    case = dict(
+        _SLAB,
+        radiative_model="bremslib-soft-hard",
+        E_grid_line=[100, 2400],
+        E_grid_brem=np.arange(1, 2773),
+    )
+
+    def plan(source=case, **changes):
+        policy = dict(
+            target_rse=0.05,
+            min_histories=200,
+            max_histories=20000,
+            observables=("cxr", "brem"),
+            brem_target_rse=0.05,
+            brem_min_histories=200,
+            brem_max_histories=20000,
+        )
+        return AdaptiveChunkPlan.for_case(
+            "cuda", source, Precision(**(policy | changes)), block_limit=None, retained=True
+        )
+
+    sizing = plan()
+    assert sizing.probe_freeze == 267
+    assert sizing.device_first is None
+    assert sizing.device_stop(0, sizing.floor, None) == sizing.floor
+    sizing.observe(0, stream_sizing.PROBE_ELECTRONS, {})
+    assert sizing.probe_freeze is None  # no second attempt on a realized-range replay
+    assert sizing.after_brem is None
+    for count in (267, 294):
+        sizing = plan()
+        sizing.observe(0, sizing.floor, {"electron_id": np.zeros(50 * sizing.floor)}, cut=count)
+        assert sizing.rows_per_electron == 50
+        full = sizing.floor + count
+        assert sizing.device_stop(count, full, count) == (3909 if count == 267 else full)
+    assert plan(dict(case, line_roulette={})).after_brem is None
+    assert plan(_SLAB).probe_freeze is None
+    assert plan(dict(case, composition=[("Si", 0.05)])).probe_freeze is None
+    assert plan(dict(case, E_grid_brem=(1000.0, 30_000.0, 1000.0))).probe_freeze is None
+    assert plan(dict(case, pair_production_model="bethe-heitler")).probe_freeze is None
+    assert plan(brem_target_rse=0.02).probe_freeze is None
+    assert plan(band_eV=(2000, 2010)).probe_freeze is None
+    assert plan(brem_min_histories=2000).probe_freeze is None
+    assert plan(pilot_histories=2000).probe_freeze is None
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "portable")
+    assert plan().probe_freeze is None
 
 
 def test_streamed_limit_overrides_adaptive_floor_and_growth():
@@ -169,3 +290,71 @@ def test_pool_cap_leaves_room_for_memory_outside_the_pool(
     monkeypatch.setattr(stream_sizing, "BACKEND", backend)
     with MemoryBlockSizer(target_mib, TransportKernelTuning()).pool_limit():
         assert calls == [int(pool_mib * (1 << 20))]
+
+
+@pytest.mark.parametrize("backend", ["cuda", "rocm"])
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_gpu_limits_only_the_first_restart_after_an_early_freeze(monkeypatch, backend, real):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name=backend))
+    monkeypatch.setattr(stream_sizing, "REAL", real)
+    s = Precision(
+        target_rse=0.05,
+        min_histories=200,
+        max_histories=20000,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.05,
+        brem_min_histories=200,
+        brem_max_histories=6000,
+    )
+    plan = AdaptiveChunkPlan.for_case("cuda", _SLAB, s, block_limit=None, retained=True)
+    full = plan.next_stop(0, 200, s.max_histories)
+    assert full == plan.floor
+    end = plan.device_stop(0, full, None)
+    if real == np.float64:
+        # A smaller batch can move the FP64 band estimator below its
+        # workload threshold, changing the monitor's per-primary samples.
+        assert end == plan.floor
+        assert plan.after_brem is None
+        return
+    assert end == 267
+    plan.observe(0, end, {"electron_id": np.zeros(end * 50)})
+    full = plan.next_stop(end, 294, s.max_histories)
+    assert full == end + plan.floor
+    assert plan.device_stop(end, full, None) == full
+    assert plan.device_stop(end, full, end) == 3909
+    plan.observe(end, 3909, {})
+    assert plan.device_stop(end, full, end) == full
+    roulette = AdaptiveChunkPlan.for_case(
+        "cuda", dict(_SLAB, line_roulette={}), s, block_limit=None, retained=True
+    )
+    assert roulette.after_brem is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"target_rse": 1e-4},
+        {"max_histories": 7000},
+        {"pilot_histories": 1500},
+        {"min_histories": 4300},
+    ],
+)
+def test_gpu_keeps_full_fill_for_unlikely_early_line_stop(monkeypatch, changes):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float32)
+    settings = Precision(
+        **(
+            dict(
+                target_rse=0.05,
+                min_histories=200,
+                max_histories=20000,
+                observables=("cxr", "brem"),
+                brem_target_rse=0.05,
+                brem_min_histories=200,
+                brem_max_histories=6000,
+            )
+            | changes
+        )
+    )
+    plan = AdaptiveChunkPlan.for_case("cuda", _SLAB, settings, block_limit=None, retained=True)
+    assert plan.after_brem is None
