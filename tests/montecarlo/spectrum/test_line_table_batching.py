@@ -54,6 +54,33 @@ def test_batched_tables_equal_single_call(monkeypatch):
         np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.skipif(
+    _line_tables.xp is not np, reason="only the NumPy gather accepts strided tables"
+)
+@pytest.mark.parametrize("one_batch", [True, False])
+def test_static_potential_uses_one_value_per_reflection(monkeypatch, one_batch):
+    # Include one energy outside the anomalous dispersion table.
+    grid = np.r_[np.geomspace(800.0, 30_000.0, 97), 1e6]
+    if not one_batch:
+        _one_reflection_per_batch(monkeypatch, grid.size)
+    # Ferrite consumes contiguous rows. Use the same material builder as
+    # a dense reference without requiring a native wheel for this test.
+    monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
+    dense = _kernels._reflection_tables("gaas", HKLS, grid, 0.48, True)
+    monkeypatch.delenv("PYRITE_FERRITE_CXR")
+    compact = _kernels._reflection_tables("gaas", HKLS, grid, 0.48, True)
+    for i, (actual, expected) in enumerate(zip(compact, dense, strict=True)):
+        assert expected.flags.c_contiguous
+        np.testing.assert_array_equal(actual, expected, strict=True)
+        np.testing.assert_array_equal(np.signbit(actual), np.signbit(expected))
+        if i >= 2:
+            assert actual.strides == (actual.itemsize, 0)
+            assert not actual.flags.writeable
+            assert actual.base.nbytes == len(HKLS) * actual.itemsize
+        else:
+            assert actual.flags.c_contiguous
+
+
 def test_batched_spectrum_equals_unbatched(monkeypatch):
     grid = np.linspace(1_000.0, 12_000.0, 2001)
     kwargs = {

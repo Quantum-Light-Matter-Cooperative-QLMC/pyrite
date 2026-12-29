@@ -7,7 +7,10 @@ transient near :data:`TABLE_BATCH_BYTES`; rows are independent and the cast is
 elementwise, so the result is bit-identical to one unbatched call.
 """
 
+import numpy as np
+
 from ...._backend import REAL, xp
+from ...._util.env import env_value
 
 #: Float64 working-set cap of one tabulation batch.
 TABLE_BATCH_BYTES = 256 << 20
@@ -22,15 +25,24 @@ def _batch_rows(n_hkl, n_tab):
 def fill_tables_in_batches(build, hkl_list, n_tab):
     """Fill four ``(N_hkl, n_tab)`` REAL tables from ``build(hkl_batch)``.
 
-    ``build`` returns the four float64 tables of one reflection batch.
+    ``build`` returns chi and static U, each split into real and imaginary
+    parts. U has one value per reflection. NumPy gathers can read broadcast
+    views, while Ferrite and device kernels consume packed rows.
+
+    Validation: line-reflection-coupling-tables
     """
     n_hkl = len(hkl_list)
-    out = tuple(xp.empty((n_hkl, n_tab), dtype=REAL) for _ in range(4))
+    compact = xp is np and n_tab > 1 and env_value("PYRITE_FERRITE_CXR") != "1"
+    widths = (n_tab, n_tab, 1, 1) if compact else (n_tab,) * 4
+    out = tuple(xp.empty((n_hkl, width), dtype=REAL) for width in widths)
     step = max(1, _batch_rows(n_hkl, n_tab))
     for i0 in range(0, n_hkl, step):
         i1 = min(i0 + step, n_hkl)
         for dst, table in zip(out, build(hkl_list[i0:i1]), strict=True):
-            dst[i0:i1] = table
+            dst[i0:i1] = table if dst.shape[1] == n_tab else table[:, :1]
+    if compact:
+        re, im, u_re, u_im = out
+        return re, im, np.broadcast_to(u_re, re.shape), np.broadcast_to(u_im, im.shape)
     return out
 
 
@@ -67,8 +79,6 @@ def selection_reflections_per_call(n_tab, itemsize=None):
     device budget is separate.
     """
     if itemsize is None:
-        import numpy as np
-
         itemsize = np.dtype(REAL).itemsize
     lo, hi = SELECTION_CALL_REFLECTIONS
     per_reflection = 4 * int(itemsize) * max(1, int(n_tab))
