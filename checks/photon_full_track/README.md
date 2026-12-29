@@ -629,14 +629,17 @@ provenance records the input and output hashes, seed ranges and resource
 use. The regression replays the four arms and checks the frozen decisions.
 The independent replay anchored the two contiguous cases. See the
 [benchmark evidence](../../docs/validation/radiation-physics/photon-coupled-shower-benchmark.md).
-The named W filter has sizing evidence only. Its separate qualification
-is tracked in [#2063](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2063).
+The filtered-minus-contiguous pilot served for sizing. The
+[named-filter comparison](#named-filter-feedback) isolates the plate's
+contribution with both bodies present.
 
 ## Named-filter feedback
 
 `filter_feedback.py` uses the #2048 electron scene with the 1 mm named
 tungsten plate. It scores primary bremsstrahlung roots generated in the
-target and follows their descendants through both bodies. The analysis
+target and follows their descendants through both bodies. PyRITE disables
+primary re-entry. Geant4 continues to track the primary after target
+exit but excludes primary radiation generated in the plate. The analysis
 pairs each forward aperture hit with the same history after removing
 all subtrees rooted at a charged daughter of a photon in the plate.
 The subtraction is exact for the linear, independent-particle tally.
@@ -655,6 +658,11 @@ nodes. Validation-only instrumentation places the bits in the continuum
 source-kind field at the charged return. It uses the incoming charged
 vertex and the production parent map, including after re-entry. A smoke
 replay compares all aperture bins and identities with unmodified scoring.
+The common campaign screen may emit a `ThickTargetWarning` before the
+aperture pass. This measurement uses the coupled aperture histories.
+Capture requires a complete ledger and reproduces the integrated
+production aperture from the tagged exits.
+
 The Geant4 patch tags daughters in the [production
 step](https://github.com/Geant4/geant4/blob/v11.4.2/source/track/src/G4Step.cc)
 using the pre-step physical volume, before the standard TestEm5
@@ -703,6 +711,14 @@ in ten million. The held-out exposure is fixed before acquisition.
 | PyRITE | 0–959 | 20640000–20640959 | 960 × 8 |
 | Geant4 | 0–399 | 20650000–20650399 | 40,000 × 250 |
 
+The [extra crossing control](named-filter-results/crossing-control.json.gz)
+uses the first PyRITE sizing seed with positive target-only and filter-only
+scores and charged entries in both directions. Job 26226 repeated seed
+20631004 with `--verify-untagged` and separately with `--veto`. The veto
+kept two entries into the plate and one return to the target. It preserved
+the target-only weight and removed all filter-tagged weight. This is an
+attribution check outside the held-out comparison.
+
 The sole comparison uses the difference in [100, 4100) keV. Compute it
 within each block by summing the disjoint filter-only and mixed weights.
 Divide by all incident electrons in the block, then estimate the mean and
@@ -717,3 +733,78 @@ for redistributed photons. The absolute difference must fit the larger of
 10% of the Geant4 mean and three combined standard errors. This allows
 for different source and secondary models. The errors quantify Monte
 Carlo sampling only.
+
+### Rebuild the reference inputs
+
+To check the source without the archived build, start with a clean
+[Geant4 v11.4.2 tree](https://github.com/Geant4/geant4/tree/8cc04f65977807f1848da7b958c421cd5e162f26/examples/extended/electromagnetic/TestEm5)
+in `$G4`. Use the PyRITE acquisition revision recorded in the protocol.
+From the repository root run
+
+```bash
+example="$G4/examples/extended/electromagnetic/TestEm5"
+check=checks/photon_full_track
+patch --batch --fuzz=0 -p1 -d "$G4" < checks/full_track_bremslib/geant4-testem5-emission.patch
+pixi run --locked python checks/mev_full_track/patch_tracking.py "$example/src/TrackingAction.cc"
+pixi run --locked python "$check/patch_testem5.py" "$example/src"
+pixi run --locked python "$check/patch_coupled_testem5.py" "$example/src"
+pixi run --locked python "$check/patch_electron_testem5.py" --filtered "$example/src"
+patch --batch --fuzz=0 -p1 -d "$example" < "$check/filter-lineage.patch"
+```
+
+The `source_hash` function in `run_filter_feedback.sbatch` covers `src/`,
+`include/`, `TestEm5.cc` and `CMakeLists.txt`. The values immediately
+before and after the last patch must match `source_23064_sha256` and
+`patched_source_sha256`. The setup job starts at the former and applies
+the last patch itself.
+
+### PyRITE acquisition revision
+
+The arrays used `aee470796`, before the branch was rebased. If that commit
+is unavailable, apply the patch from `5d2f271fa` to base `7f5421ff6`. This
+reproduces all ten changed files and the original source tree. Check the
+acquisition file hashes in the frozen protocol. The new base shares rate
+lookups across identical compositions, including these two W bodies.
+Their separate region indices still determine each charged birth.
+
+[Job 27380](named-filter-results/rebase-parity.json) repeated both
+PyRITE control pairs and every 120th held-out seed, starting at 20640000,
+on the rebased revision `e7d305f38`. All twelve compressed captures
+matched byte for byte. These repeats check continuity across the change
+and contribute no additional exposure. The qualification uses only the
+original arrays.
+
+### Replay and collection
+
+Replay the [named-filter measurement](../../docs/validation/radiation-physics/photon-named-filter-feedback.md)
+without Geant4, transport tables or a cluster connection.
+
+```bash
+pixi run --locked python checks/photon_full_track/filter_replay.py
+```
+
+The replay checks the protocol, setup controls and compact file hashes.
+It verifies the complete seed ranges, production settings and reference
+macros. Each block's full count must equal its control plus its tagged
+count. The replay reproduces the counts, errors, limits and decisions.
+A failed decision exits nonzero.
+
+To collect the arrays again, first check each shard's `SHA256SUMS` on
+the cluster, including the original Geant4 logs. Copy the job directories
+with their numeric names and `shard-NNNN` subdirectories. The transfer
+may omit `geant4.log.gz` after verification. The reducer checks the log
+digest in each captured row against its shard manifest. The destination
+must be new.
+
+```bash
+pixi run --locked python checks/photon_full_track/filter_replay.py \
+    --collect scratch/2063/26207 scratch/2063/26208 \
+    --output scratch/2063/recollected
+```
+
+Each compact row contains one seed, its raw capture digest and the block
+counts. The PyRITE rows retain their production provenance. The Geant4
+rows retain the macro and log digests. The joined manifest digest covers
+the original `SHA256SUMS` files concatenated in shard order. Resource
+totals sum the timed commands across shards and report peak resident
+memory for one command. They exclude queue time.

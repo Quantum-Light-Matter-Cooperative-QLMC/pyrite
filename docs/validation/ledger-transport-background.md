@@ -753,15 +753,15 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 ## `photon-named-filter-feedback`
 
 - **Claim:** In the 4 MeV electron-driven tungsten scene the CPU aperture yield from photon-born charged feedback in the named W filter agrees with Geant4 in the integrated window from 100 keV to 4.1 MeV.
-- **Code:** measurement only — `checks/photon_full_track/filter_feedback.py` against `montecarlo/runner/photon_aperture.py::score_photon_aperture` and `montecarlo/transport/photon_reentry.py::SceneFeedbackStage`
+- **Code:** measurement only — `checks/photon_full_track/filter_feedback.py` and `checks/photon_full_track/filter_replay.py::compare` against `montecarlo/runner/photon_aperture.py::score_photon_aperture` and `montecarlo/transport/photon_reentry.py::SceneFeedbackStage`
 - **Source:** Geant4 11.4.2 TestEm5 `empenelope` and the [contiguous benchmark estimator](radiation-physics/photon-coupled-shower-benchmark.md#estimator-and-decisions), extended to paired subtree exclusion within each engine.
 - **Equation:** In each independent history block subtract the matched aperture count with filter-born charged subtrees removed from the full count. Divide by all incident electrons in the block. A hit with several qualifying ancestors contributes its weight once.
-- **Assumptions:** Independent descendants in a static medium. Primary bremsstrahlung roots in a 4 mm W target, 2 mm vacuum gap, 1 mm named W plate, forward square aperture. Photon-born charged descendants may re-enter either body. No primary electron continuation across the gap.
+- **Assumptions:** Independent descendants in a static medium. Primary bremsstrahlung roots in a 4 mm W target, 2 mm vacuum gap, 1 mm named W plate, forward square aperture. Photon-born charged descendants may re-enter either body. PyRITE disables primary re-entry. Geant4 selects only primary emissions in the target and keeps tracking the primary after exit.
 - **Limiting cases:** With only target-born charges the paired difference vanishes, including when those charges radiate in the plate. Zero-score histories remain in the denominator.
 - **Status:** unverified
 - **Checks:** Controlled birth tags and zero-block tests. Qualification requires independent history blocks from both engines and a fresh-context review.
 - **Anchor:** `tests/montecarlo/transport/test_named_filter_feedback.py::test_target_only_feedback_cannot_become_a_filter_signal` checks attribution only.
-- **Notes:** #2063 extends the contiguous benchmark. Filtered-minus-contiguous spectra mix target and filter responses.
+- **Notes:** #2063 extends the contiguous benchmark. Filtered-minus-contiguous spectra mix target and filter responses. Charged crossing counts establish coverage only. See the [independent derivation and scope](radiation-physics/photon-named-filter-feedback.md).
 
 ## `mev-full-track-transport`
 
