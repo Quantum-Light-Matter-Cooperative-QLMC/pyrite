@@ -54,7 +54,7 @@ def test_fast_overrides_only_inside_final_scoring(mode):
     assert scoring.ap.final_continuum_pruning is photons
 
 
-@pytest.mark.parametrize("table", ["standard-production", "fast-math"])
+@pytest.mark.parametrize("table", ["production-checks", "standard-production", "fast-math"])
 def test_paired_measurements_are_recomputable(table):
     data = Path(__file__).parents[2] / "checks" / "cpu_algorithms" / "data"
     with (data / f"{table}.csv").open(encoding="utf-8") as stream:
@@ -72,6 +72,8 @@ def test_viewer_keeps_the_weak_bin_in_the_fast_panel():
     payload = explore.render().split('type="application/json">', 1)[1].split("</script>", 1)[0]
     data = json.loads(payload)
     assert {r["track"] for r in data["timings"]} == {"standard", "fast"}
+    production = [r for r in data["timings"] if r["variant"] == "production"]
+    assert production and all(r["track"] == "standard" for r in production)
     options = data["observations"]["h"]
     plain = next(r for r in options if r["label"] == "100 rad, original sine")
     _, raw = plain["records"][0]

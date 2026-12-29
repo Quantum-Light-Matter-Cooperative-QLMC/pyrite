@@ -1,27 +1,29 @@
 # PyRITE algorithm audit
 
-**Two independent sets of changes.** [Standard production](STANDARD.md) removes work while keeping the requested scientific result identical. [Fast math](FAST.md) uses `math="fast"` for changes to numerical evaluation, including the higher-error wing options. Both are tested CPU prototypes. Production algorithms, defaults and model identities are unchanged. The measurements use CPU FP64 at [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f).
+**[Standard production](STANDARD.md#what-runs-by-default)** now skips work on eligible CPU paths in both math modes. **[Fast math](FAST.md)** contains separate scoring experiments, including the higher-error weak-bin options. They require the audit runner and `math="fast"`. Normal runs retain the existing numerical methods and scientific identities.
+
+The table below records the original FP64 prototypes on [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f). See the [production measurements](STANDARD.md#production-measurements) for the implementation included here.
 
 [Reproduction](#reproduction) · [Measurements](#evidence) · [Conditions](#measurement-notes)
 
 | Change in the trial | Full HOPG quickstart, 1 thread | Full HOPG quickstart, 4 threads | What stayed fixed |
 |---|---:|---:|---|
-| **Standard production** | [40.41 → 35.79 s · 1.13×](data/quickstart.json) | [14.19 → 12.87 s · 1.10×](data/quickstart.json) | Current reproducible arithmetic and complete scientific digest |
-| **Fast math only** | [34.65 → 10.09 s · 3.43×](data/quickstart.json) | [11.45 → 5.06 s · 2.26×](data/quickstart.json) | Current fast mode, original scheduling, selected reflections and stopping records |
+| **Standard production** | [40.41 → 35.79 s · 1.13×](data/quickstart.json) | [14.19 → 12.87 s · 1.10×](data/quickstart.json) | Reproducible arithmetic and complete scientific digest |
+| **Fast math only** | [34.65 → 10.09 s · 3.43×](data/quickstart.json) | [11.45 → 5.06 s · 2.26×](data/quickstart.json) | Existing fast mode, original scheduling, selected reflections and stopping records |
 
 Each cell compares four alternating pairs on the same seed and thread count. Every pair favored its prototype. The standard trial adjusted the first block and skipped zero-weight band edges. The fast trial changed only final line and continuum scoring. The earlier [5.99× and 3.31× measurements](FAST.md#earlier-combined-measurements) include scheduling. Compare within a pair. Do not multiply ratios or subtract medians across experiments.
 
 ### For standard production
 
-**First change.** [Limit the first adaptive block](standard.py) using the live decision grid. The full quickstart simulated 1,024 fewer histories including replays. Keep existing caps, sampling and decisions. Trim the monitor to the first and last nonzero integration weights.
+**In production.** [Limit the first adaptive block](../../src/pyrite/montecarlo/runner/stream_sizing.py#L161) using the live decision grid and skip zero-weight edges in ordered continuum bands. The full quickstart simulated 1,024 fewer histories including replays. Other CPU paths reuse exact photon rates within one flight, gather the active planar propagator once per step and store one static potential per reflection.
 
-**Where larger savings apply.** A [dedicated scalar objective](STANDARD.md#avoid-scoring-unrequested-outputs) avoided output the caller never reads, up to 10.82× on the resolved HOPG trial. [Selection pilots](STANDARD.md#skip-unused-work-in-reflection-selection) can skip untouched table entries and reuse expensive factors without changing the sum. [Material and field reuse](STANDARD.md#reuse-in-other-workloads) helps when inputs repeat. Use separate qualification for each workload.
+**Further opportunities.** A [dedicated scalar objective](STANDARD.md#avoid-scoring-unrequested-outputs) avoided output the caller never reads, up to 10.82× on the resolved HOPG trial. [Selection pilots](STANDARD.md#skip-unused-work-in-reflection-selection) can skip untouched table entries. [Diffraction and formation fields](STANDARD.md#reuse-in-other-workloads) can repeat across requests. These experiments need separate qualification of the requested outputs, cache lifetimes and memory limits.
 
 [Standard experiments and adoption limits](STANDARD.md) · [67 comparisons in CSV](data/standard-production.csv)
 
 ### For fast math
 
-**First change.** Use the [fast scoring prototype](fast/scoring.py) after selection. For dense grids evaluate smooth intervals at 12 internal points and reconstruct the original nodes. Keep 24 points as the tighter choice. Continuum thinning is separately selectable. Preserve current arithmetic in monitors and automatic shell decisions. A [constructed boundary case](FAST.md#a-decision-can-amplify-a-small-numerical-change) selected ten reflections instead of eight when the approximation ran during selection. The final-only version kept eight.
+**In the audit.** The [fast scoring prototype](fast/scoring.py) runs after selection. For dense grids evaluate smooth intervals at 12 internal points and reconstruct the original nodes. Keep 24 points as the tighter choice. Continuum thinning is separately selectable. Preserve current arithmetic in monitors and automatic shell decisions. A [constructed boundary case](FAST.md#a-decision-can-amplify-a-small-numerical-change) selected ten reflections instead of eight when the approximation ran during selection. The final-only version kept eight.
 
 **Weak bins.** Keep the [100- and 25-radian options](FAST.md#coarse-spectra-and-the-14-result) available for evaluation. In the initial HOPG case the 1.413% change occurred at 4.95 millionths of peak intensity. The largest strong-bin error in that case was 0.0120%. Across 24 cases the guarded 100-radian variant reached 1.384% in active bins and 0.0976% in strong bins. The shorter option reached 4.933% and 0.152%, respectively. These are empirical maxima. Choose by the signal of interest.
 
@@ -38,7 +40,7 @@ mkdir -p scratch
 pixi run --locked python -m checks.cpu_algorithms.explore > scratch/cpu-audit.html
 ```
 
-The runner covers the two isolated candidates and their controls. The detailed
+The runner covers the adaptive changes and fast scoring with separate controls. The detailed
 reports also cover exploratory studies, including negative results, narrower
 kernel measurements and earlier combined changes. The tables preserve their
 measurements. One-off profiling scripts and local generated artifacts are
@@ -46,7 +48,8 @@ outside this directory.
 
 | File | Contents |
 |---|---|
-| [Standard timings](data/standard-production.csv) | 67 comparisons for unchanged requested outputs |
+| [Production checks](data/production-checks.csv) | Paired timings and matching scientific digests for the five adopted changes |
+| [Standard timings](data/standard-production.csv) | 67 original comparisons for unchanged requested outputs |
 | [Fast timings](data/fast-math.csv) | 184 comparisons involving changed arithmetic. Check `baseline` and `scope` before comparing. |
 | [Quickstart](data/quickstart.json) | Scientific digests, workload, stopping and selection records, and spectrum errors |
 | [Coarse errors](data/coarse-errors.csv) | By experiment, material, signal, blur and reference peak threshold |
@@ -64,8 +67,13 @@ and "strong" uses 10⁻³. Neither threshold defines a physics acceptance test.
 ## Reproduction
 
 Run from the checkout root on Linux. Use a fresh process for each comparison.
-The [runner](compare.py) temporarily overrides private functions in the trial
-and restores them before control returns. Run it separately from any application
+The [runner](compare.py) temporarily overrides private functions and restores them on exit.
+For `standard`, the baseline restores the earlier full first block and band span.
+The trial records the production limits. Both arms use the same crystal table layout.
+For `fast`, both arms use production scheduling and only the trial installs the
+experimental scorer. The band case exercises the NumPy/Numba path on a checkout
+without the optional native BremsLib accumulator.
+Run the benchmark separately from any application
 sharing those modules. It writes JSON to stdout. Use CPUs available to your job,
 with one logical CPU per physical core. The examples use the original host's
 CPU numbers.
@@ -119,7 +127,7 @@ The `test` digest in [quickstart.json](data/quickstart.json) is the trial.
 No test asserts a speedup. Hardware, thread placement and build differences
 can change both timings and digests across hosts.
 
-## Qualification before adoption
+## Qualification for further changes
 
 **Avoid reducing simulation fidelity on timing alone.** The four-family fixtures isolate costs. [PyRITE’s selection rationale](../../src/pyrite/montecarlo/runner/reflection_cutoff.py#L3) records 61–78% omitted yield on earlier scenes. [The tungsten coarsening study](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939) reduced median rows from 2.46M to 0.92M, but none of 30 simultaneous intervals established equivalence within ±2%. [Line roulette](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1534) likewise needs weak-feature, width and variance checks. Measure wall time to a qualified uncertainty across independent seeds, including pilots, retries, failures and replay. A lower RSE on the wrong aggregate can hide a weak-feature error.
 
@@ -150,6 +158,6 @@ The [case builder](compare.py) uses [the repository’s streamed-scoring fixture
 
 The runner uses per-electron CPU transport for simulation cases, FP64 and reproducible math. The [fast-mode study](FAST.md) explicitly selects fast for its paired arms and documents its additional comparisons. The machine used an Intel i7-13620H, Python 3.13.18, NumPy 2.5.5 and Numba 0.68.1, one pinned logical CPU and one numerical thread per process except for the four-thread checks. The original case panel ran on CPU 4. The single-thread standard and fast-only quickstart benchmarks ran on CPUs 8 and 2, respectively. Smaller probes ran on CPUs 0, 2, 4, 6, 8 or 10. The timing tables list the actual affinity. The four-thread checks pinned the process to CPUs 4, 6, 8 and 10 on separate physical cores, using four Numba workers and single-thread BLAS. Processes overlapped and host load varied, so **compare only within a paired row**. First calls, compilation, profiles and timing-enabled runs are separate from warm samples. The line-grid coordinate cache was disabled for the automatic line-grid probes. Other caches warmed normally except where explicitly reset.
 
-Alternating AB and BA comparisons used two warm-up calls per arm, then four to eight timed pairs. The output comparisons ran outside the timers. Some prototype code includes checks and counters. The [evidence tables](#evidence) cover 251 comparisons with 1,127 timed pairs, listing medians, paired samples and win counts. [Scientific digests](../../checks/thread_pipeline_integration.py#L43) omit operational fields. Adaptive comparisons also stripped wall-clock metadata. “Matched” applies only to the stated outputs and fixtures. Processor affinity does not fix clock frequency. The 5.14× comparison was repeated after a launcher error following a completed Python run. The four-thread quickstart was rerun after an interrupted process. Only complete, clean runs contribute to the tables. None of these ratios estimates aggregate application speed, cold CLI latency, GPU scaling, statistical efficiency or physical convergence.
+The original alternating AB and BA comparisons used two warm-up calls per arm, then four to eight timed pairs. The output comparisons ran outside the timers. Some prototype code includes checks and counters. The [original timing tables](#evidence) cover 251 comparisons with 1,127 timed pairs, listing medians, paired samples and win counts. [Scientific digests](../../checks/thread_pipeline_integration.py#L43) omit operational fields. Adaptive comparisons also stripped wall-clock metadata. “Matched” applies only to the stated outputs and fixtures. Processor affinity does not fix clock frequency. The 5.14× comparison was repeated after a launcher error following a completed Python run. The four-thread quickstart was rerun after an interrupted process. Only complete, clean runs contribute to the tables. None of these ratios estimates aggregate application speed, cold CLI latency, GPU scaling, statistical efficiency or physical convergence.
 
 Baseline diagnostic warnings matter. The hp and mp configurations reported upper bounds on missing line tails of 1.06 × 10⁻⁴ and 4.94 × 10⁻⁴ at the grid ceiling, respectively, above the 10⁻⁴ budget. Bounds are separate from measured loss. The capped quickstart and limited MoS₂ fixtures hit their declared limits. The small coherent control retained its existing warning and negative estimates. The full quickstart passed both stopping rules and selection, with no warnings captured. Statistical convergence of a monitor covers its own observables only.

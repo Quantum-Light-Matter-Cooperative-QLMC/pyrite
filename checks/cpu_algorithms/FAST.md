@@ -1,6 +1,6 @@
 # Fast math
 
-**Keep arithmetic changes behind `math="fast"`.** The [isolated prototype](fast/scoring.py) replaces only eligible final CPU FP64 scoring. It leaves transport, monitors, selection and caller-specified line support alone. This audit adds no released mode or setting.
+**Experimental scoring requires both the audit runner and `math="fast"`.** The [prototype](fast/scoring.py) replaces only eligible final CPU FP64 scoring. It leaves transport, monitors, selection and caller-specified line support alone. Normal fast-mode runs get the [standard work reductions](STANDARD.md#what-runs-by-default) and keep their existing scoring algorithms.
 
 [Overview](README.md) · [Fast timings](data/fast-math.csv) · [Coarse signals](#coarse-spectra-and-the-14-result) · [Dense grids](#dense-line-grids) · [Continuum](#continuum-sampling) · [Reproduction](README.md#reproduction)
 
@@ -8,7 +8,7 @@ The measurements use PyRITE `2952bed1f`. **Active** means the reference exceeds 
 
 ## Fast scoring on its own
 
-The [separate benchmark](compare.py) used the original CPU scheduler in both arms. The baseline already has PyRITE’s fast mode enabled. The trial adds 12-point blocks with a short sine polynomial for dense line spectra and samples the continuum less often, correcting cutoffs and refining peaks. Each row is four alternating pairs on the full, uncapped HOPG quickstart.
+The first two historical comparisons used the original CPU scheduler in both arms. The last two include the standard first-block and band changes in both arms, as the [current runner](compare.py) does. The baseline uses PyRITE’s fast mode. The trial adds 12-point blocks with a short sine polynomial for dense line spectra and samples the continuum less often, correcting cutoffs and refining peaks. Each row is four alternating pairs on the full, uncapped HOPG quickstart.
 
 | Planner in both arms | Current fast, s | New fast scoring, s | Ratio | Faster pairs |
 |---|---:|---:|---:|---:|
@@ -17,7 +17,7 @@ The [separate benchmark](compare.py) used the original CPU scheduler in both arm
 | [Standard changes already active, 1 thread](data/fast-math.csv#L31 "incremental_full_one") | 27.29 | 5.32 | 5.13× | 4/4 |
 | [Standard changes already active, 4 threads](data/fast-math.csv#L30 "incremental_full_four") | 11.59 | 3.97 | 2.92× | 4/4 |
 
-Only the first two rows measure adoption on the unmodified checkout. The last two measure the incremental gain with scheduling and band trimming held fixed. The reference and trial digests in each row matched the corresponding earlier run for that worker layout. **Use only within-row ratios.** CPU load varied between experiments. The same 218,127 line and 2,772 continuum nodes were returned. Sampling and reflection records stayed identical to those of current fast math. The line spectrum and the two continuum arrays changed.
+The reference and trial digests in each row matched the corresponding earlier run for that worker layout. **Use only within-row ratios.** CPU load varied between experiments. The same 218,127 line and 2,772 continuum nodes were returned. Sampling and reflection records stayed identical to those of the fast-mode baseline. The line spectrum and the two continuum arrays changed.
 
 ### Which fast options to keep
 

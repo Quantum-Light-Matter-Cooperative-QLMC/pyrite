@@ -45,8 +45,10 @@ cpu-sine-vectorization
 cpu-fast-math
 ```
 
-The CPU algorithm audit in {source}`checks/cpu_algorithms/README.md` separates
-work that preserved scientific outputs from experimental fast-mode scoring.
+The {source}`checks/cpu_algorithms/STANDARD.md` audit covers CPU work saved in
+adaptive transport, band scoring, crystal tables, photon flights and planar
+channeling. The {source}`checks/cpu_algorithms/FAST.md` experiments measure
+the separate accuracy tradeoffs of opt-in scoring prototypes.
 
 Earlier optimization rounds and paired phase-retention measurements remain in
 [Design and measurement history](../history.md).
