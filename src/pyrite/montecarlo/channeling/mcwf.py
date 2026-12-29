@@ -94,6 +94,27 @@ def _streams(seed, first, count):
     return [native.NumpyGenerator.philox(key=int(key)) for key in keys]
 
 
+def _active_half(half: np.ndarray, subspace: np.ndarray) -> np.ndarray:
+    """View through the last active slot in any Bloch block.
+
+    DensityMatrixSolver._propagators fills only the subspace square of each
+    zero-initialized matrix. Keep slot order and any interior zeros intact.
+    """
+    stop = int(np.flatnonzero(subspace.any(axis=0)).max(initial=-1)) + 1
+    return half[:, :stop, :stop]
+
+
+def _no_jump_steps(active, blocks, live, states):
+    """Gather once for the two half-steps. Norms and jumps use full-size states."""
+    matrix = active[blocks[live]]
+    stop = active.shape[-1]
+    middle = np.zeros((live.size, states.shape[1]), dtype=states.dtype)
+    end = np.zeros_like(middle)
+    np.einsum("tij,tj->ti", matrix, states[live, :stop], out=middle[:, :stop])
+    np.einsum("tij,tj->ti", matrix, middle[:, :stop], out=end[:, :stop])
+    return middle, end
+
+
 @dataclass(frozen=True)
 class MCWFResult:
     """Ensemble statistics of an MCWF channeling run.
@@ -277,6 +298,7 @@ class MCWFSolver:
         steps = max(1, int(round(thickness_ang / dz_ang)))
         dz = thickness_ang / steps
         half = solver._propagators(dz, solver.hbar_v0)
+        active = _active_half(half, solver.basis.subspace)
         if entry_state is None:
             lattice, weights = solver.entry_lattice(incidence_rad, divergence_rad)
 
@@ -341,8 +363,7 @@ class MCWFSolver:
         record(0.0)
         for step in range(1, steps + 1):
             live = np.flatnonzero(alive)
-            middle = np.einsum("tij,tj->ti", half[blocks[live]], states[live])
-            end = np.einsum("tij,tj->ti", half[blocks[live]], middle)
+            middle, end = _no_jump_steps(active, blocks, live, states)
             norm_end = np.sum(np.abs(end) ** 2, axis=1)
             states[live] = end
             for k in np.flatnonzero(norm_end < thresholds[live]):
@@ -370,6 +391,7 @@ class MCWFSolver:
                     solver.basis = solver._basis(gamma)
                     solver._scale = (solver.beta0 / beta) ** 2
                     half = solver._propagators(dz, HBARC_EV_ANG * beta)
+                    active = _active_half(half, solver.basis.subspace)
                     gamma_basis = gamma
                     for i in np.flatnonzero(alive):
                         state, lost = self._reproject(

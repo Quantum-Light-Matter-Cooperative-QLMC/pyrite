@@ -10,6 +10,7 @@ from pyrite.montecarlo.channeling import (
     DensityMatrixSolver,
     MCWFSolver,
     electronic_kernel,
+    mcwf,
     mcwf_stream_key,
     tds_kernel,
 )
@@ -127,6 +128,43 @@ def test_run_resyncs_a_slowed_shared_solver(si110, kernel):
     assert density.basis.gamma < density.gamma0
     again = solver.run(50, 2000.0, 100.0, seed=1, divergence_rad=1e-3)
     np.testing.assert_array_equal(again.final_density, fresh.final_density)
+
+
+@pytest.mark.parametrize("slots", [[], [0, 1, 4], [1, 8]])
+def test_half_steps_match_dense_matvec_including_gaps_and_empty_blocks(slots):
+    rng = np.random.default_rng(125)
+    mask = np.zeros((3, 9), dtype=bool)
+    mask[0, slots] = mask[1, slots[:1]] = True
+    half = rng.normal(size=(3, 9, 9)) + 1j * rng.normal(size=(3, 9, 9))
+    half *= mask[:, None, :] & mask[:, :, None]
+    states = rng.normal(size=(7, 9)) + 1j * rng.normal(size=(7, 9))
+    live = np.array([0, 1, 4, 5])
+    blocks = np.arange(7) % 3
+    active = mcwf._active_half(half, mask)
+    assert active.shape[-1] == max(slots, default=-1) + 1
+    if slots:
+        assert np.shares_memory(active, half)
+    middle, end = mcwf._no_jump_steps(active, blocks, live, states)
+    dense = half[blocks[live]]
+    expected = np.einsum("tij,tj->ti", dense, states[live])
+    np.testing.assert_array_equal(middle, expected)
+    np.testing.assert_array_equal(end, np.einsum("tij,tj->ti", dense, expected))
+
+
+def test_no_jump_steps_reuse_only_occupied_slots(si110, kernel, monkeypatch):
+    # Compare with full-width matrices through multiple basis updates,
+    # including the stream-sensitive jump, loss and survivor records.
+    solver = MCWFSolver(DensityMatrixSolver(si110, ENERGY_EV, kernel, margin_eV=5.0))
+    options = dict(
+        seed=8, divergence_rad=1e-3, stopping_eV_per_ang=200.0, reprojection_tolerance=1e-3
+    )
+    actual = solver.run(48, 3000.0, 50.0, **options)
+    assert actual.jumps > 0
+    assert actual.reprojection_flux[-1] > 0.0
+    monkeypatch.setattr(mcwf, "_active_half", lambda half, mask: half)
+    dense = solver.run(48, 3000.0, 50.0, **options)
+    for field in vars(actual):
+        np.testing.assert_array_equal(getattr(actual, field), getattr(dense, field), err_msg=field)
 
 
 def test_run_rejects_bad_arguments(si110, kernel):
