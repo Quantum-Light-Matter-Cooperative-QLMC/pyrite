@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PyRITE CPU algorithm audit</title>
+<style>
+:root{--rule:#d8e0e5;--sub:#486072;--teal:#007467;color:#163245;background:#f4f6f7;font:16px/1.45 system-ui,sans-serif}
+body{max-width:78rem;margin:2rem auto;padding:0 1rem}
+h1,h2{line-height:1.15;margin:0 0 .6rem}
+p{margin:.25rem 0 1rem}
+header p,footer,caption{color:var(--sub)}
+section{padding:1.25rem;background:white;border-radius:10px;border:1px solid var(--rule);margin:1.2rem 0}
+select,input{font:inherit;color:inherit;border-radius:5px;background:white;border:1px solid #8195a1;padding:.4rem .5rem}
+label{font-size:.9rem;font-weight:550;display:grid;gap:.2rem}
+.inputs{display:flex;gap:1rem;flex-wrap:wrap}
+.wrap{margin:1.25rem 0;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+caption{text-align:left;padding:.6rem 0}
+th,td{border-bottom:1px solid var(--rule);padding:.55rem;text-align:left;vertical-align:top}
+th{background:#eaf2f4}
+#timings th:nth-child(n+4),#timings td:nth-child(n+4){text-align:right;white-space:nowrap}
+#timings td:nth-child(6){color:var(--teal);font-weight:650}
+#choices{margin-top:1.4rem;container-type:inline-size;scroll-margin-top:1rem}
+#choices .inputs{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:flex-end}
+#choices label{display:grid;gap:.2rem;min-width:0}
+#choices select{max-width:100%;min-width:0}
+#choices .wrap{background:white;margin-bottom:.6rem}
+#choices th,#choices td{font-size:.87rem;padding:.46rem .55rem;text-align:right;white-space:nowrap}
+#choices td:first-child,#choices th:first-child{text-align:left;min-width:0}
+#choices td:nth-child(3){font-weight:650}
+#choices td:nth-child(4){font-weight:650;color:#193649}
+#choices tr[data-loss="true"] td:nth-child(3){color:#903a26}
+#choices h3{margin-bottom:.3rem}
+#choices .intro{margin:.1rem 0 1rem}
+#choices footer{font-size:.85rem;color:var(--sub);max-width:85ch}
+#choices .gain{position:relative;isolation:isolate}
+#choices .gain i{position:absolute;bottom:6%;height:15%;left:6%;border-radius:1px;background:var(--teal);opacity:.68;z-index:-1}
+#choices caption{font-size:.9rem;text-align:left;padding:.5rem .6rem}
+@container (max-width:860px){
+ #choices .wrap{border:none;background:transparent;overflow:visible}
+ #trade,#trade tbody,#trade caption{display:block}
+ #trade caption{padding:0 0 .6rem;color:var(--sub)}
+ #trade thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ #trade tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.8rem}
+ #trade tbody tr{display:flex;flex-direction:column;gap:.1rem;background:white;border:1px solid var(--rule);border-radius:6px;padding:.55rem .7rem}
+ #choices #trade td{display:flex;justify-content:space-between;gap:.25rem;white-space:normal;min-width:0;text-align:right;padding:.15rem 0;border:none;font-size:.85rem}
+ #choices #trade td:first-child{font-weight:650;border-bottom:1px solid var(--rule);padding:.25rem 0 .55rem;text-align:left;margin-bottom:.2rem}
+ #choices #trade td:not(:first-child)::before{content:attr(data-label);font-weight:400;color:var(--sub);text-align:left}
+ #choices #trade td:nth-child(4){color:var(--teal)}
+ #choices .gain i{display:none}
+}
+@media(max-width:600px){#choices .inputs{display:grid;grid-template-columns:minmax(0,1fr)}
+ #choices{padding:1rem .8rem}}
+</style></head>
+<body>
+<header><h1>PyRITE CPU algorithm audit</h1>
+<p>CPU FP64 · Original audit 2952bed1f · Standard c5ff48664 · Fast 1353d5a64 · One host</p></header>
+<noscript>Enable JavaScript to filter the local timing and error tables.</noscript>
+<section class="panel" id="choices" aria-label="Fast math tradeoffs">
+    <h2>Which bins matter to your analysis?</h2>
+    <p class="intro">Explore the original coarse-grid trials by case, observable and reference signal floor. The times cover complete cases.</p>
+    <div class="inputs">
+    <label>Case<select id="scene"><option value="h">HOPG · fixed</option><option value="m">MoS₂ · fixed</option><option value="s">Si · fixed</option><option value="ha">HOPG · auto selection</option></select></label>
+    <label>Observable<select id="signal"><option value="0">Line spectrum</option><option value="1">Lines · 130 eV blur</option><option value="2">Lines + continuum</option><option value="3">Both · 130 eV blur</option></select></label>
+    <label>Above peak fraction<select id="floor"><option value="0">All positive bins</option><option value="1" selected>10⁻⁶</option><option value="2">10⁻⁴</option><option value="3">0.1%</option><option value="4">1%</option><option value="5">10%</option></select></label>
+    </div>
+    <div class="wrap" tabindex="0"><table id="trade"><caption aria-live="polite"></caption>
+    <thead><tr><th>Fast candidate</th><th>Original → trial, ms</th><th>Time saved</th><th>Max error</th><th>Energy, eV</th><th>Bins &gt;1% off</th><th>Integral Δ, ppm</th></tr></thead><tbody></tbody></table></div>
+    <footer>Each row uses its own paired baseline in the original fast mode. Error is relative to reproducible math. The integral covers the full axis. The 130 eV FWHM Gaussian is illustrative and excluded from timings. One seed per row.</footer></section>
+<section>
+<h2>Paired timings</h2>
+<p>Rows marked “production” measure the adopted changes. The other rows show the original trials. Compare within each row.</p>
+<div class="inputs">
+<label>Candidate group<select id="track">
+<option value="standard">Standard production</option><option value="fast">Fast math</option>
+</select></label>
+<label>Measurements<select id="stage">
+<option value="all">All comparisons</option><option value="production">Production</option><option value="original">Original trials</option>
+</select></label>
+<label>Filter experiments<input id="query" type="search" placeholder="e.g. quickstart, monitor"></label>
+</div>
+<div class="wrap" tabindex="0"><table id="timings">
+<caption aria-live="polite"></caption>
+<thead><tr><th>Experiment</th><th>Scope</th><th>Baseline</th><th>Base, ms</th><th>Trial, ms</th><th>Ratio</th><th>Wins</th></tr></thead>
+<tbody></tbody></table></div>
+<footer>Ratios divide the baseline median by the trial median. Wins count pairs with a faster trial.</footer>
+</section>
+<script id="payload" type="application/json">{{DATA}}</script>
+<script>
+const data=JSON.parse(document.getElementById('payload').textContent);
+{
+ const table=document.getElementById('trade'),obs=data.observations;
+ const [scene,signal,floor]=['scene','signal','floor'].map(id=>document.getElementById(id));
+ const fmt=x=>Number(x.toPrecision(3)).toString();
+ const draw=()=>{
+   const entries=obs[scene.value];
+   const rows=entries.map(item=>{
+     const [bias,levels]=item.records[+signal.value], [max,energy,n,m]=levels[+floor.value];
+     const tr=document.createElement('tr');
+     const td=()=>tr.appendChild(document.createElement('td'));
+     td().textContent=item.label;
+     td().textContent=item.a.toFixed(1)+' → '+item.b.toFixed(1);
+     const gain=(1-item.b/item.a)*100;
+     const cell=td();cell.className='gain';cell.textContent=gain.toFixed(1)+'%';
+     const mark=cell.appendChild(document.createElement('i'));mark.style.width=Math.max(0,gain)*3.35+'%';
+     td().textContent=fmt(max)+'%';td().textContent=energy.toFixed(1);
+     td().textContent=n+' / '+m;td().textContent=(bias>0?'+':'')+fmt(bias);
+     Array.from(tr.cells).forEach((cell,i)=>{cell.dataset.label=table.tHead.rows[0].cells[i].textContent});
+     tr.dataset.loss=String(gain<0);
+     return tr;
+   });
+   table.caption.textContent=scene.selectedOptions[0].textContent+' · '+signal.selectedOptions[0].textContent+' · '+entries[0].records[+signal.value][1][+floor.value][3]+' reference bins';
+   table.tBodies[0].replaceChildren(...rows);
+ };
+ [scene,signal,floor].forEach(s=>s.addEventListener('change',draw));draw();
+}
+const timingTable=document.getElementById('timings');
+const track=document.getElementById('track'), query=document.getElementById('query');
+const stage=document.getElementById('stage');
+function showTimings(){
+  const filter=query.value.trim().toLowerCase();
+  const results=data.timings.filter(r=>r.track===track.value &&
+    (stage.value==='all'||stage.value===(r.variant==='production'?'production':'original')) &&
+    [r.experiment,r.variant,r.scope,r.baseline].join(' ').toLowerCase().includes(filter));
+  timingTable.caption.textContent=results.length+' comparisons · '+
+    results.reduce((sum,r)=>sum+Number(r.pairs),0)+' pairs';
+  const rows=results.map(r=>{
+    const row=document.createElement('tr');
+    const label=[r.experiment,r.variant].filter(Boolean).join(' · ');
+    for(const value of [label,r.scope,r.baseline,Number(r.base_ms).toFixed(2),
+        Number(r.trial_ms).toFixed(2),Number(r.ratio).toFixed(2)+'×',r.wins+'/'+r.pairs]){
+      row.insertCell().textContent=value;
+    }
+    return row;
+  });
+  timingTable.tBodies[0].replaceChildren(...rows);
+}
+track.addEventListener('change',showTimings);
+stage.addEventListener('change',showTimings);
+query.addEventListener('input',showTimings);
+showTimings();
+</script>
+</body></html>

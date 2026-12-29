@@ -289,6 +289,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "_characteristic_fused",
     "_device_sizing",
     "_escape_pruning",
+    "_fast_scoring",
     "_lattice_tail",
     "brem",
     "brem_bremslib",

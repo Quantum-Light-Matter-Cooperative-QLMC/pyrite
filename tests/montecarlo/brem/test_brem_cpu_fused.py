@@ -11,6 +11,9 @@ import numpy as np
 import pytest
 
 from pyrite._backend import REAL, xp
+from pyrite._math_mode import math_mode_scope
+from pyrite.montecarlo.runner.absorption_pruning import final_continuum_pruning
+from pyrite.montecarlo.runner.adaptive import band_weights
 from pyrite.montecarlo.spectrum import _brem_cpu_fused, brem
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -146,6 +149,43 @@ def test_fused_ordered_grid_matches_reverse_grid(monkeypatch, tables, band):
         np.testing.assert_array_equal(ordered, reversed_grid[::-1])
 
 
+@pytest.mark.slow
+def test_fast_final_spectrum_reduces_photon_work_and_preserves_cutoffs(monkeypatch, tables):
+    segments, kwargs = _case(tables, layered=True, plasma=30.0, band=False)
+    kwargs["chunk"] = 256
+    grid = np.r_[np.geomspace(800.0, 189_900.0, 1020), 190_000.0, 190_001.0, 200_000.0]
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    engine = _brem_cpu_fused._spectrum_photon_tiles
+    calls = []
+
+    def record(rows, weights, energies, *rest):
+        calls.append(len(energies))
+        return engine(rows, weights, energies, *rest)
+
+    monkeypatch.setattr(_brem_cpu_fused, "_spectrum_photon_tiles", record)
+
+    def score():
+        calls.clear()
+        return brem.mc_brem_spectrum(segments, grid, **kwargs)
+
+    with math_mode_scope("reproducible"), final_continuum_pruning({}, None):
+        reference = score()
+        full_work = sum(calls)
+    assert full_work >= len(grid)
+    with math_mode_scope("fast"):
+        np.testing.assert_array_equal(score(), reference)
+        with final_continuum_pruning({}, None):
+            trial = score()
+            assert 0 < sum(calls) < full_work // 2
+            np.testing.assert_array_equal(score(), trial)
+        np.testing.assert_array_equal(score(), reference)
+    np.testing.assert_array_equal(trial == 0.0, reference == 0.0)
+    assert trial[-3] > 0.0 and not trial[-2:].any()
+    assert np.all(trial >= 0.0)
+    assert abs(np.trapezoid(trial, grid) / np.trapezoid(reference, grid) - 1) < 1e-3
+    assert np.abs(trial - reference).sum() < 1e-2 * reference.sum()
+
+
 def test_uncovered_rows_keep_the_portable_path(monkeypatch, tables):
     segments, kwargs = _case(tables, layered=False, plasma=0.0, band=False)
     segments["E_keV"][3] = 400.0  # above the synthetic table: EEDL fallback rows
@@ -158,3 +198,104 @@ def test_uncovered_rows_keep_the_portable_path(monkeypatch, tables):
     with pytest.warns(Warning, match="outside the BremsLib range"):
         spectrum = brem.mc_brem_spectrum(segments, _GRID, **kwargs)
     assert np.all(np.isfinite(spectrum)) and spectrum.max() > 0.0
+
+
+def test_band_span_keeps_interpolation_endpoints_and_falls_back_for_unordered_grids():
+    grid = np.arange(-1.0, 6.0)
+    q = band_weights(grid, 2.1, 2.2)
+    span = _brem_cpu_fused._photon_span
+    assert span(grid, q) == (True, 3, 5)  # both neighbors, no node inside the band
+    assert span(grid, None) == (True, 2, 7)
+    assert span(grid[::-1], q[::-1]) == (False, 0, 7)
+    q[-1] = np.nan
+    assert span(grid, q) == (True, 2, 7)
+
+
+@pytest.mark.parametrize("support", [[], [8], [8, 9], [2, 6, 21], [0, 63]])
+def test_ordered_band_only_visits_weighted_span(monkeypatch, tables, support):
+    segments, kwargs = _case(tables, layered=True, plasma=30.0, band=True)
+    q = np.zeros_like(_GRID)
+    q[support] = np.arange(1, len(support) + 1)
+    kwargs["electron_band_weights"] = q
+    monkeypatch.setattr(_brem_cpu_fused, "_native_accumulator", lambda: None)
+    monkeypatch.setattr(_brem_cpu_fused, "FUSED_ROW_BLOCK", 13)
+    original = _brem_cpu_fused._band_rows
+    spans = []
+
+    def observe(rows, weights, band, grid, mu, table, out, ordered, first):
+        spans.append(grid[first:].copy())
+        expected = out.copy()
+        original(rows, weights, q, _GRID, mu, table, expected, True, 0)
+        original(rows, weights, band, grid, mu, table, out, ordered, first)
+        np.testing.assert_array_equal(out, expected)
+
+    monkeypatch.setattr(_brem_cpu_fused, "_band_rows", observe)
+    result = _score(monkeypatch, segments, kwargs, fused=True)
+    if support:
+        assert len(spans) > 1
+        for span in spans:
+            np.testing.assert_array_equal(span, _GRID[support[0] : support[-1] + 1])
+    else:
+        assert not spans
+        assert not np.any(result)
+
+
+def test_fast_spectrum_keeps_opacity_edges_and_repairs_each_electron_tip():
+    # Stage an exactly affine scaled DDCS = 2 - k/T for carbon. After
+    # removing 1/k, only the opacity edges and electron cutoffs break it.
+    grid = 10_000.0 + 100.0 * np.arange(800)
+    incident = np.repeat([50_300.0, 67_100.0], 16)
+    path = np.full((len(incident), 1), 100.0)
+    mu = np.full((1, len(grid)), 1e-5)
+    mu[0, 121:126] = 0.1
+    mu[0, 238:] = 0.005
+    weights = np.full((1, len(incident)), 1e16)
+    values = np.tile([2.0, 1.0], (1, len(incident), 1))
+    top = np.ones_like(weights)
+    rows = (
+        incident,
+        np.zeros_like(top),
+        top,
+        top,
+        values,
+        values,
+        path,
+        path,
+        np.zeros_like(incident),
+    )
+    table = (np.array([[0.0, 1.0]]), np.array([6.0]), 0.0)
+    initial = 1e-20
+    trial = np.full_like(grid, initial)
+    with math_mode_scope("fast"), final_continuum_pruning({}, None):
+        _brem_cpu_fused._accumulate_spectrum(rows, weights, grid, mu, table, True, 0, trial)
+    ratio = grid[None, :] / incident[:, None]
+    density = np.where(ratio <= 1.0, 2.0 - ratio, 0.0).sum(axis=0)
+    reference = initial + 4 * np.pi * 6**2 * 1e-27 * 1e16 * density * np.exp(-100 * mu[0]) / grid
+    np.testing.assert_allclose(trial, reference, rtol=1e-12, atol=0.0)
+    np.testing.assert_array_equal(trial[grid > 67_100.0], initial)
+
+
+def test_fast_spectrum_refuses_unsupported_inputs_and_discards_invalid_trial(monkeypatch):
+    from pyrite.montecarlo.spectrum import _brem_cpu_fast as fast
+
+    energy = np.geomspace(1000.0, 20_000.0, 600)
+    rows = (np.full(32, 15_000.0),)
+    weights = np.ones((1, 32))
+    mu = np.zeros((1, len(energy)))
+    initial = np.linspace(0.0, 2.0, len(energy))
+    out = initial.copy()
+
+    def declined(grid, w, attenuation):
+        assert not fast.try_spectrum(rows, w, grid, attenuation, None, out)
+        np.testing.assert_array_equal(out, initial)
+
+    declined(energy[::-1], weights, mu)
+    declined(np.r_[0.0, energy[1:]], weights, mu)
+    declined(np.r_[energy[1], energy[1:]], weights, mu)
+    declined(energy, -weights, mu)
+    declined(energy, weights, np.full_like(mu, np.nan))
+    for invalid in (-1.0, np.nan, np.inf):
+        monkeypatch.setattr(
+            fast, "_interpolate", lambda *args, value=invalid: np.full_like(out, value)
+        )
+        declined(energy, weights, mu)

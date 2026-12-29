@@ -118,18 +118,9 @@ def _kernels(cp):
 
 
 def _material_rates(compositions, energies):
-    from .photon_navigation import _coefficients
+    from .photon_navigation import _distinct_material_rates
 
-    unique, indices, rates = {}, [], []
-    for composition in compositions:
-        key = tuple((element, float(density)) for element, density in composition)
-        if key not in unique:
-            unique[key] = len(rates)
-            rates.append(_coefficients(composition, energies))
-        indices.append(unique[key])
-    mu = np.stack([rate.sum(axis=1) for rate in rates], axis=1)
-    if not np.isfinite(mu).all():
-        raise ValueError("total photon rates must be finite")
+    rates, mu, indices = _distinct_material_rates(compositions, energies)
     offsets = np.cumsum([0, *[rate.shape[1] for rate in rates]], dtype=np.int32)
     return np.concatenate(rates, axis=1), mu, np.asarray(indices, dtype=np.int32), offsets
 

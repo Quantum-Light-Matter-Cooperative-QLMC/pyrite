@@ -22,6 +22,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from ..spectrum._fast_scoring import final_score
+
 #: Output and checkpoint key of the per-case pruning record.
 RECORD_KEY = "absorption_pruning"
 
@@ -75,7 +77,8 @@ def final_continuum_pruning(case: Mapping[str, Any], sink: dict[str, Any] | None
     """
     record = case.get(RECORD_KEY)
     if record is None:
-        yield
+        with final_score("continuum"):
+            yield
         return
     from ..._absorption_pruning import PHOTON_BLOCK, AbsorptionPruning
     from ..spectrum._escape_pruning_policy import EscapePruningPolicy
@@ -138,7 +141,8 @@ def final_lines():
     """
     session = _LINE_SESSION.get()
     if session is None:
-        yield
+        with final_score("lines"):
+            yield
         return
     record, sink = session
     refusal = line_admission_refusal()

@@ -78,6 +78,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/defaults_spectral_gate_642.py": (),
     "checks/inelastic_cutoff_flights_1208.py": (),  # #1208 diagnostic, no physics claim
     "checks/gpu_feeding_probe.py": (),
+    "checks/cpu_algorithms/compare.py": (),  # CPU work and accuracy diagnostic
+    "checks/cpu_algorithms/explore.py": (),  # Offline measurement viewer
     "checks/cxr_launch_2008/replay.py": (),  # #2008 CUDA scoring benchmark
     "checks/free_threaded_lanes.py": (),  # #2013 engineering trial
     "checks/_lane_trace.py": (),

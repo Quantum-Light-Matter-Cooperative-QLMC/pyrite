@@ -17,6 +17,7 @@ from statistics import median
 from typing import Any
 
 from ..._backend import BACKEND
+from ..._precision import Precision
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from .transport_options import override_transport_tuning
 
@@ -144,8 +145,8 @@ class MemoryBlockSizer:
 #: Histories one CUDA transport launch holds (#1252, RTX 5080: scratch-limited
 #: fill of 7 131, #889); smaller adaptive chunks add launches without adding fill.
 CUDA_FILL_HISTORIES = 7_168
-#: Smallest host chunk for adaptive transport: occupies the CPU workers while
-#: keeping work past a stop small.
+#: Usual host chunk floor. A retained CPU run can cut its first chunk short
+#: at a possible stop to save transport and measurement of a discarded suffix.
 HOST_MIN_CHUNK = 1_024
 #: Device or host bytes per transported row while an adaptive chunk is measured.
 #: #1253 job 13569 (RTX 5080, per-chunk pool window): 0.8--1.6 KiB per row on
@@ -157,6 +158,31 @@ MEASURE_BYTES_PER_ROW = 4 * 1024
 ADAPTIVE_CHUNK_BUDGET_BYTES = 4 * 1024**3
 
 
+def _first_stop(settings: Precision, floor: int) -> int:
+    """First possible stop or independent brem freeze, bounded by host fill.
+
+    Stability needs k prior decisions and effective sample size cannot exceed
+    the history count. The maximum always ends a population, even if it fails
+    these guards. This hint never consumes a point of the live monitor.
+
+    Validation: adaptive-sample-size-stopping
+    """
+    from .adaptive import decision_points
+
+    if settings.pilot_histories is not None:
+        return floor  # the pilot inserts extra points and a data-dependent projection
+    if settings.brem_target_rse is not None:
+        settings = settings.brem_policy()
+    upper = min(floor, settings.max_histories)
+    if max(settings.min_histories, settings.min_effective_histories) >= upper:
+        return upper
+    points = decision_points(settings.min_histories, upper, settings.decision_growth)
+    for prior, count in enumerate(points):
+        if prior >= settings.stability_checks and count >= settings.min_effective_histories:
+            return count
+    return upper
+
+
 class AdaptiveChunkPlan:
     """Transport chunks for an adaptive run: fill, memory and decision points (#1253).
 
@@ -164,7 +190,9 @@ class AdaptiveChunkPlan:
     electrons away, else it takes ``floor`` electrons, which may span several
     points. Above the floor it never exceeds ``budget / (rows per electron x
     bytes per row)``, with rows per electron the largest rate seen so far (the
-    first chunk is ``floor``); the floor wins when the cap is smaller.
+    first chunk normally uses ``floor``); the floor wins when the cap is smaller.
+    A retained CPU run may end its first chunk earlier to avoid discarding
+    and replaying an entire block at an early stop or brem freeze.
     An optional streamed ``block_limit`` overrides that floor and memory cap.
     Chunk boundaries never change decisions, counts or output;
     the stopping monitor folds values at decision points and the driver keeps
@@ -182,6 +210,7 @@ class AdaptiveChunkPlan:
         if type(floor) is not int or floor < 1:
             raise ValueError("chunk floor must be a positive integer")
         self.floor = floor
+        self.first_limit = floor
         self.budget_bytes = int(budget_bytes)
         self.rows_per_electron = 0.0
         self.block_limit = block_limit
@@ -193,9 +222,37 @@ class AdaptiveChunkPlan:
         floor = CUDA_FILL_HISTORIES if core == "cuda" else HOST_MIN_CHUNK
         return cls(floor, block_limit=block_limit, monitor_limit=monitor_limit)
 
+    @classmethod
+    def for_case(
+        cls,
+        core: str,
+        case: Mapping[str, Any],
+        settings: Precision,
+        *,
+        block_limit: int | MemoryBlockSizer | None,
+        retained: bool,
+    ) -> "AdaptiveChunkPlan":
+        """Apply the monitor memory limit and any retained CPU first-block hint."""
+        # Spectral monitors hold up to 256 rows of FP64 scores per primary.
+        plan = cls.for_core(
+            core,
+            block_limit=block_limit,
+            monitor_limit=16_384 if settings.spectral_bands_eV is not None else None,
+        )
+        if (
+            retained
+            and core == "per-electron"
+            and BACKEND.name == "cpu"
+            and block_limit is None
+            and case.get("secondary_threshold_eV") is None
+            and case.get("cone_split") is None
+        ):
+            plan.first_limit = _first_stop(settings, plan.floor)
+        return plan
+
     def next_stop(self, start: int, next_point: int | None, limit: int) -> int:
         """End of the chunk starting at ``start``, within ``(start, limit]``."""
-        size = self.floor
+        size = self.first_limit if start == 0 else self.floor
         if self.rows_per_electron > 0.0:
             fits = int(self.budget_bytes / (self.rows_per_electron * MEASURE_BYTES_PER_ROW))
             size = max(self.floor, fits)
@@ -215,6 +272,7 @@ class AdaptiveChunkPlan:
 
     def observe(self, start: int, stop: int, block: Mapping[str, Any]) -> None:
         """Keep the largest rows per electron seen."""
+        self.first_limit = self.floor  # including a later realized-range replay
         ids = block.get("electron_id")
         rows = 0 if ids is None else int(ids.shape[0])
         self.rows_per_electron = max(self.rows_per_electron, rows / max(stop - start, 1))

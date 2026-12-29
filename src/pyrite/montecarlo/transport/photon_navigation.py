@@ -381,6 +381,32 @@ def _coefficients(composition, energies):
     return rates
 
 
+def _distinct_material_rates(compositions, energies):
+    """Evaluate each ordered composition once per flight, preserving region IDs."""
+    unique, indices, rates = {}, [], []
+    for composition in compositions:
+        key = tuple((element, float(density)) for element, density in composition)
+        if key not in unique:
+            unique[key] = len(rates)
+            rates.append(_coefficients(composition, energies))
+        indices.append(unique[key])
+    mu = np.stack([rate.sum(axis=1) for rate in rates], axis=1)
+    if not np.isfinite(mu).all():
+        raise ValueError("total photon rates must be finite")
+    return rates, mu, indices
+
+
+def _rate_energies(energies):
+    """Share lookups for repeated lines, never across distinct photon energies."""
+    # A small sample keeps sorting off the continuous-energy path. A false
+    # negative only costs work. Check the full batch before using a gather.
+    if energies.size >= 128 and np.unique(energies[:64]).size <= 32:
+        distinct, indices = np.unique(energies, return_inverse=True)
+        if distinct.size * 2 <= energies.size:
+            return distinct, indices
+    return energies, None
+
+
 def _collision_distances(start, end, mu, optical_depth, *, xp=np):
     """Invert accumulated depth along positive material intervals."""
     if xp is np:
@@ -673,10 +699,12 @@ def _interval_first_interactions(
     distance = xp.full(n, np.inf)
     layer, channel, element = (xp.full(n, -1, dtype=np.int64) for _ in range(3))
     if n and compositions:
-        rates = [_coefficients(composition, energies) for composition in compositions]
-        mu = np.stack([r.sum(axis=1) for r in rates], axis=1)
-        if not np.isfinite(mu).all():
-            raise ValueError("total photon rates must be finite")
+        grid, inverse = _rate_energies(energies) if xp is np else (energies, None)
+        rates, mu, materials = _distinct_material_rates(compositions, grid)
+        if inverse is not None:
+            mu = mu[inverse]
+        if len(rates) != len(compositions):
+            mu = mu[:, materials]
         # Table evaluation and draw conversion stay on the host. Device geometry,
         # depth inversion and channel selection use the same equations below.
         mu = xp.asarray(mu)
@@ -701,7 +729,8 @@ def _interval_first_interactions(
             rows = xp.flatnonzero(layer == region)
             if rows.size == 0:
                 continue
-            cumulative = xp.cumsum(rates[region][rows], axis=1)
+            samples = rows if inverse is None else inverse[rows]
+            cumulative = xp.cumsum(rates[materials[region]][samples], axis=1)
             total = cumulative[:, -1]
             threshold = xp.minimum(uniforms[rows, 1] * total, xp.nextafter(total, 0.0))
             selected = xp.sum(cumulative <= threshold[:, None], axis=1)

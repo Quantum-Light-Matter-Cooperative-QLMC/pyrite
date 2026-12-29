@@ -16,11 +16,14 @@ own bound is tested in ``test_node_support_window.py``. The
 ``math-fast`` CI job runs this module with ``PYRITE_TEST_MATH=fast``.
 """
 
+import os
+
 import numpy as np
 import pytest
 
 import pyrite as pr
 from pyrite import api
+from pyrite._backend import REAL, xp
 from pyrite._math_mode import case_math_mode, resolve_math_mode
 from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.montecarlo import run_case
@@ -36,7 +39,7 @@ K_SIGMA = 3.0
 pytestmark = pytest.mark.slow
 
 
-def _case(math):
+def _case(math, *, line_grid=LINE_GRID, brem_grid=BREM_GRID):
     scene = pr.Scene(
         pr.Beam(30.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
         pr.geometry.Slab("silicon", thickness_ang=2.0e4, tilt_deg=30.0, width=None, height=None),
@@ -48,7 +51,7 @@ def _case(math):
         radiation=RadiationNumerics(
             # Compare math modes on the same reflection families.
             cxr_reflections=CxrReflections(n_families=4),
-            energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID),
+            energy_bins=pr.detectors.EnergyBins(cxr=line_grid, brem=brem_grid),
         ),
     )
     return api.build_case(scene, numerics)
@@ -85,3 +88,44 @@ def test_transport_tallies_agree_within_monte_carlo_error(runs):
 
 def test_unset_mode_follows_the_process_resolution():
     assert case_math_mode(_case(None)) == resolve_math_mode().mode
+
+
+@pytest.mark.skipif(
+    xp is not np or REAL != np.float64 or os.environ.get("NUMBA_DISABLE_JIT") == "1",
+    reason="compiled CPU FP64 final scoring integration",
+)
+def test_kernel_tuning_dispatches_both_final_scorers(monkeypatch):
+    from pyrite.montecarlo.spectrum import _brem_cpu_fused as fused
+    from pyrite.montecarlo.spectrum.cxr import _fast_dense as dense
+
+    line = np.linspace(1000.0, 6000.0, 4103)
+    photons = np.geomspace(1000.0, 30_000.0, 1025)
+    compress = dense._compress
+    tiles = fused._spectrum_photon_tiles
+    interpolated_rows = []
+    photon_counts = []
+
+    def observe_lines(ids, *args):
+        interpolated_rows.append(len(ids))
+        return compress(ids, *args)
+
+    def observe_photons(rows, weights, grid, *args):
+        photon_counts.append(len(grid))
+        return tiles(rows, weights, grid, *args)
+
+    monkeypatch.setattr(dense, "_compress", observe_lines)
+    monkeypatch.setattr(fused, "_spectrum_photon_tiles", observe_photons)
+    exact = run_case(_case("reproducible", line_grid=line, brem_grid=photons))
+    assert not interpolated_rows
+    full = sum(photon_counts)
+    photon_counts.clear()
+    fast = run_case(_case("fast", line_grid=line, brem_grid=photons))
+    assert sum(interpolated_rows) > 0
+    assert 0 < sum(photon_counts) < full // 2
+    for key in ("eta", "hit_frac", "n_segments", "E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(fast[key], exact[key])
+    for key, grid in (("spec", line), ("brem_wide", photons)):
+        yield_ratio = np.trapezoid(fast[key], grid) / np.trapezoid(exact[key], grid)
+        assert abs(yield_ratio - 1.0) < 1e-3
+        assert _l1(fast[key], exact[key]) < 1e-2
+        assert np.all(fast[key] >= 0.0)

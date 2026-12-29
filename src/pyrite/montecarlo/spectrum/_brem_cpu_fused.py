@@ -42,6 +42,7 @@ from ..._backend import REAL, xp
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
 from .._host_limits import THREAD_LIMIT
+from . import _fast_scoring
 
 #: Scalar spectrum path: keep the row node values cache-resident.
 _ROW_TILE = 256
@@ -334,6 +335,45 @@ def _native_accumulator():
     return bind(accumulate_native, threads=int(threads)) if threads else accumulate_native
 
 
+def _band_window(q, first):
+    """Trim zero-weight edges, retaining interpolation nodes and interior zeros."""
+    stop = q.size
+    if first >= stop or (q[first] != 0.0 and q[-1] != 0.0):
+        return first, stop
+    if not np.isfinite(q).all():
+        return first, stop
+    active = np.flatnonzero(q[first:])
+    if not active.size:
+        return first, first
+    return first + int(active[0]), first + int(active[-1]) + 1
+
+
+def _photon_span(E, q):
+    """Ordered CPU loops can skip nonpositive energies and zero-weight edges."""
+    ordered = bool(np.all(E[1:] >= E[:-1]))
+    if not ordered:
+        return False, 0, E.size
+    first = int(np.searchsorted(E, 0.0, side="right"))
+    if q is None:
+        return True, first, E.size
+    return True, *_band_window(q, first)
+
+
+def _accumulate_spectrum(rows, weight, energy, mu, table, ordered, positive, out):
+    """Select a CPU spectrum reduction after native and band dispatch."""
+    if ordered and energy.size - positive >= 2 * _PHOTON_TILE:
+        if positive == 0 and _fast_scoring.enabled("continuum"):
+            from ._brem_cpu_fast import try_spectrum
+
+            if try_spectrum(rows, weight, energy, mu, table, out):
+                return
+        _spectrum_photon_tiles(rows, weight, energy, mu, table, positive, out)
+        return
+    for tile in range(0, weight.shape[1], _ROW_TILE):
+        stop = min(tile + _ROW_TILE, weight.shape[1])
+        _spectrum_tile(rows, weight, tile, stop, energy, mu, table, out)
+
+
 def accumulate_bremslib_fused(
     staged_tables,
     row_weights,
@@ -376,8 +416,9 @@ def accumulate_bremslib_fused(
     )
     q = None if band_weights is None else _f64(band_weights)
     accumulate_native = _native_accumulator()
-    ordered = bool(np.all(E[1:] >= E[:-1]))
-    positive = int(np.searchsorted(E, 0.0, side="right")) if ordered else 0
+    ordered, positive, last = _photon_span(E, q if accumulate_native is None else None)
+    if q is not None and positive == last and accumulate_native is None:
+        return
     for first in range(0, n_rows, FUSED_ROW_BLOCK):
         block = slice(first, min(first + FUSED_ROW_BLOCK, n_rows))
         rows = _staged_rows(
@@ -394,15 +435,12 @@ def accumulate_bremslib_fused(
             continue
         if q is not None:
             partial = _f64(out[block])
-            _band_rows(rows, weight, q, E, mu, table, partial, ordered, positive)
+            # Keep original indices into the weights and attenuation. Only
+            # the search axis needs an upper bound.
+            _band_rows(rows, weight, q, E[:last], mu, table, partial, ordered, positive)
             out[block] = partial
             continue
-        if ordered and E.size - positive >= 2 * _PHOTON_TILE:
-            _spectrum_photon_tiles(rows, weight, E, mu, table, positive, out)
-            continue
-        for tile in range(0, weight.shape[1], _ROW_TILE):
-            stop = min(tile + _ROW_TILE, weight.shape[1])
-            _spectrum_tile(rows, weight, tile, stop, E, mu, table, out)
+        _accumulate_spectrum(rows, weight, E, mu, table, ordered, positive, out)
 
 
 def score_covered_bremslib(
