@@ -64,8 +64,8 @@ th{background:#eaf2f4}
     <label>Above peak fraction<select id="floor"><option value="0">All positive bins</option><option value="1" selected>10⁻⁶</option><option value="2">10⁻⁴</option><option value="3">0.1%</option><option value="4">1%</option><option value="5">10%</option></select></label>
     </div>
     <div class="wrap" tabindex="0"><table id="trade"><caption aria-live="polite"></caption>
-    <thead><tr><th>Fast candidate</th><th>Current → trial, ms</th><th>Time saved</th><th>Max error</th><th>Energy, eV</th><th>Bins &gt;1% off</th><th>Integral Δ, ppm</th></tr></thead><tbody></tbody></table></div>
-    <footer>Each row uses its own paired baseline in current fast mode. Error is relative to reproducible math. The integral covers the full axis. The 130 eV FWHM Gaussian is illustrative and excluded from timings. One seed per row.</footer></section>
+    <thead><tr><th>Fast candidate</th><th>Original → trial, ms</th><th>Time saved</th><th>Max error</th><th>Energy, eV</th><th>Bins &gt;1% off</th><th>Integral Δ, ppm</th></tr></thead><tbody></tbody></table></div>
+    <footer>Each row uses its own paired baseline in the original fast mode. Error is relative to reproducible math. The integral covers the full axis. The 130 eV FWHM Gaussian is illustrative and excluded from timings. One seed per row.</footer></section>
 <section>
 <h2>Paired timings</h2>
 <p>Standard rows marked “production” verify the adopted changes. The other rows show the original trials. Compare within each row.</p>

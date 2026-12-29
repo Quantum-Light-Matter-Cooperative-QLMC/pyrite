@@ -7,10 +7,11 @@
     :func:`pyrite._backend.exact_rawkernel_options`, and bitwise parity wherever
     it is pinned. Identity pins, physics baselines and validation evidence use it.
 ``"fast"``
-    Adopted kernels may compile with fast-math flags, approximate
-    transcendentals and FMA contraction. Results are not bit-for-bit across
-    hosts, instruction sets, GPU models or library versions; Monte Carlo
-    outputs must stay statistically equivalent to ``"reproducible"``.
+    Adopted kernels may use fast-math flags, approximate transcendentals
+    and FMA contraction. Eligible final CPU spectra may interpolate smooth
+    intervals and average unresolved wings. Results can vary across hosts,
+    instruction sets, GPU models or library versions. Monte Carlo outputs
+    must stay statistically equivalent to ``"reproducible"``.
 
 The mode resolves once per run, in this order: an explicit value
 (:class:`pyrite.config.KernelTuning` ``math``, or a profile/``[numerics.*]``
@@ -41,11 +42,11 @@ MATH_MODES: tuple[MathMode, ...] = ("fast", "reproducible")
 #: Built-in default. Stays ``"reproducible"`` until a sub-issue adopts a
 #: ``fast`` kernel and the #1468 validation passes (the default flip).
 DEFAULT_MATH_MODE: MathMode = "reproducible"
-#: Generation of the kernels ``fast`` swaps in (#1469: the CPU node-window
-#: reducer's fused sinc^2 with FMA contraction). Joins the dataset identity and
-#: content key of ``fast`` cases only, so ``reproducible`` digests never move;
-#: bump it whenever a ``fast`` variant's output changes.
-MATH_FAST_MODEL = "cpu-node-window-sinc2-contract-v1"
+#: Generation of the kernels ``fast`` swaps in. Includes the node-window
+#: reducer and the final CPU line and continuum approximations. Joins the
+#: dataset identity and content key of ``fast`` cases only. Bump whenever a
+#: ``fast`` variant's output changes.
+MATH_FAST_MODEL = "cpu-final-spectrum-v2"
 #: Environment override, below an explicit value and above the config store.
 MATH_ENV = "PYRITE_MATH"
 #: ``pyrite config`` key.

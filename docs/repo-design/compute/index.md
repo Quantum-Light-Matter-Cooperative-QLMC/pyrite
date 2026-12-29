@@ -47,8 +47,9 @@ cpu-fast-math
 
 The {source}`checks/cpu_algorithms/STANDARD.md` audit covers CPU work saved in
 adaptive transport, band scoring, crystal tables, photon flights and planar
-channeling. The {source}`checks/cpu_algorithms/FAST.md` experiments measure
-the separate accuracy tradeoffs of opt-in scoring prototypes.
+channeling. The [fast CPU scoring guide](cpu-fast-math.md#final-cpu-spectra)
+covers the additional approximations enabled by `math="fast"`. See
+{source}`checks/cpu_algorithms/FAST.md` for paired timings and weak-bin errors.
 
 Earlier optimization rounds and paired phase-retention measurements remain in
 [Design and measurement history](../history.md).

@@ -6,7 +6,94 @@ and what was adopted. It follows
 [CPU sine vectorization](cpu-sine-vectorization.md) (#1459), which made the
 node-window reducer vectorize and rejected `fastmath` without SVML.
 
+## Final CPU spectra
+
+Set `KernelTuning(math="fast")` to use these methods in ordinary runs.
+The default remains `reproducible`. Both modes retain the requested output
+axes. Use a matched reproducible run when measuring a faint line, a minimum
+or a narrow band. Assess error on the signal of interest before subtracting
+a background or averaging many runs.
+
+The runner permits these methods only inside the unpruned final CPU FP64
+call for the corresponding spectrum. The permission is local to that call.
+Adaptive monitors, band weights, line-grid certification and reflection
+selection retain their arithmetic. In particular, if one pass both chooses
+the reflections and supplies the final spectrum, it keeps its original
+result. The existing FMA reducer remains available elsewhere in fast mode.
+The fast identity marker is now `cpu-final-spectrum-v2`. A checkpoint made
+with the earlier fast scorer has a different key.
+
+### Incoherent line sums
+
+The automatic node route admits a single nonnegative target on a uniform
+axis. Explicit support, grouped formation, coherent and polarization
+scores, signed weights and device kernels retain their usual paths.
+The short sinc² approximation folds the phase to the nearest multiple of
+π. It evaluates a cubic in the squared remainder, fitted at four Chebyshev
+roots, then squares the scaled result. At zero it returns one. Its absolute
+error target is 2e-6 for phase magnitudes below 1e5 radians. Larger
+arguments use the existing reducer.
+
+- **32–2,048 nodes and at least 512 rows.** The CPU packs near sums and
+  three tail moments into 32 ordered partial sums. An unresolved row may
+  use a cycle average beyond 100 radians. It keeps full support if its
+  centre lies outside the band, its window covers at least a quarter of
+  the grid or its phase step differs from a multiple of π by less than
+  `0.5 / (R + 1)` radians for a half-window of `R` bins.
+  A second check catches mixtures whose central samples nearly vanish.
+  For phase step `p` and weight `w`, the inverse-square tail estimate is
+  `1.1 w / (p² (R − 0.5))`. The half-bin allowance covers displacement
+  from the nearest node. The factor 1.1 allows for the higher moments.
+  If the summed estimate exceeds 0.8% of those rows' summed nearest-node
+  signal, the batch uses the ordinary reducer before any output is written.
+  This check does not bound a bin's relative error.
+- **At least 4,096 nodes.** Smooth rows share 12 Chebyshev samples per
+  aligned block. The near interval spans at most four radians per block.
+  Wing blocks span at most half their distance to the pole. Short fragments
+  are summed directly. The original window boundaries remain hard breaks.
+  Each interpolated row includes its wings exactly once. The remaining
+  rows go to the existing reducer. The tree requires at least 32 grids'
+  worth of eligible near samples. Its ordered partial buffers use up to
+  64 MiB. A negative or nonfinite reconstruction declines the shortcut.
+
+### Covered BremsLib continuum
+
+An ordered, strictly positive axis with at least 512 energies and 16 rows
+can use the covered NumPy/Numba scorer. Forced native scoring, uncovered
+tables and per-row band integration keep their original implementations.
+The reduced grid contains both endpoints and every eighth node. It retains
+a halo on both sides of large gaps and sharp changes in any layer's
+attenuation. The triggers are a log-energy step above 0.01, absolute
+log-log slope above 5 or a slope change above 1. The scorer uses the full
+grid if the proposed samples would already cover half the nodes.
+
+For a photon of energy `k` in eV, linearly interpolate `k` times the density
+and divide by `k`. Where an electron's energy `T` falls inside an interval,
+remove that row's interpolated ramp and score its permitted interior cells
+directly. This includes `k = T` and excludes `k > T`. Rescore nodes within
+0.5% of the estimated maximum. The result must be finite and nonnegative
+before it is added to the output. A narrow feature can still escape the
+sampling grid.
+
+### Accuracy checks
+
+{source}`tests/montecarlo/spectrum/test_fast_lines.py` and
+{source}`tests/montecarlo/brem/test_brem_cpu_fused.py` compare positive
+mixtures with the original scorers. The fixture limits are 1e-3 relative
+change in integrated yield and 1e-2 in relative L1, with a 1e-5 of peak
+limit on the dense line fixture. A separate analytic continuum test checks
+opacity edges, two electron cutoffs and addition to an existing spectrum.
+
+See {source}`checks/cpu_algorithms/FAST.md` for paired timings and errors.
+Across 24 seeded coarse-grid comparisons, the largest relative change in
+a bin above a millionth of peak was 1.384%. Above a thousandth of peak it
+was 0.0976%. The largest integral change was 4.1 parts per million. This
+sample does not establish equivalence for arbitrary scenes or exposures.
+
 ## Decision
+
+The following sections describe the earlier #1469 arithmetic study.
+The comparisons predate the final scoring methods above.
 
 - **Adopted, `fast` only:** the node-window reducer
   (`cxr/_node_window.py::_sincsq_window_reduce_fast`).

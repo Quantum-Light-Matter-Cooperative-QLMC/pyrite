@@ -41,6 +41,7 @@ from ...._math_mode import active_math_mode, mode_njit
 from ...._native_cpu import load_native_cpu
 from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
+from .. import _fast_scoring
 from ._vector_sin import VECTOR_SIN_LIMIT, sinc2_fast
 
 #: Default window parameter: exact within ``|v| <= x_c`` of each flight.
@@ -612,6 +613,17 @@ def accumulate_sincsq_windowed(E_r, a_width, weights, E_grid, targets, tail, tar
         return
     if E_r.size == 0 or E_grid.size == 0:
         return
+    if _fast_scoring.enabled("lines"):
+        from ._fast_lines import try_accumulate
+
+        target_ids = tuple(target_ids)
+        if try_accumulate(E_r, a_width, weights, E_grid, targets, tail, target_ids):
+            return
+    _accumulate_cpu(E_r, a_width, weights, E_grid, targets, tail, target_ids)
+
+
+def _accumulate_cpu(E_r, a_width, weights, E_grid, targets, tail, target_ids):
+    """Original window plan and reduction, also used for ineligible rows."""
     E_r = np.ascontiguousarray(E_r, dtype=np.float64)
     a_width = np.ascontiguousarray(a_width, dtype=np.float64)
     w = np.ascontiguousarray(np.stack([np.asarray(r, dtype=np.float64) for r in weights]))

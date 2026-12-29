@@ -1,8 +1,8 @@
 # PyRITE algorithm audit
 
-**[Standard production](STANDARD.md#what-runs-by-default)** now skips work on eligible CPU paths in both math modes. **[Fast math](FAST.md)** contains separate scoring experiments, including the higher-error weak-bin options. They require the audit runner and `math="fast"`. Normal runs retain the existing numerical methods and scientific identities.
+**[Standard production](STANDARD.md#what-runs-by-default)** skips redundant work in both math modes. **[Fast math](FAST.md#production-dispatch)** adds approximate final CPU scoring when you select `KernelTuning(math="fast")`. Reproducible scoring remains the default. Fast checkpoints use a new kernel generation.
 
-The table below records the original FP64 prototypes on [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f). See the [production measurements](STANDARD.md#production-measurements) for the implementation included here.
+The table below records the original FP64 prototypes on [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f). See the [standard measurements](STANDARD.md#production-measurements) and [fast implementation](FAST.md#production-dispatch) for the adopted paths.
 
 [Reproduction](#reproduction) · [Measurements](#evidence) · [Conditions](#measurement-notes)
 
@@ -23,9 +23,9 @@ Each cell compares four alternating pairs on the same seed and thread count. Eve
 
 ### For fast math
 
-**In the audit.** The [fast scoring prototype](fast/scoring.py) runs after selection. For dense grids evaluate smooth intervals at 12 internal points and reconstruct the original nodes. Keep 24 points as the tighter choice. Continuum thinning is separately selectable. Preserve current arithmetic in monitors and automatic shell decisions. A [constructed boundary case](FAST.md#a-decision-can-amplify-a-small-numerical-change) selected ten reflections instead of eight when the approximation ran during selection. The final-only version kept eight.
+**In production.** Eligible single-target, incoherent line sums use 12-point interpolation on dense axes and guarded 100-radian wings on coarse axes. The covered CPU continuum uses every eighth energy with checks at edges, cutoffs and peaks. All three methods keep the requested grid. The [runner](../../src/pyrite/montecarlo/runner/absorption_pruning.py) keeps the original calculations for adaptive monitors and selection. A [constructed boundary case](FAST.md#a-decision-can-amplify-a-small-numerical-change) selected ten reflections instead of eight when the approximation ran during selection. The final-only version kept eight.
 
-**Weak bins.** Keep the [100- and 25-radian options](FAST.md#coarse-spectra-and-the-14-result) available for evaluation. In the initial HOPG case the 1.413% change occurred at 4.95 millionths of peak intensity. The largest strong-bin error in that case was 0.0120%. Across 24 cases the guarded 100-radian variant reached 1.384% in active bins and 0.0976% in strong bins. The shorter option reached 4.933% and 0.152%, respectively. These are empirical maxima. Choose by the signal of interest.
+**Weak bins.** The audit retains [unguarded 100- and 25-radian options](FAST.md#coarse-spectra-and-the-14-result) for comparison. In the initial HOPG case the 1.413% change occurred at 4.95 millionths of peak intensity. The largest strong-bin error in that case was 0.0120%. Across 24 cases the guarded 100-radian variant reached 1.384% in active bins and 0.0976% in strong bins. The shorter option reached 4.933% and 0.152%, respectively. These are empirical maxima. Choose by the signal of interest.
 
 [Fast experiments and adoption limits](FAST.md) · [184 comparisons in CSV](data/fast-math.csv)
 
@@ -70,9 +70,12 @@ Run from the checkout root on Linux. Use a fresh process for each comparison.
 The [runner](compare.py) temporarily overrides private functions and restores them on exit.
 For `standard`, the baseline restores the earlier full first block and band span.
 The trial records the production limits. Both arms use the same crystal table layout.
-For `fast`, both arms use production scheduling and only the trial installs the
-experimental scorer. The band case exercises the NumPy/Numba path on a checkout
-without the optional native BremsLib accumulator.
+For `fast`, the baseline disables the new final scoring shortcuts and retains
+the prior fast arithmetic. Add `--vs-reproducible` to compare the production
+math modes directly. The default trial uses the ordinary fast runtime.
+Work counters run in the first warm-up only. Timed trials must reproduce its
+digest. Use `--seed` to repeat a fast comparison with a different seed.
+The band case exercises the NumPy/Numba path with native scoring off.
 Run the benchmark separately from any application
 sharing those modules. It writes JSON to stdout. Use CPUs available to your job,
 with one logical CPU per physical core. The examples use the original host's
@@ -99,11 +102,13 @@ run_cpu_audit standard --case quickstart > scratch/cpu-audit/standard-1.json
 cores=2
 run_cpu_audit fast --case hopg --coarse plain
 run_cpu_audit fast --case quickstart > scratch/cpu-audit/fast-1.json
+run_cpu_audit fast --case quickstart --vs-reproducible > scratch/cpu-audit/modes-1.json
 
 workers=4
 cores=4,6,8,10
 run_cpu_audit standard --case quickstart > scratch/cpu-audit/standard-4.json
 run_cpu_audit fast --case quickstart > scratch/cpu-audit/fast-4.json
+run_cpu_audit fast --case quickstart --vs-reproducible > scratch/cpu-audit/modes-4.json
 ```
 
 For a smoke test, add `--pairs 1`. A comparison always warms each arm twice.
@@ -114,14 +119,14 @@ cost. Supply equivalent memory limits in a scheduled environment.
 |---|---|---|
 | Does scheduling work with current fast arithmetic? | `standard --case band --math fast` | Both scientific digests match. |
 | Is fast scoring opt-in? | `fast --math reproducible` | No fast calls. Both digests match. |
-| Can it change sensitive selection or explicit support? | `fast --case boundary`, `fast --case explicit` | Both bypass the experimental scorer. |
+| Can it change sensitive selection or explicit support? | `fast --case boundary`, `fast --case explicit` | Both bypass the new line scorer. |
 | What is the weak-bin tradeoff? | `fast --case hopg --coarse short` | Compare with `plain`, `guarded` and `direct` on the same seed. |
 | What does 24-point interpolation cost? | `fast --case dense --order tight` | Only the line spectrum changes. |
 | What does the continuum contribute? | `fast --case quickstart --continuum original` | Only the line spectrum changes. Compare with `focus8`. |
 
 The runner checks for stable results within each arm, nonfinite arrays, recovery
 events, unexpected changes to scientific fields and missing work counters.
-The JSON reports `trial` relative to `base` in the selected math mode. The
+The JSON reports `trial` relative to `base` for the selected comparison. The
 historical tables also include separate comparisons to reproducible math.
 The `test` digest in [quickstart.json](data/quickstart.json) is the trial.
 No test asserts a speedup. Hardware, thread placement and build differences

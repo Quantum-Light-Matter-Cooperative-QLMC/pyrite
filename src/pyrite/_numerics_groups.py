@@ -241,14 +241,14 @@ class KernelTuning:
     leave the grid bitwise unchanged and never enter case identity. A path is
     stored as ``str``; ``pyrite.simulate`` creates it and refuses an
     unwritable one before transport.
-    ``math`` (#1468) is the floating-point math mode: ``"reproducible"``
-    (bitwise parity where pinned; no fast-math), ``"fast"`` (adopted kernels
-    may use fast-math flags, approximate transcendentals and FMA contraction;
-    not bit-for-bit across hosts, devices or versions), or ``None`` for
-    ``PYRITE_MATH``, then the ``numerics.math`` config key, then the built-in
-    ``"reproducible"``. Unlike the other fields it **enters case identity**
-    when it resolves to ``"fast"``: checkpoints never mix modes and switching
-    recomputes. See ``docs/repo-design/compute/math-mode.md``.
+    ``math`` (#1468) selects the numerical mode. ``"reproducible"`` preserves
+    bitwise parity where pinned. ``"fast"`` permits FMA contraction and
+    approximate transcendentals. Eligible final CPU spectra can also use
+    interpolation and cycle-averaged line wings. Relative changes can be
+    larger in weak bins. Use ``"reproducible"`` for sensitive features.
+    ``None`` defers to ``PYRITE_MATH``, then the ``numerics.math`` config key,
+    then ``"reproducible"``. Fast mode and its kernel generation enter case
+    identity, so switching recomputes. See ``docs/repo-design/compute/math-mode.md``.
     """
 
     transport_core: str = "auto"

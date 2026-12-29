@@ -10,8 +10,11 @@ import pytest
 
 from checks.cpu_algorithms import explore, standard
 from checks.cpu_algorithms.fast import scoring
+from pyrite._backend import REAL, xp
 from pyrite._math_mode import math_mode_scope
 from pyrite._precision import Precision
+from pyrite.montecarlo.runner import absorption_pruning as pruning
+from pyrite.montecarlo.spectrum import _fast_scoring
 
 
 def test_standard_benchmark_only_disables_work_limits_in_baseline():
@@ -33,25 +36,36 @@ def test_standard_benchmark_only_disables_work_limits_in_baseline():
 
 
 @pytest.mark.parametrize("mode", ["reproducible", "fast"])
-def test_fast_overrides_only_inside_final_scoring(mode):
-    policy = scoring.FastMath(coarse="short")
-    lines = scoring.nw.accumulate_sincsq_windowed
-    photons = scoring.ap.final_continuum_pruning
-    original = scoring.ap.final_lines
-    fused = standard.fused
-    tiles = fused._spectrum_photon_tiles
-    with math_mode_scope(mode), policy.active():
-        assert scoring.nw.accumulate_sincsq_windowed is lines
-        with scoring.ap.final_lines():
-            expected = policy.rows if mode == "fast" else lines
-            assert scoring.nw.accumulate_sincsq_windowed == expected
-        assert scoring.nw.accumulate_sincsq_windowed is lines
-        with scoring.ap.final_continuum_pruning({}, None):
-            expected = policy.continuum.photon if mode == "fast" else tiles
-            assert fused._spectrum_photon_tiles == expected
-        assert fused._spectrum_photon_tiles is tiles
-    assert scoring.ap.final_lines is original
-    assert scoring.ap.final_continuum_pruning is photons
+def test_fast_benchmark_only_disables_final_approximations_in_baseline(mode):
+    policy = scoring.FastMath()
+    cpu_fast = mode == "fast" and xp is np and REAL == np.float64
+    original = _fast_scoring.enabled
+    with math_mode_scope(mode):
+        with policy.scope("base"), pruning.final_lines():
+            assert not _fast_scoring.enabled("lines")
+        with policy.scope("trial"):
+            assert _fast_scoring.enabled is original
+            assert not original("lines")
+            with pruning.final_lines():
+                assert original("lines") == cpu_fast
+                assert not original("continuum")
+            with pruning.final_continuum_pruning({}, None):
+                assert original("continuum") == cpu_fast
+                assert not original("lines")
+        assert _fast_scoring.enabled is original
+        assert not original("continuum")
+
+
+def test_audit_options_leave_the_production_configuration_unchanged():
+    policy = scoring.FastMath(coarse="short", order="tight", continuum="original")
+    original = scoring.photons.try_spectrum
+    with policy.scope("trial"):
+        assert scoring.lines._WING == (25.0, 0.0)
+        assert scoring.dense._BLOCK[0] == 24
+        assert not scoring.photons.try_spectrum()
+    assert scoring.lines._WING == (100.0, 0.5)
+    assert scoring.dense._BLOCK[0] == 12
+    assert scoring.photons.try_spectrum is original
 
 
 @pytest.mark.parametrize("table", ["production-checks", "standard-production", "fast-math"])

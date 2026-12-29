@@ -1,20 +1,21 @@
 # Floating-point math mode
 
-One setting, `math`, selects how strictly floating-point kernels compile
-(#1468). This page is its contract: the values, where the setting lives, what
-each value guarantees, how identity and provenance record it, and how a kernel
-adopts the `fast` variant. Kernel adoption lives in the CPU (#1469) and GPU
-(#1463) sub-issues.
+The `math` setting selects floating-point arithmetic and the numerical methods
+used for eligible final spectra. The default is `reproducible`. To opt in, set
+`KernelTuning(math="fast")` or use one of the settings below.
 
 ## Values
 
 | value | guarantee |
 |---|---|
 | `reproducible` | Today's guarantees, unchanged: no Numba `fastmath`, device kernels compiled with `_backend.exact_rawkernel_options` (`--fmad=false` / `-ffp-contract=off`, #888), host-independent IEEE sines (`vector_sin`, #1459; strict `sinc2_fast` in the CPU node-window reducer, #1446), and bitwise parity wherever it is pinned now. Identity pins, physics baselines and validation evidence use it. |
-| `fast` | Adopted kernels may use fast-math flags, approximate transcendentals (SVML, a reduced-accuracy sine, device intrinsics) and FMA contraction. See [the `fast` guarantee](#the-fast-guarantee). |
+| `fast` | Adopted kernels may use approximate transcendentals, fast-math flags and FMA contraction. [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) may use interpolation and cycle-averaged wings. See [the `fast` guarantee](#the-fast-guarantee). |
 
-The built-in default is `reproducible`. The goal is `fast` by default, once
-the adopted kernels give a larger whole-case gain ([Default flip](#default-flip)).
+Use `reproducible` for reference spectra, weak-feature comparisons and narrow
+bands sensitive to the sampled phase. The relative change in a weak bin can
+exceed 1% even when the integrated yield changes by only a few parts per million.
+The fast scoring shortcuts preserve the requested grid and run after adaptive
+stopping and reflection selection. See [Default flip](#default-flip).
 
 ## Where it lives and precedence
 
@@ -43,9 +44,10 @@ environment when a locally predicted checkpoint stem must match the remote run.
   depends on scheduling).
 - **No parity across** instruction sets, devices, GPU models, Numba/LLVM,
   SVML or driver versions.
-- **Accuracy:** each adopted kernel's owner states its bound (ulp error of the
-  approximated function and the relative change of the affected spectrum) in
-  the kernel docstring and its design page, and tests it under `fast`.
+- **Accuracy.** Each kernel documents and tests its error criterion. A function
+  approximation can have an absolute or ulp bound. Spectrum approximations
+  have qualification margins on named fixtures. These do not bound every
+  bin near a zero, sharp edge or undersampled line.
 - **Statistics:** Monte Carlo outputs are statistically equivalent to
   `reproducible` within their Monte Carlo error. Branchy transport kernels whose
   accept/reject decisions consume RNG may adopt only with validation evidence;
@@ -108,7 +110,9 @@ Each adoption adds a test that `reproducible` is bitwise unchanged and that
 
 | Kernel | `fast` variant | Bound | Issue |
 |---|---|---|---|
-| CPU node-window reducer (`cxr/_node_window.py`) | `_sincsq_window_reduce_fast`: fused `sinc2_fast` (reduction by pi, one polynomial) and `fastmath={"contract"}` | spectrum within 5e-13 of the peak (tested); 2.9e-14 relative on photon-case calls against the former #1459 kernel | #1469, [CPU fast math](cpu-fast-math.md) |
+| CPU node-window reducer (`cxr/_node_window.py`) | Original support and fused `sinc2_fast` with `fastmath={"contract"}` | Within 5e-13 of peak on the reducer test | #1469, [CPU fast math](cpu-fast-math.md) |
+| Final CPU line sums (`cxr/_fast_lines.py`, `cxr/_fast_dense.py`) | Guarded 100-radian wings on coarse grids, 12-point interpolation on dense grids | Reduced sinc² absolute error <2e-6. Dense mixture within 1e-5 of peak. Positive mixtures within 1e-3 in yield and 1e-2 relative L1 | [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) |
+| Final covered CPU continuum (`_brem_cpu_fast.py`) | Sample smooth intervals, preserve opacity edges, repair electron cutoffs and refine broad peaks | Layered fixture within 1e-3 in yield and 1e-2 relative L1 | [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) |
 
 A `fast` variant whose body differs from the reproducible kernel is its own
 function, decorated with `mode_njit` and called through `for_mode("fast")`

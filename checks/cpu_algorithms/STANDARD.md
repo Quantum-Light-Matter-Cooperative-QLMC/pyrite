@@ -1,6 +1,6 @@
 # Standard production
 
-Five CPU changes avoid work in ordinary runs, including runs with fast math enabled. They leave the requested outputs, stopping rules, random streams and math settings intact. The [fast scoring experiments](FAST.md) live only in the audit.
+Five CPU changes avoid work in ordinary runs, including runs with fast math enabled. They leave the requested outputs, stopping rules, random streams and math settings intact. The [additional final scoring shortcuts](FAST.md#production-dispatch) require `math="fast"`.
 
 [Overview](README.md) · [Production checks](data/production-checks.csv) · [Original trials](data/standard-production.csv) · [Reproduction](README.md#reproduction)
 
@@ -141,7 +141,7 @@ The planner uses the independent brem policy when one exists. The earliest possi
 
 ### Skip zero-weight energy intervals in the CPU continuum monitor
 
-[CPU band scoring](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L169) visits kinematically allowed energies and multiplies by integration weights. The [ordered range](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L337) now starts and ends at the first and last **nonzero weight**, including any interpolating nodes outside the band. An empty span skips row staging. Original indices preserve attenuation, dielectric suppression and row cutoffs. Some [GPU paths](../../src/pyrite/montecarlo/spectrum/_brem_primary_bands.py#L57) already restrict the work.
+[CPU band scoring](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L170) visits kinematically allowed energies and multiplies by integration weights. The [ordered range](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L337) now starts and ends at the first and last **nonzero weight**, including any interpolating nodes outside the band. An empty span skips row staging. Original indices preserve attenuation, dielectric suppression and row cutoffs. Some [GPU paths](../../src/pyrite/montecarlo/spectrum/_brem_primary_bands.py#L57) already restrict the work.
 
 - [Si, 1–20 keV](data/standard-production.csv#L7 "band_s_1000_20000") needed 20 of 299 energies, taking 1,181,591 potential cell evaluations down to 79,060. The brem-only measurement went from 111 to 39.4 ms. Every history matched.
 - [Si, 6,000.25–6,900.5 eV](data/standard-production.csv#L10 "band_s_6000.25_6900.5") needed two interpolation nodes with **no interior node**. Time fell from 105 to 30.2 ms. [Full-band control](data/standard-production.csv#L8 "band_s_1000_299000") showed no gain. Skip the trimming branch for dense weights.

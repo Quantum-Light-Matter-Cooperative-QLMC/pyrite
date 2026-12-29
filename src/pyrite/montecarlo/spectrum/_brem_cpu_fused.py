@@ -42,6 +42,7 @@ from ..._backend import REAL, xp
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
 from .._host_limits import THREAD_LIMIT
+from . import _fast_scoring
 
 #: Scalar spectrum path: keep the row node values cache-resident.
 _ROW_TILE = 256
@@ -358,6 +359,21 @@ def _photon_span(E, q):
     return True, *_band_window(q, first)
 
 
+def _accumulate_spectrum(rows, weight, energy, mu, table, ordered, positive, out):
+    """Select a CPU spectrum reduction after native and band dispatch."""
+    if ordered and energy.size - positive >= 2 * _PHOTON_TILE:
+        if positive == 0 and _fast_scoring.enabled("continuum"):
+            from ._brem_cpu_fast import try_spectrum
+
+            if try_spectrum(rows, weight, energy, mu, table, out):
+                return
+        _spectrum_photon_tiles(rows, weight, energy, mu, table, positive, out)
+        return
+    for tile in range(0, weight.shape[1], _ROW_TILE):
+        stop = min(tile + _ROW_TILE, weight.shape[1])
+        _spectrum_tile(rows, weight, tile, stop, energy, mu, table, out)
+
+
 def accumulate_bremslib_fused(
     staged_tables,
     row_weights,
@@ -424,12 +440,7 @@ def accumulate_bremslib_fused(
             _band_rows(rows, weight, q, E[:last], mu, table, partial, ordered, positive)
             out[block] = partial
             continue
-        if ordered and E.size - positive >= 2 * _PHOTON_TILE:
-            _spectrum_photon_tiles(rows, weight, E, mu, table, positive, out)
-            continue
-        for tile in range(0, weight.shape[1], _ROW_TILE):
-            stop = min(tile + _ROW_TILE, weight.shape[1])
-            _spectrum_tile(rows, weight, tile, stop, E, mu, table, out)
+        _accumulate_spectrum(rows, weight, E, mu, table, ordered, positive, out)
 
 
 def score_covered_bremslib(

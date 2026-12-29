@@ -1,16 +1,28 @@
 # Fast math
 
-**Experimental scoring requires both the audit runner and `math="fast"`.** The [prototype](fast/scoring.py) replaces only eligible final CPU FP64 scoring. It leaves transport, monitors, selection and caller-specified line support alone. Normal fast-mode runs get the [standard work reductions](STANDARD.md#what-runs-by-default) and keep their existing scoring algorithms.
+**`math="fast"` now enables eligible CPU FP64 final scoring in normal runs.** Use `KernelTuning(math="fast")` in Python. The default is `reproducible`. Read the [runtime criteria and limitations](../../docs/repo-design/compute/cpu-fast-math.md#final-cpu-spectra) before using weak lines or narrow bands. The [audit runner](compare.py) provides matched comparisons and additional experimental variants.
 
 [Overview](README.md) · [Fast timings](data/fast-math.csv) · [Coarse signals](#coarse-spectra-and-the-14-result) · [Dense grids](#dense-line-grids) · [Continuum](#continuum-sampling) · [Reproduction](README.md#reproduction)
 
-The measurements use PyRITE `2952bed1f`. **Active** means the reference exceeds 10⁻⁶ of its peak. **Strong** means above 10⁻³. These are reporting thresholds. Bin errors are relative to the corresponding reference value. Integral changes use trapezoids on the stated axis. Relative L1 is the sum of absolute differences divided by the sum of absolute reference values at the nodes. It is unweighted and differs from an integral on graded axes.
+The original experiments used PyRITE `2952bed1f`. References to the earlier fast mode below mean FMA contraction without the final scoring shortcuts. **Active** means the reference exceeds 10⁻⁶ of its peak. **Strong** means above 10⁻³. These are reporting thresholds. Bin errors are relative to the corresponding reference value. Integral changes use trapezoids on the stated axis. Relative L1 is the sum of absolute differences divided by the sum of absolute reference values at the nodes. It is unweighted and differs from an integral on graded axes.
+
+## Production dispatch
+
+The [runner](../../src/pyrite/montecarlo/runner/absorption_pruning.py) permits each shortcut only during its corresponding unpruned final evaluation. The approximation leaves transport, selection, adaptive monitors and band integration alone. The earlier single-pass selector stress test explains why this boundary matters. The [fast model marker](../../src/pyrite/_math_mode.py) now separates fast checkpoints from the earlier kernel generation.
+
+| Eligible final score | Production method | Important exceptions |
+|---|---|---|
+| [Coarse lines](../../src/pyrite/montecarlo/spectrum/cxr/_fast_lines.py) | Guarded 100 radian wings and a short sinc² polynomial | Keep off-grid unresolved lines and near phase repeats on direct support. Decline a batch if the potential wing contribution is large compared with the central samples. |
+| [Dense lines](../../src/pyrite/montecarlo/spectrum/cxr/_fast_dense.py) | 12-point Chebyshev blocks on smooth intervals | Keep hard window boundaries and sum short fragments directly. Retain the original scorer for unsuitable rows. |
+| [Covered continuum](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fast.py) | Sample every eighth node with edge, cutoff and peak checks | Keep the full axis in the result. Unordered grids, band weights and native or uncovered paths retain their original implementations. |
+
+The line methods require automatic node support and a single nonnegative target. Explicit support, grouped formation, coherent sums and polarization outputs keep their current calculations. If the line selection pass itself supplies the final spectrum, it retains the original scoring for that pass.
 
 ## Fast scoring on its own
 
-The first two historical comparisons used the original CPU scheduler in both arms. The last two include the standard first-block and band changes in both arms, as the [current runner](compare.py) does. The baseline uses PyRITE’s fast mode. The trial adds 12-point blocks with a short sine polynomial for dense line spectra and samples the continuum less often, correcting cutoffs and refining peaks. Each row is four alternating pairs on the full, uncapped HOPG quickstart.
+The first two historical comparisons used the original CPU scheduler in both arms. The last two include the standard first-block and band changes in both arms, as the [current runner](compare.py) does. The baseline used the earlier fast mode. The trial adds 12-point blocks with a short sine polynomial for dense line spectra and samples the continuum less often, correcting cutoffs and refining peaks. Each row is four alternating pairs on the full, uncapped HOPG quickstart.
 
-| Planner in both arms | Current fast, s | New fast scoring, s | Ratio | Faster pairs |
+| Planner in both arms | Earlier fast, s | Prototype, s | Ratio | Faster pairs |
 |---|---:|---:|---:|---:|
 | [Original, 1 thread](data/fast-math.csv#L9 "fast_only_one") | 34.65 (33.57–36.34) | 10.09 (9.55–10.54) | 3.43× | 4/4 |
 | [Original, 4 threads](data/fast-math.csv#L8 "fast_only_four") | 11.45 (11.35–11.59) | 5.06 (4.70–5.48) | 2.26× | 4/4 |
@@ -21,14 +33,14 @@ The reference and trial digests in each row matched the corresponding earlier ru
 
 ### Which fast options to keep
 
-| Application | Options in the prototype | Why keep them |
+| Application | Options in the audit | Why keep them |
 |---|---|---|
 | Coarse lines | `coarse="direct"`, `"guarded"`, `"plain"`, `"short"` | Polynomial with current support, guarded 100 rad, plain 100 rad and 25 rad. The last two trade weak-bin accuracy for additional speed. |
 | Dense lines | `order="tight"`, `"medium_poly"`, `"low_poly"`, `"wide"` | 24, 12 or 8 samples, or wider 12-point blocks. Start with 12 and 100 rad. The 24-point choice also changes rounding. |
-| Covered continuum | `continuum=None`, `"focus8"`, `"focus16"`, `"knots_focus16"` | Keep the original continuum or try coarser steps with direct checks near cutoffs and peaks. Disable this approximation when continuum error dominates the intended measurement. |
+| Covered continuum | `continuum="original"`, `"focus8"`, `"focus16"`, `"knots_focus16"` | Keep the original continuum or try coarser steps with direct checks near cutoffs and peaks. Disable this approximation when continuum error dominates the intended measurement. |
 | Other numerical changes | [Further experiments](#other-fast-math-candidates) | Transposed shell or detector reductions, diffraction stepping, FFT blur and cheaper dielectric suppression all change arithmetic. Some remain unsuitable for use near decisions or exact zeros. |
 
-These strings configure the experimental `FastMath` class. Only eligible methods run. The measured default of this prototype is `guarded` on coarse grids, `medium_poly` on dense grids and `focus8` on the continuum. The guarded coarse path and dense tree target different grids.
+These labels belong to the [audit](fast/scoring.py). Its default trial uses the normal runtime, equivalent to `guarded` on coarse grids, `medium_poly` on dense grids and `focus8` on the continuum. Other variants remain available through the audit command.
 
 Twenty-two route checks exercised all four coarse choices with fixed HOPG, Si and MoS₂, reproducible cases, explicit support, ordinary single-pass selection and the constructed selection boundary. They matched the earlier output of each eligible choice and the current output on every bypass. Ten additional checks exercised the guarded route with both sets of changes loaded. A one-pass selector already owns the output spectrum, so the prototype keeps that whole calculation on the original path. Where selection is followed by a separate final score, the fast arithmetic runs only on that score.
 
@@ -36,7 +48,11 @@ The [cross-mode replay](data/quickstart.json) ran both scopes on the full reprod
 
 ## What you can try now
 
-For an existing PyRITE [Case](../../src/pyrite/montecarlo/case.py#L323) using a uniform, incoherent node grid, you can test the 100-radian option directly. Compare the same seed, axes and histories.
+To compare both modes on the full quickstart, run the [paired commands](README.md#reproduction) with `fast --case quickstart --vs-reproducible`. To isolate the gain over the earlier FMA scorer, omit `--vs-reproducible`.
+
+### Historical explicit-support control
+
+Before integration the original audit compared these two settings on a single [Case](../../src/pyrite/montecarlo/case.py). Today the first setting permits guarded fast scoring, so the following pair has a different interpretation.
 
 ```python
 from dataclasses import replace
@@ -45,9 +61,9 @@ control = replace(case, math="fast", node_support_cutoff="auto")
 trial = replace(control, node_support_cutoff=100.0)
 ```
 
-Using only these existing settings, the trial gave the same scientific digest as the unguarded 100-radian candidate on all four coarse fixtures. Median full-case times for current fast → fast with explicit support were [155 → 128 ms for HOPG](data/fast-math.csv#L72 "optin_existing_h_100"), [168 → 134 ms for Si](data/fast-math.csv#L78 "optin_existing_s_100"), [635 → 563 ms for MoS₂](data/fast-math.csv#L76 "optin_existing_m_100") and [187 → 178 ms for HOPG with measured selection](data/fast-math.csv#L74 "optin_existing_ha_100").
+On the original revision, the trial gave the same scientific digest as the unguarded 100-radian candidate on all four coarse fixtures. Median full-case times for earlier fast → fast with explicit support were [155 → 128 ms for HOPG](data/fast-math.csv#L72 "optin_existing_h_100"), [168 → 134 ms for Si](data/fast-math.csv#L78 "optin_existing_s_100"), [635 → 563 ms for MoS₂](data/fast-math.csv#L76 "optin_existing_m_100") and [187 → 178 ms for HOPG with measured selection](data/fast-math.csv#L74 "optin_existing_ha_100").
 
-`math="fast"` alone currently enables FMA contraction in the CPU node-window kernel. An explicit positive [node support cutoff](../../src/pyrite/montecarlo/spectrum/cxr/_setup.py#L504) separately enables analytic tails for **all** supported rows, even under reproducible math. It also [affects reference-grid selection](../../src/pyrite/montecarlo/runner/reflection_cutoff.py#L577) in some automatic bandwidth cases. Explicit 25 radians produced different digests from changing only unresolved rows in every tested case. It is unsuitable as a stand-in for the guarded shortcut. Leave explicit user settings alone. The new line and continuum prototypes run only in the supplied audit processes.
+An explicit positive [node support cutoff](../../src/pyrite/montecarlo/spectrum/cxr/_setup.py#L504) enables analytic tails for **all** supported rows, even under reproducible math. It also [affects reference-grid selection](../../src/pyrite/montecarlo/runner/reflection_cutoff.py#L577) in some automatic bandwidth cases. Explicit 25 radians produced different digests from changing only unresolved rows in every tested case. Leave automatic support in place for the guarded shortcut.
 
 ## Coarse spectra and the 1.4% result
 
@@ -55,7 +71,7 @@ Using only these existing settings, the trial gave the same scientific digest as
 
 The [error table](data/coarse-errors.csv) includes 0 and 130 eV blur, lines and lines plus continuum, and six peak thresholds. Join on `experiment` to compare error with elapsed time or use the [offline viewer](README.md#evidence).
 
-The baseline is PyRITE’s current fast mode. The following table uses full fixed-family runs, one seed per material. Entries are **percent of wall time saved / worst relative change in an active line bin**. The measured savings already include transport, setup, selection when applicable, all scoring and reduction.
+The baseline was the original fast mode. The following table uses full fixed-family runs, one seed per material. Entries are **percent of wall time saved / worst relative change in an active line bin**. The measured savings already include transport, setup, selection when applicable, all scoring and reduction.
 
 | Work done in the prototype | HOPG | Silicon | MoS₂ |
 |---|---:|---:|---:|
@@ -67,9 +83,9 @@ The baseline is PyRITE’s current fast mode. The following table uses full fixe
 
 ### Three separate choices
 
-1. **Evaluate fewer nodes.** For the automatic incoherent node scorer, [the current planner](../../src/pyrite/montecarlo/spectrum/cxr/_node_window.py#L238) widens unresolved rows to the entire grid when phase step `a ΔE > π/4`. In the coarse [HOPG fixture](data/fast-math.csv#L12 "fast_windows_h") that applies to 82,600 of 85,576 rows. The experimental planner also lets those rows use the existing analytic, phase-averaged tail beyond the chosen radius. It preserves 100 radians on resolved rows and retains the direct fallback for broad supports. The 25-radian coarse variant shortens **only** unresolved rows. Throughput and error for six cutoffs from 200 to 6.25 radians are in the [HOPG](data/fast-math.csv#L12 "fast_windows_h"), [silicon](data/fast-math.csv#L24 "fast_windows_s") and [MoS₂](data/fast-math.csv#L18 "fast_windows_m") records.
-2. **Fuse the work.** The [short-grid implementation](fast/coarse.py) calculates each radius, sums the near contribution and deposits three moments in one pass. It tabulates reciprocal grid separations once, uses 32 ordered partial sums and reuses the existing tail convolution. The center has zero tail correction. The prototype accepts single-target, nonnegative, uniform FP64 inputs in a narrow size range. Unsupported rows take the original code path. In [automatic HOPG](data/fast-math.csv#L118 "optin_poly100_ha"), four rows exceeded the tested phase range. A per-row fallback let the other 21,943 use the shortcut.
-3. **Make each remaining sine cheaper.** Reduce `y` modulo π to `d` and approximate `sin(d)/d` by a cubic in `d²` at four Chebyshev roots. Square the product with `d/y` and handle `y = 0` exactly. The largest observed absolute sinc² error was 1.526 × 10⁻⁶ in 545,491 samples. The polynomial constant is slightly below one, so its small-argument limit differs from the explicit zero branch. A production version should test a constrained fit near zero and phase reduction near multiples of π. The sample maximum is empirical.
+1. **Evaluate fewer nodes.** For the automatic incoherent node scorer, [the original planner](../../src/pyrite/montecarlo/spectrum/cxr/_node_window.py#L239) widens unresolved rows to the entire grid when phase step `a ΔE > π/4`. In the coarse [HOPG fixture](data/fast-math.csv#L12 "fast_windows_h") that applies to 82,600 of 85,576 rows. The fast planner also lets those rows use the existing analytic, phase-averaged tail beyond the chosen radius. It preserves 100 radians on resolved rows and retains the direct fallback for broad supports. The 25-radian coarse variant shortens **only** unresolved rows. Throughput and error for six cutoffs from 200 to 6.25 radians are in the [HOPG](data/fast-math.csv#L12 "fast_windows_h"), [silicon](data/fast-math.csv#L24 "fast_windows_s") and [MoS₂](data/fast-math.csv#L18 "fast_windows_m") records.
+2. **Fuse the work.** The [short-grid implementation](../../src/pyrite/montecarlo/spectrum/cxr/_fast_lines.py) calculates each radius, sums the near contribution and deposits three moments in one pass. It tabulates reciprocal grid separations once, uses 32 ordered partial sums and reuses the existing tail convolution. The center has zero tail correction. The fast scorer accepts single-target, nonnegative, uniform FP64 inputs in a narrow size range. Unsupported rows take the original code path. In [automatic HOPG](data/fast-math.csv#L118 "optin_poly100_ha"), four rows exceeded the tested phase range. A per-row fallback let the other 21,943 use the shortcut.
+3. **Make each remaining sine cheaper.** Reduce `y` modulo π to `d` and approximate `sin(d)/d` by a cubic in `d²` at four Chebyshev roots. Square the product with `d/y` and handle `y = 0` exactly. The largest observed absolute sinc² error was 1.526 × 10⁻⁶ in 545,491 samples. The polynomial constant is slightly below one, so its small-argument limit differs from the explicit zero branch. The [runtime test](../../tests/montecarlo/spectrum/test_fast_lines.py) covers zero, phase folds and large phases. The sample maximum is empirical.
 
 **Isolating the cheaper sine.** With identical loop layout and support in both arms, it saved [10.5% in HOPG](data/fast-math.csv#L148 "optin_sine_h"), [10.4% in Si](data/fast-math.csv#L152 "optin_sine_s") and [7.9% in MoS₂](data/fast-math.csv#L150 "optin_sine_m") on complete direct-support cases. After the 100-radian shortcut those incremental savings fell to 1.8%, 2.3% and 3.7%. Most of the calls had already disappeared. The [isolated scorer](data/fast-math.csv#L106 "optin_micro_s") reached 8.81× on the narrowest tested packed Si variant, compared with 1.32× for its full case.
 
@@ -77,7 +93,7 @@ The baseline is PyRITE’s current fast mode. The following table uses full fixe
 
 A uniform grid can revisit nearly the same phase of every oscillation. Averaging sin² to one half then has systematic error. A deliberate stress input uses 1,024 identical lines, spacing 10 eV, phase step π, and a center 40.01 grid steps below the first energy. All samples are close to zeros. Replacing the whole visible tail overestimated this tiny integral by a factor of about 507. A phase check alone caught this exact case but missed a nearby case at π + 0.02 radians per sample, where the error was −27.2%.
 
-The [two checks](fast/coarse.py) keep unresolved rows direct when the center falls outside the grid **or** the phase step is close to a multiple of π. For the latter, let `R` be the candidate half-window in bins and `δ` the distance from `a ΔE` to the nearest multiple of π. This experiment used `δ(R+1) < 0.5`. The polynomial still applies to eligible direct rows. The second stress run reduced those two discrepancies to about 1.51 and 0.22 ppm. This heuristic does not bound the error of all other rows. An in-grid center with small detuning still produced a 0.068% integral error in the stress test. Compare the phase threshold choices for [HOPG](data/fast-math.csv#L80 "optin_guard_h"), [Si](data/fast-math.csv#L88 "optin_guard_s") and [MoS₂](data/fast-math.csv#L84 "optin_guard_m").
+The [two checks](../../src/pyrite/montecarlo/spectrum/cxr/_fast_lines.py) keep unresolved rows direct when the center falls outside the grid **or** the phase step is close to a multiple of π. For the latter, let `R` be the candidate half-window in bins and `δ` the distance from `a ΔE` to the nearest multiple of π. This experiment used `δ(R+1) < 0.5`. The polynomial still applies to eligible direct rows. The second stress run reduced those two discrepancies to about 1.51 and 0.22 ppm. This heuristic does not bound the error of all other rows. An in-grid center with small detuning still produced a 0.068% integral error in the stress test. Compare the phase threshold choices for [HOPG](data/fast-math.csv#L80 "optin_guard_h"), [Si](data/fast-math.csv#L88 "optin_guard_s") and [MoS₂](data/fast-math.csv#L84 "optin_guard_m").
 
 **Earlier selector experiments.** These deliberately widened the scope beyond the final-only gate. In [automatic HOPG](data/fast-math.csv#L111 "optin_outer_ha") the two checks saved 4.0% of case time. The worst active bin changed by 1.85%. All eight reflections, the set digest and the 8 Å⁻¹ cutoff matched. The estimated tail fraction changed from 0.0001656227 to 0.0001656242, below the 0.001 threshold on both sides. The [phase check alone](data/fast-math.csv#L130 "optin_protected_ha") lost 6.5% of time on this small case. On a limited MoS₂ selection, [the guarded option](data/fast-math.csv#L146 "optin_shell_guard_ma") saved 12.2% and [the short option](data/fast-math.csv#L147 "optin_shell_short_ma") saved 19.2%. Both selected the same 280 reflections as the control and both hit the 6 Å⁻¹ limit **without convergence**. These are 32-history workload checks, seed 513. Prefer retaining current selection scoring or rechecking marginal decisions before accelerating any pilot that controls which shells enter the result.
 
@@ -108,7 +124,7 @@ For the last column, take the absolute mean paired difference at each bin divide
 
 ## Dense line grids
 
-On a fine axis, many lines change slowly across neighboring nodes. [The 12-point version](fast/dense.py) groups eligible smooth intervals into aligned blocks. It evaluates a row at internal Chebyshev points, sums there and reconstructs all output nodes after accumulation. The default experimental setting uses 32-node leaves, a near-field phase span ≤4 radians and a far-block width at most half its minimum distance to the pole. Window boundaries split the blocks. Unsupported rows keep the original reducer. Dense production would need an explicit ownership flag for contributions already scored, as for the 24-point calculation in the [earlier experiments](#earlier-high-accuracy-line-experiments).
+On a fine axis, many lines change slowly across neighboring nodes. [The 12-point version](../../src/pyrite/montecarlo/spectrum/cxr/_fast_dense.py) groups eligible smooth intervals into aligned blocks. It evaluates a row at internal Chebyshev points, sums there and reconstructs all output nodes after accumulation. The default experimental setting uses 32-node leaves, a near-field phase span ≤4 radians and a far-block width at most half its minimum distance to the pole. Window boundaries split the blocks. Unsupported rows keep the original reducer. Dense production would need an explicit ownership flag for contributions already scored, as for the 24-point calculation in the [earlier experiments](#earlier-high-accuracy-line-experiments).
 
 These [isolated comparisons](data/fast-math.csv#L63 "optin_dense_hp") use the same 43,715 HOPG rows and 90,413-node axis, with the earlier **24-point prototype** in the baseline arm. Each trial has its own baseline near 250 ms. Errors are relative to the original reproducible result. The shorter windows here change **resolved** rows, which makes the cost of relaxing support more visible.
 
@@ -124,22 +140,22 @@ These [isolated comparisons](data/fast-math.csv#L63 "optin_dense_hp") use the sa
 
 **Spend the error first on interpolation order.** The eight-point or wider-block choices keep the strong-bin error below 0.8% in this sample. Reducing the resolved window to 50 radians was slower than widening blocks here and changed strong bins by over 4%. The shortest window gave no additional measured gain over 25 radians. All remain in the evidence for applications with different objectives.
 
-[Complete HOPG case](data/fast-math.csv#L172 "optin_tree_medium_poly_hp") with 12 points and the polynomial went from 1,363 to 262 ms versus current fast. A [second case at 35°](data/fast-math.csv#L171 "optin_tree_medium_poly_hold"), seed 368 and 256 histories, went from 763 to 200 ms, with a maximum active-bin difference of 0.00232%. These use automatic line grids and fixed families. The [capped quickstart](data/fast-math.csv#L169 "optin_tree_medium_poly_cap") and [uncapped quickstart](data/fast-math.csv#L170 "optin_tree_medium_poly_full") also exercised adaptive scheduling. The uncapped line integral differed from reproducible math by +0.0354 ppm with identical stopping and selection outcomes. These accuracy measurements cover specific runs. The ideal 24-point error analysis below does not apply to the 12-point polynomial method.
+[Complete HOPG case](data/fast-math.csv#L172 "optin_tree_medium_poly_hp") with 12 points and the polynomial went from 1,363 to 262 ms versus earlier fast. A [second case at 35°](data/fast-math.csv#L171 "optin_tree_medium_poly_hold"), seed 368 and 256 histories, went from 763 to 200 ms, with a maximum active-bin difference of 0.00232%. These use automatic line grids and fixed families. The [capped quickstart](data/fast-math.csv#L169 "optin_tree_medium_poly_cap") and [uncapped quickstart](data/fast-math.csv#L170 "optin_tree_medium_poly_full") also exercised adaptive scheduling. The uncapped line integral differed from reproducible math by +0.0354 ppm with identical stopping and selection outcomes. These accuracy measurements cover specific runs. The ideal 24-point error analysis below does not apply to the 12-point polynomial method.
 
 ### Tighter 24-point option
 
-The [24-point check](compare.py) ran behind exactly the same final-only gate with the original sine evaluation and continuum. The [90,413-node case](data/fast-math.csv#L11 "fast_tight_hp") took 1,823 → 444 ms against current fast. The [second tilt and seed](data/fast-math.csv#L10 "fast_tight_hold") took 1,141 → 375 ms. Maximum active-bin differences relative to reproducible math were 6.30 × 10⁻¹⁰ and 8.34 × 10⁻¹⁰ as fractions. Each case kept its main peak and the original grid warning. The measured error is small but nonzero, so this remains a fast-only option.
+The [24-point check](compare.py) ran behind exactly the same final-only gate with the original sine evaluation and continuum. The [90,413-node case](data/fast-math.csv#L11 "fast_tight_hp") took 1,823 → 444 ms against earlier fast. The [second tilt and seed](data/fast-math.csv#L10 "fast_tight_hold") took 1,141 → 375 ms. Maximum active-bin differences relative to reproducible math were 6.30 × 10⁻¹⁰ and 8.34 × 10⁻¹⁰ as fractions. Each case kept its main peak and the original grid warning. The measured error is small but nonzero, so this remains a fast-only option.
 
 ## Continuum sampling
 
-The [covered CPU BremsLib kernel](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L234) already groups photon runs by interpolation interval, skips kinematically impossible energies and reuses angular brackets. It still evaluates suppression, escape and cross sections for almost every allowed combination of segment and photon energy. The [prototype](fast/continuum.py) removes most of those evaluations while retaining the requested grid.
+The [covered CPU BremsLib kernel](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L235) already groups photon runs by interpolation interval, skips kinematically impossible energies and reuses angular brackets. It still evaluates suppression, escape and cross sections for almost every allowed combination of segment and photon energy. The [implementation](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fast.py) removes most of those evaluations while retaining the requested grid.
 
 1. Sample every eighth energy and the endpoints. Include both sides and neighboring bins of steep or rapidly changing layer attenuation. The experiment flags absolute slopes above 5 in log attenuation versus log energy or adjacent slope changes above 1. These are heuristics. Known material edges should take priority where available.
 2. Accumulate the existing covered FP64 kernel on this smaller axis. Reconstruct photon energy times spectral density linearly in energy, then divide by energy. This factors out the explicit inverse photon energy in the cross section.
 3. A row contributes only for `0 < k ≤ T`. In the interval containing its cutoff, subtract the row’s interpolated contribution and evaluate the original expression at the allowed interior samples. Keep all energies above the largest cutoff zero. Fall back on invalid or negative results.
 4. Directly rescore any remaining bins within 0.5% of the estimated maximum. This tracks the location of a broad peak. It cannot guarantee recovery of an entirely missed feature.
 
-In the combined run, the approximation is scoped to [final continuum scoring](../../src/pyrite/montecarlo/runner/absorption_pruning.py#L68) with pruning off. Adaptive monitors, shell selection, diffraction, band weights and characteristic scoring keep their current paths. The thinning acts only on a covered kernel. Other contributions, including separate event contributions, retain their original treatment.
+In the combined run, the approximation is scoped to [final continuum scoring](../../src/pyrite/montecarlo/runner/absorption_pruning.py#L70) with pruning off. Adaptive monitors, shell selection, diffraction, band weights and characteristic scoring keep their current paths. The thinning acts only on a covered kernel. Other contributions, including separate event contributions, retain their original treatment.
 
 | Retained continuum call, stride 8 with peak refinement | Full → selected energies | Time, ms | Ratio | Max active-bin change | Integral, ppm |
 |---|---:|---:|---:|---:|---:|
@@ -169,7 +185,7 @@ All three comparisons favored the prototype in every timed pair. Each row has an
 
 **What changed.** The full comparisons kept 127,018 segments, 218,127 line nodes, all 2,772 continuum nodes, both stopping records, the measured shell record and all eight selected reflections. Both sampling populations converged, at 1,821 line and 267 continuum histories. No warnings were recorded. The four-worker reduction added about 25.3 MiB of partial sums. Its scientific digest matched a one-worker replay with the same eight partials. The single-accumulator run has a different summation order.
 
-| Observable, full combined runs versus current fast | Max active-bin difference | Relative integral change | Peak |
+| Observable, full combined runs versus earlier fast | Max active-bin difference | Relative integral change | Peak |
 |---|---:|---:|---|
 | Lines, including diffracted bremsstrahlung | 0.000256% | +0.0354 ppm | Main node unchanged |
 | Wide continuum | 0.3051% | +1.97 ppm | Same node and height |
@@ -225,7 +241,7 @@ Detector probes include setup on each timed call or batch.
 
 ### A smaller CPU math change
 
-The [dielectric factor](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L92) squares `k / hypot(k, scale)`. For positive photon energy and bounded FP64 operands, compute `k² / (k² + scale²)`, retaining the robust path outside a verified range. On retained segments the [Si continuum](data/fast-math.csv#L44 "opacity_s_ratio") went from 27.6 to 22.5 ms, [MoS₂](data/fast-math.csv#L42 "opacity_m_ratio") from 122 to 113 ms, and the [2,772-node example](data/fast-math.csv#L40 "opacity_example_ratio") from 381 to 310 ms. The last used 128 fixed histories and the quickstart scene with selection disabled. Maximum relative output difference was 5.34 × 10⁻¹⁶. This is an FP-order change and calls for a separate qualification of endpoint, overflow and underflow behavior. It must preserve reproducible-mode requirements.
+The [dielectric factor](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L93) squares `k / hypot(k, scale)`. For positive photon energy and bounded FP64 operands, compute `k² / (k² + scale²)`, retaining the robust path outside a verified range. On retained segments the [Si continuum](data/fast-math.csv#L44 "opacity_s_ratio") went from 27.6 to 22.5 ms, [MoS₂](data/fast-math.csv#L42 "opacity_m_ratio") from 122 to 113 ms, and the [2,772-node example](data/fast-math.csv#L40 "opacity_example_ratio") from 381 to 310 ms. The last used 128 fixed histories and the quickstart scene with selection disabled. Maximum relative output difference was 5.34 × 10⁻¹⁶. This is an FP-order change and calls for a separate qualification of endpoint, overflow and underflow behavior. It must preserve reproducible-mode requirements.
 
 The same experiment tried replacing the exponential functions of optical depth with a small table plus a local polynomial. Despite close function agreement, this added complexity gave no further speedup on these three inputs. Keep the current attenuation code unless another workload justifies it.
 
@@ -235,7 +251,7 @@ These measurements establish how much arithmetic dense spectra can avoid. The 24
 
 ### Incoherent node spectra
 
-[The current window plan](../../src/pyrite/montecarlo/spectrum/cxr/_node_window.py#L238) computes local windows plus a far-tail convolution. It also promotes broad windows covering at least a quarter of the grid to full direct evaluation. This uniform policy can cost more on a dense CPU grid. One HOPG profile spent 3.52 s of 3.91 s in the windowed reducer. Just 8,229 of 43,715 rows, 18.8%, consumed 744,008,577 of 993,373,574 planned line–node evaluations, 74.9%. Work counts
+[The current window plan](../../src/pyrite/montecarlo/spectrum/cxr/_node_window.py#L239) computes local windows plus a far-tail convolution. It also promotes broad windows covering at least a quarter of the grid to full direct evaluation. This uniform policy can cost more on a dense CPU grid. One HOPG profile spent 3.52 s of 3.91 s in the windowed reducer. Just 8,229 of 43,715 rows, 18.8%, consumed 744,008,577 of 993,373,574 planned line–node evaluations, 74.9%. Work counts
 
 The prototype grouped the smooth, full-width rows by powers-of-two strides. For slope `a` and output spacing `ΔE` it chose a stride `s ≤ 2,048` satisfying `a ΔE s ≤ 0.30`. It evaluated the **sum** in each group on that sparse grid with extra samples at both ends and reconstructed the summed density on every requested node by centered 24-point interpolation. Original local windows, tail convolution, sharp or unresolved rows and other components continued through their existing paths. The resolved 512-history case fell to 263,658,706 line–node evaluations, including the extra endpoint samples. This count excludes interpolation itself, which is included in wall time.
 
@@ -312,9 +328,9 @@ The [four-thread combined quickstart](data/fast-math.csv#L179 "threaded_quick") 
 
 The current algorithm also benefits from more CPU workers. Only the paired one-thread and four-thread comparisons establish the gains on their respective configurations. A production implementation should size scratch explicitly and use a fixed reduction order within a chosen fast-mode layout.
 
-## Conditions for adoption
+## Conditions for wider adoption
 
 - Preserve the [existing math-mode contract](../../docs/repo-design/compute/math-mode.md#the-fast-guarantee). Keep reproducible math and explicit caller policies intact. Restrict the first experiments to the positive, single-target, incoherent CPU FP64 route and covered final continuum path actually measured. Keep the established paths for unsupported grids, signed or polarization outputs, grouped or coherent scores, monitors and selectors whose decisions would be affected.
 - For a new default *within* fast mode, give each affected kernel a stated error criterion and tests against reproducible math. Document phase reduction, zero behavior, rounding, positivity, support cutoffs, integrated windows, peak locations and weak-feature error. Confirm Monte Carlo equivalence on independent seeds at the intended exposure. Reassess branch stability, especially whenever the numerical change can alter selected sets or stopping. For the most aggressive options, expose an explicit, recorded numerical choice if one common fast-mode accuracy promise would be misleading.
 - Preserve deterministic reduction order on a fixed host and layout. Bump [`MATH_FAST_MODEL`](../../src/pyrite/_math_mode.py#L48) when the output of fast mode changes. Keep checkpoint and dataset identity consistent. Verify restart, resource fallback, coverage records, threaded execution and the software backends that would actually use the change.
-- The final verification replayed all four guarded coarse outputs, three continuum results and the combined quickstart. The packed, guarded and dense line variants separately passed 12 bypass comparisons covering reproducible mode, explicit support, signed inputs and multiple targets. These are single-host CPU experiments. A released implementation would need the project’s normal numerical and physics qualification.
+- The final verification replayed all four guarded coarse outputs, three continuum results and the combined quickstart. The packed, guarded and dense line variants separately passed 12 bypass comparisons covering reproducible mode, explicit support, signed inputs and multiple targets. These are single-host CPU experiments. Extending these thresholds to other backends or the reproducible default requires separate qualification.
