@@ -1,0 +1,154 @@
+--- a/include/PrimaryBremTrackInfo.hh
++++ b/include/PrimaryBremTrackInfo.hh
+@@ -5,3 +5,6 @@
+  public:
+-  explicit PrimaryBremTrackInfo(G4bool isRoot) : root(isRoot) {}
++  PrimaryBremTrackInfo(G4bool isRoot, G4int ancestry, G4bool filterBirth)
++    : root(isRoot), mask(ancestry), fromFilter(filterBirth) {}
++  const G4int mask;  // gamma -> charged in target (1), filter (2), or both (3)
++  const G4bool fromFilter;  // only the charged daughter itself, for the veto run
+   const G4bool root;
+--- a/src/StackingAction.cc
++++ b/src/StackingAction.cc
+@@ -123,7 +123,6 @@
+   // Only the selected bremsstrahlung shower is transported as secondaries.
+-  if (!dynamic_cast<const PrimaryBremTrackInfo*>(aTrack->GetUserInformation())) return fKill;
+-  // Issue #341: photon-only secondaries; charged daughters vanish undeposited.
+-  if (fKillSecondary == 3) {
+-    return (charge != 0.) ? fKill : fUrgent;
+-  }
++  auto* info = dynamic_cast<const PrimaryBremTrackInfo*>(aTrack->GetUserInformation());
++  if (!info) return fKill;
++  // The control vetoes ONLY photon-born charges created in the named filter.
++  if (fKillSecondary == 3) return info->fromFilter ? fKill : fUrgent;
+   if (0 < fKillSecondary) {
+--- a/src/TrackingAction.cc
++++ b/src/TrackingAction.cc
+@@ -89,24 +89,3 @@
+
+-  // Issue #439: per-primary exit state for unbinned PyRITE comparison.
+-  if (aTrack->GetTrackID() == 1) {
+-    const G4int event = G4EventManager::GetEventManager()->GetConstCurrentEvent()->GetEventID();
+-    const G4ThreeVector u = aTrack->GetMomentumDirection();
+-    G4cout << std::setprecision(17) << "EXIT " << event << ' '
+-           << (transmit ? 'T' : (reflect ? 'R' : 'A')) << ' ' << energy / eV << ' ' << u.x()
+-           << ' ' << u.y() << ' ' << u.z() << std::setprecision(6) << G4endl;
+-  }
+-
+-  // Only eBrem directly emitted by the incident electron starts a shower.
+   const auto* shower = dynamic_cast<const PrimaryBremTrackInfo*>(aTrack->GetUserInformation());
+-  if (auto* children = fpTrackingManager->GimmeSecondaries()) {
+-    for (auto* child : *children) {
+-      const auto* process = child->GetCreatorProcess();
+-      const auto root = aTrack->GetTrackID() == 1 && child->GetDefinition() == G4Gamma::Gamma()
+-                        && process && process->GetProcessName() == "eBrem";
+-      if (root || shower) {
+-        child->SetUserInformation(new PrimaryBremTrackInfo(root));
+-      }
+-    }
+-  }
+-
+   // Issue #341: every photon leaving the (vacuum) world.
+@@ -123,15 +102,4 @@
+            << u.x() << ' ' << u.y() << ' ' << u.z() << ' '
+-           << (creator ? creator->GetProcessName() : G4String("primary")) << ' ' << direct
++           << (creator ? creator->GetProcessName() : G4String("primary")) << ' ' << direct << ' ' << shower->mask
+            << std::setprecision(6) << G4endl;
+-  }
+-
+-  if (charge != 0. && aTrack->GetStep() != nullptr
+-      && aTrack->GetStep()->GetPostStepPoint()->GetStepStatus() == fWorldBoundary)
+-  {
+-    const auto event = G4EventManager::GetEventManager()->GetConstCurrentEvent()->GetEventID();
+-    // Mirror TestEm5 Run::AddEnergyLeak's convention for secondary positrons.
+-    const auto rest = aTrack->GetTrackID() > 1 && aTrack->GetDefinition() == G4Positron::Positron()
+-                        ? 2 * electron_mass_c2 : 0.;
+-    G4cout << std::setprecision(17) << "CHG " << event << ' ' << aTrack->GetTrackID()
+-           << ' ' << energy / eV << ' ' << rest / eV << std::setprecision(6) << G4endl;
+   }
+--- a/src/SteppingAction.cc
++++ b/src/SteppingAction.cc
+@@ -38,2 +38,6 @@
+ #include "G4Step.hh"
++#include "G4Gamma.hh"
++#include "G4Material.hh"
++#include "G4VPhysicalVolume.hh"
++#include "PrimaryBremTrackInfo.hh"
+ #include "G4SystemOfUnits.hh"
+@@ -53,4 +57,44 @@
+ {
+-  if (aStep->GetPreStepPoint()->GetTouchableHandle()->GetVolume() != fDetector->GetAbsorber())
++  const auto* pre = aStep->GetPreStepPoint();
++  const auto* post = aStep->GetPostStepPoint();
++  const auto* track = aStep->GetTrack();
++  const auto* volume = pre->GetPhysicalVolume();
++  const auto* next = post->GetPhysicalVolume();
++  const auto target = volume == fDetector->GetAbsorber();
++  const auto filter = volume->GetName() == "TungstenFilter";
++  const auto* shower = dynamic_cast<const PrimaryBremTrackInfo*>(track->GetUserInformation());
++  if (track->GetDefinition()->GetParticleName() == "geantino") {
++    G4cout << std::setprecision(12) << "PATH " << volume->GetName() << ' '
++           << pre->GetMaterial()->GetName() << ' ' << pre->GetPosition().x()/mm << ' '
++           << post->GetPosition().x()/mm << ' ' << (next ? next->GetName() : "outside")
++           << std::setprecision(6) << G4endl;
+     return;
++  }
++  if (!target && !filter) {
++    if (shower && next && track->GetDefinition()->GetPDGCharge() != 0.
++        && post->GetStepStatus() == fGeomBoundary) {
++      G4cout << "CROSS " << next->GetName() << G4endl;
++    }
++    return;
++  }
++  if (pre->GetMaterial() != fDetector->GetAbsorberMaterial()) {
++    G4Exception("SteppingAction", "WrongMaterial", FatalException, "Expected tungsten");
++  }
++  // Attribute only this step's daughters to the pre-step material. Never
++  // infer birth from the parent's eventual exit or the next volume.
++  for (const auto* child : *aStep->GetSecondaryInCurrentStep()) {
++    const auto* process = child->GetCreatorProcess();
++    const auto root = target && track->GetTrackID() == 1
++                      && child->GetDefinition() == G4Gamma::Gamma()
++                      && process && process->GetProcessName() == "eBrem";
++    if (!root && !shower) continue;
++    const auto birth = track->GetDefinition() == G4Gamma::Gamma()
++                       && child->GetDefinition()->GetPDGCharge() != 0.;
++    const auto mask = (shower ? shower->mask : 0) | (birth ? (filter ? 2 : 1) : 0);
++    child->SetUserInformation(new PrimaryBremTrackInfo(root, mask, birth && filter));
++    if (birth && (child->GetKineticEnergy() > keV || child->GetDefinition()->GetPDGCharge() > 0.)) {
++      G4cout << "BIRTH " << volume->GetName() << ' ' << child->GetDefinition()->GetParticleName()
++             << G4endl;
++    }
++  }
+
+@@ -68,29 +112,3 @@
+
+-  // Issue #182: score the primary track-length spectrum and log each primary
+-  // eBrem emission with the post-step primary state; the pre-emission
+-  // direction is reconstructed offline.
+-  if (aStep->GetTrack()->GetTrackID() != 1) return;
+-  const G4VProcess* process = aStep->GetPostStepPoint()->GetProcessDefinedStep();
+-  const G4bool brem = process != nullptr && process->GetProcessName() == "eBrem";
+-  const G4double after = aStep->GetPostStepPoint()->GetKineticEnergy();
+-  G4double discrete = 0.;
+-  if (brem) {
+-    for (const G4Track* secondary : *aStep->GetSecondaryInCurrentStep()) {
+-      if (secondary->GetCreatorProcess() == process) discrete += secondary->GetKineticEnergy();
+-    }
+-  }
+-  const G4double before = aStep->GetPreStepPoint()->GetKineticEnergy();
+-  G4AnalysisManager::Instance()->FillH1(
+-    63, 0.5 * (before + after + discrete), aStep->GetStepLength() / um);
+-  if (!brem) return;
+-  const G4int event = G4EventManager::GetEventManager()->GetConstCurrentEvent()->GetEventID();
+-  const G4ThreeVector u = aStep->GetPostStepPoint()->GetMomentumDirection();
+-  for (const G4Track* secondary : *aStep->GetSecondaryInCurrentStep()) {
+-    if (secondary->GetCreatorProcess() != process) continue;
+-    const G4ThreeVector n = secondary->GetMomentumDirection();
+-    G4cout << std::setprecision(17) << "EBREM " << event << ' ' << after / eV << ' '
+-           << secondary->GetKineticEnergy() / eV << ' ' << u.x() << ' ' << u.y() << ' '
+-           << u.z() << ' ' << n.x() << ' ' << n.y() << ' ' << n.z() << std::setprecision(6)
+-           << G4endl;
+-  }
++
+ }

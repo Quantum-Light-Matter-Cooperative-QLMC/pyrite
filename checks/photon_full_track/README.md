@@ -631,3 +631,45 @@ The independent replay anchored the two contiguous cases. See the
 [benchmark evidence](../../docs/validation/radiation-physics/photon-coupled-shower-benchmark.md).
 The named W filter has sizing evidence only. Its separate qualification
 is tracked in [#2063](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2063).
+
+## Named-filter feedback
+
+`filter_feedback.py` uses the #2048 electron scene with the 1 mm named
+tungsten plate. It scores primary bremsstrahlung roots generated in the
+target and follows their descendants through both bodies. The analysis
+pairs each forward aperture hit with the same history after removing
+all subtrees rooted at a charged daughter of a photon in the plate.
+The subtraction is exact for the linear, independent-particle tally.
+No second shower supplies the matched control.
+
+The two ancestry bits record target and filter births. A target-born
+charge entering the plate keeps its original bit. A later photon
+conversion there adds the filter bit. Each tagged hit contributes once
+to the integral over [100, 4100) keV. The upper edge includes the source
+endpoint. The [504, 520) keV subwindow is diagnostic. Each block retains
+the full primary count, including electrons with no detected photons.
+
+PyRITE uses `simulate` with `charged_feedback=True`, the per-electron CPU
+core, 160 weighted proposals per incident electron and 64 directional
+nodes. Validation-only instrumentation places the bits in the continuum
+source-kind field at the charged return. It uses the incoming charged
+vertex and the production parent map, including after re-entry. A smoke
+replay compares all aperture bins and identities with unmodified scoring.
+The Geant4 patch tags daughters in the [production
+step](https://github.com/Geant4/geant4/blob/v11.4.2/source/track/src/G4Step.cc)
+using the pre-step physical volume, before the standard TestEm5
+absorber-only return. Both engines also have a separate physical veto
+control for setup. In this build only, stacking mode 3 kills photon-born
+charges in the filter and retains target-born feedback.
+
+Use `pyrite remote sync --pin` and its printed exports. In that deployment,
+submit `checks/photon_full_track/run_filter_feedback.sbatch setup` with four
+CPUs and 8 GiB on the CPU node holding the #2048 TestEm5 source and
+Geant4 environment. Setup checks the source digest, applies
+`filter-lineage.patch`, records the executable and library hashes and
+checks forward, reverse and off-axis geantino paths. The two acquisition
+modes take `pyrite SETUP_JOB FIRST_SEED` or `geant4 SETUP_JOB FIRST_SEED`.
+The array index is added to the first seed. Each PyRITE shard owns eight
+incident electrons and each Geant4 shard has 100 blocks of 250 electrons.
+The raw logs, resource measurements, compact counts and checksums live
+under `~/runs/2063/<job-id>/`.

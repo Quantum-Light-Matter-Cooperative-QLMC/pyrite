@@ -750,6 +750,19 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `tests/montecarlo/transport/test_photon_full_track.py::{test_coupled_contiguous_comparison_retains_all_five_gates,test_held_out_contiguous_electron_replays_frozen_gates}`. Compact blocks and provenance under `checks/photon_full_track/coupled-contiguous-results/` and `checks/photon_full_track/coupled-electron-contiguous-results/`.
 - **Notes:** Issue #2048. Fresh-context verification rederived the estimator and reproduced all eight gate decisions. The 504–520 keV window includes continuum. Creator-resolved yield and energy accounting are diagnostics. The production-cut sensitivity test covers the photon case at fixed tracking cutoff. Named-filter re-entry has separate acceptance (#2063). [Comparison evidence](radiation-physics/photon-coupled-shower-benchmark.md).
 
+## `photon-named-filter-feedback`
+
+- **Claim:** In the 4 MeV electron-driven tungsten scene the CPU aperture yield from photon-born charged feedback in the named W filter agrees with Geant4 in the integrated window from 100 keV to 4.1 MeV.
+- **Code:** measurement only — `checks/photon_full_track/filter_feedback.py` against `montecarlo/runner/photon_aperture.py::score_photon_aperture` and `montecarlo/transport/photon_reentry.py::SceneFeedbackStage`
+- **Source:** Geant4 11.4.2 TestEm5 `empenelope` and the [contiguous benchmark estimator](radiation-physics/photon-coupled-shower-benchmark.md#estimator-and-decisions), extended to paired subtree exclusion within each engine.
+- **Equation:** In each independent history block subtract the matched aperture count with filter-born charged subtrees removed from the full count. Divide by all incident electrons in the block. A hit with several qualifying ancestors contributes its weight once.
+- **Assumptions:** Independent descendants in a static medium. Primary bremsstrahlung roots in a 4 mm W target, 2 mm vacuum gap, 1 mm named W plate, forward square aperture. Photon-born charged descendants may re-enter either body. No primary electron continuation across the gap.
+- **Limiting cases:** With only target-born charges the paired difference vanishes, including when those charges radiate in the plate. Zero-score histories remain in the denominator.
+- **Status:** unverified
+- **Checks:** Controlled birth tags and zero-block tests. Qualification requires independent history blocks from both engines and a fresh-context review.
+- **Anchor:** `tests/montecarlo/transport/test_named_filter_feedback.py::test_target_only_feedback_cannot_become_a_filter_signal` checks attribution only.
+- **Notes:** #2063 extends the contiguous benchmark. Filtered-minus-contiguous spectra mix target and filter responses.
+
 ## `mev-full-track-transport`
 
 - **Claim:** the production electron transport stack (ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib radiative loss at $k_c$ = 1 keV with Ter-Mikaelian suppression and the SB85 e–e term, Kawrakow atomic-electron deflection, midpoint energy, no straggling) reproduces Geant4 11.4.2 TestEm5 (`empenelope`, Goudsmit–Saunderson multiple scattering, PenBrem) for a primary electron in 100 µm W and 1 mm Si at 3, 10, 30, 50 and 100 MeV within $\max(5\,\%,3\sigma)$ on the transmitted fraction, continuous deposit, transmitted energy loss, mean and rms exit angle, primary bremsstrahlung energy above 10 and 100 keV, and primary photon count above 100 keV, except θ_rms for W at 50 and 100 MeV (Geant4 point-nucleus Mott correction; see Notes)
