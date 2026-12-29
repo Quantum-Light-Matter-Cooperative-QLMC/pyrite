@@ -673,3 +673,47 @@ The array index is added to the first seed. Each PyRITE shard owns eight
 incident electrons and each Geant4 shard has 100 blocks of 250 electrons.
 The raw logs, resource measurements, compact counts and checksums live
 under `~/runs/2063/<job-id>/`.
+
+The [frozen protocol](named-filter-results/protocol.json) specifies the
+acquisition revision, patched Geant4 build, reference macro, cuts and
+production identities. With the 1 nm nominal range cut TestEm5 reports
+990 eV for gamma, electron and positron production in W. The tracking
+setting is 1 keV. Fluorescence, Auger, PIXE and de-excitation ignoring
+cuts are on. Energy-loss fluctuations are off. In PyRITE the CPU scene
+uses named catalog material, transports electrons above 1 keV and admits
+all positrons. Primary re-entry is off. Each charged lineage can visit
+up to 64 material bodies in one stage. There are at most 64 coupling
+rounds, 64 relaxation rounds per material stage and 1,000 photon
+generations per photon transport call. Unresolved histories fail capture.
+Both bodies use the same W definition in each engine. The catalog has two
+atoms per 3.1648 Å cubic cell. TestEm5 uses 19.30 g/cm³ and 183.85 g/mol,
+about 0.20% more atoms per volume. Both keep their #2048 definitions.
+
+The [setup record](named-filter-results/setup.json.gz) contains the
+boundary traces and both physical veto pairs from job 26141. All setup and
+sizing histories are excluded from the decision.
+PyRITE sizing job 26174 gave a mean of 2.29 standard errors in 32
+blocks. At fixed variance 960 blocks project to 12.6 standard errors,
+with margin for the sparse weights. Geant4 sizing job 26144 gave
+106 tagged hits in 600,000 primaries, projecting to about 1,767 hits
+in ten million. The held-out exposure is fixed before acquisition.
+
+| Engine | Array indices | Seeds, inclusive | Blocks × electrons |
+| --- | --- | --- | ---: |
+| PyRITE | 0–959 | 20640000–20640959 | 960 × 8 |
+| Geant4 | 0–399 | 20650000–20650399 | 40,000 × 250 |
+
+The sole comparison uses the difference in [100, 4100) keV. Compute it
+within each block by summing the disjoint filter-only and mixed weights.
+Divide by all incident electrons in the block, then estimate the mean and
+its standard error across independent blocks. This retains covariance
+between the full and pruned scores. No proposal or solid-angle factor
+enters the result. Require all seeds, electron and positron births in
+both bodies, charged entries across the gap in both directions, target-only
+hits in each engine and at least 1,000 tagged Geant4 hits. Each engine's
+mean must exceed five positive standard errors. Apply the [contiguous
+comparison rule](../../docs/validation/radiation-physics/photon-coupled-shower-benchmark.md#estimator-and-decisions)
+for redistributed photons. The absolute difference must fit the larger of
+10% of the Geant4 mean and three combined standard errors. This allows
+for different source and secondary models. The errors quantify Monte
+Carlo sampling only.
