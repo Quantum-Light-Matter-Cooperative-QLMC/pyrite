@@ -40,6 +40,7 @@ def test_exact_bin_variance_catches_tail_that_total_yield_misses():
     # Second primary's rare retention is 10*1 with prob .1, else zero:
     # variance = .1*9**2 + .9*(-1)**2 = 9. First bin is deterministic.
     np.testing.assert_array_equal(variance, [0.0, 9.0])
+    assert report["resampled_peak_height_relative_error_q50_q95"] == [0.0, 0.0]
     assert report["conditional_bin_rse_max"] == 3.0
     assert np.sqrt(variance.sum()) / f.sum() < 0.03
     assert report["bands"][1]["conditional_rse"] == 3.0
@@ -114,7 +115,9 @@ def test_batched_strata_preserve_primary_ids_and_original_normalization():
     assert calls == [{0}, {1, 3}]
 
 
-def test_per_primary_reference_adds_to_production_bin_mean_spectrum():
+def test_per_primary_reference_adds_to_production_bin_mean_spectrum(tmp_path):
+    from types import SimpleNamespace
+
     print(f"roulette879 test backend={BACKEND.name} dtype={np.dtype(REAL).name}")
     assert BACKEND.name == (os.environ.get("PYRITE_TEST_BACKEND") or "cpu")
     if os.environ.get("PYRITE_FP64") == "1":
@@ -132,6 +135,13 @@ def test_per_primary_reference_adds_to_production_bin_mean_spectrum():
         line_quadrature="bin-mean",
     )
     tp = runner_transport_payload(segs, E_grid=grid, n_hat=n_hat)
+    case["line_grid_policy"] = {
+        "bandwidth": {"policy": "resonance-population", "stop_eV": grid[-1]}
+    }
+    orders, masses = gate._basal_masses(case, tp, 4)
+    assert orders == [2]
+    assert masses.sum() > 0
+    np.testing.assert_allclose(gate._basal_masses(case, tp, 2)[1], masses[:2])
     whole = gate._lines(case, tp, segs)
     contributions = np.stack(
         [gate._lines(case, tp, gate.primary_subset(segs, np.arange(4) == i)) for i in range(4)]
@@ -143,6 +153,31 @@ def test_per_primary_reference_adds_to_production_bin_mean_spectrum():
         rtol=scaled_rtol(1e-10, eps_multiple=32),
         atol=whole.max() * 1e-12,
     )
+    args = SimpleNamespace(
+        ne=4,
+        floor=0.25,
+        keep_fraction=0.25,
+        pilot=2,
+        timing_repeats=2,
+        resamples=32,
+        resample_seed=879,
+        parity_tolerance=5e-5,
+    )
+    report = gate._mass_comparator(
+        args,
+        tmp_path,
+        {**case, "seed": 879},
+        tp,
+        contributions,
+        np.ones(grid.size),
+        np.ones((1, grid.size)),
+        1.0,
+        1.0,
+    )
+    assert report["record"]["primaries"] == 4
+    with np.load(tmp_path / "production-projected-bin-fom.npz") as data:
+        np.testing.assert_array_equal(data["probabilities"][:2], [1.0, 1.0])
+        np.testing.assert_array_equal(data["energy_eV"], grid)
     p = np.array([0.1, 1.0, 0.1, 1.0])
     selected = np.array([True, True, False, True])
     candidate = gate.stratum_score(segs, p, selected, lambda s: gate._lines(case, tp, s))
@@ -188,3 +223,166 @@ def test_bin_rse_uses_the_analog_bins_and_rescales_to_equal_wall():
     assert summary["equal_wall_rse_q95"] == pytest.approx(2.0 * np.quantile(expected, 0.95))
     with pytest.raises(ValueError, match="two batches"):
         analysis.bin_rse_summary(batches[:1], reference, 1.0, 1.0)
+
+
+def test_equal_wall_se_ratios_pair_bins_before_taking_quantiles():
+    # Marginal quantiles are identical. The second bin gets four times noisier.
+    analog = np.array([4.0, 1.0, 0.0, 2.0])
+    roulette = np.array([1.0, 4.0, 2.0, 0.0])
+    result = analysis.se_ratio_summary(analog, roulette)
+    assert result["bins"] == 4
+    assert result["undefined"] == 2
+    assert result["improved"] == 1
+    assert result["q05_q50_q95"] == pytest.approx([0.4375, 2.125, 3.8125])
+    assert analysis.se_ratio_summary(analog[2:], roulette[2:])["q05_q50_q95"] is None
+    with pytest.raises(ValueError, match="matching bins"):
+        analysis.se_ratio_summary(analog, roulette[:1])
+
+
+def test_pilot_targets_protect_narrow_lines_and_weak_bands():
+    # A narrow satellite dominates its own bin but barely moves total mass.
+    # The third bin is below spectral support yet owns a declared weak band.
+    pilot = np.array([[10.0, 0.0, 0.0], [5.0, 0.0, 0.0], [0.0, 1e-4, 0.0], [0.0, 0.0, 1e-9]])
+    bands = np.array([[1.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]])
+    families = np.array([[0.0], [1.0], [0.0], [0.0]])
+    shares = analysis.pilot_feature_shares(pilot, np.ones(3), bands, families)
+    np.testing.assert_allclose(shares, [2 / 3, 1.0, 1.0, 1.0])
+    with pytest.raises(ValueError, match="no spectral signal"):
+        analysis.pilot_feature_shares(pilot * 0, np.ones(3), bands, families)
+
+
+def test_projected_bin_fom_charges_the_time_ratio_and_exposes_weak_loss():
+    f = np.array([[10.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    analog, added, gain = analysis.spectrum_fom(f, [1.0, 0.1], 2.0)
+    np.testing.assert_allclose(analog, [100.0, 1.0, 0.0])
+    np.testing.assert_allclose(added, [0.0, 9.0, 0.0])
+    np.testing.assert_allclose(gain, [2.0, 0.2, np.nan])
+
+
+def test_reference_and_production_freeze_the_same_reflections():
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(
+        material="hbn", energy=5000.0, thickness=1e7, tilt=10.0, azimuth=100.0, ne=512, seed=0
+    )
+    case = gate._fixed_case(args)
+    assert case.get("reflection_selection") is None
+    assert case["hkl_list"]
+    assert case["Ne"] == case["Ne_brem"] == 512
+    assert case["line_grid_policy"]["quadrature"] == "bin-mean"
+
+
+def test_full_phase_checks_cxr_separately_from_unthinned_dbr(monkeypatch):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import diffracted_brem
+    from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter, EmissionOutput
+
+    cxr = np.array([1.0, 0.0])
+    dbr = np.array([0.0, 2.0])
+
+    def production(case, tp):
+        lines = EmissionAdapter.evaluate(None, tp, "spec")
+        return {"spec": lines.values + diffracted_brem.case_diffracted_brem()}
+
+    monkeypatch.setattr(runner, "_spectrum_case", production)
+    monkeypatch.setattr(diffracted_brem, "case_diffracted_brem", lambda: dbr)
+    monkeypatch.setattr(EmissionAdapter, "evaluate", lambda *_: EmissionOutput("spec", cxr))
+    timing = gate._full_phase({}, {}, cxr, np.ones(2), 5e-5)
+    assert timing["reference_parity"]["l1_relative"] == 0
+    assert timing["combined_parity"]["max_bin_peak_normalized"] == 0
+    with pytest.raises(ValueError, match="parity failed"):
+        gate._full_phase({}, {}, cxr + dbr, np.ones(2), 5e-5)
+
+
+def test_weak_line_loss_is_visible_despite_passing_peak_and_integral():
+    # A single primary supplies both weak bins across the chunk boundary.
+    # At p=1/2 it contributes zero or twice the reference in both together.
+    f = np.zeros((2, 2050))
+    f[0, 0] = 1
+    f[1, [1, 2048, 2049]] = [1e-6, 1e-3, 1e-8]
+    report, _ = analysis.conditional_errors(
+        f, [1, 0.5], np.ones(2050), np.ones((1, 2050)), repeats=64, seed=879
+    )
+    assert report["declared_conditional_spectral_margin"]["passed_l1_and_peak_bin_q95"]
+    assert report["resampled_peak_height_relative_error_q50_q95"] == [0, 0]
+    weak = report["weak_bins"]
+    assert weak["bins"] == 2
+    assert weak["conditional_rse_q50_q95_max"] == [1, 1, 1]
+    assert weak["resampled_max_abs_relative_error_q50_q95"] == [1, 1]
+    assert weak["worst_rse_bin"] == 1
+
+
+def test_weak_region_absence_is_distinct_from_exact_agreement():
+    for value in (0.01, 0.001):
+        f = np.diag([1.0, value])
+        report, _ = analysis.conditional_errors(f, [1, 1], np.ones(2), np.eye(2))
+        weak = report["weak_bins"]
+        assert weak["bins"] == int(value < 0.01)
+        expected = [0, 0] if value < 0.01 else None
+        assert weak["resampled_max_abs_relative_error_q50_q95"] == expected
+
+
+def test_observable_replay_preserves_shared_draw_and_native_channel_mass(tmp_path):
+    import hashlib
+    import json
+
+    from pyrite.detectors.timepix_response import TimepixResponse
+
+    # Nonuniform source. The satellite beyond the valley is outside the
+    # main peak, though its height also exceeds half the maximum.
+    grid = np.array([4000.0, 4500.0, 5100.0, 5200.0, 5400.0])
+    spectra = np.array([[0.0, 2.0, 4.0, 0.0, 3.0], [1.0, 0.0, 0.0, 0.0, 0.0]])
+    np.save(tmp_path / "grid_eV.npy", grid)
+    np.save(tmp_path / "per_primary.npy", spectra)
+    state = dict(
+        code_sha="source",
+        complete=True,
+        settings={"ne": 2, "seed": 0, "parity_tolerance": 5e-5},
+        completed_primaries=2,
+        grid_sha256=hashlib.sha256(grid.tobytes()).hexdigest(),
+        production_mass_screen={"constructed_request_ratio": 2.0},
+        one_use_full_population_cost={"request_ratio": 0.5},
+    )
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    for name, p in (("production", [0.5, 1.0]), ("predictor", [1.0, 1.0])):
+        np.savez(tmp_path / f"{name}-projected-bin-fom.npz", probabilities=p, energy_eV=grid)
+    report = gate.replay_observables(tmp_path)
+    result = report["production"]
+    assert report["peak_window_eV"] == [4250, 5150]
+    assert result["peak_window"]["added_variance"] == (550 * 2 + 350 * 4) ** 2
+    assert result["peak_window"]["projected_fom"] == pytest.approx(1.0)
+    assert result["in_axis"]["reference"] == 500 + 550 * 2 + 350 * 4 + 200 * 3
+    assert report["predictor"]["peak_window"]["projected_fom"] == pytest.approx(0.5)
+    response = TimepixResponse(grid, **report["response_settings"])
+    signal = response.apply_native(spectra[0])
+    below = signal[response.out_edges_eV[1:] <= 5000].sum()
+    assert below > 0
+    assert result["detector_bands"][0]["added_variance"] == pytest.approx(below**2)
+    assert sum(b["reference"] for b in result["detector_bands"]) == pytest.approx(
+        response.apply_native(spectra.sum(axis=0)).sum()
+    )
+    # Signed numerical residue in a region with positive aggregate flux.
+    # Clipping each primary would break linearity and change the variance.
+    spectra[0, 0] = -1e-6
+    np.save(tmp_path / "per_primary.npy", spectra)
+    signed = gate.replay_observables(tmp_path)
+    correction = response.apply_native(np.array([1e-6, 0, 0, 0, 0]))
+    expected = below - correction[response.out_edges_eV[1:] <= 5000].sum()
+    assert signed["production"]["detector_bands"][0]["added_variance"] == pytest.approx(
+        expected**2, rel=1e-12
+    )
+    spectra[0, 0] = -0.5
+    np.save(tmp_path / "per_primary.npy", spectra)
+    with pytest.raises(ValueError, match="negative"):
+        gate.replay_observables(tmp_path)
+    spectra[0, 0] = 0.0
+    np.save(tmp_path / "per_primary.npy", spectra)
+    np.savez(
+        tmp_path / "production-projected-bin-fom.npz", probabilities=[1.0, 1.0], energy_eV=grid + 1
+    )
+    with pytest.raises(ValueError, match="grid"):
+        gate.replay_observables(tmp_path)
+    state["complete"] = False
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="complete"):
+        gate.replay_observables(tmp_path)

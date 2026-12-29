@@ -150,19 +150,17 @@ pyrite_rocm_provision() {
   ) 9>"$cache/pyrite-cupy-hip.lock"
 }
 
-# After provisioning the amd developer environment, use the same locked
-# gfx1151 userspace SDK as the packed runtime for this test process only.
-pyrite_rocm_test() (
-  [[ $# -ge 3 ]] || { _pyrite_rocm_fail "expected pixi, SDK prefix and test selection"; return 1; }
-  local pixi=${1:?pixi executable} prefix=${2:?wheel SDK environment prefix} runtime
-  shift 2
-  # shellcheck source=src/pyrite/remote/rocm_wheel_env.sh
-  . "$_PYRITE_PROVISION_DIR/rocm_wheel_env.sh" || return 1
-  _pyrite_rocm_activate_wheels "$prefix" || return 1
-  export CUPY_CACHE_DIR="${PYRITE_CACHE_DIR:-$HOME/.cache/pyrite}/cupy-714"
-  export PYRITE_TEST_BACKEND=rocm PYRITE_MC_BACKEND=rocm
-  runtime=$("$pixi" run --as-is -e amd python -c '
+# Select the SDK only for runs after the host-built amd environment exists.
+# The SDK path alone does not prove which HIP library the CuPy extension loaded.
+pyrite_rocm_check_runtime() {
+  local pixi=$1 prefix=$2 runtime cache="${PYRITE_CACHE_DIR:-$HOME/.cache/pyrite}/cupy-714"
+  [[ -x "$prefix/bin/rocm-sdk" ]] || _pyrite_rocm_fail "missing gfx1151 SDK in $prefix" || return 1
+  runtime=$(PYRITE_ROCM_CHECK_SDK="$prefix" CUPY_CACHE_DIR="$cache" \
+    "$pixi" run --as-is -e amd python -c '
+import os
 import cupy as cp
+if os.environ.get("ROCM_SDK_TARGET_FAMILY") != "gfx1151":
+    raise SystemExit("expected the locked gfx1151 SDK")
 r = cp.cuda.runtime
 if not r.is_hip:
     raise SystemExit("expected a CuPy HIP build")
@@ -173,10 +171,23 @@ if arch.partition(":")[0] != "gfx1151":
     raise SystemExit(f"expected gfx1151, got {arch}")
 print(r.runtimeGetVersion())
 ') || return 1
-  if [[ "$ROCM_SDK_TARGET_FAMILY" != gfx1151 || "$runtime" != 71460850 ]]; then
-    _pyrite_rocm_fail "expected gfx1151 HIP 71460850, got $ROCM_SDK_TARGET_FAMILY HIP $runtime"
+  if [[ "$runtime" != 71460850 ]]; then
+    _pyrite_rocm_fail "expected gfx1151 HIP 71460850, got HIP $runtime"
     return 1
   fi
-  echo "rocm-test: $ROCM_SDK_TARGET_FAMILY HIP $runtime" >&2
+  export PYRITE_ROCM_CHECK_SDK="$prefix" CUPY_CACHE_DIR="$cache"
+  PYRITE_ROCM_CHECK_RUNTIME="gfx1151 HIP $runtime"
+  echo "rocm-check: $PYRITE_ROCM_CHECK_RUNTIME" >&2
+}
+
+# After provisioning the amd developer environment, use the same locked
+# gfx1151 userspace SDK as the packed runtime for this test process only.
+pyrite_rocm_test() {
+  [[ $# -ge 3 ]] || { _pyrite_rocm_fail "expected pixi, SDK prefix and test selection"; return 1; }
+  local pixi=${1:?pixi executable} prefix=${2:?wheel SDK environment prefix}
+  local PYRITE_ROCM_CHECK_SDK PYRITE_ROCM_CHECK_RUNTIME CUPY_CACHE_DIR
+  local -x PYRITE_TEST_BACKEND=rocm PYRITE_MC_BACKEND=rocm
+  shift 2
+  pyrite_rocm_check_runtime "$pixi" "$prefix" || return 1
   "$pixi" run --as-is -e amd pyrite-dev test "$@"
-)
+}

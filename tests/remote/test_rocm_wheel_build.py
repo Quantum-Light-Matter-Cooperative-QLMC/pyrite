@@ -37,8 +37,14 @@ def _wheel_environment(prefix):
     }
 
 
-def test_pixi_activation_uses_the_sdk_from_the_prefix(tmp_path):
-    env = _wheel_environment(tmp_path)
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_pixi_activation_uses_the_sdk_from_the_prefix(tmp_path, borrowed):
+    env = _wheel_environment(tmp_path / "wheel")
+    # An SDK environment must keep its own toolchain when nested in a check.
+    env["PYRITE_ROCM_CHECK_SDK"] = str(tmp_path / "other")
+    if borrowed:
+        env["PYRITE_ROCM_CHECK_SDK"] = env["CONDA_PREFIX"]
+        env["CONDA_PREFIX"] = str(tmp_path / "amd")
     env["PIXI_PROJECT_ROOT"] = str(ACTIVATION.parents[3])
     env["PYRITE_ROCM_USE_HOST"] = "0"
     env["LD_LIBRARY_PATH"] = "/legacy"
