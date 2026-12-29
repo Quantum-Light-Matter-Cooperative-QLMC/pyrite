@@ -1,0 +1,36 @@
+{
+  "acquisition_stable_patch_id": "2d0f978fa5a43d0b2413d4d48b33b0d934094615",
+  "identical_capture_sha256": {
+    "20630000": "8a70580094261ea838f699768b787174b41001519a6e13e2bf220def46bde3f7",
+    "20630000-veto": "67f6b480849b71eb7c5f0247557a4f7c7f73b758cb778f46ad16c704a2453094",
+    "20631004": "2287dd77c9fad45d702b1f5a9f689610d3ab82729e5eb277ee0bf1b4fac4604d",
+    "20631004-veto": "8e2ac19b891cbb94f664c04a1782b9f0dc8f92cb2f4f03661695b6ba776aec80",
+    "20640000": "ecee3a9e62cd8d7fe940bfc148b1e43f0ffb089fd8b5ba167a778959a2f09f33",
+    "20640120": "3fc2b0b1b124c3da6bc9c2b39d2c92a513b515f25217bc55332fa5909b2bff61",
+    "20640240": "9c26f2aae8b866c61478bf65383190859c58656f84c464db05a46fdfd6a2e624",
+    "20640360": "2a3d3fd62b898b7ce7f8c09447554877650ce9749024ce60fbaea6537a3eef48",
+    "20640480": "ff6fabb317ef5ab459b878fe9d851769652525b017d8096d28680a74f6bd90e6",
+    "20640600": "046cdebade4b5b89705c975f06f825e722fa77053c67dc32b6fb6be177664893",
+    "20640720": "16aeb4393b85d7d593689ab01eda514eccdace697cf7f1fd7f753f4baaa09600",
+    "20640840": "2450a656bf9fe5f83ea124ccec56593dede4995527384ef2e81bf69004e7c8b7"
+  },
+  "job": 27380,
+  "job_manifest_sha256": "e8b689500261f2bedc6157a371ef93348235c784406d1423a3f4fd23b0a033b3",
+  "original": {
+    "acquisition": "aee470796a177a2f7b4a44e2bb6b2353f5e59fd4",
+    "base": "7f5421ff6903eccf503d5ee4a37e5f99ee8bf0f5",
+    "freeze": "ec729c699d5629b895ed7ea1224760b5a1bc70f1",
+    "photon_navigation_sha256": "5a70158cd9a165b278f9381b00a13e018335f4956830cc055a818b64cfbca99e",
+    "tree": "30a589ead0611f4b741c775ee3492f0c85fcb917"
+  },
+  "protocol_sha256": "5e0dc802d77fc27a771ceffcb9b53b60a239899193d1231cc537f4705cafe9f2",
+  "purpose": "Continuity check after the base revision changed. Excluded from qualification.",
+  "rebase": {
+    "acquisition_patch": "5d2f271facdf25e5bb774add00ca99a8caa256a9",
+    "base": "1c0bd98947ef0f7f5601777d4ef9a34c554fa9c5",
+    "code_digest": "c16b6e169d5dfb30a14fb0b0ade0bc30e0c75a4fdae646f5db39b4ea045d956f",
+    "code_tables_digest": "d642892b4ce283bdc555fd1dfbff741d3d366476f9c3f00773b84a2a882ffcf6",
+    "photon_navigation_sha256": "bda52da09e93a2d44b2859fc2ba7400f081730870f10c72fb1f3cb8158b4a9b1",
+    "revision": "e7d305f3879f00269d5a09f81e2e6a4a01078cf4"
+  }
+}

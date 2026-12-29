@@ -88,6 +88,7 @@ faddegon-lead-bremsstrahlung
 photon-alloy-secondary-fluorescence
 photon-annihilation-escape
 photon-coupled-shower-benchmark
+photon-named-filter-feedback
 coherent-formation-absorption
 coherent-inter-electron-decoherence
 quantum-pair-population-normalization

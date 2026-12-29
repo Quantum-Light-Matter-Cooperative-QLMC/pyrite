@@ -1,0 +1,20 @@
+{
+  "files_sha256": {
+    "geant4.json.gz": "403d02eeba4151bdf4d2be8fa0f2383d4da74a774d5f99f5e69de3dc5d651dae",
+    "pyrite.json.gz": "e8c545d8054bf25ddc602451a3e6c236d21f41abaceb393c972893e9b453f9fb",
+    "report.json": "151a1ac39192313b4c52d44f88293c2ee4013c572ea1dbce0eb237605a5f2eba"
+  },
+  "geant4": {
+    "array_job": 26208,
+    "joined_manifests_sha256": "2823550128cf9543bffb3da3efa7fdb2085a0de7ae168d144c62fb359a1d3b4f",
+    "maximum_rss_KiB": 90428,
+    "summed_score_seconds": 12512.39
+  },
+  "protocol_sha256": "5e0dc802d77fc27a771ceffcb9b53b60a239899193d1231cc537f4705cafe9f2",
+  "pyrite": {
+    "array_job": 26207,
+    "joined_manifests_sha256": "63e1e324b4de5acbd56e5e23cf6970379c51cf5fbf60fb83821280c272ca212f",
+    "maximum_rss_KiB": 4253092,
+    "summed_score_seconds": 23517.08
+  }
+}

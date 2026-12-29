@@ -1,0 +1,1 @@
+{"check": "checks/photon_full_track/filter_replay.py", "ledger_id": "photon-named-filter-feedback", "measured_value": null, "recorded_at": "2026-12-29T18:39:11.232389+00:00", "reference_value": null, "revision": "d3a5ff6914d1bff904dafbab384365054bd56cbd", "schema_revision": 1, "tolerance": null, "verdict": "pass"}

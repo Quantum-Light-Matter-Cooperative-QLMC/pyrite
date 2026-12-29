@@ -1,0 +1,315 @@
+{
+  "acquisition": {
+    "code_digest": "d4c442db6af5e4a8b5c6aaade73f6fcd9247e514115c2b0c2c39b68e2cb20649",
+    "code_tables_digest": "d642892b4ce283bdc555fd1dfbff741d3d366476f9c3f00773b84a2a882ffcf6",
+    "environment": "runtime-cpu",
+    "files_sha256": {
+      "checks/photon_full_track/annihilation_escape.py": "72f2ba31b44a036513b62611918bc3846f04315e41672df02fd37144c4e75834",
+      "checks/photon_full_track/cases.py": "023953fe1997f7b9cbd968fedb47ac25b7219e5049644c298a52541ff3172fc5",
+      "checks/photon_full_track/compare.py": "e7cb036a70ba1d1ebbc3dbe56c0865b2d35493c178248b7f2bbab0adb2af6b41",
+      "checks/photon_full_track/coupled_shower.py": "a2fcd38cae5fd70dc33cf234acd696685c9cd3b3160bd244e33887fd321d8cbf",
+      "checks/photon_full_track/electron_shower.py": "8506039577c7e41a3aa14c87f14869dce823af22d1cb1ce932181d4c3479dd76",
+      "checks/photon_full_track/filter-lineage.patch": "424780bb8f4cc6af4b88195cffcaa1fa5cdfdc8ae743900d77a1627c68cb7ae2",
+      "checks/photon_full_track/filter_feedback.py": "573a14b4b06cfac66035cb8412b43f983c997f08cffb0550c5401abb14d51d06",
+      "checks/photon_full_track/pyrite_bench.py": "ad8a292f9e51f3dc0c42ab763ce8cfbd4ce938d27efb04ff42acacb5ce0f0392",
+      "checks/photon_full_track/run_filter_feedback.sbatch": "f811ffae6de17e8a1d9b207e71e6872f2bff101774ef7e67df4a2517fb1fd474",
+      "pixi.lock": "76db614a9b7d5c6dad4b5e82dca1958a2cb1b35d9cbd0050f5b6d4532a016e01",
+      "src/pyrite/data/catalog/crystals/tungsten.toml": "289cda4e09adb28f77e86316d6455cfd6f582901ce86645cfc14ad675e97e131",
+      "src/pyrite/data/catalog/materials/tungsten.toml": "6d1a7095f5a6b4db7f8190242f2245ed7bdf31118a5c49dc2bc2049b00f9c3d3",
+      "src/pyrite/data/cifs/tungsten.cif": "90ea76ca5984a1e3ba0b5122f4ece8c918af643741153f9047950e211dfdc2d8",
+      "src/pyrite/montecarlo/runner/photon_aperture.py": "f7d6380e8db21edc7a512d147a28a7c073cc32abc130ea64f83b564392f2030e",
+      "src/pyrite/montecarlo/runner/photon_emission.py": "322d4e6b1f7a86e8535338033641d29e86c11d5ddea78c614918766f38463508",
+      "src/pyrite/montecarlo/transport/photon_coupling.py": "0c26e3f90f0ef746a67de0fb43f3e7fd191d77db01ec03501c824cdc75003606",
+      "src/pyrite/montecarlo/transport/photon_feedback.py": "4b688a2bb26901afed5ad18b63307cd960bdad10fc00ad80574feffb4d26362a",
+      "src/pyrite/montecarlo/transport/photon_histories.py": "ef2114dc611d6461794d013d3e075c71fd4a716a1af0e6a645d5cb4416646882",
+      "src/pyrite/montecarlo/transport/photon_reentry.py": "e1a96b5fa4081e7d195fafe3e2c087eee03fae64e0aeb4c243b005942ec70d6a"
+    },
+    "revision": "aee470796a177a2f7b4a44e2bb6b2353f5e59fd4",
+    "target": "qlmc-cpu"
+  },
+  "decision": {
+    "agreement": "absolute difference <= max(relative tolerance times Geant4 rate, combined SE multiplier times quadrature SE)",
+    "combined_se_multiplier": 3,
+    "coverage": "e- and e+ births in both bodies, charged entries in both directions and target-only signal in each engine",
+    "diagnostic_only_eV": [
+      504000,
+      520000
+    ],
+    "endpoints": "left closed, right open",
+    "exposure": "exact listed seed ranges and full blocks including zeros, no optional stopping or pilot reuse",
+    "minimum_geant4_tagged_hits": 1000,
+    "minimum_significance_exclusive": 5,
+    "rationale": "Use the #2048 redistributed yield allowance for different electromagnetic models, source spectra, cuts and the 0.20% number-density offset. Require a positive, resolved filter signal in both engines.",
+    "relative_tolerance": 0.1,
+    "uncertainty": "SE of independent equal-size block rates, with paired subtraction before estimating scatter",
+    "uncertainty_scope": "Monte Carlo sampling only, no model or systematic uncertainty",
+    "units": "photons per incident electron",
+    "window_eV": [
+      100000,
+      4100000
+    ]
+  },
+  "geant4": {
+    "blocks_per_shard": 100,
+    "compiler": "GNU 16.2.0 Release",
+    "coordinate": "z_mm = x_TestEm5_mm + 2",
+    "density_g_cm3": 19.3,
+    "detector_construction_sha256": "3cd7fe4a4039f57b80e5d6f6a157a82c1a388e82fb85413e58b1487e903bfdef",
+    "effective_gamma_electron_positron_cuts_eV": [
+      990,
+      990,
+      990
+    ],
+    "emlow_8_8_sha256": "a64df5fe615b4a7811584cc6eeba3a8fbba3bfef26a6e8edd47187c9cd050b87",
+    "events": 25000,
+    "executable_sha256": "17f9df28affd8d83e737d9954aedee402afd304fc008aa774ed62163e5e332ef",
+    "first_seed": 20650000,
+    "g4_libraries_manifest_sha256": "148f1cb166b126f95e33d6b173ab549c31b3464135bc7ea49f0a38e09694da38",
+    "macro": [
+      "/control/verbose 0",
+      "/run/verbose 0",
+      "/run/numberOfThreads 1",
+      "/random/setSeeds {seed} 2048",
+      "/testem/det/setAbsMat Tungsten",
+      "/testem/det/setAbsThick 4 mm",
+      "/testem/det/setAbsYZ 50 mm",
+      "/testem/phys/addPhysics empenelope",
+      "/process/em/fluo true",
+      "/process/em/auger true",
+      "/process/em/deexcitationIgnoreCut true",
+      "/process/em/pixe true",
+      "/process/em/lowestElectronEnergy 1 keV",
+      "/run/setCut 1 nm",
+      "/process/eLoss/fluct false",
+      "/run/initialize",
+      "/testem/gun/setDefault",
+      "/gun/particle e-",
+      "/gun/energy 4 MeV",
+      "/gun/position -2.0000010 0 0 mm",
+      "/gun/direction 1 0 0",
+      "/testem/stack/killSecondaries 0",
+      "/run/printProgress 0",
+      "/run/beamOn 25000",
+      "/run/dumpCouples"
+    ],
+    "molar_mass_g_mol": 183.85,
+    "patched_source_sha256": "29e8aafd9c681a1567413a6dcf33c223d14345fb1d88e9ba46a9d1482de6439e",
+    "reference": "TestEm5 11.4.2 conda-forge qt_1bf189c_1",
+    "shards": 400,
+    "source_23064_sha256": "ca39567c1f23f30e6207484e268eafa398a204a6ee297c09edec597e457985d9"
+  },
+  "issue": 2063,
+  "pyrite": {
+    "backend": "cpu",
+    "blocks_per_shard": 1,
+    "events": 8,
+    "first_seed": 20640000,
+    "identity": {
+      "aperture": {
+        "center_ang": [
+          0.0,
+          0.0,
+          1040000000.0
+        ],
+        "half_height_ang": 500000000.0,
+        "half_width_ang": 500000000.0,
+        "x_axis": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "y_axis": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "boxes": [
+        {
+          "axes": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "center_ang": [
+            0.0,
+            0.0,
+            65000000.0
+          ],
+          "composition": [
+            [
+              "W",
+              0.06309445392134924
+            ]
+          ],
+          "half_extent_ang": [
+            250000000.0,
+            250000000.0,
+            5000000.0
+          ]
+        }
+      ],
+      "charged_feedback": {
+        "box_materials": [
+          "tungsten"
+        ],
+        "charged_transport_core": "per-electron",
+        "max_crossings": 64,
+        "max_relaxation_rounds": [
+          64,
+          64
+        ],
+        "model": "cpu-charged-scene-feedback-v1",
+        "navigation": "analytic-binary64-host",
+        "positron_tables": {
+          "1bf24b3158eaeb6b30c9327ba59a733f350c89d06f5a6e49d128b48eff7357ae": "6e1aacccdb98958593862ec5b39efb0ea1444e7c1c4aeffef1961319a61940e5",
+          "32d94bfd5317afb9ef49b91831a0038a4f6a0429f7d0cd67bf566832fc99f567": "6b8ce3c18b80e5788192cf3fd561661a47bb7c2954f280dde479993d19254a26",
+          "9386ed9591a5871758c1e6e388bb013ad9448f376a50fbf20dd698f6c3755327": "c75a5e103320d79d9953069b7c462c333f070d342d40c6bd14bbbb750ac639ec"
+        },
+        "tables": {
+          "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+          "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2",
+          "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c": "25aca83933a89a62e9733f64c2f58862344fb907caec1ade74f9e404eff764a3",
+          "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d"
+        }
+      },
+      "data_sha256": {
+        "compton_profiles": "31671e65c882134a3fa591f0497a524846137a97c3e60e06317f08e228a35e81",
+        "eadl": "78ccf8a4e07c1c120a2e3d94ff051aab2180d151f35e8bc3406d52df5af5e88c",
+        "epdl_differential": "d36a50d1add5c6f0b3df80a108e83aa8db8a4822445ca192534f6bc0a55bb166",
+        "epdl_integrated": "fcc2f00c5bb969e99bc84cac16762f13e939f071d585c433a5c0f420913fcfc9"
+      },
+      "energy_bin_edges_eV": [
+        1000.0,
+        10000.0,
+        100000.0,
+        504000.0,
+        520000.0,
+        1000000.0,
+        4100000.0
+      ],
+      "limitations": [
+        "experimental CPU reference; full-track validation remains open",
+        "no primary charged scene re-entry, time-dependent scoring or pixel response"
+      ],
+      "model": "bremslib-continuum-photon-only-cpu.v4",
+      "normalization": "photons / (incident electron eV), aperture-integrated",
+      "proposal": {
+        "angular_proposal": "defensive-isotropic-forward-4pi",
+        "electron_cutoff_eV": 1000.0,
+        "energy_proposal": "defensive-log-uniform-on-segment-support",
+        "n_samples": 1280,
+        "photon_cutoff_eV": 1000.0,
+        "source_ceiling_eV": 4000000.0,
+        "source_role": "weighted-expected-value-not-physical-event"
+      },
+      "schema": "pyrite.photon-continuum-observation.v1"
+    },
+    "number_density_per_ang3": 0.06309445392134924,
+    "physics": {
+      "admission": "catalog W slab and catalog tungsten box, electron kinetic energy > 1 keV, all positrons, reject incomplete histories",
+      "atomic_electron_deflection": "kawrakow",
+      "charged_feedback": true,
+      "cxr_source": "none",
+      "directional_nodes": 64,
+      "elastic_model": "elsepa",
+      "inelastic_cutoff_eV": 1000,
+      "inelastic_model": "shell-soft-hard",
+      "max_coupled_rounds": 64,
+      "max_photon_generations": 1000,
+      "proposals_per_primary": 160,
+      "radiative_cutoff_eV": 1000,
+      "relaxation": "EADL photon and charged-impact relaxation with Auger transport",
+      "straggling": false
+    },
+    "primary_reentry": false,
+    "shards": 960
+  },
+  "scene": {
+    "aperture_width_height_mm": [
+      100,
+      100
+    ],
+    "aperture_z_mm": 104,
+    "birth_order": [
+      "target e-",
+      "target e+",
+      "filter e-",
+      "filter e+"
+    ],
+    "control": "same histories with filter-born charged subtrees removed, retaining all target-only feedback",
+    "crossing_order": [
+      "into target",
+      "into filter"
+    ],
+    "filter_z_mm": [
+      6,
+      7
+    ],
+    "incident": "normal on-axis electron pencil",
+    "kinetic_energy_eV": 4000000,
+    "material": "tungsten",
+    "score": "one photon weight per forward aperture hit with a photon-to-charged transition in the filter anywhere in its ancestry",
+    "selection": "target primary eBrem roots and descendants",
+    "target_and_filter_width_height_mm": [
+      50,
+      50
+    ],
+    "target_z_mm": [
+      0,
+      4
+    ],
+    "vacuum_z_mm": [
+      4,
+      6
+    ]
+  },
+  "schema": "photon-named-filter-protocol.v1",
+  "setup": {
+    "evidence_sha256": "2d7f1ebd8ffbb4033015e2cb04235f01da960306f23c9619d9a2b2c5bed5600a",
+    "job": 26141,
+    "manifest_sha256": "f9f236fa9044e7cf746ca436377ad8d1f9729a9514ea28851d88f723d63a6c68",
+    "seeds": {
+      "geant4": 20630100,
+      "geant4-veto": 20630101,
+      "pyrite": 20630000,
+      "pyrite-veto": 20630000
+    }
+  },
+  "sizing_only": {
+    "geant4": {
+      "between_shard_se": 1.4825881534837114e-05,
+      "events_per_shard": 25000,
+      "first_seed": 20632000,
+      "job": 26144,
+      "joined_manifests_sha256": "bf1b5f581b8a48969d2e78800be140e97257bc3791e4aaf4804951cd2873446b",
+      "mean_per_primary": 0.00017666666666666666,
+      "nonzero_shards": 24,
+      "shards": 24,
+      "tagged_weight": 106.0
+    },
+    "pyrite": {
+      "between_shard_se": 4.3198343210284115e-05,
+      "events_per_shard": 8,
+      "first_seed": 20631000,
+      "job": 26174,
+      "joined_manifests_sha256": "8304b001a312b2156450b73db325d524c1782e64299fe5a576d6e2710a12b11e",
+      "mean_per_primary": 9.911599797500182e-05,
+      "nonzero_shards": 6,
+      "shards": 32,
+      "tagged_weight": 0.025373695481600466
+    }
+  }
+}

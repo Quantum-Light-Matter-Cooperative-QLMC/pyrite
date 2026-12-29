@@ -114,10 +114,10 @@ energy windows at 4 MeV. Different electron-source bremsstrahlung and
 charged-secondary models remain part of the cross-code comparison. The
 electron run uses the nominal reference cut. The cut sensitivity result
 applies to the incident-photon configuration at fixed tracking cutoff.
-The named-filter geometry,
-spatial or spectral shapes within a gate, and GPU transport remain outside
-this evidence. Filter qualification is tracked in
-[issue #2063](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/2063).
+Spatial or spectral shapes within a gate and GPU transport remain outside
+this evidence. The [named-filter comparison](photon-named-filter-feedback.md)
+separately measures feedback from charged daughters born in a downstream
+tungsten plate.
 
 Compact history blocks, report decisions and provenance are in the
 `coupled-contiguous-results/` and `coupled-electron-contiguous-results/`

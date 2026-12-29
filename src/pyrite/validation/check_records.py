@@ -27,6 +27,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
         "high-energy-brem-angular",
     ),
     "checks/mev_full_track/patch_brem_model.py": (),  # #440 external model selection
+    "checks/photon_full_track/filter_feedback.py": (),  # #2063 per-shard capture only
+    "checks/photon_full_track/filter_replay.py": ("photon-named-filter-feedback",),
     "checks/w_transport_tails/capture_pyrite.py": (),
     "checks/w_transport_tails/merge.py": (),
     "checks/w_transport_tails/numerical.py": (),

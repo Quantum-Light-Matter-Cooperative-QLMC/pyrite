@@ -323,6 +323,12 @@ parity results and compact Nsight reductions are retained in
 
 ## Charged scene re-entry evidence
 
+The [named tungsten filter comparison](../../validation/radiation-physics/photon-named-filter-feedback.md)
+tests the CPU forward aperture yield from photon-born charges in the plate
+against Geant4. It covers the integrated 100 keV to 4.1 MeV window for a
+4 MeV electron beam with PyRITE primary re-entry disabled. Charged descendants
+can cross the vacuum gap in either direction.
+
 The named-filter production path and its CUDA implementation are checked by
 `tests/montecarlo/transport/test_photon_reentry_production.py`,
 `test_photon_reentry_cuda.py` and `test_photon_reentry_pair_cuda.py`.
