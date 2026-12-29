@@ -2,7 +2,7 @@
 schema_version: 1
 
 context:
-  version: "0.42.0"
+  version: "0.43.0"
   python_min: "3.13"
 
 recipe:
@@ -11,7 +11,7 @@ recipe:
 
 source:
   url: https://pypi.org/packages/source/p/pyrite-mc/pyrite_mc-${{ version }}.tar.gz
-  sha256: 215258d7624738553b3393b08992adf0be160af354d7d553a6d40651767403ed
+  sha256: c1a0baf2036c513f6c89cc89bfb537c3080f2483eee16267f824697533a6d03b
 
 build:
   number: 0
@@ -48,15 +48,15 @@ outputs:
         - platformdirs >=4.9
         - polars >=1.44.2
         - psutil >=7.2.2
-        # The xraydb 4.6.2 conda package omits this Python requirement.
-        - pyshortcuts >=1.9.10
         # pyrite-dev imports yaml even for --help.
         - pyyaml
         - scipy >=1.17.1
         - tabulate >=0.10.0
+        - textual >=8.2.8,<9
         - threadpoolctl >=3.5
         - tomlkit >=0.13
         - tqdm >=4.68.2
+        - wcwidth >=0.9.5
         - xraydb >=4.6.2
     tests:
       - package_contents:
@@ -81,6 +81,7 @@ outputs:
         script:
           - pyrite --version
           - pyrite run --help
+          - pyrite tui --help
           - pyrite-dev --help
           - python -c "from importlib.metadata import version; import pyrite; assert pyrite.__version__ == version('pyrite-mc') == '${{ version }}'"
           - python -c "from pyrite.materials import CATALOG; assert 'hopg' in CATALOG.profile_materials('standard')"
@@ -120,18 +121,18 @@ outputs:
           python_version: ${{ python_min }}.*
 
   - package:
-      name: pyrite-mc-external-db
+      name: pyrite-mc-openpmd
     build:
       noarch: generic
     requirements:
       run:
         - ${{ pin_subpackage('pyrite-mc', exact=True) }}
-        - mp-api >=0.46
+        - openpmd-beamphysics >=0.18,<0.19
     tests:
       - python:
           imports:
             - pyrite
-            - mp_api.client
+            - beamphysics
           pip_check: true
           python_version: ${{ python_min }}.*
 
@@ -171,39 +172,18 @@ outputs:
         - ${{ pin_subpackage('pyrite-mc-plots', exact=True) }}
         - anywidget >=0.11.0
         - marimo >=0.26.1,<0.27
-        # marimo[recommended] on the supported 3.13 and 3.14 interpreters.
-        - marimo-lens >=0.2.3
-        - altair >=5.4.0
-        - cryptography >=42
-        - nbformat >=5.7
-        - pydantic-ai-slim >=2.34,<3
-        # pydantic-ai-slim[openai] 2.83.
-        - openai >=3.70,<4
-        - tiktoken >=0.12
-        - ruff
-        # marimo[sandbox,sql] with polars[pyarrow] and sqlglot[c].
-        - uv >=0.9.21
-        - python-duckdb >=1
-        - pyarrow
-        - sqlglot >=30.11
-        - sqlglotc >=30.11
     tests:
       - python:
           imports:
             - pyrite.apps
             - anywidget
             - marimo
-            - marimo_lens
-            - pydantic_ai.models.openai
-            - duckdb
-            - sqlglot
           pip_check: true
           python_version: ${{ python_min }}.*
       - requirements:
           run:
             - python ${{ python_min }}.*
         script:
-          - python -c "from importlib.metadata import version; assert version('sqlglotc') == version('sqlglot')"
           - pyrite app analysis launch --smoke
 
   - package:
@@ -213,7 +193,7 @@ outputs:
     requirements:
       run:
         - ${{ pin_subpackage('pyrite-mc', exact=True) }}
-        - pyrite-ferrite ==0.1.0
+        - pyrite-ferrite ==0.2.0
     tests:
       - python:
           imports:
@@ -243,26 +223,6 @@ outputs:
             - pyrite
             - dpctl
             - dpnp
-          pip_check: true
-          python_version: ${{ python_min }}.*
-
-  - package:
-      name: pyrite-mc-nvidia
-    build:
-      noarch: generic
-    requirements:
-      run:
-        - ${{ pin_subpackage('pyrite-mc', exact=True) }}
-        # Use the same single CUDA toolkit as the repository's runtime-nvidia.
-        - cuda-version 13.*
-        - cupy >=14.1.1
-        - cufinufft >=2.5.1,<2.6
-    tests:
-      - python:
-          imports:
-            - pyrite
-            - cupy
-            - cufinufft
           pip_check: true
           python_version: ${{ python_min }}.*
 

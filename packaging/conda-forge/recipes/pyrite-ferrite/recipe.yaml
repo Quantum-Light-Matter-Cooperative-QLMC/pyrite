@@ -2,8 +2,8 @@
 schema_version: 1
 
 context:
-  version: "0.1.0"
-  pyrite_version: "0.42.0"
+  version: "0.2.0"
+  pyrite_version: "0.43.0"
   python_min: "3.13"
 
 package:
@@ -13,7 +13,7 @@ package:
 # PyPI has wheels only. The tagged native/ferrite tree matches the wheel release.
 source:
   url: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/archive/refs/tags/v${{ pyrite_version }}.tar.gz
-  sha256: 0c8ccc7ca20d6e5de0f0742b9a18b8a1896712f4d297a8fa77f69837607185ed
+  sha256: 8e27b97b6a8762ffec8c1e30f9ca15d11b44222cdb9e19397fdc501a28e6da86
 
 build:
   number: 0
