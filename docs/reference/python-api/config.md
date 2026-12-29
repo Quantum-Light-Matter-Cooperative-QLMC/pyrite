@@ -154,8 +154,10 @@ arithmetic. It changes trajectories at rounding scale, is recorded in run
 provenance as `transport_precision`, and stays out of case identity.
 `KernelTuning.math` (`"fast"`, `"reproducible"`, or `None` for `PYRITE_MATH`, then the
 `numerics.math` config key, then `reproducible`; #1468) selects the floating-point math mode.
-Use `KernelTuning(math="fast")` to opt into approximate arithmetic and
-[accelerated final CPU spectra](../../repo-design/compute/cpu-fast-math.md#final-cpu-spectra).
+Use `KernelTuning(math="fast")` to opt into approximate arithmetic for
+[final CPU spectra](../../repo-design/compute/cpu-fast-math.md#final-cpu-spectra)
+and eligible CUDA and ROCm [line](../../repo-design/compute/gpu-algorithms.md#fast-line-scoring)
+and [FP64 continuum](../../repo-design/compute/gpu-algorithms.md#fast-continuum-scoring) spectra.
 This retains the requested energy axes. Check weak lines and narrow features against
 `math="reproducible"` before relying on them. Fast mode and its kernel generation
 enter case identity. Run provenance records the mode as `math`. See
