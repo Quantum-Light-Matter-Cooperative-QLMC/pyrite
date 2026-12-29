@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from pyrite._backend import REAL, xp
+from pyrite.montecarlo.runner.adaptive import band_weights
 from pyrite.montecarlo.spectrum import _brem_cpu_fused, brem
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -158,3 +159,43 @@ def test_uncovered_rows_keep_the_portable_path(monkeypatch, tables):
     with pytest.warns(Warning, match="outside the BremsLib range"):
         spectrum = brem.mc_brem_spectrum(segments, _GRID, **kwargs)
     assert np.all(np.isfinite(spectrum)) and spectrum.max() > 0.0
+
+
+def test_band_span_keeps_interpolation_endpoints_and_falls_back_for_unordered_grids():
+    grid = np.arange(-1.0, 6.0)
+    q = band_weights(grid, 2.1, 2.2)
+    span = _brem_cpu_fused._photon_span
+    assert span(grid, q) == (True, 3, 5)  # both neighbors, no node inside the band
+    assert span(grid, None) == (True, 2, 7)
+    assert span(grid[::-1], q[::-1]) == (False, 0, 7)
+    q[-1] = np.nan
+    assert span(grid, q) == (True, 2, 7)
+
+
+@pytest.mark.parametrize("support", [[], [8], [8, 9], [2, 6, 21], [0, 63]])
+def test_ordered_band_only_visits_weighted_span(monkeypatch, tables, support):
+    segments, kwargs = _case(tables, layered=True, plasma=30.0, band=True)
+    q = np.zeros_like(_GRID)
+    q[support] = np.arange(1, len(support) + 1)
+    kwargs["electron_band_weights"] = q
+    monkeypatch.setattr(_brem_cpu_fused, "_native_accumulator", lambda: None)
+    monkeypatch.setattr(_brem_cpu_fused, "FUSED_ROW_BLOCK", 13)
+    original = _brem_cpu_fused._band_rows
+    spans = []
+
+    def observe(rows, weights, band, grid, mu, table, out, ordered, first):
+        spans.append(grid[first:].copy())
+        expected = out.copy()
+        original(rows, weights, q, _GRID, mu, table, expected, True, 0)
+        original(rows, weights, band, grid, mu, table, out, ordered, first)
+        np.testing.assert_array_equal(out, expected)
+
+    monkeypatch.setattr(_brem_cpu_fused, "_band_rows", observe)
+    result = _score(monkeypatch, segments, kwargs, fused=True)
+    if support:
+        assert len(spans) > 1
+        for span in spans:
+            np.testing.assert_array_equal(span, _GRID[support[0] : support[-1] + 1])
+    else:
+        assert not spans
+        assert not np.any(result)

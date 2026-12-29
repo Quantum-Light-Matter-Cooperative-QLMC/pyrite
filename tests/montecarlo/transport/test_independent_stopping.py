@@ -4,13 +4,16 @@ Validation: adaptive-sample-size-stopping
 """
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from pyrite._precision import Precision
 from pyrite.montecarlo import runner
+from pyrite.montecarlo.runner import stream_sizing
 from pyrite.montecarlo.runner.adaptive import (
+    StoppingMonitor,
     run_case_adaptive,
     run_stopping_rule,
     without_wall_clock,
@@ -38,6 +41,72 @@ def _policy(**kw):
         )
         | kw
     )
+
+
+@pytest.mark.parametrize(
+    "changes, expected",
+    [
+        ({}, 267),  # brem can freeze before the line population stops
+        ({"brem_max_histories": 225}, 225),
+        ({"min_effective_histories": 290}, 294),
+        ({"pilot_histories": 300}, 1024),
+    ],
+)
+def test_retained_first_chunk_uses_only_possible_decisions(monkeypatch, changes, expected):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cpu"))
+    defaults = dict(
+        min_histories=100,
+        max_histories=2000,
+        brem_min_histories=200,
+        brem_max_histories=1500,
+        stability_checks=3,
+    )
+    settings = _policy(**(defaults | changes))
+    plan = AdaptiveChunkPlan.for_case("per-electron", {}, settings, block_limit=None, retained=True)
+    limit = settings.max_histories
+    stop = plan.next_stop(0, settings.min_histories, limit)
+    assert stop == expected
+    plan.observe(0, stop, {})
+    # Neither later blocks nor a fresh pass over a realized energy range
+    # should reuse the speculative first limit.
+    assert plan.next_stop(stop, stop + 1, limit) == min(stop + plan.floor, limit)
+    assert plan.next_stop(0, settings.min_histories, limit) == plan.floor
+
+
+@pytest.mark.parametrize("converges", [True, False])
+def test_first_block_avoids_replay_without_changing_the_shared_stop(monkeypatch, converges):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cpu"))
+    settings = Precision(target_rse=0.1, min_histories=100, max_histories=512)
+    values = np.full(settings.max_histories, float(converges))
+
+    def run(plan):
+        spans = []
+
+        def simulate(start, stop):
+            spans.append((start, stop))
+            n = stop - start
+            return {
+                "Ne": n,
+                "electron_id": np.arange(n),
+                "initial_r_ang": np.zeros((n, 3)),
+                "initial_E_keV": np.ones(n),
+                "vacuum_elec_id": np.empty(0, dtype=int),
+            }
+
+        monitor = StoppingMonitor(settings, lambda a, b, _: {"cxr": values[a:b]})
+        result = transport_monitored_blocks(
+            simulate, plan, monitor, settings.max_histories, seed=366, bunch={}
+        )
+        np.testing.assert_array_equal(result["electron_id"], np.arange(result["Ne"]))
+        return spans, without_wall_clock(monitor.record())
+
+    old, reference = run(AdaptiveChunkPlan.for_core("per-electron"))
+    new, record = run(
+        AdaptiveChunkPlan.for_case("per-electron", {}, settings, block_limit=None, retained=True)
+    )
+    assert record == reference
+    assert old == ([(0, 512), (0, 134)] if converges else [(0, 512)])
+    assert new == ([(0, 134)] if converges else [(0, 134), (134, 512)])
 
 
 def test_brem_freezes_and_line_is_rechecked_until_brem_finishes():

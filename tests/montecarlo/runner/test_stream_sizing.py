@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from pyrite._precision import Precision
 from pyrite.config import TransportKernelTuning
 from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.runner import stream_sizing, transport_options
@@ -66,6 +67,25 @@ def test_block_is_at_least_one_electron_and_rowless_runs_finish():
     assert _walk(dense, 2048, lambda _start: 1 << 22)[1] == (PROBE_ELECTRONS, PROBE_ELECTRONS + 1)
     assert MemoryBlockSizer(1, TransportKernelTuning()).next_stop(0, 10) == 10
     assert _walk(MemoryBlockSizer(64, TransportKernelTuning()), 4096, lambda _: 0)[-1][1] == 4096
+
+
+@pytest.mark.parametrize(
+    "core,backend,case,retained,limit",
+    [
+        ("per-electron", "cpu", {}, False, None),
+        ("per-electron", "cpu", {}, True, 301),
+        ("per-electron", "cpu", {"secondary_threshold_eV": 50.0}, True, None),
+        ("per-electron", "cpu", {"cone_split": {}}, True, None),
+        ("per-electron", "cuda", {}, True, None),
+        ("cuda", "cuda", {}, True, None),
+    ],
+)
+def test_first_block_preserves_other_schedules(monkeypatch, core, backend, case, retained, limit):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name=backend))
+    settings = Precision(target_rse=0.1, min_histories=100, max_histories=100_000)
+    old = AdaptiveChunkPlan.for_core(core, block_limit=limit)
+    plan = AdaptiveChunkPlan.for_case(core, case, settings, block_limit=limit, retained=retained)
+    assert plan.next_stop(0, 100, 100_000) == old.next_stop(0, 100, 100_000)
 
 
 def test_streamed_limit_overrides_adaptive_floor_and_growth():

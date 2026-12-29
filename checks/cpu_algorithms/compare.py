@@ -1,7 +1,8 @@
 """Paired CPU algorithm audit. Invoke as a module in a fresh process.
 
-Only the trial uses process-wide private overrides. Both arms get the same
-lowered case, seed, coordinate cache policy, transport core and math mode.
+Both arms get the same lowered case, seed, coordinate cache policy, transport
+core and math mode. Standard restores the earlier full spans in the baseline.
+Fast uses production scheduling throughout and changes only final scoring.
 The controls intentionally exercise cases outside a prototype's scope.
 """
 
@@ -82,7 +83,7 @@ def make_case(name):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="track", required=True)
-    standard = modes.add_parser("standard", help="Skip unnecessary adaptive work")
+    standard = modes.add_parser("standard", help="Compare production with full monitor spans")
     standard.add_argument("--case", choices=("band", "quickstart"), default="band")
     standard.add_argument("--math", choices=("reproducible", "fast"), default="reproducible")
     fast = modes.add_parser("fast", help="Approximate eligible final scores only")
@@ -156,7 +157,11 @@ def paired(case, args):
     for i in range(-WARMUPS, args.pairs):
         policy = candidate(args)
         for arm in arms if i % 2 == 0 else arms[::-1]:
-            with policy.active() if arm == "trial" else nullcontext():
+            if args.track == "standard":
+                scope = policy.scope(arm)
+            else:
+                scope = policy.active() if arm == "trial" else nullcontext()
+            with scope:
                 t = perf_counter()
                 result = sample(case)
                 elapsed = 1e3 * (perf_counter() - t)
@@ -195,7 +200,9 @@ def validate(args, outputs, work):
         raise RuntimeError("Result fields changed")
     changed = sorted(k for k in a if _digest({k: a[k]}) != _digest({k: b[k]}))
     if args.track == "standard":
-        if not work["first_blocks"] or (args.case == "band" and not work["band_windows"]):
+        limited = any(stop < requested for requested, stop in work["first_blocks"])
+        trimmed = any(right - left < size for size, left, right in work["band_windows"])
+        if not limited or (args.case == "band" and not trimmed):
             raise RuntimeError("Expected structural work was not exercised")
         expected = set()
     elif args.math == "reproducible" or args.case in ("selection", "boundary", "explicit"):

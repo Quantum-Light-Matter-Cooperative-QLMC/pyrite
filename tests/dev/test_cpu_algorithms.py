@@ -4,8 +4,6 @@ import csv
 import json
 from pathlib import Path
 from statistics import median
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -13,55 +11,25 @@ import pytest
 from checks.cpu_algorithms import explore, standard
 from checks.cpu_algorithms.fast import scoring
 from pyrite._math_mode import math_mode_scope
-from pyrite.montecarlo.runner.stream_sizing import HOST_MIN_CHUNK, AdaptiveChunkPlan
+from pyrite._precision import Precision
 
 
-def test_first_block_respects_independent_stability_and_existing_caps():
-    def monitor(minimum):
-        return SimpleNamespace(
-            settings=SimpleNamespace(
-                min_histories=minimum,
-                max_histories=2048,
-                decision_growth=0.1,
-                stability_checks=3,
-                min_effective_histories=100.0,
-                pilot_histories=None,
-            )
-        )
-
-    shared = monitor(100)
-    independent = monitor(100)
-    independent.brem = monitor(200)
+def test_standard_benchmark_only_disables_work_limits_in_baseline():
     policy = standard.Standard()
+    settings = Precision(target_rse=0.1, min_histories=100, max_histories=512)
+    q = np.array([0.0, 0.2, 0.0, 0.8, 0.0])
 
-    def stop(active, **limits):
-        plan = AdaptiveChunkPlan(HOST_MIN_CHUNK, **limits)
-        return policy.stop(plan, None, 0, 100, 2048, monitor=active)
+    def limits():
+        return standard.stream_sizing._first_stop(settings, 512), standard.fused._band_window(q, 0)
 
-    assert stop(shared) == 134
-    assert stop(independent) == 267
-    assert stop(independent, monitor_limit=111) == 111
-    assert stop(shared, block_limit=301) == 301
-    shared.settings.pilot_histories = 192
-    assert stop(shared) == HOST_MIN_CHUNK
-
-
-def test_band_keeps_bracketing_nodes_and_interior_zeros():
-    weights = np.array([0.0, 0.2, 0.0, 0.8, 0.0])
-    grid = np.arange(len(weights))
-    matrix = np.ones((1, len(weights)))
-    policy = standard.Standard()
-    with patch.object(standard, "_original_band") as reduce:
-        policy.band(None, matrix, weights, grid, matrix, None, None, True, 0)
-        args = reduce.call_args.args
-        assert args[-1] == 1
-        np.testing.assert_array_equal(args[2][args[-1] :], [0.2, 0.0, 0.8])
-        np.testing.assert_array_equal(args[3], grid[:4])
-        assert args[4].shape == (1, 4)
-        policy.band(None, matrix, weights, grid, matrix, None, None, False, 0)
-        assert reduce.call_args.args[2] is weights
-        policy.band(None, matrix, weights * 0, grid, matrix, None, None, True, 0)
-        assert reduce.call_count == 2
+    production = limits()
+    assert production == (134, (1, 4))
+    with policy.scope("base"):
+        assert limits() == (512, (0, 5))
+    with policy.scope("trial"):
+        assert limits() == production
+    assert limits() == production
+    assert policy.work() == {"first_blocks": [(512, 134)], "band_windows": [(5, 1, 4)]}
 
 
 @pytest.mark.parametrize("mode", ["reproducible", "fast"])
