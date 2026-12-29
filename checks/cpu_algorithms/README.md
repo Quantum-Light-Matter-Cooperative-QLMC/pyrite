@@ -2,16 +2,9 @@
 
 **[Standard production](STANDARD.md#what-runs-by-default)** skips redundant work in both math modes. **[Fast math](FAST.md#production-dispatch)** adds approximate final CPU scoring when you select `KernelTuning(math="fast")`. Reproducible scoring remains the default. Fast checkpoints use a new kernel generation.
 
-The table below records the original FP64 prototypes on [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f). See the [standard measurements](STANDARD.md#production-measurements) and [fast implementation](FAST.md#production-dispatch) for the adopted paths.
+**[Full HOPG quickstart](FAST.md#production-measurements).** Against the previous fast mode, the new scorer took 5.50 s instead of 28.99 s on one thread (5.27×), and 3.98 s instead of 10.87 s on four (2.73×). Both sides used the [standard production changes](STANDARD.md#production-measurements). Each timing is a median of four warm runs on one CPU host. The [paired samples](data/fast-production.csv) also compare the two production math modes directly.
 
 [Reproduction](#reproduction) · [Measurements](#evidence) · [Conditions](#measurement-notes)
-
-| Change in the trial | Full HOPG quickstart, 1 thread | Full HOPG quickstart, 4 threads | What stayed fixed |
-|---|---:|---:|---|
-| **Standard production** | [40.41 → 35.79 s · 1.13×](data/quickstart.json) | [14.19 → 12.87 s · 1.10×](data/quickstart.json) | Reproducible arithmetic and complete scientific digest |
-| **Fast math only** | [34.65 → 10.09 s · 3.43×](data/quickstart.json) | [11.45 → 5.06 s · 2.26×](data/quickstart.json) | Existing fast mode, original scheduling, selected reflections and stopping records |
-
-Each cell compares four alternating pairs on the same seed and thread count. Every pair favored its prototype. The standard trial adjusted the first block and skipped zero-weight band edges. The fast trial changed only final line and continuum scoring. The earlier [5.99× and 3.31× measurements](FAST.md#earlier-combined-measurements) include scheduling. Compare within a pair. Do not multiply ratios or subtract medians across experiments.
 
 ### For standard production
 
@@ -28,6 +21,17 @@ Each cell compares four alternating pairs on the same seed and thread count. Eve
 **Weak bins.** The audit retains [unguarded 100- and 25-radian options](FAST.md#coarse-spectra-and-the-14-result) for comparison. In the initial HOPG case the 1.413% change occurred at 4.95 millionths of peak intensity. The largest strong-bin error in that case was 0.0120%. Across 24 cases the guarded 100-radian variant reached 1.384% in active bins and 0.0976% in strong bins. The shorter option reached 4.933% and 0.152%, respectively. These are empirical maxima. Choose by the signal of interest.
 
 [Fast experiments and adoption limits](FAST.md) · [184 comparisons in CSV](data/fast-math.csv)
+
+### Original comparisons
+
+The table below records the original FP64 prototypes on [2952bed1f](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/2952bed1f0a02fa22cde6fd1d526fe6b2577fa4f). See the [standard measurements](STANDARD.md#production-measurements) and [fast implementation](FAST.md#production-dispatch) for the adopted paths.
+
+| Change in the trial | Full HOPG quickstart, 1 thread | Full HOPG quickstart, 4 threads | What stayed fixed |
+|---|---:|---:|---|
+| **Standard production** | [40.41 → 35.79 s · 1.13×](data/quickstart.json) | [14.19 → 12.87 s · 1.10×](data/quickstart.json) | Reproducible arithmetic and complete scientific digest |
+| **Fast math only** | [34.65 → 10.09 s · 3.43×](data/quickstart.json) | [11.45 → 5.06 s · 2.26×](data/quickstart.json) | Existing fast mode, original scheduling, selected reflections and stopping records |
+
+Each cell compares four alternating pairs on the same seed and thread count. Every pair favored its prototype. The standard trial adjusted the first block and skipped zero-weight band edges. The fast trial changed only final line and continuum scoring. The earlier [5.99× and 3.31× measurements](FAST.md#earlier-combined-measurements) include scheduling. Compare within a pair. Do not multiply ratios or subtract medians across experiments.
 
 ### Evidence
 
@@ -48,7 +52,8 @@ outside this directory.
 
 | File | Contents |
 |---|---|
-| [Production checks](data/production-checks.csv) | Paired timings and matching scientific digests for the five adopted changes |
+| [Standard production](data/production-checks.csv) | 16 comparisons with matching scientific digests for the five adopted changes |
+| [Fast production](data/fast-production.csv) | Four full quickstart comparisons with paired samples, scientific digests, work counts and errors for lines, wide continuum and their sum with characteristic emission |
 | [Standard timings](data/standard-production.csv) | 67 original comparisons for unchanged requested outputs |
 | [Fast timings](data/fast-math.csv) | 184 comparisons involving changed arithmetic. Check `baseline` and `scope` before comparing. |
 | [Quickstart](data/quickstart.json) | Scientific digests, workload, stopping and selection records, and spectrum errors |
@@ -59,6 +64,9 @@ Times are milliseconds. Sample lists preserve pairing by index. `ratio`
 is the baseline median divided by the trial median. `wins` counts pairs
 with a strictly faster trial. Peak RSS covers the whole process. Lookup by
 `experiment` and, where present, `variant`. Relative errors are fractions.
+In the fast production table, `active` and `strong` report maximum relative
+changes, `over_peak` divides the maximum absolute change by the reference
+peak and `integral_bias` is the fractional change in trapezoidal yield.
 In the coarse table, `max_` and `eV_` give the worst relative error and its
 energy above the stated fraction of peak. `over_pct_` counts bins with
 more than 1% error among the `n_` included bins. "Active" uses 10⁻⁶ of peak
@@ -99,7 +107,6 @@ workers=1
 cores=8
 run_cpu_audit standard --case band
 run_cpu_audit standard --case quickstart > scratch/cpu-audit/standard-1.json
-cores=2
 run_cpu_audit fast --case hopg --coarse plain
 run_cpu_audit fast --case quickstart > scratch/cpu-audit/fast-1.json
 run_cpu_audit fast --case quickstart --vs-reproducible > scratch/cpu-audit/modes-1.json
@@ -161,7 +168,7 @@ The [case builder](compare.py) uses [the repository’s streamed-scoring fixture
 | quickstart | HOPG | 30 keV | 1,821 lines / 267 brem | 1 | Automatic axes and selection, 2 µm, 45° tilt |
 | capped quickstart | HOPG | 30 keV | 320 lines / 267 brem | 1 | Same setup, CXR statistics-limited |
 
-The runner uses per-electron CPU transport for simulation cases, FP64 and reproducible math. The [fast-mode study](FAST.md) explicitly selects fast for its paired arms and documents its additional comparisons. The machine used an Intel i7-13620H, Python 3.13.18, NumPy 2.5.5 and Numba 0.68.1, one pinned logical CPU and one numerical thread per process except for the four-thread checks. The original case panel ran on CPU 4. The single-thread standard and fast-only quickstart benchmarks ran on CPUs 8 and 2, respectively. Smaller probes ran on CPUs 0, 2, 4, 6, 8 or 10. The timing tables list the actual affinity. The four-thread checks pinned the process to CPUs 4, 6, 8 and 10 on separate physical cores, using four Numba workers and single-thread BLAS. Processes overlapped and host load varied, so **compare only within a paired row**. First calls, compilation, profiles and timing-enabled runs are separate from warm samples. The line-grid coordinate cache was disabled for the automatic line-grid probes. Other caches warmed normally except where explicitly reset.
+The runner uses per-electron CPU transport for simulation cases, FP64 and reproducible math. The [fast-mode study](FAST.md) explicitly selects fast for its paired arms and documents its additional comparisons. The machine used an Intel i7-13620H, Python 3.13.18, NumPy 2.5.5 and Numba 0.68.1, one pinned logical CPU and one numerical thread per process except for the four-thread checks. The original case panel ran on CPU 4. The original one-thread quickstart experiments used CPU 8 for standard and CPU 2 for fast. The later one-thread production checks used CPU 8 for both. Smaller probes ran on CPUs 0, 2, 4, 6, 8 or 10. The timing tables list the actual affinity. The four-thread checks pinned the process to CPUs 4, 6, 8 and 10 on separate physical cores, using four Numba workers and single-thread BLAS. Processes overlapped and host load varied, so **compare only within a paired row**. First calls, compilation, profiles and timing-enabled runs are separate from warm samples. The line-grid coordinate cache was disabled for the automatic line-grid probes. Other caches warmed normally except where explicitly reset.
 
 The original alternating AB and BA comparisons used two warm-up calls per arm, then four to eight timed pairs. The output comparisons ran outside the timers. Some prototype code includes checks and counters. The [original timing tables](#evidence) cover 251 comparisons with 1,127 timed pairs, listing medians, paired samples and win counts. [Scientific digests](../../checks/thread_pipeline_integration.py#L43) omit operational fields. Adaptive comparisons also stripped wall-clock metadata. “Matched” applies only to the stated outputs and fixtures. Processor affinity does not fix clock frequency. The 5.14× comparison was repeated after a launcher error following a completed Python run. The four-thread quickstart was rerun after an interrupted process. Only complete, clean runs contribute to the tables. None of these ratios estimates aggregate application speed, cold CLI latency, GPU scaling, statistical efficiency or physical convergence.
 

@@ -2,7 +2,7 @@
 
 **`math="fast"` now enables eligible CPU FP64 final scoring in normal runs.** Use `KernelTuning(math="fast")` in Python. The default is `reproducible`. Read the [runtime criteria and limitations](../../docs/repo-design/compute/cpu-fast-math.md#final-cpu-spectra) before using weak lines or narrow bands. The [audit runner](compare.py) provides matched comparisons and additional experimental variants.
 
-[Overview](README.md) · [Fast timings](data/fast-math.csv) · [Coarse signals](#coarse-spectra-and-the-14-result) · [Dense grids](#dense-line-grids) · [Continuum](#continuum-sampling) · [Reproduction](README.md#reproduction)
+[Overview](README.md) · [Production timings](data/fast-production.csv) · [Original timings](data/fast-math.csv) · [Coarse signals](#coarse-spectra-and-the-14-result) · [Dense grids](#dense-line-grids) · [Continuum](#continuum-sampling) · [Reproduction](README.md#reproduction)
 
 The original experiments used PyRITE `2952bed1f`. References to the earlier fast mode below mean FMA contraction without the final scoring shortcuts. **Active** means the reference exceeds 10⁻⁶ of its peak. **Strong** means above 10⁻³. These are reporting thresholds. Bin errors are relative to the corresponding reference value. Integral changes use trapezoids on the stated axis. Relative L1 is the sum of absolute differences divided by the sum of absolute reference values at the nodes. It is unweighted and differs from an integral on graded axes.
 
@@ -17,6 +17,25 @@ The [runner](../../src/pyrite/montecarlo/runner/absorption_pruning.py) permits e
 | [Covered continuum](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fast.py) | Sample every eighth node with edge, cutoff and peak checks | Keep the full axis in the result. Unordered grids, band weights and native or uncovered paths retain their original implementations. |
 
 The line methods require automatic node support and a single nonnegative target. Explicit support, grouped formation, coherent sums and polarization outputs keep their current calculations. If the line selection pass itself supplies the final spectrum, it retains the original scoring for that pass.
+
+## Production measurements
+
+The full CPU FP64 quickstart on [1353d5a64](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/1353d5a648d7f4cca68d7f41c84124722a0ca779) used seed 1 and the same [standard changes](STANDARD.md#production-measurements) throughout. **Previous fast** keeps FMA contraction and disables only the new final scorers. **Reproducible** compares the two production modes directly. Each row gives the median and range of four alternating pairs after two warm-ups per arm. Timings include transport, selection, monitoring, scoring and assembly. They exclude JIT warm-up and output comparisons.
+
+| Full HOPG quickstart | Baseline, s | Production fast, s | Speedup | Faster pairs |
+|---|---:|---:|---:|---:|
+| [Previous fast, 1 thread](data/fast-production.csv#L2 "fast_quickstart_one") | 28.99 (26.78–35.52) | 5.50 (5.27–5.71) | 5.27× | 4/4 |
+| [Previous fast, 4 threads](data/fast-production.csv#L3 "fast_quickstart_four") | 10.87 (10.40–11.70) | 3.98 (3.59–4.08) | 2.73× | 4/4 |
+| [Reproducible, 1 thread](data/fast-production.csv#L4 "modes_quickstart_one") | 39.18 (36.26–42.48) | 5.80 (5.36–7.03) | 6.76× | 4/4 |
+| [Reproducible, 4 threads](data/fast-production.csv#L5 "modes_quickstart_four") | 15.18 (14.23–15.93) | 4.53 (4.20–5.08) | 3.35× | 4/4 |
+
+The [raw samples](data/fast-production.csv) include separate scientific digests for each arm. On each thread count, both comparisons produced the same fast digest. The reproducible digest matched the [standard checks](data/production-checks.csv). The one-thread and four-thread fast results use different reduction orders. Compare times within a row. Host load varied across runs.
+
+Each run converged at 1,821 line and 267 continuum histories with eight reflections and 127,018 segments. The dense scorer handled 478,193 of 486,316 line rows. The continuum kernel sampled 358 energies in addition to the per-row cutoff corrections. All 218,127 line nodes and 2,772 continuum nodes remained in the result. The [runner](compare.py) collected work counts in the first warm-up and checked that every timed run reproduced its digest.
+
+Replaying the [original audit code](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/56718b624/checks/cpu_algorithms/fast) with production shortcuts disabled reproduced both archived `incremental_full` trial digests in [quickstart.json](data/quickstart.json). Comparing that prototype directly with the production scorer, only the line spectrum differed. Its maximum absolute difference was 5.58 × 10⁻¹⁶ of peak or less on both thread counts. Production adds the remaining rows in a separate reduction. Both continuum arrays matched exactly.
+
+Compared with the earlier fast and reproducible baselines, only `spec`, `brem` and `brem_wide` changed. Against reproducible mode, the largest active-bin changes were 0.000256% for lines and 0.3051% for the wide continuum. The sum of lines, characteristic emission and continuum on the line grid changed by at most 0.0694% in active bins and 0.000356% in strong bins. Its integrated yield changed by −0.326 ppm. The main peak stayed at the same energy and no negative bins appeared. For coarse grids see the [24-case comparison](#what-changed-across-seeds).
 
 ## Fast scoring on its own
 
@@ -118,13 +137,13 @@ Each row below summarizes eight matched seeds on each of three 400-node cases. A
 
 For the last column, take the absolute mean paired difference at each bin divided by the sample standard deviation of a single reference run at that bin. Use bins whose mean reference lies between 10⁻⁶ and 10⁻³ of its peak and has positive variance. Report the largest ratio per material. The 4.93% outlier occurred at 9,190.5 eV in silicon, seed 375, at 7.97 × 10⁻⁶ of peak. A small mean difference relative to single-run noise can become important when increasing histories or averaging runs. Eight seeds provide a diagnostic. Statistical equivalence remains open.
 
-[Per-seed errors and peak locations](data/seed-errors.csv) include all 24 cases for each of the four methods.
+[Per-seed errors and peak locations](data/seed-errors.csv) include all 24 cases for each method. Replaying the same seeds through production fast and reproducible modes reproduced the guarded 100-radian row to the precision shown. The largest difference from the archived `guard` values of `max_active` was below 5 × 10⁻¹³ as a fraction. Only the line spectrum changed. Use `fast --case silicon --seed 983 --vs-reproducible` in the [paired runner](README.md#reproduction) to reproduce the worst active-bin result.
 
 **Isolated wing timings.** [The automatic policy](../../src/pyrite/montecarlo/spectrum/cxr/_setup.py#L524) keeps under-resolved lines direct. Forcing the existing 100-radian window onto all captured coarse rows made the isolated reducer 2.48–4.42× faster. Total integral shifts stayed below 3 × 10⁻⁶, yet some points above one millionth of peak changed by [1.41% in HOPG](data/fast-math.csv#L183 "wings_h"), [1.14% in Si](data/fast-math.csv#L185 "wings_s") and [0.51% in MoS₂](data/fast-math.csv#L184 "wings_m"). [The seed comparison](#what-changed-across-seeds) measures the tradeoff over 24 cases, adds checks for aliasing, and compares the wing treatment with cheaper direct evaluation. The worst HOPG discrepancy above was in a bin at about five millionths of peak. Use separate criteria for the weak features and the signal to be measured. When shell selection is sensitive, preserve its original arithmetic.
 
 ## Dense line grids
 
-On a fine axis, many lines change slowly across neighboring nodes. [The 12-point version](../../src/pyrite/montecarlo/spectrum/cxr/_fast_dense.py) groups eligible smooth intervals into aligned blocks. It evaluates a row at internal Chebyshev points, sums there and reconstructs all output nodes after accumulation. The default experimental setting uses 32-node leaves, a near-field phase span ≤4 radians and a far-block width at most half its minimum distance to the pole. Window boundaries split the blocks. Unsupported rows keep the original reducer. Dense production would need an explicit ownership flag for contributions already scored, as for the 24-point calculation in the [earlier experiments](#earlier-high-accuracy-line-experiments).
+On a fine axis, many lines change slowly across neighboring nodes. [The 12-point version](../../src/pyrite/montecarlo/spectrum/cxr/_fast_dense.py) groups eligible smooth intervals into aligned blocks. It evaluates a row at internal Chebyshev points, sums there and reconstructs all output nodes after accumulation. The production setting uses 32-node leaves, a near-field phase span ≤4 radians and a far-block width at most half its minimum distance to the pole. Window boundaries split the blocks. Unsupported rows keep the original reducer. The [dispatcher](../../src/pyrite/montecarlo/spectrum/cxr/_fast_lines.py) sends only unprocessed rows to the original reducer. Each converted row already includes both wings, as in the 24-point calculation in the [earlier experiments](#earlier-high-accuracy-line-experiments).
 
 These [isolated comparisons](data/fast-math.csv#L63 "optin_dense_hp") use the same 43,715 HOPG rows and 90,413-node axis, with the earlier **24-point prototype** in the baseline arm. Each trial has its own baseline near 250 ms. Errors are relative to the original reproducible result. The shorter windows here change **resolved** rows, which makes the cost of relaxing support more visible.
 
@@ -150,7 +169,7 @@ The [24-point check](compare.py) ran behind exactly the same final-only gate wit
 
 The [covered CPU BremsLib kernel](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fused.py#L235) already groups photon runs by interpolation interval, skips kinematically impossible energies and reuses angular brackets. It still evaluates suppression, escape and cross sections for almost every allowed combination of segment and photon energy. The [implementation](../../src/pyrite/montecarlo/spectrum/_brem_cpu_fast.py) removes most of those evaluations while retaining the requested grid.
 
-1. Sample every eighth energy and the endpoints. Include both sides and neighboring bins of steep or rapidly changing layer attenuation. The experiment flags absolute slopes above 5 in log attenuation versus log energy or adjacent slope changes above 1. These are heuristics. Known material edges should take priority where available.
+1. Sample every eighth energy and the endpoints. Include both sides and neighboring bins of steep or rapidly changing layer attenuation. The production scorer flags absolute slopes above 5 in log attenuation versus log energy, adjacent slope changes above 1 or log-energy gaps above 0.01. These are heuristics. Known material edges should take priority where available.
 2. Accumulate the existing covered FP64 kernel on this smaller axis. Reconstruct photon energy times spectral density linearly in energy, then divide by energy. This factors out the explicit inverse photon energy in the cross section.
 3. A row contributes only for `0 < k ≤ T`. In the interval containing its cutoff, subtract the row’s interpolated contribution and evaluate the original expression at the allowed interior samples. Keep all energies above the largest cutoff zero. Fall back on invalid or negative results.
 4. Directly rescore any remaining bins within 0.5% of the estimated maximum. This tracks the location of a broad peak. It cannot guarantee recovery of an entirely missed feature.
@@ -173,7 +192,7 @@ These timing rows cover final continuum scoring on retained segments only. The f
 
 These rows include standard scheduling gains. The earlier combined prototype ends the first transport chunk at the earliest possible independent continuum stop, evaluates smooth line contributions on short polynomial grids and skips most continuum energies. The final continuum step preserves both sides of sharp attenuation changes and corrects the electron cutoffs. The line and continuum output axes stay unchanged. These timings include transport, selection, monitors, all scoring and assembly of the result.
 
-| Paired whole case | Current fast | Prototype | Ratio | Reference and trial |
+| Paired whole case | Earlier fast | Prototype | Ratio | Reference and trial |
 |---|---:|---:|---:|---|
 | [Original quickstart, 1 thread](data/fast-math.csv#L167 "optin_stack_one_all_full") | 27.60 s | 4.61 s | 5.99× | All three changes |
 | [Original quickstart, 4 threads](data/fast-math.csv#L166 "optin_stack_four_all_full") | 10.92 s | 3.30 s | 3.31× | All three changes, eight ordered partial sums |
@@ -193,11 +212,11 @@ All three comparisons favored the prototype in every timed pair. Each row has an
 
 The largest error on **strong bins of the sum** was 0.000356%. For lines alone, the connected half-height width went from 3.73525097 to 3.73525080 eV. One strict local maximum moved from 5,733.267 to 5,733.200 eV, a single node. It was about 10⁻⁶ of peak and exceeded its higher neighbor by less than 2 × 10⁻⁸ of its own height. Counting strict maxima alone hides that shift.
 
-**Decision.** The [standard track](STANDARD.md) qualifies scheduling separately. For dense spectra put the 12-point line calculation first among the fast-mode numerical candidates. It retains the existing tail cutoff and the recorded weak-feature errors were small. The extra continuum approximation makes sense when the application tolerates the larger error of that component, particularly near absorption edges. A direct continuum fit can be more sensitive than the summed spectrum.
+**Decision.** The [standard track](STANDARD.md) qualifies scheduling separately. Fast mode uses the 12-point line calculation for eligible dense spectra. It retains the existing tail cutoff and the recorded weak-feature errors were small. The extra continuum approximation makes sense when the application tolerates the larger error of that component, particularly near absorption edges. A direct continuum fit can be more sensitive than the summed spectrum.
 
 ## Other fast-math candidates
 
-These experiments predate the isolated fast scorer. They used private overrides and the reproducible baseline unless noted. Their timing rows are classified by where the change would belong. The standalone fast prototype covers final line and continuum scoring only. In particular, it currently leaves the selector below untouched.
+These experiments predate the isolated fast scorer. They used private overrides and the reproducible baseline unless noted. Their timing rows are classified by where the change would belong. The production fast scorer covers final line and continuum scoring only. The selector below keeps its original arithmetic.
 
 ### Compute the shell selector's scalar directly
 
@@ -326,9 +345,9 @@ On the [90,413-node HOPG case](data/fast-math.csv#L178 "threaded_hp"), the inter
 
 The [four-thread combined quickstart](data/fast-math.csv#L179 "threaded_quick") took **13.61 → 3.96 s**, 3.43×. Baseline times ranged from 13.46 to 13.75 s. The prototype ranged from 3.86 to 4.32 s. Its eight extra partial arrays for the tree and the output occupied 26.54 MB altogether. Maximum difference was 4.87 × 10⁻¹⁴ of peak. All 1,995 tested maxima, the half-height width, the reflection record and the non-clock stopping record were preserved. The same eight-part implementation replayed on one worker matched the four-worker digest. No warnings were captured.
 
-The current algorithm also benefits from more CPU workers. Only the paired one-thread and four-thread comparisons establish the gains on their respective configurations. A production implementation should size scratch explicitly and use a fixed reduction order within a chosen fast-mode layout.
+The original algorithm also benefits from more CPU workers. Compare within a thread count. The production tree uses one or eight ordered partial sums and caps those buffers at 64 MiB.
 
-## Conditions for wider adoption
+## Conditions for adoption
 
 - Preserve the [existing math-mode contract](../../docs/repo-design/compute/math-mode.md#the-fast-guarantee). Keep reproducible math and explicit caller policies intact. Restrict the first experiments to the positive, single-target, incoherent CPU FP64 route and covered final continuum path actually measured. Keep the established paths for unsupported grids, signed or polarization outputs, grouped or coherent scores, monitors and selectors whose decisions would be affected.
 - For a new default *within* fast mode, give each affected kernel a stated error criterion and tests against reproducible math. Document phase reduction, zero behavior, rounding, positivity, support cutoffs, integrated windows, peak locations and weak-feature error. Confirm Monte Carlo equivalence on independent seeds at the intended exposure. Reassess branch stability, especially whenever the numerical change can alter selected sets or stopping. For the most aggressive options, expose an explicit, recorded numerical choice if one common fast-mode accuracy promise would be misleading.

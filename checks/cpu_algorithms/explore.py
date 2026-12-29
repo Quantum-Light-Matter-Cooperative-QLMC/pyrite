@@ -61,7 +61,7 @@ def observations(timings):
 
 def render():
     standard = read_table("production-checks") + read_table("standard-production")
-    fast = read_table("fast-math")
+    fast = read_table("fast-production") + read_table("fast-math")
     timings = []
     for track, group in (("standard", standard), ("fast", fast)):
         for row in group:

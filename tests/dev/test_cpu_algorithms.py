@@ -68,7 +68,9 @@ def test_audit_options_leave_the_production_configuration_unchanged():
     assert scoring.photons.try_spectrum is original
 
 
-@pytest.mark.parametrize("table", ["production-checks", "standard-production", "fast-math"])
+@pytest.mark.parametrize(
+    "table", ["production-checks", "standard-production", "fast-production", "fast-math"]
+)
 def test_paired_measurements_are_recomputable(table):
     data = Path(__file__).parents[2] / "checks" / "cpu_algorithms" / "data"
     with (data / f"{table}.csv").open(encoding="utf-8") as stream:
@@ -82,12 +84,43 @@ def test_paired_measurements_are_recomputable(table):
             assert round(median(base) / median(trial), 6) == float(row["ratio"])
 
 
+@pytest.mark.parametrize("threads", ["1", "4"])
+def test_production_fast_comparisons_share_a_trial_and_match_the_standard_reference(threads):
+    rows = [r for r in explore.read_table("fast-production") if r["threads"] == threads]
+    assert len(rows) == 2
+    assert {r["baseline"] for r in rows} == {"Previous fast", "Reproducible"}
+    for key in (
+        "revision",
+        "seed",
+        "cpus",
+        "segments",
+        "line_nodes",
+        "continuum_nodes",
+        "trial_digest",
+    ):
+        assert rows[0][key] == rows[1][key]
+    reference = next(
+        r
+        for r in explore.read_table("production-checks")
+        if r["scope"] == "HOPG case" and r["threads"] == threads
+    )
+    modes = next(r for r in rows if r["baseline"] == "Reproducible")
+    assert modes["base_digest"] == reference["scientific_digest"]
+    for row in rows:
+        assert row["base_digest"] != row["trial_digest"]
+        assert 0 < int(row["dense_eligible"]) <= int(row["dense_rows"])
+        assert 0 < int(row["continuum_samples"]) < int(row["continuum_nodes"])
+        assert float(row["combined_strong"]) <= float(row["combined_active"])
+        assert float(row["combined_peak_shift_eV"]) == 0.0
+        assert int(row["combined_negatives"]) == 0
+
+
 def test_viewer_keeps_the_weak_bin_in_the_fast_panel():
     payload = explore.render().split('type="application/json">', 1)[1].split("</script>", 1)[0]
     data = json.loads(payload)
     assert {r["track"] for r in data["timings"]} == {"standard", "fast"}
     production = [r for r in data["timings"] if r["variant"] == "production"]
-    assert production and all(r["track"] == "standard" for r in production)
+    assert {r["track"] for r in production} == {"standard", "fast"}
     options = data["observations"]["h"]
     plain = next(r for r in options if r["label"] == "100 rad, original sine")
     _, raw = plain["records"][0]

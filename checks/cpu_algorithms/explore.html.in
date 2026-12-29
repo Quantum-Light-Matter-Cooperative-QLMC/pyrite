@@ -53,11 +53,11 @@ th{background:#eaf2f4}
 </style></head>
 <body>
 <header><h1>PyRITE CPU algorithm audit</h1>
-<p>CPU FP64 · Original audit 2952bed1f · Production checks c5ff48664 · One host</p></header>
+<p>CPU FP64 · Original audit 2952bed1f · Standard c5ff48664 · Fast 1353d5a64 · One host</p></header>
 <noscript>Enable JavaScript to filter the local timing and error tables.</noscript>
 <section class="panel" id="choices" aria-label="Fast math tradeoffs">
     <h2>Which bins matter to your analysis?</h2>
-    <p class="intro">Select a case, observable and reference signal floor. The times cover complete cases. The error columns update to match your selection.</p>
+    <p class="intro">Explore the original coarse-grid trials by case, observable and reference signal floor. The times cover complete cases.</p>
     <div class="inputs">
     <label>Case<select id="scene"><option value="h">HOPG · fixed</option><option value="m">MoS₂ · fixed</option><option value="s">Si · fixed</option><option value="ha">HOPG · auto selection</option></select></label>
     <label>Observable<select id="signal"><option value="0">Line spectrum</option><option value="1">Lines · 130 eV blur</option><option value="2">Lines + continuum</option><option value="3">Both · 130 eV blur</option></select></label>
@@ -68,12 +68,15 @@ th{background:#eaf2f4}
     <footer>Each row uses its own paired baseline in the original fast mode. Error is relative to reproducible math. The integral covers the full axis. The 130 eV FWHM Gaussian is illustrative and excluded from timings. One seed per row.</footer></section>
 <section>
 <h2>Paired timings</h2>
-<p>Standard rows marked “production” verify the adopted changes. The other rows show the original trials. Compare within each row.</p>
+<p>Rows marked “production” measure the adopted changes. The other rows show the original trials. Compare within each row.</p>
 <div class="inputs">
 <label>Candidate group<select id="track">
 <option value="standard">Standard production</option><option value="fast">Fast math</option>
 </select></label>
-<label>Filter experiments<input id="query" type="search" placeholder="e.g. production, monitor, fast_only"></label>
+<label>Measurements<select id="stage">
+<option value="all">All comparisons</option><option value="production">Production</option><option value="original">Original trials</option>
+</select></label>
+<label>Filter experiments<input id="query" type="search" placeholder="e.g. quickstart, monitor"></label>
 </div>
 <div class="wrap" tabindex="0"><table id="timings">
 <caption aria-live="polite"></caption>
@@ -112,9 +115,11 @@ const data=JSON.parse(document.getElementById('payload').textContent);
 }
 const timingTable=document.getElementById('timings');
 const track=document.getElementById('track'), query=document.getElementById('query');
+const stage=document.getElementById('stage');
 function showTimings(){
   const filter=query.value.trim().toLowerCase();
   const results=data.timings.filter(r=>r.track===track.value &&
+    (stage.value==='all'||stage.value===(r.variant==='production'?'production':'original')) &&
     [r.experiment,r.variant,r.scope,r.baseline].join(' ').toLowerCase().includes(filter));
   timingTable.caption.textContent=results.length+' comparisons · '+
     results.reduce((sum,r)=>sum+Number(r.pairs),0)+' pairs';
@@ -130,6 +135,7 @@ function showTimings(){
   timingTable.tBodies[0].replaceChildren(...rows);
 }
 track.addEventListener('change',showTimings);
+stage.addEventListener('change',showTimings);
 query.addEventListener('input',showTimings);
 showTimings();
 </script>
