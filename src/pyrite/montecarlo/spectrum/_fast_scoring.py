@@ -1,4 +1,4 @@
-"""Opt-in CPU approximations are local to one final spectrum evaluation.
+"""Opt-in approximations are local to one final spectrum evaluation.
 
 A case's math mode is shared by the runner threads. The purpose of a call
 is local: a monitor or a selector running concurrently must never inherit
@@ -22,7 +22,9 @@ _ACTIVE: ContextVar[_Score | None] = ContextVar("fast_final_score", default=None
 @contextmanager
 def final_score(kind: _Score) -> Generator[None]:
     """Permit fast scoring inside the runner's unpruned final calls only."""
-    if xp is not np or REAL != np.float64 or active_math_mode() != "fast":
+    cpu = xp is np and REAL == np.float64
+    device = getattr(xp, "__name__", "") == "cupy" and (kind == "lines" or REAL == np.float64)
+    if not (cpu or device) or active_math_mode() != "fast":
         yield
         return
     token = _ACTIVE.set(kind)

@@ -17,6 +17,7 @@ import numpy as np
 from numba import njit
 
 from . import _brem_cpu_fused as fused
+from ._brem_fast_grid import sample_indices
 
 
 @njit(inline="always", cache=True)
@@ -71,25 +72,6 @@ def _restore(sampled, ids, rows, weights, energy, mu, table):
     return result
 
 
-def _edge_bins(energy, mu):
-    """Keep opacity jumps and changes of log slope in any absorbing layer."""
-    steps = np.diff(np.log(energy))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        slopes = np.diff(np.log(np.maximum(mu, 1e-300)), axis=1) / steps
-        kink = np.abs(np.diff(slopes, axis=1)) > 1.0
-    # Avoid interpolating through an isolated large gap or a pair whose
-    # log spacing rounded to zero. Include both sides of each discontinuity.
-    jumps = (steps > 0.01) | (steps <= 0) | np.any(np.abs(slopes) > 5.0, axis=0)
-    jumps[1:] |= np.any(kink, axis=0)
-    return np.flatnonzero(jumps)
-
-
-def _sample_indices(energy, mu):
-    edges = _edge_bins(energy, mu)
-    extra = (edges[:, None] + np.arange(-1, 3)).clip(0, len(energy) - 1)
-    return np.unique(np.r_[np.arange(0, len(energy), 8), extra.ravel(), len(energy) - 1])
-
-
 def _sample(ids, rows, weights, energy, mu, table):
     sampled = np.zeros(len(ids))
     fused._spectrum_photon_tiles(
@@ -99,7 +81,7 @@ def _sample(ids, rows, weights, energy, mu, table):
 
 
 def _interpolate(rows, weights, energy, mu, table):
-    ids = _sample_indices(energy, mu)
+    ids = sample_indices(energy, mu)
     if len(ids) * 2 >= len(energy):
         return None
     sampled = _sample(ids, rows, weights, energy, mu, table)

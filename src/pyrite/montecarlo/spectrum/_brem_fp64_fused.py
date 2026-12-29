@@ -14,6 +14,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._gpu_phases import phase
+from . import _brem_fast_grid, _fast_scoring
 from ._brem_rocm_aot import ARTIFACT_ENV, SINGLE_LAYER_FLAG, precompiled_kernel
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
@@ -1028,6 +1029,23 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
     return None
 
 
+def _spectrum(xp, comp, staged, covers, rows, photons, options, stats, batch):
+    """Share selection work, or sample an eligible final spectrum in fast mode."""
+
+    def evaluate(nodes):
+        return _score(xp, comp, staged, rows, nodes, options, stats, None)
+
+    if batch is not None:
+        paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
+        if paired is not None:
+            return paired
+    elif _fast_scoring.enabled("continuum") and _TRIAL.get() is None and _fused_mode() == "auto":
+        values = _brem_fast_grid.try_device_spectrum(xp, rows[0], photons, evaluate)
+        if values is not None:
+            return values
+    return evaluate(photons)
+
+
 def try_fp64_spectrum(
     comp,
     staged,
@@ -1083,19 +1101,14 @@ def try_fp64_spectrum(
         if batch is not None:
             batch.disallow()
         return None
-    if batch is not None and q is None:
-        with phase("brems.fused_score"):
-            paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
-        if paired is not None:
-            return paired
-    elif batch is not None:
-        # The band route returns one value per row, never a shell pair.
-        batch.disallow()
     # Compiler/launch errors propagate; caller owns retries.
     with phase("brems.fused_score"):
+        if q is None:
+            return _spectrum(xp, comp, staged, covers, rows, photons, options, stats, batch)
+        if batch is not None:
+            # The band route returns one value per row, never a shell pair.
+            batch.disallow()
         values = _score(xp, comp, staged, rows, photons, options, stats, q)
-    if q is None:
-        return values
     from ._ordered_bincount import ordered_bincount
 
     # Keep one ordered sum over all rows, independent of tile boundaries.
