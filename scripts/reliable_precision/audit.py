@@ -13,6 +13,7 @@ from pyrite.perf._reliable_precision import (
 
 from .protocol import open_seal, read_json
 from .spectral_readback import check_centers, check_omission, read_fields, scores
+from .timing import timing_contrast
 
 
 def acquisition_rows(run, offsets, contract, repeat, *, spectra):
@@ -135,12 +136,15 @@ def audit(root):
     interruptions = [
         read_json(path) for path in sorted((root / "interruptions").glob("*/interruption.json"))
     ]
-    return dict(
+    report = dict(
         seal_sha256=seal["sha256"],
         arms=results,
         sessions=session_records(root),
         interruptions=interruptions,
     )
+    if plan := seal.get("timing_contrast"):
+        report["timing_contrast"] = timing_contrast(plan, results)
+    return report
 
 
 def session_records(root):

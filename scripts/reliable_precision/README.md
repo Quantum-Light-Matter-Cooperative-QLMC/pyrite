@@ -14,10 +14,13 @@ The harness accepts several named arms in the same inventory. Each arm declares
 its entry design, seed, draws, looks, warm-up offset, and campaign start offsets.
 Use an explicit list for irregular starts. The conditioned adapter assumes a
 Gaussian isotropic spot and an unrotated rectangular footprint.
-The historical explicit-entry adapter runs on the pinned #1938 science
-deployment. On current PyRITE, use an ordinary IID arm or set
-`source_factory` on an arm to a `module:function` providing the stream receipt,
-transport seed, engine options and incident weight.
+For production ordinary IID, set `method` to `iid` and omit `explicit_entry`
+and `conditioned`. For conditioned IID, set both flags to `true` as in the
+example. The worker uses the science deployment's entry design and analytic
+hit probability. Generate receipts in the actual science environment because
+the entry digest includes the NumPy and SciPy versions. A custom
+`source_factory` can supply the stream receipt, transport seed, engine
+options and incident weight as a `module:function`.
 
 Put these files beside the configuration:
 
@@ -34,6 +37,33 @@ PyRITE case with production reflection selection and the fixed bremsstrahlung
 grid. The worker checks the configured full and output grids and reflections
 against the policy. Observable bands name a saved spectrum field, its energy
 grid, its integration method, and its pooled-readback tolerance.
+
+## Compare two arms
+
+Declare exactly two arms with the same campaign count, distinct streams,
+and common `confirmation` gates. Each arm may have its own draws per unit
+and permitted looks. The elapsed cap is `budget_s * cap_scale` for both.
+To freeze the comparison, add this field to the top level of `config.json`
+using your arm names.
+
+```json
+{"timing_contrast": {"control": "ordinary-iid", "candidate": "conditioned-iid"}}
+```
+
+The driver runs both attempts for each campaign index together. The control
+goes first at even indices and the candidate at odd indices. Pairing concerns
+timing only. The arms use independent draws. Resume preserves the pair order
+and the original attempt inventory.
+
+The audit charges each success its measured seconds through validated write
+and each terminal failure the common cap. It reports the mean of control
+minus candidate times and a two-sided 95% paired Student t interval across
+campaign indices. This approximate interval assumes independent pair
+differences. Missing attempts leave the estimate unresolved. Constant
+differences leave the interval unresolved. The audit
+names a faster arm only when both exact confirmation gates pass for both
+arms and the interval excludes zero. Reference enclosure is conditional on
+the independent reference covering the finite-policy means.
 
 ## Run and resume
 

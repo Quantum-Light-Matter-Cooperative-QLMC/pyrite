@@ -32,7 +32,9 @@ Reusable Python implementations invoked by `pyrite-dev` live in
   `.claude/skills` from `.agents/skills`.
 - [`reliable_precision/`](reliable_precision/README.md) seals and runs paired
   reliable-precision confirmations, resumes interrupted campaigns, records
-  per-unit memory, and replays archived decisions on CPU.
+  per-unit memory, and replays archived decisions on CPU. Its
+  [timing analysis](reliable_precision/timing.py) compares two interleaved
+  arms through usable output, charging failed attempts the common cap.
 - One-off benchmarks and evidence scripts belong in `checks/`, not here.
 
 Prefer the canonical `pyrite-dev ...` commands listed in `AGENTS.md`.

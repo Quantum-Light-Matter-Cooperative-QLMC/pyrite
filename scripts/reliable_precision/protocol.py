@@ -8,6 +8,8 @@ from pyrite._util.io import atomic_write_text
 from pyrite.perf._reliable_precision import freeze_reliable_precision
 from pyrite.perf._reliable_replicates import INTERVAL, VARIANCE, freeze_realization_campaign
 
+from .timing import freeze_contrast
+
 INPUTS = ("config", "policy", "reference", "scales", "exclusions", "device")
 
 
@@ -191,6 +193,8 @@ def declare(worker, bundle, runtime):
         streams_sha256=canonical_json_digest(reservations),
         reference_process_s=reference["process_wall_s"],
     )
+    if "timing_contrast" in config:
+        inventory["timing_contrast"] = freeze_contrast(config["timing_contrast"], contracts)
     return {**inventory, "sha256": canonical_json_digest(inventory)}
 
 

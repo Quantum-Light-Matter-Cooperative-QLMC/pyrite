@@ -125,6 +125,104 @@ def file_bytes(directory):
     }
 
 
+def paired_config(bundle):
+    config = read_json(bundle / "config.json")
+    control = config["arms"]["test-arm"]
+    config["arms"]["candidate"] = dict(control, warmup_offset=50, campaign_starts=[60, 70, 80])
+    config["confirmation"] = dict(
+        alpha_per_bound=0.0125, attainment_floor=0.1, conditional_coverage_floor=0.1
+    )
+    config["timing_contrast"] = dict(control="test-arm", candidate="candidate")
+    return config
+
+
+def test_paired_order_and_incomplete_contrast_survive_resume(sealed):
+    root, bundle, runtime, _ = sealed
+    config = paired_config(bundle)
+    save(bundle / "config.json", config)
+    seal = declare(SpectrumWorker(), bundle, runtime)
+    save(root / "seal.json", seal)
+    worker = SpectrumWorker(stop=31)
+    with pytest.raises(Interrupted):
+        run(worker, root, bundle, runtime, seal)
+    # Control first in pair 0, candidate first in pair 1. Warm-ups are outside timing.
+    assert worker.scored == [10, 50, 20, 21, 22, 23, 60, 61, 62, 63, 70, 71, 72, 73, 30, 31]
+    partial = audit(root)["timing_contrast"]
+    assert partial["status"] == "unresolved"
+    assert partial["faster_arm"] is None
+    assert partial["difference_interval_s"] is None
+
+    resumed = SpectrumWorker()
+    run(resumed, root, bundle, runtime, seal)
+    assert resumed.scored == [10, 50, 30, 31, 32, 33, 40, 41, 42, 43, 80, 81, 82, 83]
+    result = audit(root)["timing_contrast"]
+    assert result["pairs"] == 3
+    assert result["budget_s"] == 2
+    assert result["confidence_level"] == 0.95
+    assert set(result["mean_time_s"]) == {"test-arm", "candidate"}
+
+
+@pytest.mark.parametrize("error", ["no_gates", "unequal_counts", "same_arm", "unknown_arm"])
+def test_malformed_comparison_cannot_be_sealed(sealed, error):
+    _, bundle, runtime, _ = sealed
+    config = paired_config(bundle)
+    if error == "no_gates":
+        del config["confirmation"]
+    elif error == "unequal_counts":
+        config["arms"]["candidate"]["campaign_starts"].pop()
+    elif error == "same_arm":
+        config["timing_contrast"]["control"] = "candidate"
+    else:
+        config["timing_contrast"]["control"] = "unknown"
+    save(bundle / "config.json", config)
+    with pytest.raises(ValueError, match="timing contrast"):
+        declare(SpectrumWorker(), bundle, runtime)
+
+
+def test_capped_contrast_pairs_ids_charges_failures_and_requires_both_gates():
+    from scripts.reliable_precision.timing import timing_contrast
+
+    def arm(times):
+        attempts = [
+            dict(campaign=str(i), status="success", time_to_reliable_precision_s=value)
+            if value is not None
+            else dict(campaign=str(i), status="operational_failure")
+            for i, value in enumerate(times)
+        ]
+        return dict(
+            confirmation_gates=dict(comparison_eligible=True),
+            completion=dict(status="observed", budget_s=10, attempts=attempts),
+        )
+
+    plan = dict(control="a", candidate="b", confidence_level=0.95)
+    results = {"a": arm([7, 8, 8, None]), "b": arm([1, 2, 3, 3])}
+    results["b"]["completion"]["attempts"].reverse()
+    report = timing_contrast(plan, results)
+    assert report["mean_time_s"] == {"a": 8.25, "b": 2.25}
+    assert report["mean_difference_s"] == 6
+    # Differences 6, 6, 5, 7, standard error sqrt(1/6), t(.975, 3).
+    half = 3.1824463053 / np.sqrt(6)
+    assert report["difference_interval_s"] == pytest.approx([6 - half, 6 + half])
+    assert report["status"] == "qualified"
+    assert report["faster_arm"] == "b"
+    assert timing_contrast(plan, {"a": results["b"], "b": results["a"]})["faster_arm"] == "a"
+
+    for eligible in (False, None):
+        results["a"]["confirmation_gates"]["comparison_eligible"] = eligible
+        unresolved = timing_contrast(plan, results)
+        assert unresolved["faster_arm"] is None
+        assert unresolved["status"] == "unresolved"
+    results["a"] = arm([1, 1, 4, 3])
+    assert timing_contrast(plan, results)["faster_arm"] is None
+    results["a"] = arm([2, 3, 4, 4])
+    constant = timing_contrast(plan, results)
+    assert constant["faster_arm"] is None
+    assert constant["difference_interval_s"] is None
+    results["b"]["completion"]["budget_s"] = 9
+    with pytest.raises(ValueError, match="budget"):
+        timing_contrast(plan, results)
+
+
 def test_resume_keeps_completed_attempts_and_restarts_on_reserved_streams(sealed):
     root, bundle, runtime, seal = sealed
     first = SpectrumWorker(stop=31)

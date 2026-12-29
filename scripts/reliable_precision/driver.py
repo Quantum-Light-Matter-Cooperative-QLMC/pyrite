@@ -25,6 +25,7 @@ from .protocol import (
     read_json,
     save,
 )
+from .timing import pair_order
 
 
 @contextmanager
@@ -215,6 +216,8 @@ def pending_campaigns(root, seal):
                 admit_completed(run, seal["sha256"], contract, repeat, offsets)
             else:
                 pending.append((arm, repeat, contract, offsets, run, staging))
+    if plan := seal.get("timing_contrast"):
+        pending.sort(key=lambda item: pair_order(plan, item[0], item[1]))
     return pending
 
 
