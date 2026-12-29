@@ -253,7 +253,7 @@ the same catalog, precision and GPU.
 | `thread_pipeline_integration.py`, `thread_pipeline_prepare.py`, `thread_pipeline_native.py` | Private thread-fed pipeline qualification (#1602): compare fixed-seed payloads and spectra with the process runner, verify coordinator table preparation, and exercise simultaneous Numba launches. Engineering evidence. |
 | `trajectory_movement.py`, `trajectory_movement.sbatch` | Production trajectory column, pipe and device movement census (#1688). Engineering evidence. |
 | `streamed_scoring_memory.py` | Joined versus live streamed spectrum scoring (#611): one arm per process, host peak RSS, CuPy pool reserved/used peaks, synchronized phase timing, segment bytes moved, and spectrum agreement via `compare`. `STREAM_GRID` (`policy` or `measured`) and mode `grid-pass` measure resolved line grids and the streamed grid pass (#1001). `STREAM_NVTX=1` and `gpu-busy REPORT.sqlite` give per-phase GPU-busy time from Nsight; `STREAM_PHASES=0` records unsynchronized production wall and `STREAM_CPROFILE` writes cProfile stats; `STREAM_CXR=none` runs brem-only (`cxr_source="none"`) and BLOCK `mem:<MiB>` sizes blocks with the #868 memory sizer (#862). Run on the GPU box in a bounded allocation; engineering evidence, no physics-validation claim. |
-| `line_roulette_spectral_gate_879.py` | Bounded remote-CUDA fixed-population CXR line roulette diagnostic (#879): freeze the full production line grid, capture per-primary spectra, and compare conditional full-bin/band errors with actual batched subset timings. Separate the continuum log grid and global-FP64 route; preserve original IDs/normalization and charge pilot cost once. Outputs stay in ignored scratch; no population-convergence or physics-validation claim. |
+| `line_roulette_spectral_gate_879.py` | Bounded remote-CUDA fixed-population CXR line roulette diagnostic (#879): freeze the four-family domain and full line grid, capture per-primary spectra, and compare conditional full-bin/band errors with actual batched subset timings. Separate the continuum log grid and global-FP64 route; preserve original IDs/normalization and charge pilot cost once. Compare the production mass screen with `--pilot-target mass` or `feature-share-v1` (basal families, bands and bins). Per-bin FOM uses measured stage times and estimated variances. CPU mode `--replay-observables CAPTURE` folds a verified capture through fixed peak windows and native Timepix bands. Outputs stay in ignored scratch; no population-convergence or physics-validation claim. |
 | `line_roulette_independent_879.py` | Frozen seed-0 predictor applied unchanged to independent seeds (#879): does it retain unseen rare line-dominant histories? Reduced per-primary masses stay in ignored scratch; no timing, deployment or physics-validation claim. |
 | `orientation_roulette_1535.py` | Fixed-grid CPU pilot (#1535). For HOPG at `--energy-keV 30` or `300`, use `--route mc` or `mc-sampled` for fixed reflections, `fiber` or `fiber-mc` for quadrature roll, or `roll`, `roll-mc` or `joint` for history roll. The `-mc` suffix adds deterministic tilt, while `joint` samples tilt. Use `5000` with `control` for h-BN. Supply `--sha` and `--out`. For fiber routes, `--families` replays basal and nonbasal lines on the same retained transport after timing, with full-domain screening and continuum. The family sum plus the separately recorded diffracted bremsstrahlung reconstructs the line spectrum. Use `--lines` to separate 002, 004, 100, 101 and 102 with symmetry partners intact. Records four paired arms, band moments and projected equal-precision costs. |
 | `orientation_importance_1535.py` | Run `pixi run --locked python -m checks.orientation_importance_1535 --energy-keV 30 --out panel.json` (or 300 keV). Reuse the joint HOPG pilot with splitting. Compare uniform draws to a positive mixture fitted on seed 2 and evaluated on seed 1, sharing a single roll and mosaic shift across each parent’s copies. |
@@ -262,6 +262,8 @@ the same catalog, precision and GPU.
 | `line_roulette_fom_879.py`, `line_roulette_fom_879.sbatch` | Per-bin RSE of the resolved line spectrum at equal wall time against analog (#879), on one frozen grid, with roulette electron counts fitted from timed calibration runs and one `run_case` per seed and arm in rotated order. Remote CUDA only; measurements stay in ignored scratch. No physics-validation claim. |
 | `line_roulette_blocks_879.py` | One large roulette run against one analog run at fitted equal wall time (#879), both streamed on one frozen grid; each block's line spectrum is saved, and per-bin RSE comes from batch means over blocks. Run through `line_roulette_fom_879.sbatch` with `CHECK=checks/line_roulette_blocks_879.py` (SLURM 4098, CUDA) or on the CPU partition with `--core per-electron` (SLURM 4111). Measurements stay in ignored scratch. Its same-primary agreement results are cited as remote evidence in the `line-scoring-roulette` ledger row; the automated record maps no ledger id. |
 | `line_roulette_mass_jitter_879.py` | Repeats the #879 line-mass pass, line spectrum and raw `bincount` on identical input to count distinct bit patterns. Remote CUDA only; engineering evidence, no physics-validation claim. |
+| `line_roulette_screen_1534.py` | Resumable #1295 MoS₂ screen at 1 MeV, 15° tilt and 45° aperture. Reuses a verified selection and whole-block audits on replay. Reports analog and weighted mass tails only. No spectral reduction or performance verdict. |
+| `line_roulette_stopping_1534.py` | CPU replay of adaptive analog and roulette stopping on the same resampled whole-primary masses. Reports error against the finite-population mean, missed maxima and scored VOV failures separately for converged and capped trials. No transport, selection or spectral qualification. |
 | `line_roulette_tail_879.py`, `line_roulette_tail_879.sbatch` | Yield RSE, ESS and largest share against N for one seed (#879), from whole-electron blocks with per-primary line mass only and no spectrum. Remote CUDA only; no physics-validation claim. |
 | `roulette879_analysis.py` | Numerical helper for the #879 conditional spectral errors, positive probabilities and pilot-frozen predictor; imported by the gate and focused tests. Post-hoc ranking is a reference heuristic, not an optimized cost/error bound. No physics-validation claim. |
 | `line_roulette_gate_879.sbatch`, `line_roulette_spectral_gate_879.sbatch` | Remote wrappers for the #879 restricted-grid control and full-production CXR line gate respectively. Submit only from a pinned synced checkout in a bounded allocation; engineering evidence, with generated measurements under ignored scratch. |
@@ -543,6 +545,45 @@ Set `PYRITE_CATALOG` separately to the pinned base catalog for the run.
 Pass the desired history count to `run` or `capture`; the probe overrides
 the profile's adaptive counts for fixed-population measurements.
 
+For the #1534 population check, use the same catalog variables on a pinned
+FP64 CUDA deployment. Run each seed offset in a separate private directory.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
+  checks/line_roulette_screen_1534.py scratch/roulette1295/offset-5 5
+```
+
+After interruption, repeat the command on the same deployment. Transport runs
+again. The check accepts cached selection and block audits only for matching
+inputs, trajectories and axis. Grid extensions start separate passes. Restart
+files use trusted local pickle state. Never load them from another source.
+Use the final archive only after `screen.json` reports `complete` and the
+archive matches `population_sha256`. The production block restart refusal
+still applies.
+
+To compare seed 5 against a uniform kinematic ceiling, use a separate
+catalog and output directory. In a copy of the fixture, change only
+`bandwidth` to `"kinematic-ceiling"` and `resolution` to
+`"sinc-oversampled"` in `profiles/thick_hiE_1295_45deg.toml`. Keep
+`quadrature = "bin-mean"`. Point `PYRITE_USER_CATALOG` at that copy.
+The following budget fits the 8,372,917 coordinates measured for this
+seed on the RTX 5080. Allow 32 GiB host memory and disk space for grid
+evidence.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 PYRITE_ENERGY_GRID_MAX_POINTS=8372917 \
+  pixi run --as-is -e nvidia python checks/line_roulette_screen_1534.py \
+  scratch/roulette1295/ceiling-offset-4 4
+```
+
+For this comparison the check spills grid evidence to disk and stops if
+the uniform axis exceeds the budget. It computes diffracted bremsstrahlung
+depth weights in up to four whole-electron batches per transport block,
+each normalized by the full incident count. The line screen still uses
+128 histories per block. Compare the selection record and prefix before
+comparing masses across grids. The ceiling run cannot certify the
+measured bandwidth or provide a paired timing.
+
 For the current runner's #1439 A/B, run the #1295 wrapper on the GPU node
 with `PROBE_MODE=production ARM=0.25:0.1` and the same profile and catalog
 variables. Submit each independent seed separately. The wrapper takes
@@ -550,22 +591,67 @@ variables. Submit each independent seed separately. The wrapper takes
 Each pair uses the same seed and fixed history counts, warms both arms on
 16 histories per arm, and alternates timed arm order by seed offset.
 Set `PROBE_WARMUP_HISTORIES` to override the warm-up count.
+The discarded warm-up uses the next seed offset by default. Set
+`PROBE_WARMUP_OFFSET` to choose a different fixed warm-up when its
+measured bandwidth fails the truncation check. The measured case
+retains the requested seed, grid policy and tolerances.
 
 The JSON records synchronized whole-case and selected-production times,
 including the roulette screen, plus selection digests, continuum share
 agreement, mass diagnostics and in-axis yield, centroid, peak and FWHM.
 It reports q50 and q95 absolute bin differences relative to the analog
-peak when the grids agree. Both timings have a corresponding whole-profile
-mass FOM based on the estimated analog variance and additional conditional
-roulette variance, reported when the selection, prefix, grid and continuum
-share match. Use the saved NPZ spectra across independent seeds to assess
-resolved-spectrum statistical agreement.
+peak for both the returned spectrum and CXR alone. The whole-profile FOM
+uses the estimated analog variance and the additional conditional roulette
+variance. It requires positive finite times and RSEs, converged selections,
+matching transport segment counts, reflection sets, prefixes, grids,
+continuum shares, continuum, characteristic lines and diffracted
+bremsstrahlung (DBR). The selected CXR and DBR components must sum
+to the returned spectrum in each arm.
+Check the per-arm grid audits and heavy-tail guards separately.
+
+Each completed arm updates the JSON and NPZ outside its timed interval.
+The JSON includes the archive digest. The NPZ stores the primary masses,
+rows, probabilities and draws from the roulette arm. To compare independent
+pairs on predefined common bin edges in eV, run these on the CPU with
+distinct output stems.
+
+```bash
+probe=checks/line_roulette_selection_1295.py
+pixi run --locked python "$probe" replicates edges.npy combined pair-2 pair-3
+pixi run --locked python "$probe" replicates-cxr edges.npy cxr pair-2 pair-3
+```
+
+Both reports include the complete wall cost. The second measures CXR
+before adding DBR, so a common DBR peak cannot mask a missed CXR line.
+It requires separate components. Older combined-only archives still
+support `replicates`. Keep device, precision, code, profiling mode and
+resolved case settings fixed across seeds. A two-pair variance estimate
+has only one degree of freedom.
+
+`equal_wall_se_ratio` compares roulette to analog **within each bin**
+before taking the 5th, 50th and 95th percentiles. A ratio below one
+means less estimated noise at equal wall time. The supported bins start
+at 0.1% of the analog peak. The weak bins span $[10^{-6},10^{-2})$ of
+the peak. Each summary counts bins with zero or unavailable SE in either
+arm as `undefined` and excludes them from the quantiles. A null quantile
+list means no ratios could be estimated. With zero sample variance in
+either arm, `equal_wall_fom` is also unavailable (NaN for bins, null
+for native observables). The paired differences and their SE remain
+available.
+
+For each native observable, `ratio_ci90` gives the paired 90% Fieller
+interval for the ratio of means (roulette over analog). A null interval
+means the ratio has no finite bounds. An unavailable observable, such as
+width without two half-height crossings, has no summary.
+`unbounded_ratio_bins_90` counts bins whose analog mean lies within one
+90% t interval half-width of zero. The supported and weak masks overlap.
+These intervals describe individual observables. Inspect the tail guards
+before interpreting them.
 
 Set `PROBE_PROFILE_PRODUCTION=1` on CUDA for a diagnostic pair. The record
 adds CUDA-event times and call and line counts for the mass screen and
 bin reducers. Fourier and near/far entries can be nested within a
-segmented reduction and should not be added to its total. The NPZ also
-stores frozen per-primary masses and row counts. The JSON ranks a sweep
+segmented reduction and should not be added to its total. The JSON ranks a sweep
 over pilot sizes and probability settings under a free-screen, row-linear
 cost model. To time a candidate, set `PROBE_PILOT_HISTORIES` along with
 `ARM`. The default pilot is 128 histories.
@@ -777,6 +863,8 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `characteristic_cpu_attribution_1691.py` | Remote CPU (exclusive qlmc-queen); six fixture transports, about 10 min of warm scoring per fixture, concurrent 1-16 worker headlines, two `run_case` per fixture | Pinned catalog/tables | Measurement record (no gate) |
 | `reflection_selection_subsample_1281.py` | Remote GPU; one transport plus one selection per budget arm (MoS₂ full-population arms take minutes per 10k histories) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `line_roulette_selection_1295.py` | Remote GPU; one transport, one prefix selection and three passes over the selected set (MoS₂ 30 keV analog pass ≈28 ms/history) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
+| `line_roulette_screen_1534.py` | Remote FP64 CUDA, N=2048 in 16 blocks, minutes per block plus prefix selection | Pinned #1295 fixture, private scratch directory and seed offset | `screen.json` and completed `population.npz` for stopping replay |
+| `line_roulette_stopping_1534.py` | Remote CPU for repeated trials, default 512 pairs of up to 8192 samples | NPY vector or completed NPZ with one `mass` or `primary_mass` per primary, including rejected histories. Set `--pilot`, `--keep` and `--floor` for the desired policy. | JSON on stdout, empirical calibration only |
 | `reference_pins_1302.py` | Remote GPU; one transport plus one automatic selection per case | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `streamed_adaptive_ab_1281.py` | Remote GPU; one adaptive case per arm, up to hours at `max_histories = 20M` | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `cxr_tab_grid_1201.py` | Remote GPU or CPU; two warm-ups plus two selections per pass (Si ~1 min, layered ~5 min per GPU pass) | Pinned catalog/tables; trusted private trajectory pickle | Measurement record (no gate) |

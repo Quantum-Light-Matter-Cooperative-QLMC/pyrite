@@ -16,12 +16,20 @@ import pytest
 import pyrite.remote
 
 SCRIPT = Path(pyrite.remote.__file__).with_name("rocm_provision.sh")
+CHECK_ENV = Path(__file__).parents[2] / "checks/rocm/env.sh"
 
 _FAKE_PIXI = """#!/bin/bash
 echo "pixi $*" >> "$PIXI_CALLS"
 case "$1" in
   info) printf '{"cache_dir": "%s"}\\n' "$FAKE_CACHE" ;;
-  run) if [ "${*: -1}" = - ]; then cat > /dev/null; echo "verified"; else echo "$FAKE_PREFIX"; fi ;;
+  run)
+    if [[ ${*: -1} == - ]]; then cat > /dev/null; echo "verified"
+    elif [[ ${*: -1} == *runtimeGetVersion* ]]; then
+      [[ $PYRITE_ROCM_CHECK_SDK == "$FAKE_SDK" && $CUPY_CACHE_DIR == "$FAKE_CACHE/cupy-714" ]] || exit 1
+      echo "$TEST_RUNTIME"
+    elif [[ $4 == rocm-wheel-gfx1151 ]]; then echo "$FAKE_SDK"
+    else echo "$FAKE_PREFIX"
+    fi ;;
 esac
 """
 
@@ -57,7 +65,9 @@ def _tools(tmp_path, hip="7.1.0"):
     return bin_dir
 
 
-def _provision(tmp_path, *, hip="7.1.0", arch="gfx1151", headers=True, kfd=True, extra=None):
+def _provision(
+    tmp_path, *, hip="7.1.0", arch="gfx1151", headers=True, kfd=True, extra=None, check=False
+):
     checkout = tmp_path / "checkout"
     checkout.mkdir(exist_ok=True)
     (checkout / "pixi.lock").write_text(
@@ -83,15 +93,68 @@ def _provision(tmp_path, *, hip="7.1.0", arch="gfx1151", headers=True, kfd=True,
         "PYRITE_ROCM_KFD": str(kfd_path),
         **(extra or {}),
     }
+    command = '. "$1" && pyrite_rocm_provision pixi runtime-amd "$2"'
+    if check:
+        (checkout / "src").symlink_to(SCRIPT.parents[2], target_is_directory=True)
+        sdk = tmp_path / "pack/env"
+        (sdk / "bin").mkdir(parents=True)
+        for path in (sdk / "bin/rocm-sdk", bin_dir / "rocminfo"):
+            path.write_text("#!/bin/sh\necho 'Name: gfx1151'\n")
+            path.chmod(0o755)
+        env.update(FAKE_SDK=str(sdk), PYRITE_CACHE_DIR=str(cache))
+        command = 'cd "$2" && . "$3" && pyrite_gpu_sync -q && pyrite_gpu_sync -q && pyrite_gpu_info'
     completed = subprocess.run(  # noqa: S603
-        ["/bin/bash", "-c", '. "$1" && pyrite_rocm_provision pixi runtime-amd "$2"', "_"]
-        + [str(SCRIPT), str(checkout)],
+        ["/bin/bash", "-uc", command, "_", str(SCRIPT), str(checkout), str(CHECK_ENV)],
         capture_output=True,
         text=True,
         env=env,
         check=False,
     )
     return completed, calls.read_text().splitlines(), cache, prefix
+
+
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs util-linux flock")
+@pytest.mark.parametrize("packed", [False, True])
+@pytest.mark.parametrize("runtime", ["71460850", "70152801"])
+def test_gpu_checks_require_the_verified_gfx1151_runtime(tmp_path, packed, runtime):
+    extra = {"TEST_RUNTIME": runtime}
+    if packed:
+        extra["PYRITE_PACK_DEPENDENCY_PREFIX"] = str(tmp_path / "pack")
+    completed, calls, _, prefix = _provision(tmp_path, check=True, extra=extra)
+    assert ("pixi install --locked -e rocm-wheel-gfx1151" in calls) == (not packed)
+    assert "pixi install --locked -e amd" in calls
+    if runtime != "71460850":
+        assert completed.returncode != 0
+        assert "expected gfx1151 HIP 71460850" in completed.stderr
+        return
+    assert completed.returncode == 0, completed.stderr
+    assert "CuPy runtime: gfx1151 HIP 71460850" in completed.stdout
+    assert completed.stderr.count("rocm-check: gfx1151 HIP 71460850") == 2
+    assert not any("reinstall" in call for call in calls)
+    assert "hip=7.1.0" in (prefix / "conda-meta/pyrite-cupy-hip.fingerprint").read_text()
+
+
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs util-linux flock")
+def test_gpu_checks_reject_a_missing_pack_sdk(tmp_path):
+    result, calls, _, _ = _provision(
+        tmp_path, check=True, extra={"PYRITE_PACK_DEPENDENCY_PREFIX": str(tmp_path / "missing")}
+    )
+    assert result.returncode != 0
+    assert "missing gfx1151 SDK" in result.stderr
+    assert not any("rocm-wheel-gfx1151" in line or "runtimeGetVersion" in line for line in calls)
+
+
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs util-linux flock")
+@pytest.mark.parametrize(
+    "options", [{"arch": "gfx1100"}, {"extra": {"PYRITE_ROCM_USE_HOST": "1"}}, {"kfd": False}]
+)
+def test_gpu_checks_leave_other_devices_and_explicit_host_alone(tmp_path, options):
+    completed, calls, _, _ = _provision(tmp_path, check=True, **options)
+    assert completed.returncode == 0, completed.stderr
+    assert not any("rocm-wheel-gfx1151" in line or "runtimeGetVersion" in line for line in calls)
+    assert "CuPy runtime:" not in completed.stdout
+    if options.get("kfd") is False:
+        assert "pixi install --locked -e nvidia -q" in calls
 
 
 def _cupy_build(cache):
@@ -192,15 +255,15 @@ def test_detached_environments_only_on_request_and_across_filesystems(tmp_path):
 @pytest.mark.parametrize("runtime,expected", [("71460850", 0), ("70152801", 1)])
 def test_developer_tests_require_selected_wheel_runtime(tmp_path, runtime, expected):
     """A host fallback must not silently reintroduce HIP shutdown warnings."""
-    (tmp_path / "rocm_wheel_env.sh").write_text(
-        "_pyrite_rocm_activate_wheels() { export ROCM_SDK_TARGET_FAMILY=gfx1151; }\n"
-    )
+    sdk = tmp_path / "bin/rocm-sdk"
+    sdk.parent.mkdir()
+    sdk.touch(mode=0o755)
     fake = tmp_path / "pixi"
     fake.write_text("""#!/bin/bash
 if [[ "$5" == python ]]; then
     echo "$TEST_RUNTIME"
 else
-    echo "$PYRITE_TEST_BACKEND $PYRITE_MC_BACKEND $CUPY_CACHE_DIR $*"
+    echo "$PYRITE_TEST_BACKEND $PYRITE_MC_BACKEND $CUPY_CACHE_DIR $PYRITE_ROCM_CHECK_SDK $*"
 fi
 """)
     fake.chmod(0o755)
@@ -210,8 +273,8 @@ fi
             "-c",
             """
 . "$1"
-_PYRITE_PROVISION_DIR="$3"
-pyrite_rocm_test "$2" "$3" tests/example.py -k sample
+pyrite_rocm_test "$2" "$3" tests/example.py -k sample || exit 1
+test -z "${PYRITE_ROCM_CHECK_SDK:-}${CUPY_CACHE_DIR:-}${PYRITE_TEST_BACKEND:-}"
 """,
             "_",
             str(SCRIPT),
@@ -233,5 +296,5 @@ pyrite_rocm_test "$2" "$3" tests/example.py -k sample
         assert "71460850" in completed.stderr
         assert "pyrite-dev test" not in completed.stdout
     else:
-        assert f"rocm rocm {tmp_path}/cupy-714" in completed.stdout
+        assert f"rocm rocm {tmp_path}/cupy-714 {tmp_path}" in completed.stdout
         assert "run --as-is -e amd pyrite-dev test tests/example.py -k sample" in completed.stdout

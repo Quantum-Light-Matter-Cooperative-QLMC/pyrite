@@ -1,6 +1,6 @@
 """Bounded FULL production-spectrum roulette gate (#879); remote GPU only.
 
-One fixed population, one production-resolved grid, original primary IDs and
+One fixed four-family population, one production-resolved grid, original primary IDs and
 normalization in EVERY call. Per-primary calls capture a reference instrument;
 only batched production calls are used for timing comparisons. A post-hoc
 spectral reference policy is a diagnostic, never a deployable predictor or a
@@ -10,8 +10,11 @@ capture cost is reported separately and charged to a one-use cost comparison.
 
 Artifacts, arrays, timing logs and reports must live in ignored scratch paths.
 No production estimator, RNG, physics or policy implementation is changed.
-Example (lab allocation, after a pushed checkpoint):
-    pixi run python checks/line_roulette_spectral_gate_879.py --out scratch/roulette879/gate
+Use --pilot-target feature-share-v1 for the largest pilot share across
+in-axis yield, energy bands, supported bins and whole-profile basal families.
+Run on a pinned CUDA deployment with a separate scratch output per target.
+The per-bin FOM uses measured stage costs and plug-in analog variances.
+It does not qualify population convergence or directly time the full request.
 """
 
 import argparse
@@ -29,9 +32,12 @@ from roulette879_analysis import (
     band_weights,
     conditional_errors,
     fit_predictor,
+    pilot_feature_shares,
     positive_probabilities,
     predict,
     spectral_importance,
+    spectral_masks,
+    spectrum_fom,
     tail_statistics,
 )
 
@@ -42,13 +48,23 @@ def _json(path, value):
     temporary.replace(path)
 
 
+def _deployment():
+    root = Path(__file__).resolve().parents[1]
+    manifest = root / ".pyrite-deployment.json"
+    if manifest.is_file():
+        return root, json.loads(manifest.read_text())["revision"]
+    return root, subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
 def _ignored_output(path):
-    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    root, _ = _deployment()
     path = path.resolve()
-    relative = path.relative_to(root)
-    if "scratch" not in relative.parts:
+    if not path.is_relative_to(root / "scratch"):
         raise ValueError("measurement output must be under an ignored scratch directory")
-    subprocess.run(["git", "check-ignore", "-q", "--", str(relative / "probe")], check=True)
+    if not (root / ".pyrite-deployment.json").is_file():
+        subprocess.run(
+            ["git", "check-ignore", "-q", "--", str(path / "probe")], cwd=root, check=True
+        )
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -75,6 +91,7 @@ def primary_subset(segments, selected):
 def _lines(case, tp, segments):
     from pyrite._backend import _to_cpu
     from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.cxr_grid import cxr_truncation_audit
 
     device = runner._segments_on_device(segments)
     return np.asarray(
@@ -89,6 +106,7 @@ def _lines(case, tp, segments):
                 coherent=False,
                 Ne=tp["Ne_lines"],
                 table_cache={},
+                truncation_audit=cxr_truncation_audit(case, tp["E_grid"]),
             )
         ),
         dtype=float,
@@ -119,8 +137,36 @@ def _difference(actual, expected, widths, tolerance):
     return result
 
 
+def _fixed_case(args):
+    """Freeze the #879 four-family domain before resolving any grid.
+
+    Automatic selection would score a different set from the per-primary
+    reference, which directly evaluates the build-time hkl_list.
+    """
+    from pyrite.campaign.config import material_sweep
+    from pyrite.campaign.sweep import build_cases
+
+    sweep = material_sweep(
+        args.material,
+        energy_keV=args.energy,
+        thickness_ang=args.thickness,
+        tilt_deg=args.tilt,
+        tilt_azim_deg=args.azimuth,
+        n_families=4,
+        cxr_grid_policy=dict(
+            bandwidth="resonance-population", resolution="resonance-local", quadrature="bin-mean"
+        ),
+    )
+    case = dict(
+        build_cases(
+            sweep, n_electrons=args.ne, n_electrons_brem=args.ne, inelastic_model="shell-soft-hard"
+        )[0]
+    )
+    case["seed"] = args.seed
+    return case
+
+
 def _transport(args, out, state):
-    from pyrite.energy_grid.bandwidth_check import build_case
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner import case_driver
     from pyrite.montecarlo.trajectories import (
@@ -132,13 +178,7 @@ def _transport(args, out, state):
     if state.get("artifact"):
         artifact = read_trajectory_artifact(state["artifact"])
         return artifact.case, dict(artifact_spectrum_inputs(artifact), segs=artifact.transport)
-    config = dict(
-        thickness_ang=args.thickness,
-        tilt_deg=args.tilt,
-        tilt_azim_deg=args.azimuth,
-        n_electrons=args.ne,
-    )
-    case = build_case(args.material, args.energy, config, seed=args.seed, resolution="local")
+    case = _fixed_case(args)
     if case.get("coherent_emission") or case.get("secondary_transport"):
         raise ValueError("gate supports the specified incoherent primary-population case only")
     capture = TrajectoryCapture(str(out / "capture"), provenance={"code_sha": state["code_sha"]})
@@ -178,10 +218,19 @@ def _transport(args, out, state):
     return case, tp
 
 
-def _full_phase(case, tp):
+def _full_phase(case, tp, reference, widths, tolerance):
     """Synchronized inclusive estimator times, avoiding nested slot double-counting."""
     from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import diffracted_brem
     from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter
+
+    # Only CXR is thinned. Production adds DBR afterwards on the same grid.
+    original_dbr = diffracted_brem.case_diffracted_brem
+    components = {}
+
+    def capture_dbr(*args, **kwargs):
+        components["dbr"] = original_dbr(*args, **kwargs)
+        return components["dbr"]
 
     original = EmissionAdapter.evaluate
     active, seconds = set(), {}
@@ -192,14 +241,26 @@ def _full_phase(case, tp):
         active.add(slot)
         try:
             result, elapsed = _timed(lambda: original(self, batch, slot, **kw))
+            if slot == "spec":
+                components["cxr"] = result.values
             seconds[slot] = seconds.get(slot, 0) + elapsed
             return result
         finally:
             active.remove(slot)
 
-    with patch.object(EmissionAdapter, "evaluate", evaluate):
+    with (
+        patch.object(EmissionAdapter, "evaluate", evaluate),
+        patch.object(diffracted_brem, "case_diffracted_brem", capture_dbr),
+    ):
         result, elapsed = _timed(lambda: runner._spectrum_case(case, tp))
-    return result, {"spectrum_s": elapsed, "estimator_s": seconds}
+    return {
+        "spectrum_s": elapsed,
+        "estimator_s": seconds,
+        "reference_parity": _difference(components["cxr"], reference, widths, tolerance),
+        "combined_parity": _difference(
+            result["spec"], reference + components["dbr"], widths, tolerance
+        ),
+    }
 
 
 def _capture_primaries(args, out, state, case, tp, widths):
@@ -285,6 +346,120 @@ def _measure_policy(args, out, name, case, tp, f, p, rows, widths, screen=None, 
     return measurements
 
 
+def _basal_masses(case, tp, count):
+    """Whole-profile masses by (00±l) pair on a prefix of the fixed h-BN case."""
+    from pyrite._backend import _to_cpu
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.cxr_grid import cxr_truncation_audit
+
+    families = {}
+    for h, k, order in case["hkl_list"]:
+        if h or k or case.get("layer_radiators") is not None:
+            raise ValueError("feature-share-v1 requires one basal (00l) reflection domain")
+        families.setdefault(abs(order), []).append((h, k, order))
+    rows = primary_subset(tp["segs"], np.arange(tp["Ne_lines"]) < count)
+    device = runner._segments_on_device(rows)
+    grid = np.asarray(tp["E_grid"])[[0, -1]]
+    masses = np.zeros((count, len(families)))
+    for col, hkls in enumerate(families.values()):
+        audit = cxr_truncation_audit(case, tp["E_grid"], n_electrons=count)
+        audit["mass_only"] = True
+        runner._cxr_for_segments(
+            device,
+            grid,
+            {**case, "hkl_list": hkls},
+            tp["n_hat"],
+            case.get("abs_layers"),
+            tp.get("groove"),
+            coherent=False,
+            Ne=count,
+            table_cache={},
+            truncation_audit=audit,
+        )
+        if "electron_mass" in audit:
+            masses[:, col] = _to_cpu(audit["electron_mass"])
+    return list(families), masses
+
+
+def _project(out, name, grid, f, full_p, time_ratio):
+    """Per-bin variances and equal-time projection, including common costs."""
+    analog, added, gain = spectrum_fom(f, full_p, time_ratio)
+    np.savez(
+        out / f"{name}-projected-bin-fom.npz",
+        energy_eV=grid,
+        probabilities=full_p,
+        analog_variance=analog,
+        added_variance=added,
+        projected_fom=gain,
+    )
+    reference = f.sum(axis=0)
+    supported, weak = spectral_masks(reference)
+    summary = {}
+    for label, mask in (("supported", supported), ("weak", weak)):
+        valid = gain[mask & np.isfinite(gain)]
+        summary[label] = dict(
+            bins=int(mask.sum()),
+            defined=int(valid.size),
+            q05_q50_q95=np.quantile(valid, [0.05, 0.5, 0.95]).tolist() if valid.size else None,
+        )
+    return summary
+
+
+def _mass_comparator(args, out, case, tp, f, widths, bands, common, all_line):
+    """Time the existing two-stratum production screen on this same transport."""
+    from pyrite._backend import _to_cpu
+    from pyrite._line_roulette import LineRoulette
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner.cxr_grid import cxr_truncation_audit
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
+    from pyrite.montecarlo.runner.line_roulette import LineScreen
+
+    policy = LineRoulette(
+        floor=args.floor, keep_fraction=args.keep_fraction, pilot_histories=args.pilot
+    )
+    weighted = {**case, "line_roulette": policy.to_dict()}
+    grid = tp["E_grid"]
+
+    def score():
+        screen = LineScreen(weighted, args.ne)
+        batch = EmissionBatch(
+            runner._segments_on_device(tp["segs"]),
+            grid,
+            weighted,
+            tp["n_hat"],
+            abs_layers=case.get("abs_layers"),
+            groove=tp.get("groove"),
+            electron_limit=args.ne,
+            truncation_audit=cxr_truncation_audit(case, grid),
+            line_screen=screen,
+        )
+        return np.asarray(_to_cpu(screen.score(batch))), screen
+
+    score()
+    times = []
+    for _ in range(args.timing_repeats):
+        (values, screen), elapsed = _timed(score)
+        times.append(elapsed)
+        skipped = ~screen.kept & (screen.probability == 1)
+        if any(np.any(f[i]) for i in np.flatnonzero(skipped)):
+            raise ValueError("mass screen skipped a nonzero reference spectrum")
+        parity = _difference(
+            values, (screen.kept / screen.probability) @ f, widths, args.parity_tolerance
+        )
+    ratio = float((common + all_line) / (common + np.median(times)))
+    report, _ = conditional_errors(
+        f, screen.probability, widths, bands, repeats=args.resamples, seed=args.resample_seed
+    )
+    return dict(
+        record=screen.record(),
+        screen_and_score_s=times,
+        reference_parity=parity,
+        constructed_request_ratio=ratio,
+        conditional=report,
+        projected_bin_fom=_project(out, "production", grid, f, screen.probability, ratio),
+    )
+
+
 def run(args):
     from pyrite._backend import BACKEND, REAL, _to_cpu
     from pyrite._continuum_grid import (
@@ -299,8 +474,10 @@ def run(args):
     if BACKEND.name != "cuda":
         raise ValueError(f"remote CUDA gate required; resolved {BACKEND.name}")
     _ensure_pool_limit()
-    settings = {k: v for k, v in vars(args).items() if k not in ("out", "deadline")}
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    settings = {
+        k: v for k, v in vars(args).items() if k not in ("out", "deadline", "replay_observables")
+    }
+    _, sha = _deployment()
     state_path = out / "state.json"
     state = (
         json.loads(state_path.read_text())
@@ -333,6 +510,7 @@ def run(args):
     )
     np.save(out / "grid_eV.npy", grid)
     state.update(
+        fixed_hkl=case["hkl_list"],
         grid_nodes=grid.size,
         grid_cell_band_eV=[float(edges[0]), float(edges[-1])],
         grid_sha256=hashlib.sha256(grid.tobytes()).hexdigest(),
@@ -368,40 +546,16 @@ def run(args):
     if not representative:
         raise ValueError("known rare contribution not captured: retain evidence; redesign capture")
     # Full production spectrum warmup and repeats: separate line/continuum/characteristic cost.
-    _full_phase(case, tp)
+    reference = f.sum(axis=0)
+    _full_phase(case, tp, reference, widths, args.parity_tolerance)
     phases = []
     for _rep in range(args.phase_repeats):
-        spectrum, timing = _full_phase(case, tp)
-        timing["reference_parity"] = _difference(
-            spectrum["spec"], f.sum(axis=0), widths, args.parity_tolerance
-        )
+        timing = _full_phase(case, tp, reference, widths, args.parity_tolerance)
         phases.append(timing)
         _json(out / "production-phases.json", phases)
     features, feature_seconds = _timed(lambda: angle_features(tp["segs"], tp["n_hat"], args.ne))
     x, rows = features
     pilot = args.pilot
-    model, fit_seconds = _timed(lambda: fit_predictor(x[:pilot], mass[:pilot]))
-    predicted = predict(x, model)
-    _, threshold = positive_probabilities(predicted[:pilot], args.keep_fraction, args.floor)
-    frozen = dict(
-        model=model, threshold=threshold, pilot_ids=[0, pilot], heldout_ids=[pilot, args.ne]
-    )
-    _json(out / "frozen-predictor.json", frozen)
-
-    def screen():
-        current, _ = angle_features(tp["segs"], tp["n_hat"], args.ne)
-        return positive_probabilities(
-            predict(current, model), args.keep_fraction, args.floor, threshold=threshold
-        )[0]
-
-    reference_scores = spectral_importance(f, widths)
-    policies = {
-        "posthoc-spectral-reference": (
-            positive_probabilities(reference_scores, args.keep_fraction, args.floor)[0],
-            0,
-        ),
-        "frozen-cheap-heldout": (screen(), pilot),
-    }
     boundaries = sorted(
         {
             float(edges[0]),
@@ -415,6 +569,45 @@ def run(args):
     )
     bands = list(zip(boundaries[:-1], boundaries[1:], strict=True))
     weights = band_weights(edges, bands)
+
+    def fit():
+        targets = (
+            pilot_feature_shares(f[:pilot], widths, weights, _basal_masses(case, tp, pilot)[1])
+            if args.pilot_target == "feature-share-v1"
+            else f[:pilot] @ widths
+        )
+        model = fit_predictor(x[:pilot], targets)
+        _, threshold = positive_probabilities(
+            predict(x[:pilot], model), args.keep_fraction, args.floor
+        )
+        return model, threshold
+
+    (model, threshold), fit_seconds = _timed(fit)
+    frozen = dict(
+        model=model,
+        threshold=threshold,
+        pilot_ids=[0, pilot],
+        heldout_ids=[pilot, args.ne],
+        pilot_target=args.pilot_target,
+        band_edges_eV=bands,
+    )
+    _json(out / "frozen-predictor.json", frozen)
+
+    def screen():
+        current, _ = angle_features(tp["segs"], tp["n_hat"], args.ne)
+        return positive_probabilities(
+            predict(current, model), args.keep_fraction, args.floor, threshold=threshold
+        )[0]
+
+    reference_scores = spectral_importance(f, widths)
+    heldout = screen()
+    policies = {
+        "posthoc-spectral-reference": (
+            positive_probabilities(reference_scores, args.keep_fraction, args.floor)[0],
+            0,
+        ),
+        "frozen-cheap-heldout": (heldout, pilot),
+    }
     reports = {}
     for name, (p, start) in policies.items():
         report, variance = conditional_errors(
@@ -430,7 +623,7 @@ def run(args):
             if start
             else None,
             policy_definition=(
-                "Pilot log-total-line-mass regression on angular/path features; "
+                f"Pilot log-target regression ({args.pilot_target}) on angular/path features; "
                 "pilot-frozen top-score threshold, positive floor otherwise."
                 if start
                 else "Post-hoc score sqrt(sum_b width_b * "
@@ -529,6 +722,57 @@ def run(args):
         ),
         artifact_capture_instrument_s_excluded=state["artifact_capture_s"],
     )
+    # Timed heldout calls exclude the analog pilot. Restore it exactly once
+    # for the full-population variance and charge its measured capture above.
+    full_p = heldout.copy()
+    full_p[:pilot] = 1.0
+    state["predictor_full_population"], _ = conditional_errors(
+        f, full_p, widths, weights, repeats=args.resamples, seed=args.resample_seed
+    )
+    state["projected_bin_fom"] = _project(
+        out, "predictor", grid, f, full_p, state["one_use_full_population_cost"]["request_ratio"]
+    )
+    state["production_mass_screen"] = _mass_comparator(
+        args, out, case, tp, f, widths, weights, common, all_line
+    )
+    baseline = state["production_mass_screen"]
+    with np.load(out / "production-projected-bin-fom.npz") as data:
+        production_p = data["probabilities"]
+    policies = (
+        ("production", production_p, baseline["constructed_request_ratio"]),
+        ("predictor", full_p, state["one_use_full_population_cost"]["request_ratio"]),
+    )
+    band_yield = f @ weights.T
+    for name, probabilities, ratio in policies:
+        analog, added, gain = spectrum_fom(band_yield, probabilities, ratio)
+        np.savez(
+            out / f"{name}-bands.npz",
+            band_edges_eV=bands,
+            analog_variance=analog,
+            added_variance=added,
+            projected_fom=gain,
+        )
+    if args.pilot_target == "feature-share-v1":
+        # Independent diagnostic work outside candidate timing. Only the
+        # separately measured pilot above was available when fitting.
+        orders, families = _basal_masses(case, tp, args.ne)
+        np.testing.assert_allclose(
+            families.sum(),
+            baseline["record"]["line_mass_analog"],
+            rtol=args.parity_tolerance,
+            atol=0,
+        )
+        state["whole_profile_family_orders_abs_l"] = orders
+        for name, probabilities, ratio in policies:
+            analog, added, gain = spectrum_fom(families / args.ne, probabilities, ratio)
+            np.savez(
+                out / f"{name}-basal-families.npz",
+                orders=orders,
+                primary_mass=families,
+                analog_mean_variance=analog,
+                added_mean_variance=added,
+                projected_fom=gain,
+            )
     state.update(
         complete=True,
         production_phases=phases,
@@ -544,9 +788,127 @@ def run(args):
     _json(state_path, state)
 
 
+def _detector_bands(f, response, fractions):
+    """Apply the fixed native response in bounded batches to limit scratch memory."""
+    bands = np.empty((len(f), len(fractions)))
+    for start in range(0, len(f), 32):
+        rows = slice(start, start + 32)
+        block = f[rows]
+        native = response.apply_native(np.maximum(block, 0))
+        if block.min() < 0:
+            native -= response.apply_native(-np.minimum(block, 0))
+        bands[rows] = native @ fractions.T
+    return bands
+
+
+def replay_observables(source):
+    """Project saved full-population draws onto fixed source and recorded-energy windows."""
+    from pyrite._grid_semantics import node_bin_edges_and_widths
+    from pyrite.detectors.timepix_response import TimepixResponse
+
+    state = json.loads((source / "state.json").read_text())
+    n = state["settings"]["ne"]
+    if not state.get("complete") or state["completed_primaries"] != n:
+        raise ValueError("need a complete spectral capture")
+    grid = np.load(source / "grid_eV.npy")
+    edges, widths = node_bin_edges_and_widths(grid)
+    if hashlib.sha256(grid.tobytes()).hexdigest() != state["grid_sha256"]:
+        raise ValueError("capture grid changed")
+    if edges[0] < 0 or edges[-1] > 300_000:
+        raise ValueError("Timepix replay requires source cells within 0–300 keV")
+    f = np.load(source / "per_primary.npy", mmap_mode="r")
+    if f.shape != (n, grid.size) or not np.isfinite(f).all():
+        raise ValueError("need finite primary spectra on the captured grid")
+    reference = f.sum(axis=0)
+    mass = f @ widths
+    negative = -np.minimum(f, 0.0) @ widths
+    if np.any(reference < 0) or np.any(negative > state["settings"]["parity_tolerance"] * mass):
+        raise ValueError("negative aggregate density or excessive negative primary mass")
+    peak = int(reference.argmax())
+    if reference[peak] <= 0:
+        raise ValueError("empty analog spectrum")
+    # Freeze the connected half-height region on the analog sum. This is
+    # a linear window integral, distinct from refitting a peak on each draw.
+    below = np.flatnonzero(reference < reference[peak] / 2)
+    left = int(below[below < peak].max(initial=-1)) + 1
+    right = int(below[below > peak].min(initial=grid.size))
+    settings = dict(dE_mc=50.0, dE_out=25.0, n_mc=4096, seed=879)
+    response = TimepixResponse(grid, **settings)
+    channels = response.out_edges_eV
+    boundaries = [
+        0.0,
+        *(v for v in (5000.0, 20000.0, 100000.0) if v < channels[-1]),
+        float(channels[-1]),
+    ]
+    bands = list(zip(boundaries[:-1], boundaries[1:], strict=True))
+    # Native channels contain event mass, so only the overlap fraction applies.
+    fractions = band_weights(channels, bands) / np.diff(channels)
+    # Fourier reductions can leave small signed residues in otherwise
+    # empty cells. Preserve them by linearity, using the same response for
+    # both parts. Reject material negatives before folding any primary.
+    detected = _detector_bands(f, response, fractions)
+    np.testing.assert_allclose(
+        detected.sum(axis=0), response.apply_native(reference) @ fractions.T, rtol=1e-10, atol=0
+    )
+    values = np.column_stack((mass, f[:, peak], f[:, left:right] @ widths[left:right], detected))
+    report = dict(
+        capture_sha=state["code_sha"],
+        capture_settings=state["settings"],
+        analysis_sha=_deployment()[1],
+        grid_sha256=state["grid_sha256"],
+        response_settings=settings,
+        negative_mass_fraction=float(negative.sum() / mass.sum()),
+        recorded_edges_eV=boundaries,
+        peak_eV=float(grid[peak]),
+        peak_window_eV=[float(edges[left]), float(edges[right])],
+        timing="Projected from measured source stages including screen; excludes detector postprocessing",
+    )
+    for name, ratio in (
+        ("production", state["production_mass_screen"]["constructed_request_ratio"]),
+        ("predictor", state["one_use_full_population_cost"]["request_ratio"]),
+    ):
+        with np.load(source / f"{name}-projected-bin-fom.npz") as data:
+            if not np.array_equal(data["energy_eV"], grid):
+                raise ValueError(f"{name} projection grid mismatch")
+            p = data["probabilities"]
+        if not np.isfinite(ratio) or ratio <= 0:
+            raise ValueError("need positive finite request ratio")
+        analog, added, gain = spectrum_fom(values, p, ratio)
+        rows = []
+        for i, column in enumerate(values.T):
+            tail = tail_statistics(column)
+            rows.append(
+                dict(
+                    reference=tail["total"],
+                    ess=tail["ess"],
+                    max_share=tail["max_share"],
+                    analog_variance=float(analog[i]),
+                    added_variance=float(added[i]),
+                    conditional_rse=float(np.sqrt(added[i]) / tail["total"])
+                    if tail["total"]
+                    else None,
+                    projected_fom=float(gain[i]) if np.isfinite(gain[i]) else None,
+                )
+            )
+        report[name] = dict(
+            request_ratio=ratio,
+            probability_min=float(p.min()),
+            in_axis=rows[0],
+            peak_density=rows[1],
+            peak_window=rows[2],
+            detector_bands=rows[3:],
+        )
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--replay-observables",
+        type=Path,
+        help="Replay a completed, checksum-verified capture on CPU using fixed peak and Timepix bands",
+    )
     parser.add_argument("--material", default="hbn")
     parser.add_argument("--energy", type=float, default=5000.0)
     parser.add_argument("--thickness", type=float, default=1e7)
@@ -556,6 +918,12 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--core", choices=("per-electron", "cuda"), default="per-electron")
     parser.add_argument("--dominant-primary", type=int, default=159)
+    parser.add_argument(
+        "--pilot-target",
+        choices=("mass", "feature-share-v1"),
+        default="mass",
+        help="Train on in-axis mass or maximum pilot share across mass, basal families, bands and supported bins.",
+    )
     parser.add_argument("--pilot", type=int, default=128)
     parser.add_argument("--floor", type=float, default=0.1)
     parser.add_argument("--keep-fraction", type=float, default=0.1)
@@ -573,6 +941,10 @@ def main():
         help="maximum L1/peak-normalized error, below the 1%% spectral gate margin",
     )
     args = parser.parse_args()
+    if args.replay_observables:
+        out = _ignored_output(args.out)
+        _json(out / "observables.json", replay_observables(args.replay_observables))
+        return
     if (
         not 5 <= args.pilot < args.ne
         or args.resamples < 2
