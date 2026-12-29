@@ -17,12 +17,12 @@ from dataclasses import dataclass
 import cupy as xp
 import numpy as np
 
-from ..._bremslib_table import STAGED_RATIO_COUNT
 from .._cupy_jit import jit
+from ._brem_interpolate_jit import F32_ONE, F32_ZERO, U32_ONE, U32_TWO, U32_ZERO, _scaled_pair
 
-F32_ZERO = np.float32(0.0)
+_bremslib_scaled_pair = _scaled_pair(fixed_steps=True)
+
 F64_ZERO = np.float64(0.0)
-F32_ONE = np.float32(1.0)
 F32_1E_M3 = np.float32(1.0e-3)
 F32_1E_M6 = np.float32(1.0e-6)
 F32_1E_M8 = np.float32(1.0e-8)
@@ -37,13 +37,8 @@ F32_ALPHA = np.float32(7.2973525693e-3)
 F32_R_E_CM2 = np.float32(7.9407877e-26)
 F32_TWO_PI_ALPHA = np.float32(2.0 * np.pi * 7.2973525693e-3)
 
-U32_ZERO = np.uint32(0)
-U32_ONE = np.uint32(1)
-U32_TWO = np.uint32(2)
 U32_THREE = np.uint32(3)
 U32_FOUR = np.uint32(4)
-U32_LAST_INNER_NODE = np.uint32(STAGED_RATIO_COUNT - 2)
-U32_RATIO_COUNT = np.uint32(STAGED_RATIO_COUNT)
 
 
 #: Segment sums, shared-memory trees and the output spectrum are FP64 (#1305):
@@ -186,31 +181,6 @@ def _eedl_or_bh_weighted_scalar(
 
 
 @jit.rawkernel(device=True)
-def _bremslib_scaled_scalar(reduced, top, line_id, values, nominal_ratio):
-    """Interpolate one staged BremsLib row (``STAGED_RATIO_COUNT`` nodes) in ``k/T``.
-
-    Validation: bremslib-angular-model
-    """
-    lower = U32_ZERO
-    while lower < U32_LAST_INNER_NODE and reduced >= nominal_ratio[lower + U32_ONE]:
-        lower += U32_ONE
-    lower_reduced_energy = nominal_ratio[lower]
-    if lower == U32_LAST_INNER_NODE:
-        upper_reduced_energy = top
-    else:
-        upper_reduced_energy = nominal_ratio[lower + U32_ONE]
-    fraction = (reduced - lower_reduced_energy) / (upper_reduced_energy - lower_reduced_energy)
-    if fraction < F32_ZERO:
-        fraction = F32_ZERO
-    elif fraction > F32_ONE:
-        fraction = F32_ONE
-    offset = line_id * U32_RATIO_COUNT + lower
-    lower_scaled_sdcs = values[offset]
-    upper_scaled_sdcs = values[offset + U32_ONE]
-    return lower_scaled_sdcs + fraction * (upper_scaled_sdcs - lower_scaled_sdcs)
-
-
-@jit.rawkernel(device=True)
 def _bremslib_or_fallback_weighted_scalar(
     incident_energy_keV,
     photon_energy_eV,
@@ -247,13 +217,17 @@ def _bremslib_or_fallback_weighted_scalar(
         if photon_energy_eV <= F32_ZERO or photon_energy_eV > incident_energy_keV * F32_1E3:
             return F32_ZERO
         reduced = photon_energy_eV / (incident_energy_keV * F32_1E3)
-        lower = _bremslib_scaled_scalar(
-            reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
+        scaled = _bremslib_scaled_pair(
+            reduced,
+            bremslib_lower_top,
+            bremslib_upper_top,
+            line_id,
+            bremslib_lower_values,
+            bremslib_upper_values,
+            nominal_ratio,
+            bremslib_energy_fraction,
+            nominal_ratio,  # unused lookup argument for the search variant
         )
-        upper = _bremslib_scaled_scalar(
-            reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
-        )
-        scaled = lower + bremslib_energy_fraction * (upper - lower)
         if plasma_eV > F32_ZERO:
             scale = (F32_ONE + incident_energy_keV * F32_1E3 / F32_MC2_EV) * plasma_eV
             k2 = photon_energy_eV * photon_energy_eV

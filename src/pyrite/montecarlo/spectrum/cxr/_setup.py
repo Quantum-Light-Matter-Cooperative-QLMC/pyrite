@@ -41,7 +41,7 @@ from ._kernels import (
     _vacuum_doppler,
     _validate_groove_escape_direction,
 )
-from ._line_tables import line_table_bytes
+from ._line_tables import line_table_bytes, line_table_values
 from ._mosaic_sampled import mosaic_orientations
 from ._node_window import DEFAULT_NODE_SUPPORT_CUTOFF, NodeTail, uniform_step
 from ._packed_rows import single_row_flights
@@ -155,17 +155,10 @@ class SpectrumRequest:
 
 @dataclass
 class _SpectrumSetup:
-    """Everything :func:`_prepare_spectrum` derives from a
-    :class:`SpectrumRequest`: resolved geometry, staged device arrays, the
-    energy tabulations, the flight-grouping decision, the coherent and
-    inter-electron decoherence precompute, and the three accumulation buffers.
+    """Geometry, staged arrays, tables and reductions prepared for one spectrum.
 
-    This is the state ``mc_cxr_spectrum``'s inner closures used to capture. Passing
-    it explicitly is what makes the accumulation phases module-level functions a
-    test can drive directly.
-
-    Mutable, and deliberately so: ``spec`` / ``spec_pxr`` / ``spec_cbs`` are
-    accumulated into in place by whichever route runs.
+    Each route accumulates into ``spec`` in place. Only component requests
+    allocate the separate ``spec_pxr`` and ``spec_cbs`` sums.
     """
 
     request: SpectrumRequest
@@ -442,7 +435,7 @@ def _grouped_phase64(segments, t_L_all, n_hat, grouped):
     """
     if not grouped:
         return None
-    n_rows = int(xp.asarray(segments["L_ang"]).shape[0])
+    n_rows = len(segments["L_ang"])
     zeros = np.zeros(n_rows)
     r64 = xp.asarray(segments.get("r_mid_f64", segments["r_mid"]), dtype=np.float64)
     t64 = xp.asarray(segments.get("t_ang_f64", segments.get("t_ang", zeros)), dtype=np.float64)
@@ -521,7 +514,15 @@ def _refuse_node_support_cutoff(request):
         raise ValueError("node_support_cutoff applies to line_quadrature='node' only")
 
 
-def _node_tail(request, E_grid_host):
+def _spectrum_buffers(nodes, components):
+    """Accumulate flushes and blocks in FP64 to limit split-dependent roundoff (#1313)."""
+    spec = xp.zeros(nodes, dtype=xp.float64)
+    if components:
+        return spec, xp.zeros_like(spec), xp.zeros_like(spec)
+    return spec, None, None
+
+
+def _node_tail(request, E_grid_host, *, grouped=False):
     """The far-tail accumulator of the windowed node reduction, or None.
 
     NumPy/float32 CuPy backends and uniform grids only; elsewhere the full-node
@@ -531,6 +532,11 @@ def _node_tail(request, E_grid_host):
     """
     x_c = request.node_support_cutoff
     automatic = x_c == "auto"
+    device = getattr(xp, "__name__", "") == "cupy"
+    # No automatic per-row scatter on CuPy. Avoid scanning the grid,
+    # allocating moment arrays and adding empty corrections at finalization.
+    if device and (np.dtype(REAL) != np.float32 or (automatic and not grouped)):
+        return None
     if x_c is None or (
         automatic
         and (
@@ -546,20 +552,15 @@ def _node_tail(request, E_grid_host):
         n_targets = 4
     else:
         n_targets = 3 if request.components or request._stokes == "total" else 1
-    if getattr(xp, "__name__", "") == "cupy":
-        if np.dtype(REAL) != np.float32:
-            return None
+    if device:
         from ._node_window_cuda import DeviceNodeTail
 
         tail = DeviceNodeTail(E_grid_host, n_targets, x_c)
     else:
         tail = NodeTail(E_grid_host, n_targets, x_c)
     tail.resolved_only = automatic
-    # Automatic device policy: the dense float32 per-row reducer outruns the
-    # support scatter on every measured uncapped scene (#1191 qualification),
-    # so only the flight-grouped route windows there. Full-node per-row
-    # scoring is the reference, so this is exact for those lines.
-    tail.windows_rows = not (automatic and getattr(xp, "__name__", "") == "cupy")
+    # Dense FP32 rows outperformed the automatic support scatter (#1191).
+    tail.windows_rows = not (automatic and device)
     return tail
 
 
@@ -965,13 +966,8 @@ def _prepare_spectrum(request):
                 f"(PYRITE_MC_BACKEND=cpu) or with PYRITE_FP64=1."
             )
     E_grid = case_array(xp, E_grid_host, REAL)
-    # FP64 accumulators on every backend: line flushes and blocks add into
-    # them, so an FP32 sum would depend on the caller's segment split (#1313).
-    spec = xp.zeros(E_grid.size, dtype=xp.float64)
-    spec_pxr = xp.zeros(E_grid.size, dtype=xp.float64)
-    spec_cbs = xp.zeros(E_grid.size, dtype=xp.float64)
-
-    n_rows = int(xp.asarray(segments["L_ang"]).shape[0])
+    spec, spec_pxr, spec_cbs = _spectrum_buffers(E_grid.size, request.components)
+    n_rows = len(segments["L_ang"])
 
     # Physical-flight grouping for the DEFAULT (incoherent) reduction. Numerical
     # substeps of one flight are integration detail: summing |A_j Q_j|^2 over
@@ -1031,7 +1027,7 @@ def _prepare_spectrum(request):
     v_all = beta_all[:, None] * seg_v  # velocity vectors (c=1)
 
     bin_edges, bin_inv_width = _bin_mean_axis(request, grouped, E_grid_eV)
-    node_tail = _node_tail(request, E_grid_host)
+    node_tail = _node_tail(request, E_grid_host, grouped=grouped)
 
     # chi_g / U_g are smooth in energy AWAY from absorption edges, so evaluate
     # them on a tabulation grid and interpolate at the per-segment resonance
@@ -1053,11 +1049,12 @@ def _prepare_spectrum(request):
         lambda: _line_tabulation_grid(info, abs_comp, E_grid_eV, use_henke),
     )
     # chi/U re+im per reflection, log(mu) per absorber, Re n.
-    _table_rows = 4 * len(request.hkl_list) + len(abs_comp) + 1
+    values = line_table_values(len(request.hkl_list), E_tab.size)
+    values += (len(abs_comp) + 1) * E_tab.size
     SETUP_STATS["line_tab_points"] = max(SETUP_STATS.get("line_tab_points", 0), int(E_tab.size))
     SETUP_STATS["line_table_mib"] = max(
         SETUP_STATS.get("line_table_mib", 0.0),
-        _table_rows * E_tab.size * np.dtype(REAL).itemsize / 2**20,
+        values * np.dtype(REAL).itemsize / 2**20,
     )
     _admit_line_tables(len(request.hkl_list), E_tab.size)
     E_tab_g, log_mu_tab_g, delta_tab_g = case_constant(

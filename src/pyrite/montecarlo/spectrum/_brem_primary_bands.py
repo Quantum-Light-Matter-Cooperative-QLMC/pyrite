@@ -57,14 +57,13 @@ def _source_band_layout(weights):
 def _fused_band_launch(band_q, host_weights):
     """Band weights and node range for the fused GPU band kernel.
 
-    Trailing zero-weight nodes add exact zeros; ending each row at the last
-    weighted node keeps every thread's node stride, so each row's sum is
-    bitwise unchanged (#1567: 45% of the nodes for a 0.1-30 keV band on a
-    3 MeV grid). The end index comes from the host weights, so no device sync.
+    Nodes outside the nonzero span add exact zeros. Keep interior gaps and
+    the original grid indices: the single-band kernel maps each weighted
+    node back to its original lane. Both ends come from the host weights.
     """
     weighted = np.flatnonzero(_to_cpu(host_weights))
-    end = int(weighted[-1]) + 1 if weighted.size else 0
-    return band_q, xp.asarray([0, end], dtype=np.uint32)
+    span = (weighted[0], weighted[-1] + 1) if weighted.size else (0, 0)
+    return band_q, xp.asarray(span, dtype=np.uint32)
 
 
 @dataclass(frozen=True, slots=True)

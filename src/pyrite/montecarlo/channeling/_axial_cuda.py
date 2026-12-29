@@ -77,23 +77,22 @@ def _hook(cp, hook, electron, state, tilt, area):
     return out / cp.sqrt(norm)
 
 
-def _observe(cp, observable, lagged, half, live, tilts, area, total):
-    if not bool(live.any()):
-        return total
-    states = cp.fft.ifft2(lagged[live] * half[live], axes=(-2, -1))
-    states /= cp.sqrt(cp.sum(cp.abs(states) ** 2, axis=(1, 2)) * area)[:, None, None]
+def _observe(cp, observable, batch, rows, total):
+    states = cp.fft.ifft2(batch.lagged[rows] * batch.half[rows], axes=(-2, -1))
+    states /= cp.sqrt(cp.sum(cp.abs(states) ** 2, axis=(1, 2)) * batch.area)[:, None, None]
     if observable is density_observable:
         value = cp.sum(cp.abs(states) ** 2, axis=0)
         return value if total is None else total + value
-    indices = cp.asnumpy(cp.flatnonzero(live))
-    batch_tilts = None
+    full = isinstance(rows, slice)
+    tilts = batch.device_tilts
     if hasattr(observable, "prepare_batch") or hasattr(observable, "sum_batch"):
-        batch_tilts = tilts[live]
-    if hasattr(observable, "prepare_batch"):
-        return observable.prepare_batch(states, batch_tilts, total)
-    if hasattr(observable, "sum_batch"):
+        # A callback can keep or mutate the copy formerly made by boolean indexing.
+        batch_tilts = tilts.copy() if full else tilts[rows]
+        if hasattr(observable, "prepare_batch"):
+            return observable.prepare_batch(states, batch_tilts, total)
         value = observable.sum_batch(states, batch_tilts)
         return value if total is None else total + value
+    indices = range(batch.live_count) if full else cp.asnumpy(rows)
     for b, state in zip(indices, states, strict=True):
         value = observable(state, tilts[b])
         if not isinstance(value, cp.ndarray):
@@ -264,8 +263,6 @@ def potential_phase(cp, solver, step_ang):
 
 def initial_states(sampled, weights, rngs):
     """Entry component of each electron, drawn at its stream's first address."""
-    from ._axial_cuda_jumps import _choose
-
     cp = __import__("cupy")
     if sampled.shape[0] == 1:
         # A one-component categorical draw is always index zero; reserve
@@ -273,25 +270,26 @@ def initial_states(sampled, weights, rngs):
         for rng in rngs:
             rng.counter = 1
         return cp.broadcast_to(sampled[0], (len(rngs), *sampled.shape[1:])).copy()
-    return cp.stack([sampled[_choose(rng, weights)] for rng in rngs])
+    from ._axial_cuda_jumps import choose_each
+
+    return sampled[choose_each(rngs, weights)]
 
 
 def record_batch(cp, batch, steps, step_ang, phase, observable, sums, alive, history, jumps, sinks):
     """Advance one admitted batch through every depth, adding raw sums in place."""
+    # Rows can leave but never rejoin. Reuse one ordered gather until a loss.
+    count = batch.live.size
+    rows = slice(None)
     for index, target in enumerate(steps):
         batch.advance(target, step_ang, phase, jumps, sinks)
         _record_jumps(history, index, batch.jumps)
-        sums[index] = _observe(
-            cp,
-            observable,
-            batch.lagged,
-            batch.half,
-            batch.live,
-            batch.device_tilts,
-            batch.area,
-            sums[index],
-        )
-        alive[index] += int(batch.live.sum())
+        if not batch.live_count:
+            continue
+        if batch.live_count != count:
+            count = batch.live_count
+            rows = cp.flatnonzero(batch.live)
+        sums[index] = _observe(cp, observable, batch, rows, sums[index])
+        alive[index] += count
 
 
 class _StepGraphs:
@@ -364,12 +362,13 @@ class _Batch:
         self.tilts = list(tilts)
         self.device_tilts = cp.asarray(np.asarray(self.tilts, dtype=float).reshape(size, 2))
         self.live = cp.ones(size, dtype=bool)
+        self.live_count = size
         if hook is not None:
             for b in range(size):
                 kept = _hook(cp, hook, self.ids[b], phi[b], self.tilts[b], self.area)
                 self.live[b] = kept is not None
+                self.live_count -= int(kept is None)
                 phi[b] = 0 if kept is None else kept
-        self.live_count = int(self.live.sum())
         self.absorbed = size - self.live_count
         self.absorbed_after_entry = 0
         if len(set(self.tilts)) == 1:
@@ -377,7 +376,9 @@ class _Batch:
         else:
             self.half = cp.stack([device._half_kinetic(t, step) for t in self.tilts])
         self.full = self.half**2
-        self.thresholds = cp.stack([rng.random() for rng in self.rngs])
+        from ._axial_cuda_rng import random_each
+
+        self.thresholds = random_each(self.rngs)
         self.lagged = cp.fft.fft2(phi, axes=(-2, -1)) * self.half.conj()
 
     def advance(self, target, step_ang, phase, jumps, sinks):

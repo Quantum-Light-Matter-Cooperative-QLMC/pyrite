@@ -127,10 +127,13 @@ def _resonance_eV():
 # --------------------------------------------------------------------------
 
 
-def test_prepare_stages_zeroed_buffers_on_the_requested_grid():
-    st = _prepare_spectrum(_request())
+@pytest.mark.parametrize("components", [False, True])
+def test_prepare_stages_zeroed_buffers_on_the_requested_grid(components):
+    st = _prepare_spectrum(_request(components=components))
 
-    for buf in (st.spec, st.spec_pxr, st.spec_cbs):
+    if not components:
+        assert st.spec_pxr is st.spec_cbs is None
+    for buf in (st.spec, st.spec_pxr, st.spec_cbs) if components else (st.spec,):
         assert buf.shape == (E_GRID.size,)
         assert not buf.any(), "accumulation must start from zero"
     assert st.Ne == 2

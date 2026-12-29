@@ -43,6 +43,10 @@ def _interp_row(table, row, upper_idx, fraction, below, above, n_samples):
         return table[row_offset]
     if above:
         return table[row_offset + n_samples - U32_ONE]
+    if n_samples == U32_ONE:
+        # Keep the packed interpolation's signed zero at an interior knot.
+        value = table[row_offset]
+        return value + fraction * (value - value)
     lower_value = table[row_offset + upper_idx - U32_ONE]
     return lower_value + fraction * (table[row_offset + upper_idx] - lower_value)
 
@@ -242,6 +246,7 @@ def _coherent_prologue_kernel(
     n_reflections,
     n_elements,
     n_samples,
+    u_width,
 ):
     # g-major fixed order: pair_index = reflection*n_segments + segment.  The reduction kernel then
     # reads each g row contiguously while its threads stride over segments.
@@ -344,8 +349,8 @@ def _coherent_prologue_kernel(
     row = table_row[reflection]
     chi_re = _interp_row(chi_re_tab, row, upper_idx, fraction, below, above, n_samples)
     chi_im = _interp_row(chi_im_tab, row, upper_idx, fraction, below, above, n_samples)
-    u_re = _interp_row(u_re_tab, row, upper_idx, fraction, below, above, n_samples)
-    u_im = _interp_row(u_im_tab, row, upper_idx, fraction, below, above, n_samples)
+    u_re = _interp_row(u_re_tab, row, upper_idx, fraction, below, above, u_width)
+    u_im = _interp_row(u_im_tab, row, upper_idx, fraction, below, above, u_width)
     mu = _interp_elemental_mu(
         log_mu_tab, upper_idx, log_fraction, below, above, n_elements, n_samples
     )
@@ -531,6 +536,16 @@ def _prologue_formation_paths(L_start, L_end, layer_mu, n_segments, use_medium):
     return use_formation, layer_mu, np.uint32(layer_count)
 
 
+def _potential_width(n_tab, chi_re, chi_im, u_re, u_im):
+    """Infer the stride from reflection rows, independent of mosaic multiplicity."""
+    n_rows, extra = divmod(chi_re.size, n_tab)
+    if extra or not n_rows or chi_im.size != chi_re.size:
+        raise ValueError("both chi tables must contain complete reflection rows")
+    if u_re.size != u_im.size or u_re.size not in (n_rows, chi_re.size):
+        raise ValueError("both U tables must have one value per reflection or use the chi grid")
+    return 1 if u_re.size == n_rows else n_tab
+
+
 def run_coherent_prologue_kernel(
     v_flat,
     denom,
@@ -612,7 +627,8 @@ def run_coherent_prologue_kernel(
 
     ``table_row[g]`` names the coupling-table row g row reads, so mosaic
     orientations share their reflection's tables; omitted, row ``g`` reads
-    table row ``g``.
+    table row ``g``. Both potential tables may supply just one value
+    per reflection. Fully tabulated potentials keep the ordinary interpolation.
     Validation: line-reflection-coupling-tables
 
     Exact recoil takes the per-segment ``inverse_energy = hbar c / E``
@@ -635,6 +651,7 @@ def run_coherent_prologue_kernel(
     n_segments = int(denom.size)
     if n_g <= 0 or n_tab < 2:
         raise ValueError("coherent prologue requires at least one g row and two tabulation points")
+    u_width = _potential_width(n_tab, chi_re_tab, chi_im_tab, u_re_tab, u_im_tab)
     n_pairs = n_g * n_segments
     if table_row is None:
         table_row = xp.arange(n_g, dtype=xp.uint32)
@@ -781,6 +798,7 @@ def run_coherent_prologue_kernel(
             np.uint32(n_g),
             np.uint32(n_mu),
             np.uint32(n_tab),
+            np.uint32(u_width),
         ),
     )
     return line_data

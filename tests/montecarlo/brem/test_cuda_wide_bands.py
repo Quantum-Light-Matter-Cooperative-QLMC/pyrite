@@ -80,10 +80,14 @@ def _cells(grid):
 @pytest.mark.hardware
 @_CUDA_OR_HIP
 @pytest.mark.parametrize("grid", ["library", "linear", "duplicate"])
-def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
+@pytest.mark.parametrize("route", [pytest.param("spectrum", marks=pytest.mark.slow), "band"])
+def test_shared_bracket_preserves_scalar_bits_on_gpu(grid, route):
     from pyrite.montecarlo._cupy_jit import jit
-    from pyrite.montecarlo.spectrum.brem_band_jit import _bremslib_scaled_pair
-    from pyrite.montecarlo.spectrum.brem_jit_kernel import _bremslib_scaled_scalar
+    from pyrite.montecarlo.spectrum import brem_band_jit, brem_jit_kernel
+    from pyrite.montecarlo.spectrum._brem_interpolate_jit import _bremslib_scaled_scalar
+
+    module = brem_jit_kernel if route == "spectrum" else brem_band_jit
+    pair = module._bremslib_scaled_pair
 
     @jit.rawkernel()
     def evaluate(nominal, reduced, tops, mix, lower, upper, expected, actual):
@@ -94,9 +98,7 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
             a = _bremslib_scaled_scalar(x, tops[0], row, lower, nominal)
             b = _bremslib_scaled_scalar(x, tops[1], row, upper, nominal)
             expected[index] = a + mix[row] * (b - a)
-            actual[index] = _bremslib_scaled_pair(
-                x, tops[0], tops[1], row, lower, upper, nominal, mix[row], nominal
-            )
+            actual[index] = pair(x, tops[0], tops[1], row, lower, upper, nominal, mix[row], nominal)
 
     cp = BACKEND.xp
     data = tuple(cp.asarray(x) for x in _cells(grid))
@@ -114,7 +116,8 @@ def test_shared_bracket_preserves_scalar_bits_on_gpu(grid):
 def test_interval_lookup_preserves_shared_bracket_bits_on_gpu(grid):
     """#1888 B14 revisit: the bucket lookup must return the search's bracket."""
     from pyrite.montecarlo._cupy_jit import jit
-    from pyrite.montecarlo.spectrum.brem_band_jit import _interval_lut, _scaled_pair
+    from pyrite.montecarlo.spectrum._brem_interpolate_jit import _scaled_pair
+    from pyrite.montecarlo.spectrum.brem_band_jit import _interval_lut
 
     search, lookup = _scaled_pair(False), _scaled_pair(True)
 

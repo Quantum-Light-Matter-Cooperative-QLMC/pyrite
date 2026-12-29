@@ -366,9 +366,28 @@ def test_band_primary_value_of_a_one_row_call(monkeypatch, table, layered):
         assert values[0] == values[1]
 
 
-@pytest.mark.parametrize("tail", [0, 1, 300])
-def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
-    """Ending rows at the last weighted node keeps each row sum bitwise (#1567)."""
+@pytest.mark.parametrize(
+    "weights,span",
+    [
+        ([0.0, 0.0], [0, 0]),
+        ([0.0, -0.0, 1.0, 0.0], [2, 3]),
+        ([0.0, 1.0, 0.0, 2.0, 0.0], [1, 4]),
+        ([1.0, 2.0, 3.0], [0, 3]),
+    ],
+)
+def test_band_span_keeps_original_indices_and_interior_gaps(weights, span):
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _fused_band_launch
+
+    host = np.array(weights)
+    device = BACKEND.xp.asarray(host)
+    values, offsets = _fused_band_launch(device, host)
+    assert values is device
+    np.testing.assert_array_equal(BACKEND.to_cpu(offsets), np.array(span, dtype=np.uint32))
+
+
+@pytest.mark.parametrize("head,tail", [(0, 0), (3, 1), (3, 300), (257, 1), (255, 239)])
+def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, head, tail):
+    """Both ends can move without changing any lane sum, even across a wrap."""
     if BACKEND.name not in CUPY_BACKENDS or np.dtype(REAL) != np.dtype(np.float32):
         pytest.skip("fused band kernel is GPU FP32 only")
     from pyrite.montecarlo.spectrum import brem_band_jit
@@ -376,7 +395,7 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     segments = _segments(n=257, n_electrons=7)
     grid = np.geomspace(1000.0, 190000.0, 496)
     weights = np.gradient(grid)
-    weights[:3] = 0  # leading zeros stay inside the launched range
+    weights[:head] = 0
     weights[weights.size - tail :] = 0
     kwargs = dict(
         composition=[("C", 0.1)],
@@ -388,11 +407,11 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     )
     monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
     original = brem_band_jit.run_bremslib_band_kernel
-    ends = []
+    spans = []
 
     def launch(arguments, band_weights, row_electron, out, n_threads, *, full):
         values, offsets = band_weights
-        ends.append(int(offsets[-1]))
+        spans.append((int(offsets[0]), int(offsets[-1])))
         if full:
             offsets = brem_band_jit.xp.asarray([0, values.size], dtype=np.uint32)
         return original(arguments, (values, offsets), row_electron, out, n_threads)
@@ -404,7 +423,7 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
         brem_band_jit, "run_bremslib_band_kernel", lambda *a: launch(*a, full=False)
     )
     candidate = brem.mc_brem_spectrum(segments, grid, **kwargs)
-    assert set(ends) == {grid.size - tail}
+    assert set(spans) == {(head, grid.size - tail)}
     assert np.any(candidate)
     # Row sums are bitwise equal and the ordered route sums primaries in row order (#1621).
     np.testing.assert_array_equal(candidate, reference)

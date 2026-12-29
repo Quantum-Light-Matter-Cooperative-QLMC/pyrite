@@ -841,7 +841,9 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
         w_f,
         {"T_abs": T_abs, "A2": A2, "A2_pxr": A2_pxr, "A2_cbs": A2_cbs},
     )
-    electron = None if audit is None else st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
+    electron = None
+    if audit is not None and audit.get("n_electrons") is not None:
+        electron = st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
     keep = cxr_batched_keep(st, blk, T_abs, gm_idx, bt.N_g, xp=xp)
     if cxr_batch is not None:
         _queue_unit_lines(
@@ -895,6 +897,13 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
                 tgt += w[sl2] @ S
             del S  # Release this chunk before allocating the next line-shape matrix.
     _nsys_pop()
+
+
+def _prologue_potentials(real, imag):
+    """Pack only the physical rows, including single-reflection broadcasts."""
+    if real.strides[-1] == imag.strides[-1] == 0:
+        real, imag = real[:, 0], imag[:, 0]
+    return xp.ascontiguousarray(real).reshape(-1), xp.ascontiguousarray(imag).reshape(-1)
 
 
 def _accumulate_batched(st):
@@ -1013,8 +1022,7 @@ def _accumulate_batched(st):
         _coh_g_dot_ep = xp.ascontiguousarray(G_DOT_EP, dtype=REAL)
         _coh_chi_re = CHI_RE.reshape(-1)
         _coh_chi_im = CHI_IM.reshape(-1)
-        _coh_u_re = U_RE.reshape(-1)
-        _coh_u_im = U_IM.reshape(-1)
+        _coh_u_re, _coh_u_im = _prologue_potentials(U_RE, U_IM)
         # The in-medium prologue builds the sinc half-width per (segment, g)
         # from the in-medium denominator, so it cannot be hoisted per segment
         # the way a vacuum k = omega kernel would (``aw_seg`` stays unset).

@@ -143,6 +143,36 @@ def test_cuda_philox_published_vector_full_key_and_draw_partition():
     )
 
 
+def test_cuda_batched_entry_and_thresholds_use_the_same_draw_addresses():
+    cp = _cuda()
+    from pyrite.montecarlo.channeling._axial_cuda import initial_states
+    from pyrite.montecarlo.channeling._axial_cuda_jumps import _choose
+    from pyrite.montecarlo.channeling._axial_cuda_rng import ElectronRNG, random_each
+
+    # Partial second block, nonconsecutive electron ids and strided weights.
+    ids = range(5, 5 + 3 * 131, 3)
+    sampled = cp.arange(12).reshape(3, 2, 2).astype(cp.complex128)
+    weights = cp.asarray([0.25, 99.0, 0.0, 99.0, 0.75])[::2]
+    rngs = [ElectronRNG(17, i) for i in ids]
+    expected = [ElectronRNG(17, i) for i in ids]
+    chosen = [_choose(rng, weights) for rng in expected]
+    assert set(chosen) == {0, 2}
+    got = initial_states(sampled, weights, rngs)
+    cp.testing.assert_array_equal(got, sampled[cp.asarray(chosen)])
+    cp.testing.assert_array_equal(random_each(rngs), cp.stack([rng.random() for rng in expected]))
+    assert all(rng.counter == 2 for rng in rngs)
+
+    # Different offsets, both halves of a block and the last legal address.
+    for i, offset in enumerate((13, 2**33, 2**64 - 1)):
+        rngs[i].counter = expected[i].counter = offset
+    cp.testing.assert_array_equal(random_each(rngs), cp.stack([rng.random() for rng in expected]))
+    with pytest.raises(OverflowError, match="counter exhausted"):
+        random_each(rngs)
+    assert [rng.counter for rng in rngs] == [rng.counter for rng in expected]
+    with pytest.raises(ValueError, match="no positive weight"):
+        initial_states(sampled, cp.zeros(3), rngs[:2])
+
+
 def test_cuda_rejection_acceptance_handles_strided_real_weights():
     cp = _cuda()
     from pyrite.montecarlo.channeling._axial_cuda_jumps import _accepted

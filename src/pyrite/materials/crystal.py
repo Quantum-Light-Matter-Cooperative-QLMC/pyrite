@@ -1,23 +1,9 @@
 """
 materials.crystal
 
-General-purpose X-ray crystallography / diffraction primitives, shared by the
-Monte-Carlo pipeline (montecarlo, sweep, the detector forward models) and the
-Feranchuk-Spence analytic checks (src/pyrite/validation/feranchuk_spence.py). Nothing here is
-specific to the Feranchuk amplitude framework -- it is the reusable layer above
-materials.atomic:
-
-  * physical constants (hc, hbar c, alpha, m_e, r_e),
-  * lattice geometry: direct/reciprocal vectors, |g| for any crystal system,
-  * the catalog-backed crystal database (CIF -> CATALOG -> CRYSTALS),
-  * Debye-Waller, structure factor S(g), and the polarizability / crystal-
-    potential Fourier components chi_g (PXR) and U_g (CBS),
-  * the g=0 susceptibility chi_0 and the complex refractive index
-    n = sqrt(1 + chi_0) it defines,
-  * photoabsorption length from Henke f2, and the coherent+incoherent
-    scattering term that completes the narrow-beam attenuation coefficient,
-  * dominant_reflections (rank reflection families by |S| e^{-W} / g^2),
-  * _rotation_between and _orientation_R (shared crystal-cut rotations).
+X-ray crystallography for Monte Carlo, detector models and Feranchuk-Spence
+checks. Includes lattice geometry, crystal cuts, reflection ranking, structure
+factors, chi_g (PXR), U_g (CBS), refraction and narrow-beam attenuation.
 
 Units: energies eV, lengths Angstrom, angles radians.
 
@@ -645,15 +631,21 @@ def U_g(crystal, hkl, photon_E_eV, B_ang2=0.0, use_henke=False, *, bonding_charg
 
 
 def reflection_coupling_tables(
-    crystal, hkl_list, photon_E_eV, B_ang2=0.0, use_henke=False, xp=np, *, bonding_charge=True
+    crystal,
+    hkl_list,
+    photon_E_eV,
+    B_ang2=0.0,
+    use_henke=False,
+    xp=np,
+    *,
+    bonding_charge=True,
+    static_columns=False,
 ):
     """Tabulate :func:`chi_g` and ``U_g/m_e`` for several reflections at once.
 
-    ``chi_g`` is linear in the per-atom form factor
-    ``F_i(g, E) = f0_i(g) + f'_i(E) + i f''_i(E)`` (or ``f0_i(g)`` alone when
-    no anomalous correction applies), and ``f'``/``f''`` depend only on the
-    element and energy. ``U_g`` is the static potential and uses ``f0`` only.
-    Grouping the basis by element,
+    In ``F_i(g, E) = f0_i(g) + f'_i(E) + i f''_i(E)`` the anomalous
+    corrections to ``f0`` depend only on element and energy.
+    The static potential uses ``f0`` alone. Grouping the basis by element,
 
         S(g, E) = DWF(g) [c_g + sum_el P_el(g) (f'_el(E) + i f''_el(E))]
         acc(g)  = DWF(g)/g**2 a_g
@@ -662,11 +654,8 @@ def reflection_coupling_tables(
     ``c_g = sum_el P_el f0_el(g)`` and ``a_g = sum_el P_el (Z_el - f0_el(g))``.
     Then ``chi_g = -r_e lambda**2 S / (pi V_cell)`` and
     ``U_g/m_e = 4 pi e**2 acc / (V_cell m_e c**2)``, exactly as
-    :func:`chi_g`/:func:`U_g`. The anomalous tables are read once per element
-    for every reflection, and the per-energy arithmetic runs on ``xp`` (CuPy on
-    a GPU), in float64. Only summation order differs from the per-atom
-    functions, so results agree to float64 rounding; NaN outside the
-    Chantler range propagates the same way.
+    :func:`chi_g`/:func:`U_g`. Only summation order differs from the per-atom
+    functions. NaN outside the Chantler range propagates unchanged.
 
     Parameters
     ----------
@@ -681,19 +670,21 @@ def reflection_coupling_tables(
         callable mapping an integer hkl tuple to its projected factor.
         The latter must be Friedel-even for emission coupling tables.
     use_henke
-        Include anomalous corrections for every element (edge-prone elements
-        always carry them).
+        Include anomalous corrections for all elements. Edge-prone ones always carry them.
     xp
         Array module for the energy arithmetic.
     bonding_charge
         Add the measured bonding-charge correction ``dF`` to ``c_g`` and
         subtract it from ``a_g``, exactly as :func:`chi_g`/:func:`U_g`.
+    static_columns
+        Store each part of the energy-independent potential once per reflection.
 
     Returns
     -------
     chi_re, chi_im, u_re, u_im
         ``(N_hkl, N_E)`` float64 ``xp`` arrays: dimensionless ``chi_g`` and
-        dimensionless ``U_g/m_e``.
+        dimensionless ``U_g/m_e``. With ``static_columns=True``, the two
+        potential arrays have shape ``(N_hkl, 1)``.
 
     Validation: line-reflection-coupling-tables, bonding-charge-structure-factors
     """
@@ -708,11 +699,8 @@ def reflection_coupling_tables(
             dispersive[el] = (xp.asarray(fp), xp.asarray(fpp))
     chi_scale = -R_E_ANG * (HC_EV_ANG / E) ** 2 / (np.pi * info["V_cell"])
     u_scale = 4.0 * np.pi * E2_EV_ANG / info["V_cell"] / M_E_EV
-    # Per-reflection scalars on the host, then whole-table array operations:
-    # a row-by-row fill issued several device operations per reflection, the
-    # dominant selection cost at tens of thousands of reflections (#1200).
-    # Every element sees the row fill's operations in the same order, so the
-    # tables are bit-identical to it.
+    # Host scalars followed by whole-table operations avoid device launches
+    # per reflection while preserving each row's arithmetic order (#1200).
     n_hkl = len(hkl_list)
     dwf = np.empty(n_hkl)
     u_coef = np.empty(n_hkl)
@@ -742,11 +730,9 @@ def reflection_coupling_tables(
     s_im = xp.empty(shape, dtype=np.float64)
     s_re[...] = xp.asarray(c_parts[0])[:, None]
     s_im[...] = xp.asarray(c_parts[1])[:, None]
-    # Elements in basis order, as the per-row weights dict iterated them.
-    for el in dict.fromkeys(el for el, _ in basis):
-        if el not in dispersive:
-            continue
-        fp, fpp = (v[None, :] for v in dispersive[el])
+    # The dispersion tables were inserted in basis order, once per element.
+    for el, dispersion in dispersive.items():
+        fp, fpp = (v[None, :] for v in dispersion)
         w_re, w_im = (xp.asarray(v)[:, None] for v in w_parts[el])
         term = w_re * fp
         term -= w_im * fpp
@@ -760,15 +746,17 @@ def reflection_coupling_tables(
     for s in (s_re, s_im):
         s *= dwf_d
         s *= chi_scale[None, :]
-    u_tables = []
-    for part in a_parts:
-        u = xp.empty(shape, dtype=np.float64)
-        u[...] = xp.asarray(u_coef * part)[:, None]
-        u_tables.append(u)
-    return s_re, s_im, u_tables[0], u_tables[1]
+    # One transfer for both energy-independent columns. Keep dense callers'
+    # arrays writable (the emission convention negates the imaginary part).
+    u = xp.asarray(u_coef * a_parts)[:, :, None]
+    if static_columns:
+        return s_re, s_im, u[0], u[1]
+    return s_re, s_im, xp.broadcast_to(u[0], shape).copy(), xp.broadcast_to(u[1], shape).copy()
 
 
-def emission_coupling_tables(crystal, hkl_list, photon_E_eV, B_ang2=0.0, use_henke=False, xp=np):
+def emission_coupling_tables(
+    crystal, hkl_list, photon_E_eV, B_ang2=0.0, use_henke=False, xp=np, *, static_columns=False
+):
     """Couplings for the line resonant on ``g(hkl)``, in the kernels' phase convention.
 
     The line ``omega = v.g / (1 - n_hat.v)`` emits ``k = k0 - g`` from a
@@ -787,13 +775,14 @@ def emission_coupling_tables(crystal, hkl_list, photon_E_eV, B_ang2=0.0, use_hen
     With ``f'' = 0`` the returned tables equal :func:`reflection_coupling_tables`
     at ``+hkl`` exactly.
 
-    Returns ``(chi_re, chi_im, u_re, u_im)`` as :func:`reflection_coupling_tables`.
+    Returns ``(chi_re, chi_im, u_re, u_im)`` as :func:`reflection_coupling_tables`,
+    including the option ``static_columns=True`` to keep U at one column.
 
     Validation: line-energy-dispersion
     """
     mates = [-np.asarray(hkl, dtype=float) for hkl in hkl_list]
     chi_re, chi_im, u_re, u_im = reflection_coupling_tables(
-        crystal, mates, photon_E_eV, B_ang2, use_henke, xp=xp
+        crystal, mates, photon_E_eV, B_ang2, use_henke, xp=xp, static_columns=static_columns
     )
     # In-place negation is exact and keeps no second copy per table.
     xp.negative(chi_im, out=chi_im)
@@ -1007,6 +996,17 @@ def _reflection_geometry(hkl, basis):
     return vectors, np.linalg.norm(vectors, axis=1)
 
 
+def _axis_orders(info, g_max_invang):
+    """Primitive axis and largest positive order, or None for a full lattice."""
+    fiber = info.get("texture") == "fiber"
+    axis_hkl = info["texture_axis_hkl"] if fiber else info.get("reflection_axis_hkl")
+    if axis_hkl is None:
+        return None
+    axis = np.asarray(reduce_indices(axis_hkl), dtype=float)
+    _, spacing = reciprocal_g_vector(axis, info["lattice"])
+    return axis, int(np.floor(g_max_invang / spacing))
+
+
 def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, full_fiber=False):
     """Reflections with ``|g| <= g_max`` grouped as symmetry families.
 
@@ -1028,11 +1028,9 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, 
     """
     info = _crystal_registry()[crystal]
     B = _reciprocal_basis(info["lattice"])
-    fiber = info.get("texture") == "fiber"
-    axis_hkl = info["texture_axis_hkl"] if fiber else info.get("reflection_axis_hkl")
-    if axis_hkl is not None and not full_fiber:
-        axis = np.asarray(reduce_indices(axis_hkl), dtype=float)
-        count = int(np.floor(g_max_invang / np.linalg.norm(axis @ B)))
+    restricted = None if full_fiber else _axis_orders(info, g_max_invang)
+    if restricted is not None:
+        axis, count = restricted
         hkl = np.arange(-count, count + 1)[:, None] * axis
     else:
         a_vecs = _direct_lattice_vectors(info["lattice"])

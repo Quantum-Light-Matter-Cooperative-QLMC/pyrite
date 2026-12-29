@@ -16,18 +16,21 @@ import numpy as np
 
 from .._cupy_jit import jit
 from ._brem_band_batch import DEFAULT_BAND_ROWS
-from ._brem_primary_bands import _record_band_tile
-from .brem_jit_kernel import (
-    F32_1E3,
-    F32_MC2_EV,
+from ._brem_interpolate_jit import (
+    _LUT_BUCKETS,
     F32_ONE,
     F32_ZERO,
     U32_LAST_INNER_NODE,
     U32_ONE,
-    U32_RATIO_COUNT,
     U32_TWO,
     U32_ZERO,
     _bremslib_scaled_scalar,
+    _scaled_pair,
+)
+from ._brem_primary_bands import _record_band_tile
+from .brem_jit_kernel import (
+    F32_1E3,
+    F32_MC2_EV,
     _eedl_or_bh_weighted_scalar,
     _transmission_scalar,
 )
@@ -49,81 +52,6 @@ _ALL_BANDS = False
 _WARP_SIZE = np.uint32(32)
 _WARP_MASK = np.uint32(0xFFFFFFFF)
 _LAST_STRIDE = U32_ZERO
-# Exact 256-bucket bracket lookup on the packed source route, on HIP only
-# (#2054: 1.06-1.10x scoring over the shared search on the Radeon 8060S;
-# #1888: 0.85-1.01x on CUDA). ``_interval_lut`` declines grids where a bucket
-# holds more than one interior knot.
-_INTERVAL_LUT = False
-_LUT_BUCKETS = 256
-_F32_LUT_SCALE = np.float32(_LUT_BUCKETS)
-_U32_LUT_LAST = np.uint32(_LUT_BUCKETS - 1)
-
-
-def _scaled_pair_body(
-    reduced,
-    lower_top,
-    upper_top,
-    line_id,
-    lower_values,
-    upper_values,
-    nominal_ratio,
-    incident_mix,
-    interval_lut,
-):
-    """Blend incident rows with one exact bracket and shared ordinary fraction.
-
-    Both rows use the same nominal knots. Only their last upper edges differ;
-    keep those two tip fractions and the original interpolation order.
-    Validation: bremslib-angular-model
-    """
-    if _INTERVAL_LUT:
-        # Same comparison as the search; each bucket holds <= 1 interior knot.
-        bucket = np.uint32(reduced * _F32_LUT_SCALE)
-        if bucket > _U32_LUT_LAST:
-            bucket = _U32_LUT_LAST
-        lower = np.uint32(interval_lut[bucket])
-        if lower < U32_LAST_INNER_NODE and reduced >= nominal_ratio[lower + U32_ONE]:
-            lower += U32_ONE
-    else:
-        lower = U32_ZERO
-        last = U32_LAST_INNER_NODE
-        while lower < last:
-            middle = (lower + last) // U32_TWO
-            if reduced >= nominal_ratio[middle + U32_ONE]:
-                lower = middle + U32_ONE
-            else:
-                last = middle
-    lower_reduced_energy = nominal_ratio[lower]
-    upper_reduced_energy = nominal_ratio[lower + U32_ONE]
-    if lower == U32_LAST_INNER_NODE:
-        upper_reduced_energy = lower_top
-    fraction = (reduced - lower_reduced_energy) / (upper_reduced_energy - lower_reduced_energy)
-    if fraction < F32_ZERO:
-        fraction = F32_ZERO
-    elif fraction > F32_ONE:
-        fraction = F32_ONE
-    offset = line_id * U32_RATIO_COUNT + lower
-    a = lower_values[offset] + fraction * (lower_values[offset + U32_ONE] - lower_values[offset])
-    if lower == U32_LAST_INNER_NODE:
-        fraction = (reduced - lower_reduced_energy) / (upper_top - lower_reduced_energy)
-        if fraction < F32_ZERO:
-            fraction = F32_ZERO
-        elif fraction > F32_ONE:
-            fraction = F32_ONE
-    b = upper_values[offset] + fraction * (upper_values[offset + U32_ONE] - upper_values[offset])
-    return a + incident_mix * (b - a)
-
-
-@cache
-def _scaled_pair(interval_lut=False):
-    """Device pair interpolator with or without the exact bucket lookup."""
-    body = FunctionType(
-        _scaled_pair_body.__code__,
-        dict(_scaled_pair_body.__globals__, _INTERVAL_LUT=bool(interval_lut)),
-    )
-    return jit.rawkernel(device=True)(body)
-
-
 _bremslib_scaled_pair = _scaled_pair()
 
 
@@ -265,7 +193,13 @@ def _bremslib_band_template(
     for band_offset in range(band_count):
         band = jit.blockIdx.y + np.uint32(band_offset)
         spectrum_sum = _ACCUM_REAL(0.0)
-        energy_index = band_offsets[band] + thread_idx
+        first = band_offsets[band]
+        energy_index = first + thread_idx
+        if n_bands == U32_ONE and first != U32_ZERO:
+            # Skip the zero prefix without rotating the reduction tree.
+            # Blocks have a power-of-two lane count. Packed bands start
+            # each local sum at their own offset and keep the old mapping.
+            energy_index = first + ((thread_idx - first) & (n_threads - U32_ONE))
         while energy_index < band_offsets[band + 1]:
             photon_eV = energies_eV[energy_index]
             if _SORTED_NODES and row_bremslib_available > F32_ZERO:

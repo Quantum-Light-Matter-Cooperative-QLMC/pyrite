@@ -184,6 +184,30 @@ def test_cuda_vacuum_and_empty_batches(cp, rates, layers):
     assert all(bool((hit[key] == -1).all()) for key in ("layer", "channel", "element"))
 
 
+def test_cuda_repeated_energy_rows_preserve_individual_flights(cp):
+    rng = np.random.default_rng(331)
+    energies = np.tile([8048.0, 1840.0, np.nextafter(1840.0, np.inf), 1740.0], 64)
+    origins = np.zeros((energies.size, 3))
+    directions = np.zeros_like(origins)
+    directions[:, 2] = 1.0
+    uniforms = rng.random((energies.size, 2))
+    a = [("Si", 0.05), ("C", 0.025)]
+    layers = [
+        (i * 40000.0, (i + 1) * 40000.0, composition)
+        for i, composition in enumerate([a, [], list(reversed(a)), a])
+    ]
+    whole = _compare(cp, origins, directions, energies, uniforms, layers)
+    # Small batches read the uncompressed tables through the same kernel.
+    dense = [
+        scene_first_interactions_cuda(origins[s], directions[s], energies[s], uniforms[s], layers)
+        for s in np.split(np.arange(energies.size), 4)
+    ]
+    for key in whole:
+        np.testing.assert_array_equal(
+            cp.asnumpy(whole[key]), np.concatenate([cp.asnumpy(batch[key]) for batch in dense])
+        )
+
+
 def test_cuda_epdl_oriented_boxes_and_batch_invariance(cp):
     rng = np.random.default_rng(341_700)
     n = 513
