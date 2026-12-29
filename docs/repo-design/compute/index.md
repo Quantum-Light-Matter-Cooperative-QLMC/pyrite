@@ -45,5 +45,8 @@ cpu-sine-vectorization
 cpu-fast-math
 ```
 
+The CPU algorithm audit in {source}`checks/cpu_algorithms/README.md` separates
+work that preserved scientific outputs from experimental fast-mode scoring.
+
 Earlier optimization rounds and paired phase-retention measurements remain in
 [Design and measurement history](../history.md).
