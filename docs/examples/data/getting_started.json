@@ -1,9 +1,9 @@
 {
   "schema": "pyrite.tutorial.v1",
   "source_sha256": "309a800502fcc80ff37dfe5e87233bd6bcf0edb7c178b5a7e94b08bb91b4bf39",
-  "pyrite_version": "0.21.0",
-  "python_version": "3.14.4",
-  "git_revision": "12839a3d9572db450fd84889da0625715f05fc42",
+  "pyrite_version": "0.43.0",
+  "python_version": "3.13.18",
+  "git_revision": "aba5ca868e98064f34153e18e53a9189c113171c",
   "output": {
     "command": [
       "pyrite",
@@ -22,12 +22,12 @@
       "ok": true,
       "payload": {
         "checkpoints": [
-          "<workspace>/pyrite-output/checkpoints/hopg@quickstart-cdf8eed9af74"
+          "<workspace>/pyrite-output/checkpoints/hopg@quickstart-7df8d05a5828"
         ],
         "completed_materials": [
           "hopg"
         ],
-        "elapsed_seconds": 35.541244077999636,
+        "elapsed_seconds": 15.397883876983542,
         "failed_materials": [],
         "material_errors": {},
         "operation": "run",
@@ -39,6 +39,6 @@
       "schema": "cxr.operation-summary",
       "schema_version": 1
     },
-    "display_text": "  hopg@quickstart-cdf8eed9af74          0.6 MB       1 records  quickstart\n"
+    "display_text": "CHECKPOINT                    SIZE     RECORDS  PROFILE\nhopg@quickstart-7df8d05a5828  11.6 MB  1        quickstart\n"
   }
 }

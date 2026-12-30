@@ -36,6 +36,28 @@ def test_getting_started_is_a_single_top_level_page() -> None:
     assert (DOCS / "notebooks/index.md").is_file()  # #758 owns the notebooks.
 
 
+def test_cpu_example_reaches_saved_results_before_optional_acceleration() -> None:
+    guide = (DOCS / "guides/getting-started.md").read_text()
+    commands = re.findall(r"```bash\n(.*?)```", guide, re.DOTALL)
+    steps = "\n".join(commands)
+    first_run = [
+        "pyrite tables fetch",
+        "pyrite tables verify",
+        "pyrite run quickstart",
+        "pyrite checkpoint list",
+        "pyrite app analysis launch hopg",
+    ]
+    positions = [steps.index(command) for command in first_run]
+    assert positions == sorted(positions)
+    for extra in ("[ferrite]", "[nvidia,apps]"):
+        assert positions[-1] < steps.index(extra)
+    assert "working-with-results.md#plot-one-saved-case" in guide
+    assert "troubleshooting.md#missing-reference-tables" in guide
+    saved = (DOCS / "guides/working-with-results.md").read_text()
+    assert "pyrite checkpoint list -o json" in saved
+    assert not re.search(r"hopg@quickstart-[a-f0-9]{12}", saved)
+
+
 def test_installation_guide_lists_extras_that_add_dependencies() -> None:
     manifest = tomllib.loads((DOCS.parent / "pyproject.toml").read_text(encoding="utf-8"))
     extras = manifest["project"]["optional-dependencies"]

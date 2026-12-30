@@ -1,9 +1,12 @@
 # Python scene recipes
 
-Use Python to construct a scene, run a simulation in memory, and inspect its
-spectra. For named profiles, resumable checkpoints, or distributed runs, use
-[`pyrite run`](../guides/running-on-a-cluster.md) instead. The complete object and field
-reference is in the [supported Python API](python-api/index.md).
+Use these recipes to run a simulation in memory and inspect its spectra.
+For a guided example with plots, see
+[Your first X-ray spectrum](../notebooks/fundamentals/01-first-spectrum.ipynb).
+For exact signatures and defaults, see the [Python API](python-api/index.md).
+
+To save and resume named profiles, [run the CLI quickstart](../guides/getting-started.md#run-the-quickstart-profile).
+To read an existing checkpoint, [plot a saved case](../guides/working-with-results.md#plot-one-saved-case).
 
 ## Choose physical-input imports
 
@@ -22,8 +25,12 @@ root and implementation imports, with the same units and defaults.
 
 ## Run one scene in memory
 
-Build a beam, target, and detector with explicit units. `simulate` accepts
-these components or a configured `Scene`.
+Install `pyrite-mc` in your [Python environment](../guides/getting-started.md#install-pyrite-on-cpu)
+and [fetch the reference data](../guides/getting-started.md#fetch-reference-data) once.
+Build a beam, target and detector with explicit units. `simulate` accepts
+these components or a configured `Scene`. This small run uses fixed
+sampling for inspection. Check [convergence](../notebooks/designing/07-sampling-convergence-performance.ipynb)
+before using the spectra quantitatively.
 
 ```python
 import pyrite as pr
@@ -54,7 +61,14 @@ result = pr.simulate(
         radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=4)),
     ),
 )
+cxr = result.cxr.incoherent
+print(cxr.photon_energy_eV.shape, cxr.density.shape)
 ```
+
+Expect two matching one-dimensional shapes. Each photon energy has one
+source-density value. A `CxrGridTruncationWarning` reports an upper bound
+on yield beyond the [line grid ceiling](../validation/beam-transport/line-grid-emission-ceiling.md).
+Review that bound against the accuracy you need.
 
 Beam energy is in **keV**, target thickness in **Å**, lateral dimensions in
 **mm**, and scene angles in **degrees**. `Beam` needs both transverse and
@@ -76,10 +90,9 @@ Scalar-detector source density is **photons/(incident electron · eV · sr)**,
 without detector response or acceptance weighting.
 
 ```python
-cxr = result.cxr.incoherent
-continuum = result.brem
 from pyrite.units import Q_
 
+continuum = result.brem
 accepted = result.accepted_spectra(assume_uniform=True)
 flux = accepted["cxr"].rate(current=Q_(20, "nA")).to_energy("keV")
 flux_table = flux.to_dataframe()  # native CXR grid, photons/(s keV)

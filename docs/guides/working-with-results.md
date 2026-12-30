@@ -1,51 +1,58 @@
 # Working with results
 
-For an editable introduction to source-spectrum components, integrated yields
-and photon rates, use [Understanding results](../notebooks/fundamentals/02-understanding-results.ipynb).
-This guide instead works with an existing **saved checkpoint**, not an
-in-memory `Result`.
-For a self-contained Python example that creates and resumes a checkpoint,
-see [Persisted parameter studies](../notebooks/designing/18-persisted-parameter-studies.ipynb).
+Open a **saved checkpoint**, plot its X-ray spectra and compare the
+radiation components in a fixed energy band. Reading the checkpoint
+does not rerun electron transport.
 
-Reopen the saved [quickstart run](getting-started.md), separate its radiation
-components, and integrate a fixed photon-energy band. Loading and plotting a
-checkpoint does not rerun electron transport.
+If you already have a Python `Result` in memory, follow
+[Understanding simulation results](../notebooks/fundamentals/02-understanding-results.ipynb).
+To create and resume checkpoints from Python, use
+[Persisted parameter studies](../notebooks/designing/18-persisted-parameter-studies.ipynb).
 
 ## Plot one saved case
 
-Install `pyrite-mc[plots]`. If you have not run the quickstart, first
-[fetch its reference tables](getting-started.md#fetch-reference-data)
-and create the checkpoint:
+Start with the [CPU quickstart](getting-started.md#run-the-quickstart-profile).
+To work entirely in the viewer, [open the saved dataset](#explore-and-export-interactively).
+For Python, use an environment with `pyrite-mc[plots]` or `pyrite-mc[apps]`
+installed. A standalone `uv tool` installation only supplies the command
+to your shell. See the [pip instructions](getting-started.md#install-pyrite-on-cpu)
+to set up a Python environment.
+
+In the quickstart terminal, find the path to the saved case.
 
 ```bash
-pyrite run quickstart
-pyrite checkpoint list
+pyrite checkpoint list -o json
 ```
 
-Download {download}`working_with_results.py <../examples/working_with_results.py>`
-and pass the checkpoint directory printed by the run. For the bundled inputs:
+In `payload.checkpoints`, locate the entry whose `label` starts with
+`hopg@quickstart-`. Look for `readable` set to `true` and `record_count` equal
+to `1`. If the list is empty, [check the workspace](troubleshooting.md#analysis-cannot-find-output).
 
-<!-- verify: skip (external shell tools or downloadable Python example) -->
+Download {download}`working_with_results.py <../examples/working_with_results.py>`.
+From the folder containing that file, run the following command, replacing
+`CHECKPOINT_PATH` with the full `path` from the entry. Keep the quotes around
+the directory name.
+
+<!-- verify: skip (downloadable script and a path chosen by the user) -->
 ```bash
-python working_with_results.py pyrite-output/checkpoints/hopg@quickstart-cdf8eed9af74
+python working_with_results.py "CHECKPOINT_PATH"
 ```
 
-A changed profile or catalog can produce a different stem: use your listed
-quickstart directory. The script expects its single saved case: 30 keV electrons,
-a 2 µm HOPG target, 45° polar tilt and 90° observation angle. These are campaign
-checkpoint records, distinct from the in-memory `Result` returned by `simulate`.
-The loading and reduction functions below are supported **advanced-stable** APIs.
+The script expects one saved case. The bundled example uses **30 keV**
+electrons, a **2 µm** HOPG target, **45°** tilt and a **90°** observation
+angle.
 
-```{literalinclude} ../examples/working_with_results.py
-:language: python
-:start-after: tutorial-start
-:end-before: tutorial-end
-```
+## Read the plot
+
+The left panel shows the three source spectra. The right panel compares
+two yields in the shaded energy band. This example uses a checkpoint
+from **PyRITE 0.21.0** with seed **1** and **600** sampled histories.
+Your version and adaptive stopping point can change the curves.
 
 ```{eval-rst}
 .. plot::
    :alt: Three saved HOPG source components and a comparison of their PXR/CBS and characteristic yields in the 100 to 1000 eV band.
-   :caption: Actual quickstart checkpoint output. Grey shading marks the integrated band. The bar chart excludes bremsstrahlung; all curves retain their native saved grids.
+   :caption: Saved HOPG quickstart case from PyRITE 0.21.0. Each spectrum retains its own grid. The bar chart excludes bremsstrahlung.
 
    from _tutorials import working_with_results
    working_with_results()
@@ -66,8 +73,7 @@ checkpoint's `scale` and `source_current_na` support explicit flux conversion;
 [detector-response recipes](../reference/python-scene-recipes.md#apply-detector-response-explicitly)
 cover response folding.
 
-The saved quickstart used seed 1 and stopped after 600 sampled histories under
-its adaptive policy. That stopping decision does not establish convergence of
+The adaptive stopping decision alone cannot establish convergence of
 every spectral bin or the carbon-line integral. Check sampling, grid and
 reflection convergence before quantitative use; consult the
 [model capability matrix](../physics/capabilities.md) and
@@ -76,6 +82,18 @@ reflection convergence before quantitative use; consult the
 retain resolved inputs, adaptive diagnostics, dataset identity and input-file
 hashes. Normal documentation builds plot those arrays without simulation or
 table downloads.
+
+## Inspect the Python script
+
+The script passes the dataset name and its parent directory to
+[`load_checkpoint`](../reference/python-api/storage.md#component-checkpoints).
+The loading and reduction functions below are **advanced-stable** APIs.
+
+```{literalinclude} ../examples/working_with_results.py
+:language: python
+:start-after: tutorial-start
+:end-before: tutorial-end
+```
 
 (checkpoint-layout-and-identity)=
 (analyze-or-export)=

@@ -1,20 +1,20 @@
 # Getting started
 
-Install PyRITE, run one CPU simulation, and open its saved spectrum.
-You need Python **3.13 or newer**. Choose [uv](https://docs.astral.sh/uv/)
-for an isolated command-line tool or pip for a Python environment you can
-also use for scripts and notebooks. If you already have an active environment,
-run only the pip install command.
+Run one CPU simulation of highly oriented pyrolytic graphite (HOPG) and
+find its saved spectrum. You need Python **3.13 or newer** and an internet
+connection for setup. No GPU is required.
+
+For a Python script, [run one scene in memory](../reference/python-scene-recipes.md#run-one-scene-in-memory).
+For other hardware, see [Ferrite](#add-ferrite-cpu-acceleration) or
+[GPU support and other extras](#add-gpu-support-or-other-extras).
 
 (install-and-fetch-reference-data)=
 
 ## Install PyRITE on CPU
 
-The base `pyrite-mc` install includes CPU simulation, physical units and the
-[terminal editor](configuration-terminal.md). Run `pyrite tui quickstart` to
-explore a profile before downloading data. The commands below add `apps` for
-the interactive spectrum viewer. Use `pyrite-mc` in place of `pyrite-mc[apps]`
-if you only need the library and CLI.
+Choose **uv** for a standalone command or **pip** to use the same installation
+for commands, Python scripts and notebooks. Both examples include the optional
+analysis viewer. For the CLI alone, replace `pyrite-mc[apps]` with `pyrite-mc`.
 
 ::::{tab-set}
 :sync-group: installer
@@ -23,18 +23,24 @@ if you only need the library and CLI.
 :sync: uv
 :selected:
 
+With [uv](https://docs.astral.sh/uv/) installed, run
+
 <!-- verify: skip (external installer; creates a user environment) -->
 ```bash
 uv tool install "pyrite-mc[apps]"
-uv tool update-shell
 ```
+
+If the shell cannot find `pyrite`, run `uv tool update-shell` and open a
+new terminal. The tool has its own Python environment. Choose the pip tab
+if you also need `import pyrite` in your project.
 
 :::
 
 :::{tab-item} pip
 :sync: pip
 
-Use a Python 3.13+ interpreter:
+In an active Python environment, run only the last command. To start a new
+environment in bash or zsh, run all three.
 
 <!-- verify: skip (external installer; creates a user environment) -->
 ```bash
@@ -43,11 +49,127 @@ source .venv/bin/activate
 python -m pip install "pyrite-mc[apps]"
 ```
 
+In Windows PowerShell, replace the activation line with
+`.\.venv\Scripts\Activate.ps1`.
+
 :::
 ::::
 
-These activation commands are for bash/zsh on Linux or macOS. In Windows
-PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
+## Fetch reference data
+
+```bash
+pyrite --version
+pyrite tables fetch
+pyrite tables verify
+```
+
+The first fetch downloads pinned reference data. Later runs reuse verified
+files across projects. `pyrite tables verify` checks the required inputs
+and reports missing or damaged files. If it fails, follow the reported fix
+or see [missing tables](troubleshooting.md#missing-reference-tables).
+For offline installation, use [local archives](../repo-design/cli/cli-reference-tables.md#pyrite-tables-fetch).
+
+## Run the quickstart profile
+
+Create a **results** directory and preview the profile before you run it.
+Keep this terminal open to inspect the output.
+
+::::{tab-set}
+:sync-group: shell
+
+:::{tab-item} bash or zsh
+:sync: posix
+:selected:
+
+```bash
+mkdir -p pyrite-demo
+cd pyrite-demo
+export PYRITE_HOME="$PWD"
+pyrite profile show quickstart
+PYRITE_MC_BACKEND=cpu pyrite run quickstart
+```
+
+:::
+
+:::{tab-item} PowerShell
+:sync: powershell
+
+```powershell
+New-Item -ItemType Directory -Force pyrite-demo
+Set-Location pyrite-demo
+$env:PYRITE_HOME = $PWD.Path
+pyrite profile show quickstart
+$env:PYRITE_MC_BACKEND = "cpu"
+pyrite run quickstart
+```
+
+:::
+::::
+
+The profile sends **30 keV** electrons through **2 µm** (20,000 Å) of HOPG
+at **45°** tilt, with a scalar detector at **90°** to the beam. It estimates
+[crystal lines](../physics/radiation-physics/coherent-radiation.md),
+characteristic radiation and bremsstrahlung with adaptive sampling.
+The first run can take longer while PyRITE compiles CPU kernels.
+
+`PYRITE_HOME` selects the output workspace. The shared input directory is
+separate (`PYRITE_DATA_DIR`). To check either location, run `pyrite config paths`.
+See [catalogs and workspaces](../reference/catalogs-and-workspaces.md#files-pyrite-writes)
+for the defaults.
+
+## Locate and inspect the result
+
+```bash
+pyrite checkpoint list
+```
+
+Look for **quickstart** in the profile column and **1** in the records column.
+This is the inventory from a completed CPU run.
+
+```{literalinclude} ../examples/data/getting_started.txt
+:language: text
+```
+
+The full name in the **CHECKPOINT** column identifies the dataset under `pyrite-output/checkpoints/`. The suffix
+and size can vary with inputs and software. Repeating the same command
+resumes a compatible run. If the list is empty,
+[check the output location](troubleshooting.md#analysis-cannot-find-output).
+
+With `apps` installed, open the viewer.
+
+```bash
+pyrite app analysis launch hopg
+```
+
+In **Checkpoint**, select the entry for **quickstart**. Open **Spectra**
+and compare the line and continuum components before applying detector
+response. To see a sample figure or plot your saved data in Python, follow
+[Working with results](working-with-results.md#plot-one-saved-case).
+
+The {download}`captured run metadata <../examples/data/getting_started.json>`
+and {download}`capture script <../examples/getting_started.py>` document the
+example. A completed run confirms the workflow. Before quantitative use,
+check [model limits](../physics/capabilities.md) and
+[validation status](../validation/status-summary.md).
+
+## Continue with Python
+
+The CLI saves a checkpoint. Use the [Python loader](../reference/python-api/storage.md#component-checkpoints)
+to reopen it. For a new in-memory calculation, follow
+[Your first X-ray spectrum](../notebooks/fundamentals/01-first-spectrum.ipynb).
+That notebook uses a different target thickness and geometry.
+
+(install-completion-optional)=
+(backend-setup-optional)=
+
+## Choose the next workflow
+
+- [Edit the quickstart in a terminal](configuration-terminal.md) with `pyrite tui quickstart`.
+- [Configure a campaign](configuration-cookbook.md) to change inputs or save a profile.
+- [Follow the simulation stages](../physics/how-pyrite-works.md) from beam to detector.
+- [Install shell completion](../repo-design/cli/cli-reference-config.md#pyrite-config-completion-install)
+  or [choose a compute backend](../repo-design/cli/cli-reference-config.md#pyrite-config-setup).
+- [Run on a cluster](running-on-a-cluster.md) for larger sweeps and GPU jobs.
 
 ## Add Ferrite CPU acceleration
 
@@ -57,7 +179,7 @@ Linux x86-64 (glibc 2.28+) and Windows x86-64. macOS arm64 wheels ship
 separately. On Apple silicon, use plain `pyrite-mc` with Python and Numba
 until the pinned release includes a `macosx_11_0_arm64` wheel.
 
-In a Python environment, install or upgrade with:
+To install or upgrade in a Python environment, run
 
 <!-- verify: skip (external installer; optional native CPU wheel) -->
 ```bash
@@ -84,7 +206,7 @@ using the same command and extras with `ferrite` omitted and `--force` added.
 ## Add GPU support or other extras
 
 For an NVIDIA GPU with a compatible driver, install the `nvidia` extra into
-the same environment. The combined requirement keeps the analysis app:
+the same environment. Include `apps` to keep the analysis viewer.
 
 ::::{tab-set}
 :sync-group: installer
@@ -129,88 +251,5 @@ Combine extras with commas in one set of brackets, for example
 
 GPU extras install the backend dependencies. See
 [backend setup](../repo-design/cli/cli-reference-config.md#pyrite-config-setup)
-to select a device. The quickstart below explicitly selects CPU.
-
-## Fetch reference data
-
-Keep the environment active, choose a workspace, and fetch PyRITE's pinned
-cross-section and atomic reference data:
-
-```bash
-mkdir -p pyrite-demo
-cd pyrite-demo
-export PYRITE_HOME="$PWD"
-pyrite --version
-pyrite tables fetch
-```
-
-Keep this shell for the remaining commands. The fetch verifies the downloads
-and installs them in the selected workspace. For offline archives or individual
-datasets, see the [tables reference](../repo-design/cli/cli-reference-tables.md).
-
-## Run the quickstart profile
-
-```bash
-pyrite profile show quickstart
-PYRITE_MC_BACKEND=cpu pyrite run quickstart
-```
-
-This runs **30 keV electrons through 2 µm (20,000 Å) of HOPG at 45° tilt**,
-with a scalar detector at **90°** to the beam. The profile scores incoherent
-PXR/CBS, characteristic radiation and bremsstrahlung. It resolves a line-energy
-grid automatically and uses adaptive sampling. Allow roughly a minute on CPU,
-plus first-use compilation; the captured run below took 36 seconds.
-
-## Locate and inspect the result
-
-```bash
-pyrite checkpoint list
-```
-
-Actual inventory from a completed CPU quickstart:
-
-```{literalinclude} ../examples/data/getting_started.txt
-:language: text
-```
-
-One record means the single profile case was saved. Its component files,
-including `line.h5`, `brem.h5` and `characteristic.h5`, are beneath
-`pyrite-output/checkpoints/<dataset>/` in your workspace. The dataset's identity
-suffix can vary with resolved inputs and software. Repeating the run resumes
-compatible saved cases. The {download}`captured output and run metadata <../examples/data/getting_started.json>`
-and {download}`capture script <../examples/getting_started.py>` make this example
-reviewable; the script reuses installed tables and isolates checkpoint writes.
-
-Open the saved spectra:
-
-```bash
-pyrite app analysis launch hopg
-```
-
-Select the **quickstart** dataset in the app's **Checkpoint** picker, then use
-**Spectra** to inspect the line and continuum components. The app reads saved
-output without rerunning transport. This is simulated emission, not measured
-data; display scaling and detector response affect the plotted observable.
-[Working with results](working-with-results.md) explains the plots, units and
-normalization.
-
-## Continue with Python
-
-For environment setup and a guided Python simulation, start with
-[Your first spectrum](../notebooks/fundamentals/01-first-spectrum.ipynb).
-The CLI quickstart writes a checkpoint. For an in-memory call from an existing
-Python session, use the [one-scene recipe](../reference/python-scene-recipes.md#run-one-scene-in-memory).
-
-(install-completion-optional)=
-(backend-setup-optional)=
-
-## Choose the next workflow
-
-- [How PyRITE works](../physics/how-pyrite-works.md): simulation stages and observables.
-- [Configure a campaign](configuration-cookbook.md): change inputs or the output home.
-- [Completion](../repo-design/cli/cli-reference-config.md#pyrite-config-completion-install) and [backend setup](../repo-design/cli/cli-reference-config.md#pyrite-config-setup): optional machine setup.
-- [Running on a cluster](running-on-a-cluster.md): larger sweeps and GPU jobs.
-
-A successful run demonstrates the workflow. Check the
-[capabilities and limitations](../physics/capabilities.md) and
-[validation status](../validation/status-summary.md) before quantitative use.
+to select a device. The quickstart above selects CPU. If you used PowerShell, run
+`Remove-Item Env:PYRITE_MC_BACKEND` in that shell before selecting a GPU.

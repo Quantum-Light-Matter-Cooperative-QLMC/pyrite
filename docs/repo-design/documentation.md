@@ -429,16 +429,21 @@ MPLCONFIGDIR=/tmp/pyrite-matplotlib PYRITE_MC_BACKEND=cpu \
   pixi run python docs/_tutorials.py --regenerate python_api_workflow
 ```
 
-The results tutorial loads an existing single-case quickstart checkpoint:
+The results tutorial loads an existing single-case quickstart checkpoint.
+Use `pyrite checkpoint list -o json` in the quickstart workspace. Replace
+`CHECKPOINT_PATH` below with the full `path` from the matching entry in
+`payload.checkpoints`.
 
 ```bash
-pixi run python docs/_tutorials.py --regenerate working_with_results \
-  --input pyrite-output/checkpoints/hopg@quickstart-cdf8eed9af74
+pixi run --locked python docs/_tutorials.py --regenerate working_with_results \
+  --input "CHECKPOINT_PATH"
 ```
 
-Use the stem reported by your run when its resolved inputs differ. This
-regeneration reads stored components and preserves their hashes and dataset
-identity; it does not run transport.
+This reads stored components and preserves their hashes and dataset identity
+without rerunning transport. Check the capture size before committing. Keep
+the displayed version and sampling notes in
+[Working with results](../guides/working-with-results.md#read-the-plot) aligned
+with the figure's own data, even when the CLI transcript is newer.
 
 Review source and JSON changes together. For a deterministic check in the same
 environment, regenerate twice and compare spectral arrays and resolved identity;

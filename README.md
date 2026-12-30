@@ -28,50 +28,55 @@ PyRITE is especially useful for investigating **tunable, crystal-based X-ray sou
 
 ## Why Python?
 
-Python makes simulation models **readable, accessible, and easy to modify or extend** when compared with simulations written in FORTRAN, C++, or other compiled languages. Its broad open-source ecosystem provides mature tools for numerical methods, data analysis, visualization, and reproducible research.
-
-While base Python is far slower than its compiled colleagues, it acts primarily as a more intelligible wrapper around libraries with similar performance to traditional compiled languages. **[Numba](https://numba.pydata.org/)** is used to JIT-compile performance-critical CPU algorithms directly to machine code (largely bypassing the slow Python interpreter), while **[CUDA](https://developer.nvidia.com/cuda/toolkit) and [CuPy](https://cupy.dev/)** allow us to write practical, high performance GPU acceleration code without rewriting large portions of PyRITE in C++. This combines a flexible research interface with highly optimized computational kernels, which are ideal given the [embarrassingly parallel](https://en.wikipedia.org/wiki/Embarrassingly_parallel) nature of Monte Carlo simulations.
-
-Altogether, this makes for a far more accessible software to the uninitiated (especially given the ever-increasing popularity of Python) while retaining the raw performance of traditional compiled transport codes such as geant4.
+Use Python to define a beam, target and detector, then inspect the simulated
+spectra alongside experimental data. [Numba](https://numba.pydata.org/) compiles
+performance-critical CPU routines. For larger calculations, see the
+[execution and acceleration guide](docs/computation/execution-and-acceleration.md)
+for supported GPU workloads and their limits.
 
 ## Try it in your browser
 
-The **[interactive results demo](https://pyrite.readthedocs.io/en/latest/demo/index.html)** lets you explore sample X-ray spectra and electron trajectories without installing Python or downloading any datasets. It's the easiest way to see what PyRITE produces.
+[Explore sample spectra and electron trajectories](https://pyrite.readthedocs.io/en/latest/demo/index.html)
+without installing PyRITE. The browser loads saved data and an interactive
+viewer. To follow a calculation from its inputs to the plotted result, start
+with [Your first X-ray spectrum](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/01-first-spectrum.html).
 
 ## Get started locally
 
-To install the command-line tool with [uv](https://docs.astral.sh/uv/):
+With Python **3.13 or newer**, choose one installation. For a standalone
+command with the analysis viewer, use [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv tool install pyrite-mc
+uv tool install "pyrite-mc[apps]"
 ```
 
-Download the reference data, then run the bundled quickstart example:
+For Python scripts and notebooks, install into your active environment.
+This also provides the `pyrite` command. The base `pyrite-mc` package
+suffices if you do not need the viewer or plotting.
+
+```bash
+python -m pip install "pyrite-mc[apps]"
+```
+
+Fetch and verify the shared reference data, run the bundled graphite
+example and check for one saved record.
 
 ```bash
 pyrite tables fetch
+pyrite tables verify
 pyrite run quickstart
+pyrite checkpoint list
 ```
 
-The reference data download is approximately **100 MB**. The quickstart is a small CPU simulation of X-ray emission from highly oriented pyrolytic graphite (HOPG); results are saved under `pyrite-output/`.
+The **quickstart** profile sends 30 keV electrons through highly oriented
+pyrolytic graphite (HOPG). Results go under `pyrite-output/checkpoints/`
+in the selected workspace. With `apps` installed, run
+`pyrite app analysis launch hopg` and select **quickstart** in **Checkpoint**.
 
-Every install includes the [terminal editor](docs/guides/configuration-terminal.md).
-Run `pyrite tui quickstart` to edit a profile and review a local run before starting it.
-
-To use PyRITE as a Python library instead, install it in your environment:
-
-```bash
-pip install pyrite-mc
-```
-
-Pint is included for physical quantity inputs through `pyrite.units`; numeric
-configuration and simulation storage retain their documented units.
-
-For prebuilt CPU acceleration on supported systems, install the optional
-[Ferrite extra](docs/guides/getting-started.md#add-ferrite-cpu-acceleration)
-and run `pyrite doctor` to see which routes are eligible.
-
-For selectable **uv/pip installation instructions**, GPU and other extras, and your first results, see the **[getting-started guide](https://pyrite.readthedocs.io/en/latest/guides/getting-started.html)**. For library usage, see the **[Python API guide](https://pyrite.readthedocs.io/en/latest/guides/python-api-workflow.html)**.
+- [Getting started](docs/guides/getting-started.md) covers environment setup, a CPU run in a new directory, [Ferrite](docs/guides/getting-started.md#add-ferrite-cpu-acceleration) and optional GPU support.
+- [Working with results](docs/guides/working-with-results.md) shows how to plot the saved case.
+- [Run a scene in Python](docs/reference/python-scene-recipes.md#run-one-scene-in-memory) to work directly with arrays. Use `pyrite.units` for Pint quantities or the documented numeric units.
+- [Edit a profile in the terminal](docs/guides/configuration-terminal.md) with `pyrite tui quickstart`. The terminal editor is part of the base installation.
 
 ## Research status and validation
 
