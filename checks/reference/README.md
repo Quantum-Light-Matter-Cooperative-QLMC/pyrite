@@ -16,3 +16,48 @@ has no visible caps and lies beyond the red curve. The two superposed Si
 markers near 73.5° use the midpoints of the two pairs of caps. Fig. 8
 also shows the overlap. These are approximate readings, not raw counts.
 See [the calibration and uncertainties](../../docs/research/physics/xray-cherenkov.md#reading-the-scans).
+
+## Knulst et al. (2001), Si L edge
+
+These are approximate numerical readings for research from
+[Appl. Phys. Lett. 79, 2999–3001](https://doi.org/10.1063/1.1415049)
+([author's university copy](https://pure.tue.nl/ws/portalfiles/portal/2384123/Metis192904.pdf)).
+The AIP copy used here has a cover sheet and SHA-256
+`63fc0ec631914531c5e2b5ac57a21fac00b30cb2bef2e9967dc4616406b1212b`.
+Downloads can differ in their stamps. Extract the native monochrome rasters
+with `pdfimages -f 2 -l 4 -png paper.pdf fig`. Pixel centres are zero-based
+from top left. The article is © 2001 American Institute of Physics. The
+[TU/e terms](https://pure.tue.nl/ws/portalfiles/portal/2384123/Metis192904.pdf#page=1)
+allow sharing the URL and restrict redistribution of the publication.
+No source image, PDF, raw experimental record or optical database is bundled.
+The repository's software license conveys no rights to those sources.
+
+- `knulst_2001_fig2b.csv` reads the centre lines of the four **calculated**
+  Mo/Si power reflectances on p. 3000 (904 × 677, lower panel). In order,
+  solid, dashed, dotted and dash-dot mean 88.5°, 80°, 74° and 70° from
+  the mirror **plane**. For pixel `(x,y)`, let `u = (x − 145.5)/755`.
+  The abscissa is `95 + 10u` eV and reflectance is `(602.5 + u − y)/360`.
+  Follow the dashes across intersections. The steep edge and unresolved
+  tails limit interpolation. Three pixels are 0.040 eV or 0.0083 in power.
+- `knulst_2001_fig4.csv` reads all background-subtracted **squares** on
+  p. 3001 (871 × 694). Upper panel 10°, lower 5° from the electron beam.
+  The horizontal scale decreases by 2° per setting, from x ≈ 175.5 at 80°
+  to 804 at 60°. Snap to those settings. For the zero-based setting index
+  `j`, subtract the marker's y from `312.5 − 0.15j` (10°) or
+  `627.5 − 0.15j` (5°) to allow for slight skew. Divide the difference and
+  the typical half-cap separation by 37.32 or 10.64 pixels respectively.
+  One plotted unit is 10⁻⁷ photons per beam electron. Two pixels correspond
+  to 0.054 or 0.19 units. Use cap midpoints at overlaps including the
+  below-axis point at 64° in the 5° scan. Bar statistics are unspecified.
+
+The `theory_1e7` column gives the **open circles** in those plotted units,
+before the authors' dashed rescaling. Where the circles disappear behind
+the squares a raster centre is ambiguous. For a consistent reading use
+the vector circles throughout from the same first series in
+[Knulst's thesis, Fig. 5.3, p. 82](https://pure.tue.nl/ws/files/2268067/200410462.pdf#page=93).
+In the panel labels (a) is 10°, (b) 5°, despite the reversed caption.
+Subtract its horizontal angle from 90°. Measure circle height above the
+zero line relative to the distance from zero to the frame top (8 or 25
+units). The replot's squares agree with the article to within two pixels.
+The later series in Fig. 5.8 uses different background processing and is
+excluded.
