@@ -47,6 +47,7 @@ NUMERICS_FIELD_OWNERS = MappingProxyType(
     {
         "cxr_chunk": KERNEL_TUNING,
         "brem_chunk": KERNEL_TUNING,
+        "math": KERNEL_TUNING,
         "transport_core": KERNEL_TUNING,
         "energy_model": NUMERICAL_APPROXIMATION,
         "max_dE_frac": NUMERICAL_APPROXIMATION,

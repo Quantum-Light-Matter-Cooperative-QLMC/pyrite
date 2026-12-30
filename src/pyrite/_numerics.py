@@ -604,6 +604,7 @@ FLAT_NUMERICS_FIELDS = {
     "transport_core": "execution",
     "cxr_chunk": "execution",
     "brem_chunk": "execution",
+    "math": "execution",
     "line_roulette": "variance_reduction",
     "cone_split": "variance_reduction",
     "absorption_pruning": "variance_reduction",
@@ -643,7 +644,9 @@ def _reject_removed_numerics_arguments[T: type](cls: T) -> T:
             )
         for name, replacement in _REMOVED_NUMERICS_ARGUMENTS.items():
             if name in kwargs:
-                raise TypeError(f"Numerics({name}=...) was removed; use {replacement}")
+                # Profile-only execution keys were never flat constructor arguments.
+                reason = "is unsupported" if name in EXECUTION_KEYS else "was removed"
+                raise TypeError(f"Numerics({name}=...) {reason}; use {replacement}")
         init(self, **kwargs)
 
     cls.__init__ = __init__  # ty: ignore[invalid-assignment]

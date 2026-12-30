@@ -12,6 +12,7 @@ from copy import copy
 import click
 from click.shell_completion import CompletionItem
 
+from pyrite._math_mode import MATH_MODES
 from pyrite._numerics_vocabulary import CHANNELING_KEYS, PHYSICS_KEYS
 from pyrite._off_settings import NONE, STORED_OFF
 from pyrite.cli._deprecations import canonical_option, removed_option
@@ -400,13 +401,12 @@ class ChannelingSectionCommand(click.Command):
 )
 @click.option(
     "--math",
-    type=click.Choice(("fast", "reproducible")),
+    type=click.Choice(MATH_MODES),
     help=(
-        "Floating-point math mode (#1468): reproducible keeps bit-for-bit results where they "
-        "are pinned; fast lets adopted kernels use fast-math flags, approximate "
-        "transcendentals and FMA contraction (not bit-for-bit across hosts or devices). "
-        "Unset defers to PYRITE_MATH, then the numerics.math config key, then reproducible. "
-        "fast joins case identity, so its checkpoints never mix with reproducible ones."
+        "Select floating-point math. The fast mode allows approximate arithmetic and "
+        "interpolation of eligible final CPU and GPU spectra. Use reproducible for "
+        "reference spectra and weak features. Each mode has separate checkpoints. "
+        "Precedence is profile, preset, PYRITE_MATH, numerics.math config, then reproducible."
     ),
 )
 def _options_holder(**_values):

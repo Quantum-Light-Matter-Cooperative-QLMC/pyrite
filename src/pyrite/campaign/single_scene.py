@@ -9,7 +9,6 @@ import numpy as np
 from .._energy_grid_encoding import encode_energy_grid
 from .._numerics import (
     CONVERGENCE_KEYS,
-    KernelTuning,
     VarianceReduction,
     _emission_selection,
     default_inelastic_cutoff,
@@ -168,11 +167,7 @@ def resolve_pixel_scene(
                 if photon_transport is None
                 else {key: transport[key] for key in CONVERGENCE_KEYS if key in transport}
             ),
-            execution=(
-                None
-                if photon_transport is None
-                else KernelTuning(math=cast(Any, transport.get("math")))
-            ),
+            math=transport.get("math"),
             variance_reduction=(
                 None
                 if photon_transport is None

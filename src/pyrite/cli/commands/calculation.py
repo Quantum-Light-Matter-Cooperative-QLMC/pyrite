@@ -77,6 +77,8 @@ def _show(name, json_output, *, physics):
         _, document = _catalog_io.catalog_text()
         target = _profile_document.existing_profile(document, name)
         resolution = profile_numerics.profile_resolution(document, target)
+        if not physics:
+            resolution = resolution.with_local_math()
         groups = [
             {
                 **group,
@@ -275,7 +277,7 @@ def _build_profile_group(physics):
     owns = (
         "physical models, cutoffs, straggling, emission and the channeling model"
         if physics
-        else "history sampling (adaptive or fixed), reflections/mosaic, integration, "
+        else "history sampling (adaptive or fixed), reflections/mosaic, integration, math mode, "
         "the channeling grid, the CXR-grid policy, detector-cone splitting and absorption pruning"
     )
     group = LazyGroup(
@@ -298,15 +300,18 @@ def _build_profile_group(physics):
         ),
     )
 
-    @group.command("show")
+    @group.command(
+        "show",
+        help=(
+            "Show PROFILE's effective fields as SETTING / VALUE / SOURCE groups.\n\n"
+            "SOURCE is profile (set on PROFILE), preset:NAME (from the attached "
+            "preset) or default (built in)."
+            + ("" if physics else " Math mode can also come from env:PYRITE_MATH or config.")
+        ),
+    )
     @click.argument("name", metavar="PROFILE", shell_complete=_completion.complete_profile)
     @output_option(wide=True)
     def show(name, json_output):
-        """Show PROFILE's effective fields as SETTING / VALUE / SOURCE groups.
-
-        SOURCE is profile (set on PROFILE), preset:NAME (from the attached
-        preset) or default (built in).
-        """
         return _show(name, json_output, physics=physics)
 
     group.add_command(

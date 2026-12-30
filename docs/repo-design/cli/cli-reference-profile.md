@@ -699,8 +699,8 @@ Options:
 Usage: pyrite profile numerics [OPTIONS] COMMAND [ARGS]...
 
   Show and edit PROFILE's own numerics fields: history sampling (adaptive or fixed),
-  reflections/mosaic, integration, the channeling grid, the CXR-grid policy, detector-
-  cone splitting and absorption pruning.
+  reflections/mosaic, integration, math mode, the channeling grid, the CXR-grid policy,
+  detector-cone splitting and absorption pruning.
 
   Profile fields override the attached named preset (pyrite numerics; attach with
   'pyrite profile set PROFILE --numerics NAME'). Physics fields live under 'pyrite
@@ -779,14 +779,12 @@ Options:
   --maximum-fractional-energy-loss FRACTION
                                   Cap one row's fractional mean energy loss; positive
                                   values require midpoint.  [x>=0.0]
-  --math [fast|reproducible]      Floating-point math mode (#1468): reproducible keeps
-                                  bit-for-bit results where they are pinned; fast lets
-                                  adopted kernels use fast-math flags, approximate
-                                  transcendentals and FMA contraction (not bit-for-bit
-                                  across hosts or devices). Unset defers to PYRITE_MATH,
-                                  then the numerics.math config key, then reproducible.
-                                  fast joins case identity, so its checkpoints never mix
-                                  with reproducible ones.
+  --math [fast|reproducible]      Select floating-point math. The fast mode allows
+                                  approximate arithmetic and interpolation of eligible
+                                  final CPU and GPU spectra. Use reproducible for
+                                  reference spectra and weak features. Each mode has
+                                  separate checkpoints. Precedence is profile, preset,
+                                  PYRITE_MATH, numerics.math config, then reproducible.
   -y, --yes                       Skip the standard-profile confirmation.
   --dry-run                       Validate and preview without saving.
   -h, --help                      Show this message and exit.
@@ -832,7 +830,7 @@ Usage: pyrite profile numerics show [OPTIONS] PROFILE
   Show PROFILE's effective fields as SETTING / VALUE / SOURCE groups.
 
   SOURCE is profile (set on PROFILE), preset:NAME (from the attached preset) or default
-  (built in).
+  (built in). Math mode can also come from env:PYRITE_MATH or config.
 
 Options:
   -o, --output [table|json|wide]  Output format; only json is a stable automation

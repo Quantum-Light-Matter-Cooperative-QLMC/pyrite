@@ -1,8 +1,9 @@
 """Resolved profile numerics and their stable CLI/JSON presentation."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from .._math_mode import resolve_math_mode
 from .._numerics import CHANNELING_KEYS
 
 NUMERICS_GROUPS = (
@@ -49,6 +50,7 @@ NUMERICS_GROUPS = (
             ("cxr_source", "characteristic-line source"),
         ),
     ),
+    ("execution", (("math", "math mode"),)),
     (
         "channeling",
         tuple((key, key.replace("_", " ")) for key in CHANNELING_KEYS),
@@ -64,20 +66,32 @@ class NumericsResolution:
     effective: Mapping[str, object]
     sources: Mapping[str, str]
 
+    def with_local_math(self) -> "NumericsResolution":
+        """Preview the local fallback for display without pinning it on a run."""
+        if self.effective["math"] is not None:
+            return self
+        local = resolve_math_mode()
+        return replace(
+            self,
+            effective={**self.effective, "math": local.mode},
+            sources={**self.sources, "math": local.source},
+        )
+
+    def field(self, key: str) -> dict[str, object]:
+        """Return the value and source shared by summary and detailed views."""
+        return {
+            "explicit": self.explicit.get(key),
+            "effective": self.effective[key],
+            "source": self.sources[key],
+        }
+
     def groups(self) -> list[dict[str, object]]:
         """Return stable, user-facing groups for CLI and JSON output."""
         return [
             {
                 "name": group,
                 "fields": [
-                    {
-                        "key": key,
-                        "label": label,
-                        "explicit": self.explicit.get(key),
-                        "effective": self.effective[key],
-                        "source": self.sources[key],
-                    }
-                    for key, label in fields
+                    {"key": key, "label": label, **self.field(key)} for key, label in fields
                 ],
             }
             for group, fields in NUMERICS_GROUPS

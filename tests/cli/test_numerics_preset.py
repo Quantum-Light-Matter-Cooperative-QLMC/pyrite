@@ -14,7 +14,7 @@ from pyrite._precision import DEFAULT_PRECISION
 from pyrite.cli import command
 from pyrite.materials import MaterialConfigError, load_material_catalog
 from pyrite.materials.catalog import _refresh_default_catalog
-from tests.helpers.cli import assert_clean_result, invoke
+from tests.helpers.cli import assert_clean_result, assert_table_row, invoke
 
 
 def member(profile):
@@ -308,3 +308,106 @@ def test_math_mode_preset_and_profile_key(_isolate_user_catalog):
     assert catalog.profile_numerics("campaign")["math"] == "reproducible"
     refused = invoke(command, ["profile", "numerics", "set", "campaign", "--math", "exact"])
     assert refused.exit_code == 2
+
+
+def test_math_mode_inspection_tracks_preset_override_and_reset(monkeypatch):
+    monkeypatch.setenv("PYRITE_MATH", "reproducible")
+    ok("numerics", "create", "accelerated", "--math", "fast")
+    ok("profile", "create", "campaign", "--from", "quickstart")
+    ok("profile", "set", "campaign", "--numerics", "accelerated")
+
+    def profile_math():
+        groups = payload("profile", "numerics", "show", "campaign")["groups"]
+        execution = next(group for group in groups if group["name"] == "execution")
+        return next(row for row in execution["fields"] if row["key"] == "math")
+
+    fields = payload("numerics", "show", "accelerated")["fields"]
+    preset = next(row for row in fields if row["key"] == "math")
+    assert preset["effective"] == "fast"
+    assert preset["source"] == "preset accelerated"
+    assert_table_row(
+        ok("numerics", "show", "accelerated").stdout, "math mode", "fast preset:accelerated"
+    )
+    assert profile_math() == preset
+    ok("profile", "numerics", "set", "campaign", "--math", "reproducible")
+    override = {"explicit": "reproducible", "effective": "reproducible", "source": "profile"}
+    assert profile_math() == {**preset, **override}
+    assert payload("profile", "show", "campaign")["math"] == override
+    assert_table_row(ok("profile", "show", "campaign").stdout, "math", "reproducible profile")
+    assert all(
+        row["key"] != "math" for row in payload("profile", "physics", "show", "campaign")["fields"]
+    )
+    ok("profile", "numerics", "reset", "campaign", "math")
+    assert profile_math() == preset
+    assert_table_row(
+        ok("profile", "numerics", "show", "campaign").stdout, "math mode", "fast preset:accelerated"
+    )
+
+
+def test_unpinned_math_preview_follows_local_defaults_without_pinning(monkeypatch):
+    from pyrite.console import config
+
+    monkeypatch.delenv("PYRITE_MATH", raising=False)
+    assert_table_row(ok("numerics", "show", "default").stdout, "math mode", "reproducible default")
+    config.set_stored("numerics.math", "fast")
+    assert_table_row(
+        ok("profile", "numerics", "show", "quickstart").stdout, "math mode", "fast config"
+    )
+    monkeypatch.setenv("PYRITE_MATH", "reproducible")
+    assert payload("profile", "show", "quickstart")["math"] == {
+        "explicit": None,
+        "effective": "reproducible",
+        "source": "PYRITE_MATH",
+    }
+    assert pyrite.config.load_numerics("default").execution.math is None
+
+
+def test_invalid_local_math_only_affects_views_that_need_it(monkeypatch):
+    ok("numerics", "create", "pinned", "--math", "fast")
+    monkeypatch.setenv("PYRITE_MATH", "invalid")
+    shown = invoke(command, ["profile", "numerics", "show", "quickstart", "-o", "json"])
+    assert_clean_result(shown, exit_code=1)
+    failure = json.loads(shown.stdout)
+    assert failure["schema"] == "cxr.profile.numerics.show"
+    assert "PYRITE_MATH" in failure["errors"][0]["message"]
+    assert_table_row(ok("numerics", "show", "pinned").stdout, "math mode", "fast preset:pinned")
+    ok("profile", "physics", "show", "quickstart")
+    ok("physics", "show", "electron-standard")
+
+
+@pytest.mark.parametrize(
+    ("override", "environment", "expected"),
+    [(None, "reproducible", "fast"), ("reproducible", "fast", "reproducible")],
+)
+def test_pixel_profile_and_python_lower_the_same_math_mode(
+    monkeypatch, override, environment, expected
+):
+    from pyrite import api
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.cli import _catalog_io
+    from pyrite.cli.commands._simulation import resolve_scene
+
+    monkeypatch.setenv("PYRITE_MATH", environment)
+    ok("numerics", "create", "accelerated", "--math", "fast")
+    ok("profile", "create", "camera", "--from", "pixelated_detector_demo")
+    ok("profile", "set", "camera", "--numerics", "accelerated")
+    if override:
+        ok("profile", "numerics", "set", "camera", "--math", override)
+    _, document = _catalog_io.catalog_text()
+    configured = resolve_scene(document, "hopg", "camera")
+
+    def lower(numerics):
+        return api.build_case(
+            configured.scene,
+            physics=configured.physics,
+            numerics=numerics,
+            observation=configured.observation,
+        )
+
+    preset = pyrite.config.load_numerics("accelerated", catalog=load_material_catalog())
+    tuning = preset.execution if override is None else pyrite.config.KernelTuning(math=override)
+    direct = lower(replace(configured.numerics, execution=tuning))
+    actual = lower(configured.numerics)
+    assert actual.get("math", "reproducible") == expected
+    assert case_content_key(actual, xsgen_tables={}) == case_content_key(direct, xsgen_tables={})
+    assert api.run_provenance(actual, {})["math"]["mode"] == expected

@@ -15,7 +15,7 @@ new checkpoint stems and earlier results stay under their old identity.
 `pyrite profile show NAME` presents SETTING / VALUE tables grouped by editing
 command: sweep/membership/emission, named presets, beam, detectors, filters,
 numerics (`profile numerics`: sampling, reflections and mosaic, integration,
-channeling grid), physics (`profile physics`: models and cutoffs, emission,
+math mode, channeling grid), physics (`profile physics`: models and cutoffs, emission,
 channeling), adaptive sampling, cxr-grid, energy grids and material overrides.
 Numerics and physics rows add a SOURCE column (see
 [CLI output vocabulary](cli/cli-output.md)). While adaptive sampling is
@@ -51,7 +51,7 @@ existing checkpoints and results still load.
 Profile-scoped settings have two disjoint owners:
 
 - `pyrite profile numerics show|set|reset|validate PROFILE` owns sampling,
-  reflection/mosaic, integration and channeling-grid controls, plus the
+  reflection/mosaic, integration, math mode and channeling-grid controls, plus the
   `adaptive-sampling` and `cxr-grid` subgroups.
 - `pyrite profile physics show|set|reset|validate PROFILE` owns physical
   models, straggling, cutoffs, emission and channeling physics.
@@ -59,7 +59,8 @@ Profile-scoped settings have two disjoint owners:
 `pyrite numerics` and `pyrite physics` manage reusable named presets
 (`list|show|create|set|reset|validate|rename|delete|adopt`) that a profile references with
 `profile set --numerics|--physics`. `show` prints SETTING / VALUE / SOURCE,
-where SOURCE is `default`, `preset:NAME`, `profile` or `run`. The sampling
+where SOURCE is `default`, `preset:NAME`, `profile` or `run`. Math mode can also
+come from `env:PYRITE_MATH` or `config`. The sampling
 group leads with `mode: fixed (...)` or `mode: adaptive (...)`. The JSON
 payload keeps its existing source spellings; `cxr.profile.numerics.show` now
 carries numerics rows only and adds a `preset` key (physics rows moved to
@@ -80,6 +81,7 @@ Numerics (`profile numerics set`):
 | `mosaic_nodes`, `mosaic_route` | `--mosaic-nodes`, `--mosaic-route` | |
 | `[cxr_fiber] cutoff_invang`, `azimuth_count`, `reflection_batch_size` | `--cxr-fiber-cutoff-invang`, `--cxr-fiber-roll-nodes`, `--cxr-fiber-batch-size` | experimental full-fiber domain (#1483); profile only. Like `--channeling-*`, flat prefixed flags write one table (ADR-0019 ownership; #1491). `set` patches the profile's table, starting from the numerics preset's when the profile has none; the cutoff is required and at most 75.4 1/Å. `reset PROFILE cxr-fiber` removes the profile's table, `reset PROFILE cxr-fiber-*` reverts one entry. No `none` spelling yet: a preset-supplied table is overridden by a profile table, not turned off |
 | `energy_model`, `max_dE_frac` | `--energy-model`, `--maximum-fractional-energy-loss` | also accepted by `profile create\|set` for compatibility |
+| `math` | `--math fast\|reproducible` | [Floating-point math mode](compute/math-mode.md). The default is `reproducible`. The two modes use separate checkpoints. |
 
 Physics (`profile physics set`):
 
@@ -95,6 +97,23 @@ Physics (`profile physics set`):
 | `[channeling] model` | `--channeling-model` | `none` (default) or `planar` |
 | `cxr_source` | `--cxr-source` | `mc` (default) or `none`: skip characteristic-line scoring (reflection selection, line grid, line passes) for continuum-only runs; characteristic fluorescence is still scored, on the continuum grid (#1616), so an explicit `EnergyBins.cxr` or lines below the continuum floor drop their fluorescence; refuses coherent emission, temporal profiles, line roulette, channeling and transition radiation (#1327). Digests change only when `none` |
 | `transport_mode`, `mixed_c1`, `mixed_c2`, `mixed_max_step_um` | `--transport-mode`, `--mixed-c1`, `--mixed-c2`, `--mixed-maximum-step-um` | parameters apply only under `mixed`; runs that score CXR lines refuse `mixed` (#990) |
+
+### Math mode
+
+`pyrite profile numerics set PROFILE --math fast` opts into approximate
+arithmetic for eligible CPU and GPU kernels. Use `--math reproducible` for
+reference spectra and weak features. Both checkpointed and `--ephemeral`
+runs honor the profile setting. `pyrite profile numerics reset PROFILE math`
+restores the attached preset's choice. If neither sets the mode, a local run
+checks `PYRITE_MATH`, then `numerics.math` in the config store, then uses
+`reproducible`.
+
+`pyrite profile numerics show PROFILE` and `pyrite numerics show NAME`
+preview the local mode without saving it. In JSON, look for the `math` field
+in the profile's `execution` group or the preset's `fields` list.
+`pyrite profile show PROFILE -o json` reports the same `explicit`, `effective`
+and `source` values under `payload.math`. A remote host can have a different
+config store. Set the mode on the profile or its preset to use it on every host.
 
 ### Turning a setting off
 
