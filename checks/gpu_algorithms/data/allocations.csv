@@ -1,0 +1,97 @@
+job,case,call,ms,cpu_user_ms,cpu_system_ms,change_mib,reserved_mib,used_mib,profiled,top,self_ms
+27872,wide-hopg,1,117.24,108.6,8.1,0.0,266.5,12.9,0,,
+27872,wide-hopg,2,96.66,96.0,0.0,0.0,266.5,12.9,0,,
+27872,wide-hopg,3,96.56,91.3,4.7,0.0,266.5,12.9,0,,
+27872,wide-hopg,4,124.78,120.2,4.0,0.0,266.5,12.9,0,,
+27872,wide-hopg,5,98.25,95.6,0.0,-149.3,117.2,12.9,0,,
+27872,wide-hopg,6,304.05,119.3,0.0,164.7,281.9,12.9,0,,
+27872,wide-hopg,7,95.28,94.8,0.0,0.0,281.9,12.9,0,,
+27872,wide-hopg,8,115.64,111.7,3.5,0.0,281.9,12.9,0,,
+27872,wide-hopg,9,95.07,90.9,3.8,0.0,281.9,12.9,0,,
+27872,wide-hopg,10,95.87,87.6,7.9,0.0,281.9,12.9,0,,
+27872,wide-hopg,11,97.12,92.5,4.1,0.0,281.9,12.9,0,,
+27872,wide-hopg,12,118.07,117.7,0.0,0.0,281.9,12.9,0,,
+27872,wide-hopg,13,97.9,92.4,3.0,-169.4,112.5,12.9,0,,
+27872,wide-hopg,14,408.43,93.2,4.9,172.7,285.1,12.9,0,,
+27872,wide-hopg,15,94.89,86.5,7.7,0.0,285.1,12.9,0,,
+27872,wide-hopg,16,116.56,115.8,0.0,0.0,285.1,12.9,0,,
+27872,wide-hopg,17,109.34,108.7,0.1,0.0,285.1,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.28
+27872,wide-hopg,18,141.77,133.7,7.6,0.0,285.1,12.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,36.22
+27872,wide-hopg,19,108.04,99.7,7.9,0.0,285.1,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.07
+27872,wide-hopg,20,107.27,103.3,3.6,0.0,285.1,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.42
+27872,wide-hopg,21,132.19,116.8,12.1,-167.2,117.9,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,56.86
+27872,wide-hopg,22,458.36,98.4,12.7,172.7,290.6,12.9,1,empty,346.42
+27872,wide-hopg,23,126.16,110.1,15.4,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,54.41
+27872,wide-hopg,24,108.84,104.2,4.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.26
+27872,wide-hopg,25,150.35,145.9,4.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,57.28
+27872,wide-hopg,26,108.39,107.8,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.93
+27872,wide-hopg,27,108.41,107.9,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.97
+27872,wide-hopg,28,128.96,125.2,3.3,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,56.59
+27872,wide-hopg,29,111.93,107.3,0.9,-172.7,117.9,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.83
+27872,wide-hopg,30,496.49,99.7,11.7,172.7,290.6,12.9,1,empty,384.15
+27872,wide-hopg,31,122.05,117.5,3.7,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,49.07
+27872,wide-hopg,32,128.49,124.0,4.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.22
+27872,wide-hopg,33,108.67,108.2,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.31
+27872,wide-hopg,34,108.79,108.2,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.01
+27872,wide-hopg,35,129.86,121.8,7.5,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.87
+27872,wide-hopg,36,108.22,99.4,8.2,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.24
+27872,wide-hopg,37,132.77,125.1,4.1,-172.7,117.9,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.55
+27872,wide-hopg,38,425.54,123.5,9.1,172.7,290.6,12.9,1,empty,275.01
+27872,wide-hopg,39,128.89,104.5,3.8,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.98
+27872,wide-hopg,40,108.73,108.0,0.2,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.09
+27872,wide-hopg,41,129.13,125.0,3.6,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,55.79
+27872,wide-hopg,42,108.91,108.4,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.03
+27872,wide-hopg,43,108.83,104.5,3.8,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.18
+27872,wide-hopg,44,123.8,119.5,3.7,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,50.11
+27872,wide-hopg,45,110.4,99.9,8.0,-172.7,117.9,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.07
+27872,wide-hopg,46,492.94,110.7,0.0,172.7,290.6,12.9,1,empty,382.33
+27872,wide-hopg,47,107.61,103.4,3.9,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,36.11
+27872,wide-hopg,48,127.7,127.4,0.0,0.0,290.6,12.9,1,<method 'get' of 'cupy._core.core._ndarray_base' objects>,35.94
+27872,quickstart,1,347.79,346.0,4.5,0.0,384.6,24.9,0,,
+27872,quickstart,2,336.25,322.9,15.7,0.0,384.6,24.9,0,,
+27872,quickstart,3,347.88,323.8,26.7,0.0,384.6,24.9,0,,
+27872,quickstart,4,323.34,305.7,20.3,0.0,384.6,24.9,0,,
+27872,quickstart,5,303.01,281.9,20.3,-177.3,207.3,24.9,0,,
+27872,quickstart,6,808.23,300.1,16.7,151.1,358.4,24.9,0,,
+27872,quickstart,7,322.82,313.3,12.1,0.0,358.4,24.9,0,,
+27872,quickstart,8,582.87,310.5,11.6,7.7,366.2,24.9,0,,
+27872,quickstart,9,487.4,285.7,40.3,7.7,373.9,24.9,0,,
+27872,quickstart,10,328.19,311.2,19.7,0.0,373.9,24.9,0,,
+27872,quickstart,11,348.77,332.3,19.2,0.0,373.9,24.9,0,,
+27872,quickstart,12,366.09,324.2,24.0,0.0,373.9,24.9,0,,
+27872,quickstart,13,578.18,289.7,288.1,-155.1,218.8,24.9,0,,
+27872,quickstart,14,713.12,319.7,27.1,133.7,352.4,24.9,0,,
+27872,quickstart,15,320.13,314.3,8.4,23.2,375.7,24.9,0,,
+27872,quickstart,16,313.32,302.1,14.9,0.0,375.7,24.9,0,,
+27872,quickstart,17,410.15,385.7,28.3,0.0,375.7,24.9,1,_mode_exp,53.26
+27872,quickstart,18,362.63,326.8,19.6,0.0,375.7,24.9,1,_mode_exp,53.34
+27872,quickstart,19,374.63,363.8,13.9,0.0,375.7,24.9,1,_mode_exp,53.36
+27872,quickstart,20,362.51,357.8,8.3,0.0,375.7,24.9,1,_mode_exp,53.48
+27872,quickstart,21,373.13,362.6,11.8,-162.7,212.9,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,72.93
+27872,quickstart,22,692.33,362.0,20.6,149.2,362.1,24.9,1,empty,312.88
+27872,quickstart,23,606.66,350.9,15.2,7.7,369.9,24.9,1,_interp_gather_cxr_tables,244.38
+27872,quickstart,24,383.23,358.6,27.8,0.0,369.9,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,63.2
+27872,quickstart,25,398.32,380.5,20.7,0.0,369.9,24.9,1,_mode_exp,53.26
+27872,quickstart,26,337.61,313.4,28.2,0.0,369.9,24.9,1,_mode_exp,53.28
+27872,quickstart,27,406.54,394.1,16.4,0.0,369.9,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,83.7
+27872,quickstart,28,382.13,365.9,19.9,0.0,369.9,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,63.78
+27872,quickstart,29,384.66,372.7,12.1,-149.8,220.1,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,63.48
+27872,quickstart,30,646.36,341.3,28.7,141.4,361.5,24.9,1,empty,251.64
+27872,quickstart,31,549.34,343.8,24.5,7.7,369.2,24.9,1,_interp_gather_cxr_tables,184.94
+27872,quickstart,32,377.61,353.5,27.1,0.0,369.2,24.9,1,_mode_exp,53.19
+27872,quickstart,33,382.99,351.8,23.4,0.0,369.2,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,56.33
+27872,quickstart,34,373.56,364.8,11.6,0.0,369.2,24.9,1,_mode_exp,53.46
+27872,quickstart,35,340.83,335.1,8.9,0.0,369.2,24.9,1,_mode_exp,53.15
+27872,quickstart,36,372.26,356.0,19.5,0.0,369.2,24.9,1,_mode_exp,53.4
+27872,quickstart,37,402.05,368.5,33.5,-156.0,213.3,24.9,1,_gather_index,59.21
+27872,quickstart,38,836.1,377.1,20.2,147.2,360.5,24.9,1,empty,360.63
+27872,quickstart,39,386.97,365.8,24.2,0.0,360.5,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,63.43
+27872,quickstart,40,651.34,345.2,23.6,7.7,368.3,24.9,1,_interp_gather_cxr_tables,265.03
+27872,quickstart,41,379.0,324.8,24.3,0.0,368.3,24.9,1,_mode_exp,53.32
+27872,quickstart,42,362.65,350.0,16.7,0.0,368.3,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,62.91
+27872,quickstart,43,351.52,348.3,7.2,0.0,368.3,24.9,1,_mode_exp,53.31
+27872,quickstart,44,372.09,355.0,20.3,0.0,368.3,24.9,1,_mode_exp,53.68
+27872,quickstart,45,408.18,401.2,8.5,-147.5,220.7,24.9,1,<method 'nonzero' of 'cupy._core.core._ndarray_base' objects>,75.08
+27872,quickstart,46,705.29,346.8,19.1,133.7,354.4,24.9,1,empty,241.64
+27872,quickstart,47,731.32,355.8,20.8,15.5,369.9,24.9,1,_interp_gather_cxr_tables,358.84
+27872,quickstart,48,356.89,340.8,19.2,0.0,369.9,24.9,1,_mode_exp,53.61

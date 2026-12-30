@@ -83,6 +83,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/cpu_algorithms/compare.py": (),  # CPU work and accuracy diagnostic
     "checks/cpu_algorithms/explore.py": (),  # Offline measurement viewer
     "checks/gpu_algorithms/compare.py": (),  # GPU work and accuracy diagnostic
+    "checks/gpu_algorithms/explore.py": (),  # Offline measurement viewer
     "checks/gpu_algorithms/workloads.py": (),  # Unmodified GPU reference deployment
     "checks/cxr_launch_2008/replay.py": (),  # #2008 CUDA scoring benchmark
     "checks/free_threaded_lanes.py": (),  # #2013 engineering trial
