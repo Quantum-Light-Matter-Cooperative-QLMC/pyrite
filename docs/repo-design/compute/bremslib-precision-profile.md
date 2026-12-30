@@ -497,8 +497,12 @@ warm selection plus correction and the statistics-limited adaptive fixture.
 
 **Keep pruning opt-in.** For 1 MeV electrons incident on 1 mm of W,
 the fastest candidate keeps the scalar monitor unpruned and scores the
-final continuum once. With segments on the GPU, [two configurations](#request-times-with-a-fixed-layout)
-saved 15–17% per total-band request and 27–31% per L-band request.
+final continuum once. With segments on the GPU, the
+[initial repeats](#request-times-with-a-fixed-layout) saved 15–17%
+per total-band request and 27–31% per L-band request. In the
+[math-mode comparison](#complete-requests-with-both-math-modes)
+all arms reused GPU prefixes after an early stop. Certified pruning
+with setup reuse saved 16–20% and 26–31% respectively in reproducible mode.
 A full-spectrum monitor already returns the spectrum. Paying for a
 [second score](#which-part-of-the-request-can-pruning-replace) lost on
 both devices. No measured L-band request reached the target precision.
@@ -1229,11 +1233,13 @@ The verified CPU readback and reports are in
 `$next/analysis-f8cc80d97e48/`. The SHA-256 of its `SHA256SUMS` is
 `21d8477d30f19e662cbbf8de4ef03a886873a9511d65d789f857b1a3740663bc`.
 The included `README.md` and `job-paths.tsv` map the 36 input
-archives into `scratch/1939/`. From the repository root at
-`f8cc80d97e48`, run
+archives into `scratch/1939/`. From the repository root, run
 `pixi run --locked python -m scratch.1939.readback`. This includes
 the failed warmup, material controls, fixed-budget ratios, integer
-covariance checks and placement comparisons.
+covariance checks and placement comparisons. The original analysis
+used `f8cc80d97e48`. Replaying it at `fbcd61715` with
+`PYRITE_MATH=fast` reproduced all 48 archived reports byte for byte.
+The tungsten reference requests explicitly pin reproducible math.
 
 The original request workers peaked at 7.13 GiB host RSS on RTX and
 3.92 GiB on Radeon. The RTX host repeat reached 9.60 GiB. With
@@ -1252,8 +1258,9 @@ default changed.
 
 ### Does fast math help on the tungsten grid?
 
-**Use `math="reproducible"` for these measurements.** Switching to
-`math="fast"` changed paired median final-score time by at most 0.54%.
+**Use `math="reproducible"` for these measurements.** With
+`math="fast"`, the best paired median savings were 0.09% on frozen
+scores and 0.83% on [complete requests](#complete-requests-with-both-math-modes).
 The [fast CuPy continuum scorer](gpu-algorithms.md#fast-continuum-scoring)
 can interpolate an unpruned final spectrum with `auto` fusion. The
 scalar monitor, explicit FP64 control and certified pruned score
@@ -1310,6 +1317,204 @@ contained F, including the six bands. The maximum radius consumed
 4.45% of its allowance and the largest observed gap from A used
 8.54% of its gate. Neither mode required fallback. Radeon reported
 one leaked `SharedSignalPool` signal on exit.
+
+#### Complete requests with both math modes
+
+We repeated the [scalar monitor](#adaptive-requests-with-a-scalar-monitor)
+on the same engineering streams, with GPU segments and the original
+resource policies from RTX 26139 (`throughput`) and Radeon 26127
+(`auto`). P is the certified B layout. Each request paid for lowering,
+transport, the unpruned monitor, prefix handling, final scoring,
+certification where applicable, any retry, checked output and six
+band integrations. Row hashes ran outside the clock.
+
+Each window warmed all six cases separately. The six warmups cost
+93–180 s per completed job. For eight measured offsets we
+kept the original arm order and ran both modes together per arm,
+with `fast` first four times. The 5% and seven-win gate applied
+separately to each job and arm. Times are medians. Savings use the
+paired times, so a ratio of the two displayed medians can differ
+from the saving. The two completed Radeon total runs reused the
+same offsets.
+
+| Device | Window | Job | Arm | Reproducible (s) | Fast (s) | Saving | Fast wins |
+|---|---|---:|---|---:|---:|---:|---:|
+| RTX 5080 | Total | 28094 | A | 13.981 | 13.971 | −0.02% | 4/8 |
+| RTX 5080 | Total | 28094 | F | 15.314 | 15.364 | 0.03% | 4/8 |
+| RTX 5080 | Total | 28094 | P | 11.180 | 11.209 | −0.07% | 3/8 |
+| RTX 5080 | L | 28095 | A | 9.640 | 9.639 | −0.06% | 4/8 |
+| RTX 5080 | L | 28095 | F | 11.087 | 11.127 | −0.25% | 2/8 |
+| RTX 5080 | L | 28095 | P | 6.617 | 6.630 | 0.55% | 6/8 |
+| Radeon 8060S | Total | 28085 | A | 23.662 | 23.656 | 0.03% | 5/8 |
+| Radeon 8060S | Total | 28085 | F | 25.831 | 25.973 | −0.07% | 3/8 |
+| Radeon 8060S | Total | 28085 | P | 19.516 | 19.523 | 0.10% | 5/8 |
+| Radeon 8060S | Total | 28103 | A | 23.483 | 23.508 | −0.50% | 3/8 |
+| Radeon 8060S | Total | 28103 | F | 25.779 | 25.948 | −0.09% | 3/8 |
+| Radeon 8060S | Total | 28103 | P | 19.558 | 19.398 | 0.53% | 6/8 |
+| Radeon 8060S | L | 28067 | A | 16.423 | 16.547 | −0.34% | 3/8 |
+| Radeon 8060S | L | 28067 | F | 18.860 | 18.747 | 0.13% | 5/8 |
+| Radeon 8060S | L | 28067 | P | 12.070 | 11.939 | 0.83% | 5/8 |
+
+Across the five completed jobs, **none of the 15 comparisons met
+either timing threshold**. No individual math pair saved 5%.
+Omitting any one pair left every median saving below 1.27%.
+The `fast` auto route tried the grid planner in every warmup and
+measured request. It always declined interpolation. Within each
+pair, the input hashes, primary scores, stopping decisions,
+dispatch and spectral arrays agreed exactly.
+
+With reproducible math, P saved time against A even after paying
+for the certificate. The range covers the eight individual request
+savings. The last two columns give the median paired saving on the
+final phase alone and the fraction of total A time spent in that
+phase across the eight requests.
+
+| Device | Window | Job | P vs A | Range | P wins | Final saving | Final share of A |
+|---|---|---:|---:|---:|---:|---:|---:|
+| RTX 5080 | Total | 28094 | 19.85% | 15.55% to 20.92% | 8/8 | 48.27% | 39.23% |
+| RTX 5080 | L | 28095 | 30.99% | 29.96% to 31.75% | 8/8 | 48.05% | 64.32% |
+| Radeon 8060S | Total | 28085 | 17.25% | 13.54% to 17.99% | 8/8 | 41.10% | 40.28% |
+| Radeon 8060S | Total | 28103 | 16.36% | 14.09% to 18.28% | 8/8 | 41.01% | 40.38% |
+| Radeon 8060S | L | 28067 | 26.32% | 25.68% to 27.89% | 8/8 | 40.94% | 65.32% |
+
+In each completed job the conditional FP64 interval contained F at
+all 61,024 measured nodes and 96 band integrals across both modes.
+The largest radius used 5.64% of its allowance. The largest gap
+from A used 9.08% of its empirical gate. Relative band errors
+stayed below $1.34\times10^{-8}$ against A and
+$1.92\times10^{-10}$ against F. No measured pair required fallback
+or a GPU memory retry.
+
+On both devices seven of eight total requests met the scalar target.
+For the same 3,620 retained primaries per arm, reusing the GPU
+prefix reduced the number transported from 7,204 in the earlier
+runs to 4,096.
+Both modes and all arms shared that saving. Every L request
+reached the 512-primary cap. The timings include capped requests.
+They measure request cost and give no estimate of time to joint
+precision.
+
+#### Why the first requests disagreed
+
+Jobs 28064 (total) and 28065 (L) failed RTX warmup. The first A
+monitor used one electron block and the next used two. For the total band,
+89 of 512 scores changed by at most $7.29\times10^{-12}$ of the peak.
+Both A calls stopped at 451 and returned identical spectra. In L,
+the monitor values matched but final scoring also changed partitions.
+The A spectra differed at 3,120 characteristic and 3,164 continuum
+nodes. The largest changes were less than $9.5\times10^{-16}$ and
+$7.1\times10^{-11}$ of their respective peaks. These comparisons
+cannot isolate a math effect.
+
+Collecting garbage and synchronizing after each request (28072)
+still left 4,033,192,448 live pool bytes and reproduced the total
+failure. Direct calls (28075) left zero. Job 28078 repeated the first A
+request six times in reproducible mode. The first request's arrays
+stayed live through five further calls. The reference chain for the
+full block reached the Python import machinery. Each subsequent
+monitor used two blocks and reproduced the same 89 changes.
+Relative standard error moved by $1.69\times10^{-14}$ in absolute
+terms, with identical stops and spectra throughout.
+
+The Radeon total run (28085) also held 4,033,192,448 bytes after
+all 54 calls, though its larger device budget accommodated one block
+throughout. Radeon job 28092 traced the first full, trimmed and
+joined arrays to live frames reaching the GPU launcher import.
+The second call released its own arrays. Job 28093 loaded the
+launcher first in 0.373 s. Both calls then released all three arrays
+and left zero live pool bytes. All four warmups matched on inputs,
+monitor scores, stops and output spectra. The pool could still
+reserve free memory.
+{source}`checks/absorption_pruning_requests_1939.py` now records
+the one-time import separately before calibration.
+
+Jobs 28094 and 28095 loaded the launcher before the first transport.
+The import took 0.043 s and 0.031 s respectively. Both jobs reported
+zero live pool bytes after every request. The Radeon repeats matched
+the inputs, monitor scores, stops and spectral arrays of 26127.
+The RTX runs matched all final spectra and stops from 26139.
+
+At total offset 4, the original RTX host run 26092 used one electron
+block for the monitor and two for the final spectrum. The GPU repeat
+26139 used two and one respectively. Job 28094 used one for both.
+Its monitor matched 26092 exactly. Against 26139, 187 primary scores
+changed by at most $1.10\times10^{-10}$ of peak. The relative standard
+error moved by less than $4.20\times10^{-13}$ in absolute terms.
+All three runs stopped at 497 primaries.
+
+#### Host memory during verification
+
+On Radeon, three total runs finished three measured pairs per arm
+before the first P at offset 4 needed 4,718,055,809 host bytes.
+The runner switched to streaming, which the benchmark refuses.
+All three archives retain the completed pairs. None of these partial
+runs qualifies for a timing comparison.
+
+| Job | Change from preceding row | Host bytes available at refusal | Peak RSS (KiB) |
+|---|---|---:|---:|
+| 28066 | Original worker | 4,629,421,671 | 1,571,500 |
+| 28097 | Import the GPU launcher before transport | 4,640,012,698 | 1,687,860 |
+| 28098 | Also hash input columns in 4 MiB batches | 4,660,748,698 | 1,358,540 |
+
+{source}`checks/absorption_pruning_certificate_1939.py` hashes rows
+outside the timer, but these allocations can affect the next request.
+Peak process memory was 322 MiB lower with batched transfers in
+this comparison. The fingerprints matched. Host admission still failed.
+
+Job 28103 repeated 28098 with one change. It set
+`MALLOC_MMAP_THRESHOLD_=1048576` before starting Python.
+All eight pairs finished. At least 4,828,889,088 host bytes were
+available after each request. The earlier run 28085 used the same
+threshold and 4 MiB hashes with the original import order. Its
+minimum was 4,825,092,096 bytes.
+Both runs kept the original 6,000 MiB allocation and admission
+policy. The threshold applies only to these job processes.
+The Radeon runs logged one leaked `SharedSignalPool` signal each
+on exit.
+
+#### Replaying the math comparison
+
+The QLMC directories retain their deployment IDs. All 17 jobs
+verified 186 tables and datasets. The four deployments match
+checkout `fbcd61715` on all 1,501 files under `src/`, the project
+manifest and the lock. The workers in the job directories record
+the benchmark variants.
+
+| Directory under `~/runs/1939/` | Jobs |
+|---|---|
+| `1e29f402122f/fast/` | 28054, 28055 |
+| `1a1ac7b17ef7/requests/` | 28064–28067 |
+| `1a1ac7b17ef7/{collection,lifetime,observers}/` | 28072, 28075, 28078 respectively |
+| `1a1ac7b17ef7/{bounded,warmrefs,preload}/` | 28085, 28092, 28093 respectively |
+| `1a1ac7b17ef7/staged/` | 28094, 28095 |
+| `e67db5726909/driver/` | 28097 |
+| `33850b7fb3b9/{chunks,mmap}/` | 28098, 28103 respectively |
+
+For example, to check RTX total against its original inputs at
+`fbcd61715`, set `runs` to the local mirror as above. Verify the
+files before using the archived worker. Its `check` mode replays
+the recorded attempts on CPU.
+
+```bash
+set -eu
+job="$runs/1a1ac7b17ef7/staged/cuda-total-28094"
+prior="$runs/aacb9aacbd39/repeat/cuda-26139"
+(
+  cd "$job"
+  echo "7753c8c95b8102fc465d9c84bc984602558acd3ac46765e7cfabd43a4adea5fc  SHA256SUMS" | sha256sum -c -
+  sha256sum --check SHA256SUMS
+)
+(cd "$prior" && sha256sum --check SHA256SUMS)
+mkdir -p scratch/1939/replay
+cp "$job/study.py" scratch/1939/replay/request.py
+pixi run --locked python -m scratch.1939.replay.request "$job" "$prior" total check
+```
+
+For each of the eight measured offsets, compare the `seconds` fields
+in `R/rounds.jsonl` and `X/rounds.jsonl` on the same arm. R denotes
+reproducible and X fast. For the pruning comparison, use A and P
+from the same reproducible row.
+Exclude only the first row of each completed job, the warmup.
 
 ## Earlier continuum screens (#1888)
 
