@@ -1,5 +1,6 @@
 ---
 orphan: true
+no-search: true
 ---
 
 (experimental-native-slurm-job-arrays-681)=

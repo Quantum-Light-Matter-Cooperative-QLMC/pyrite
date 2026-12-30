@@ -174,11 +174,10 @@ upgrade results before enabling platform uploads in the PyRITE release workflow.
 
 ### Zenodo authorship
 
-The repository's Zenodo GitHub integration currently archives code, table and
-mirror releases into the same concept DOI, `10.5281/zenodo.23487182`. That DOI
-can therefore resolve to a table release. For publications, select the exact
-software version and cite its version DOI; see
-[Citing PyRITE](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite#citing-pyrite).
+The Zenodo GitHub integration archives repository releases under concept
+DOI `10.5281/zenodo.23487182`. The history includes older table and mirror
+releases. New tables have a [separate archive](#zenodo-archive-separation).
+For publications, [cite the exact software version](../project-readme.md#citing-pyrite).
 
 Future archive creators come from the committed `.zenodo.json`, never from
 GitHub's contributor list: agent commits carry `Co-Authored-By: Claude …`
@@ -256,13 +255,10 @@ settings:
   bundled notices.
 
 Earlier `tables-*` and `mirror-*` releases (through `tables-bremslib-4`)
-were ingested into the software family, so concept DOI
-`10.5281/zenodo.23487182` can resolve to a table version. Those records are
-left as published: do not delete them or relabel them as software, and keep
-their download URLs, which older indexes pin. Moving them out of the family
-would need Zenodo support; a metadata edit does not change grouping. Until
-the next code release becomes the family's latest version, cite exact
-software-version DOIs.
+were ingested into the software family. Keep those records as published.
+Do not delete them or relabel them as software. Preserve their download
+URLs because older indexes pin them. Moving records to another family
+requires Zenodo support.
 
 Existing data and table releases (`tables-*`, `mirror-*`) share the
 repository's Releases page and were created with `--latest=false`, so the

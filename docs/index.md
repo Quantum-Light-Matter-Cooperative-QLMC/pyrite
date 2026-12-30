@@ -8,89 +8,113 @@ myst:
 
 # PyRITE — Electron transport and X-ray radiation simulation
 
-**PyRITE (`pyrite-mc`)** models electron transport in crystalline and amorphous
-solids, PXR and coherent bremsstrahlung (CBS), transition radiation, characteristic radiation,
-and standard bremsstrahlung. An experimental
-[Cherenkov workflow](guides/cherenkov-observation.md) predicts the calibrated
-optical pulse from a restricted silica disk geometry. Channeling radiation
-is under active development.
-
-It is research software under active development: read the
-[capabilities and limitations](physics/capabilities.md) and
-[validation status](validation/status-summary.md) before interpreting predictions.
-
-- **[Get started](guides/getting-started.md)** — install PyRITE and run a small CPU simulation.
-- **[Interactive Tutorials](notebooks/index.md)** — follow a progressive, executable learning path.
-- **[How-to Guides](guides/index.md)** — solve a specific simulation or analysis task.
-- **[Python API](reference/python-api/index.md)** — find supported interfaces and their contracts.
-- **[Physics](physics/index.md) and [Validation](validation/index.md)** — examine models and evidence.
-
-## Explore results in the browser
-
-The demo below runs in your browser with no install: HOPG PXR+CBS spectra
-in bulk versus 29 nm film, beside a 3D view of the simulated electron tracks.
-The first load fetches a Python runtime and can take a minute.
-
-```{raw} html
-<iframe class="pyrite-demo" src="demo/index.html" title="PyRITE results demo"
-  loading="lazy" sandbox="allow-scripts allow-same-origin"
-  style="width: 100%; height: 900px; border: 1px solid var(--pst-color-border); border-radius: 6px;">
-  <img src="demo/preview.png" alt="PyRITE results demo preview">
-</iframe>
-<noscript><img src="demo/preview.png" alt="PyRITE results demo preview" style="width: 100%;"></noscript>
-<p><a href="demo/index.html">Open the demo full screen</a>.</p>
-```
-
-This simulation emulates the results demonstrated in the paper from Zhai et al. (2025),
-namely Fig. 1c.
+PyRITE is a Python Monte Carlo library for modeling electron transport and
+X-ray emission in solids. [Explore a saved example](#explore-results-in-the-browser)
+without installing anything, or run your own simulation.
 
 ## First simulation
 
-Requires Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
-The base install is CPU-only; reference tables download about 100 MB.
+::::{grid} 1 2 2 2
+:gutter: 2
+:class-container: pyrite-start
+
+:::{grid-item-card} Run the CPU quickstart
+:link: guides/getting-started
+:link-type: doc
+:link-alt: Run the CPU quickstart
+
+Install PyRITE, simulate graphite and open a saved spectrum.
+:::
+
+:::{grid-item-card} Plot your first spectrum
+:link: notebooks/fundamentals/01-first-spectrum
+:link-type: doc
+:link-alt: Plot your first spectrum
+
+Read the worked notebook or change the beam and detector in Molab.
+:::
+
+:::{grid-item-card} Run a scene in Python
+:link: reference/python-scene-recipes
+:link-type: doc
+:link-alt: Run a scene in Python
+
+Copy a short script and inspect the energy and density arrays in memory.
+:::
+
+:::{grid-item-card} Open saved results
+:link: guides/working-with-results
+:link-type: doc
+:link-alt: Open saved results
+
+Plot a checkpoint and integrate a photon energy band without rerunning transport.
+:::
+::::
+
+Already installed? Run the example in a new workspace and look for one **quickstart** record.
 
 ```bash
-uv tool install pyrite-mc
-pyrite --version
 pyrite tables fetch
 pyrite run quickstart
 pyrite checkpoint list
 ```
 
-If the shell cannot find `pyrite`, run `uv tool update-shell` and restart it.
-The bundled `quickstart` profile runs one HOPG case and writes resumable
-component checkpoints beneath `pyrite-output/checkpoints/` in your workspace.
-The [getting-started guide](guides/getting-started.md) explains setup,
-result inspection, and the optional analysis app.
-
-## Models and evidence
-
-The [physical models](physics/index.md) describe approximations and conventions;
-[numerical and statistical methods](physics/numerical-methods/index.md) cover
-estimators, uncertainty, and convergence. [Runtime configuration and
-reproducibility](reference/configuration/index.md) covers backend selection,
-resource budgets, precision, and random streams. Optional secondary tracking
-and experimental channeling have narrower conditions than standard transport;
-consult the [capability matrix](physics/capabilities.md) for their defaults and
-boundaries.
-
-Start scientific review with the [validation status summary](validation/status-summary.md),
-then follow [domain inventories](validation/domain-inventories.md) to the evidence.
-Independent derivation, regression coverage, and human sign-off are distinct
-states; running a test does not establish experimental accuracy.
-The [bibliography](references.md) collects the scientific sources.
+If a command fails, [check the data and output paths](guides/troubleshooting.md).
 
 ## Find your next task
 
-[How-to Guides](guides/index.md) cover profiles, materials, detectors, results,
-and cluster execution. [Reference](reference/index.md) separates the Python API,
-CLI, configuration, and result contracts.
+- **Learn by example.** Follow the [interactive tutorials](notebooks/index.md)
+  from the first track to [detector counts](notebooks/designing/06-detector-counts.ipynb).
+- **Set up a study.** [Edit a profile](guides/configuration-cookbook.md),
+  [choose a detector](guides/detector-observations.md) or browse the
+  [how-to guides](guides/index.md).
+- **[Browse the reference](reference/index.md).** Look up the
+  [Python API](reference/python-api/index.md),
+  [CLI commands](repo-design/cli/cli-reference.md),
+  [configuration](reference/configuration/index.md) or
+  [results and storage](reference/results/index.md).
 
-For contributors, start with [development setup](repo-design/development-workspace.md)
-and the [development index](development/index.md). Source and issue tracking
-live on [GitHub](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite);
-see the repository [license](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/main/LICENSE)
-and [README](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite#readme).
+## Models and evidence
+
+Start with [how PyRITE works](physics/how-pyrite-works.md). The
+[physical models](physics/index.md) explain how PyRITE treats emission in
+crystals and amorphous solids, including parametric X-ray radiation (PXR)
+and coherent bremsstrahlung (CBS).
+
+**PyRITE is research software.** Before using a prediction, check
+[model limits](physics/capabilities.md), [numerical convergence](physics/numerical-methods/index.md)
+and the [validation status](validation/status-summary.md). Follow an individual
+[claim to its evidence](validation/index.md#trace-a-claim).
+When publishing, cite the [version you ran](project-readme.md#citing-pyrite)
+and the relevant [scientific sources](references.md).
+
+## Explore results in the browser
+
+Switch between **1 mm bulk graphite** and a **29 nm film** to compare
+spectra, then open **Transport** to rotate the electron tracks. The
+saved PyRITE 0.15.2 example follows the setup of Zhai et al., Fig. 1c
+{cite:p}`zhai2025`. Opening the demo downloads a Python runtime and
+packages, which can take a minute.
+
+```{button-link} demo/index.html
+:color: primary
+
+Open the interactive demo
+```
+
+```{image} _static/demo/results-demo-preview.png
+:alt: Compare graphite X-ray spectra and electron tracks in the interactive demo
+:target: demo/index.html
+:width: 100%
+```
+
+## Contribute
+
+See [development setup](repo-design/development-workspace.md) and the
+[contributor documentation](development/index.md). Find the
+[source and issues](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite)
+and [license](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/main/LICENSE.txt)
+on GitHub.
 
 ```{toctree}
 :maxdepth: 4

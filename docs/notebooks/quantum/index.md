@@ -1,8 +1,10 @@
 # Quantum and channeling (experimental)
 
 Construct transverse states, then explore planar and axial channeling with
-small CPU diagnostics. State construction and experimental solver acceptance
-are separate: these examples do not imply general production transport support.
+small CPU diagnostics. A state that the solver can construct may still
+fall outside the [cases admitted for transport](../../reference/quantum-api.md#admission-and-the-unadmitted-opt-in).
+Check the [channeling evidence](../../validation/ledger-channeling.md)
+before interpreting a result.
 
 ```{toctree}
 :maxdepth: 1

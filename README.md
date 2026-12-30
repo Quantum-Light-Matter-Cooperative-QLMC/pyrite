@@ -10,7 +10,7 @@ PyRITE (**Py**thon-based **R**adiative **I**nteraction and **T**ransport **E**ng
 
 Its particular focus is **parametric X-ray radiation (PXR)** and **coherent bremsstrahlung (CBS)**: radiation produced when electrons interact with the ordered structure of a crystal. PyRITE brings these specialized calculations together with electron transport and other X-ray emission processes in one workflow.
 
-**[Try the interactive demo](https://pyrite.readthedocs.io/en/latest/demo/index.html)** · **[Read the documentation](https://pyrite.readthedocs.io/en/latest/)** · **[Explore the examples](https://pyrite.readthedocs.io/en/latest/guides/getting-started.html)**
+**[Try the interactive demo](https://pyrite.readthedocs.io/en/latest/demo/index.html)** · **[Read the documentation](https://pyrite.readthedocs.io/en/latest/)** · **[Explore the examples](https://pyrite.readthedocs.io/en/latest/notebooks/index.html)**
 
 [![Example PyRITE spectra and simulated electron trajectories](https://pyrite.readthedocs.io/en/latest/demo/preview.png)](https://pyrite.readthedocs.io/en/latest/demo/index.html)
 
@@ -87,17 +87,15 @@ PyRITE's development emphasizes transparent physical assumptions, reproducible c
 
 ## Citing PyRITE
 
-Cite the **specific software version used** in your work. For example,
-[PyRITE 0.35.0](https://doi.org/10.5281/zenodo.24256748) has DOI
-`10.5281/zenodo.24256748`. For other versions, select the matching `vX.Y.Z`
-record from the [Zenodo version history](https://zenodo.org/records/24256748/versions)
-and export its citation.
+Cite the **specific software version you ran**. Check `pyrite --version`,
+open **Versions** on the [Zenodo software record](https://doi.org/10.5281/zenodo.23487182)
+and select the matching `vX.Y.Z` release. Export the citation for that version.
+For example, [PyRITE 0.43.0](https://doi.org/10.5281/zenodo.25760196) has
+DOI `10.5281/zenodo.25760196`.
 
-The software concept DOI [`10.5281/zenodo.23487182`](https://doi.org/10.5281/zenodo.23487182)
-resolves to the latest archived release and is suitable for referring to
-PyRITE in general; reproducible citations use the version DOI. Table releases
-up to `tables-bremslib-4` were archived in that history too, so until the next
-`vX.Y.Z` release the concept DOI may resolve to a table version.
+Use the concept DOI `10.5281/zenodo.23487182` when referring to PyRITE in
+general. The version history also contains older table releases through
+`tables-bremslib-4`.
 
 The runtime tables PyRITE downloads are archived separately in the
 [PyRITE Runtime Tables](https://doi.org/10.5281/zenodo.23220627) dataset

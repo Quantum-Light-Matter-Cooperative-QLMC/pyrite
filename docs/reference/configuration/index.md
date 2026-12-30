@@ -1,5 +1,8 @@
 # Configuration, materials, and execution
 
+```{index} ! configuration
+```
+
 Find profile precedence, accepted configuration fields, catalog contracts, and
 execution configuration here. For concise task recipes use the
 [How-to Guides](../../guides/index.md). For sampling uncertainty and convergence,

@@ -58,11 +58,11 @@ version = __version__
 extensions = [
     "_source_refs",  # checked links to current repository files and definitions
     "_warning_baseline",  # exact boundary around inherited autodoc parse debt
-    "_marimo_demo",  # browser-only results demo embedded on the overview page
+    "_marimo_demo",  # standalone browser demo linked from the overview page
     "_tutorials",  # checked legacy static examples
     "_notebooks",  # validate checked native notebook captures (never execute)
     "matplotlib.sphinxext.plot_directive",  # native figures from maintained sources
-    "sphinx_design",  # synchronized uv/pip installation tabs
+    "sphinx_design",  # task cards and synchronized installation tabs
     "myst_nb",  # MyST pages and exported Jupyter notebook cells/figures
     "sphinx.ext.autodoc",  # API docs from docstrings
     "sphinx.ext.autosummary",  # per-module summary tables + stub pages
@@ -159,13 +159,12 @@ exclude_patterns = [
 # -- HTML output -------------------------------------------------------------
 html_theme = "pydata_sphinx_theme"
 templates_path = ["_templates"]
-# Tutorial HTML is generated directly under the build output, beside static assets.
-html_static_path = ["_static"]
 html_sidebars = {"**": ["sidebar-collapse.html", "sidebar-sections.html"]}
 html_title = "PyRITE"
 BRANDING = ROOT / "src" / "pyrite" / "_assets" / "branding"
 html_static_path = ["_static", str(BRANDING)]
 html_css_files = ["branding.css", "sidebar.css"]
+html_js_files = [("navigation.js", {"defer": "defer"})]
 html_logo = str(BRANDING / "pyrite-wordmark.png")
 html_favicon = str(BRANDING / "pyrite-favicon.ico")
 # RTD supplies the preferred domain/version; Sphinx appends each document path.
@@ -193,4 +192,7 @@ html_theme_options = {
     },
 }
 
-html_context = {"brand_image_url": html_baseurl.rstrip("/") + "/_static/pyrite-social.png"}
+html_context = {
+    "brand_image_url": html_baseurl.rstrip("/") + "/_static/pyrite-social.png",
+    "default_mode": "auto",
+}

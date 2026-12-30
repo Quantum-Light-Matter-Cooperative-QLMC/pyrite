@@ -1,8 +1,14 @@
-# Materials and crystallography
+(materials-and-crystallography)=
+# Materials and crystallography API
 
-Work with material catalogs, authoring, atomic form factors, crystallography and attenuation. See [material authoring](../material-authoring.md).
+Look up material catalogs, atomic form factors, crystal structures and
+attenuation. To add a material, follow the [authoring guide](../../guides/adding-materials.md).
+Check the [physical models](../../physics/materials/index.md) and
+[validation evidence](../../validation/materials/index.md) before interpreting
+predictions.
 
-The entries below use generated docstrings, signatures, and source links. API support and scientific validation are separate contracts.
+The [material specification](../material-authoring.md) defines the inputs.
+The entries below link to generated signatures, docstrings and source code.
 
 ## Catalogs and material specifications
 

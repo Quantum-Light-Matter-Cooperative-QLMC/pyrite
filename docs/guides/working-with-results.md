@@ -1,5 +1,8 @@
 # Working with results
 
+```{index} ! checkpoint, ! saved results
+```
+
 Open a **saved checkpoint**, plot its X-ray spectra and compare the
 radiation components in a fixed energy band. Reading the checkpoint
 does not rerun electron transport.

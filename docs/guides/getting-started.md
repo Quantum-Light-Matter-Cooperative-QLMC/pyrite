@@ -1,5 +1,8 @@
 # Getting started
 
+```{index} ! installation, ! usage, ! HOPG
+```
+
 Run one CPU simulation of highly oriented pyrolytic graphite (HOPG) and
 find its saved spectrum. You need Python **3.13 or newer** and an internet
 connection for setup. No GPU is required.
@@ -56,6 +59,9 @@ In Windows PowerShell, replace the activation line with
 ::::
 
 ## Fetch reference data
+
+```{index} ! reference tables
+```
 
 ```bash
 pyrite --version
@@ -204,6 +210,9 @@ run `python -m pip uninstall pyrite-ferrite`. For an isolated CLI, reinstall
 using the same command and extras with `ferrite` omitted and `--force` added.
 
 ## Add GPU support or other extras
+
+```{index} ! GPU
+```
 
 For an NVIDIA GPU with a compatible driver, install the `nvidia` extra into
 the same environment. Include `apps` to keep the analysis viewer.

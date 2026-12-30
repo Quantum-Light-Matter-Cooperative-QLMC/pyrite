@@ -21,6 +21,27 @@ def _toctree_targets(page: Path) -> set[Path]:
     return targets
 
 
+def test_homepage_offers_distinct_first_tasks_before_loading_the_demo() -> None:
+    home = (DOCS / "index.md").read_text()
+    before_demo, marker, demo = home.partition("{button-link} demo/index.html")
+    assert marker and "<iframe" not in home.lower()
+    assert ":target: demo/index.html" in demo
+    assert ":alt:" in demo
+    targets = set()
+    card = r"\{grid-item-card\} ([^\n]+)\n(.*?)\n:::"
+    for title, body in re.findall(card, before_demo, re.DOTALL):
+        options = dict(re.findall(r"^:([\w-]+): (.+)$", body, re.MULTILINE))
+        assert options["link-alt"] == title
+        if options["link-type"] == "doc":
+            targets.add(options["link"])
+    assert targets >= {
+        "guides/getting-started",
+        "notebooks/fundamentals/01-first-spectrum",
+        "reference/python-scene-recipes",
+        "guides/working-with-results",
+    }
+
+
 def test_getting_started_is_a_single_top_level_page() -> None:
     homepage = DOCS / "index.md"
     started = DOCS / "guides/getting-started.md"

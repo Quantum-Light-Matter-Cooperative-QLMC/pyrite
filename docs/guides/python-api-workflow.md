@@ -1,5 +1,6 @@
 ---
 orphan: true
+no-search: true
 ---
 
 (your-first-python-simulation)=

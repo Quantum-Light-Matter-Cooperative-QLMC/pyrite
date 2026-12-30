@@ -144,6 +144,8 @@ def test_notebook_links_source_and_navigation_agree(notebooks):
             assert intro.cell_type == "markdown" and intro.source.startswith("# "), name
             assert f"<../{source.name}>" in intro.source
             assert notebook.metadata.pyrite_docs.pyrite_version in intro.source
+            if name == "01-first-spectrum":
+                assert "```{index} ! first spectrum\n```" in intro.source
         assert "iframe" not in str(notebook["cells"])
 
 

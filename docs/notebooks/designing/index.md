@@ -1,19 +1,13 @@
 # Designing simulations
 
-Start by separating beam phase space, finite target geometry and crystal lattice
-orientation in a small CPU example. Align two drilled plates in 3D and trace
-a ray through them. Import STL or STEP geometry and track photons through it. Explore how the emitted PXR/CBS spectrum depends on
-observation direction.
-Then turn emitted photons into expected and acquired pixel counts.
-Compare filtered and unfiltered spectra with a realistic detector response to
-assess signal against background.
-Next study history-count convergence and adaptive stopping, then map a
-two-parameter response surface. Finally, learn to persist and resume
-longer parameter studies using the same sweep concepts.
+Start from a [single spectrum](../fundamentals/01-first-spectrum.ipynb).
+Choose the question you want to answer, then vary one part of the setup.
 
-New to the API? Begin with [Fundamentals](../fundamentals/index.md).
-For task recipes beyond these examples, use [How-to Guides](../../guides/index.md);
-for exact inputs and result contracts, use the [Python API reference](../../reference/python-api/index.md).
+## Where do particles travel?
+
+Separate beam phase space, target geometry and crystal orientation.
+Then trace a ray through two drilled plates or follow photons in an
+imported STL or STEP model.
 
 ```{toctree}
 :maxdepth: 1
@@ -21,10 +15,34 @@ for exact inputs and result contracts, use the [Python API reference](../../refe
 04-beams-crystals-target-geometry
 04a-aligning-3d-apertures
 04b-cad-photon-transport
+```
+
+## What reaches the detector?
+
+Explore emission by direction before adding the detector. Compare
+expected and acquired pixel counts, then check whether an X-ray line
+stands out against background after filtering and detector response.
+
+```{toctree}
+:maxdepth: 1
+
 05-angular-radiation-distributions
 06-detector-counts
 15-pxr-signal-background
+```
+
+## How many histories and cases do you need?
+
+Check statistical variation before interpreting a trend. Map the response
+to two parameters in memory, then save a longer study and resume it.
+
+```{toctree}
+:maxdepth: 1
+
 07-sampling-convergence-performance
 08-parameter-sweeps
 18-persisted-parameter-studies
 ```
+
+For more [specialized workflows](../specialized/index.md), choose a
+particular source, radiation model or compute backend.

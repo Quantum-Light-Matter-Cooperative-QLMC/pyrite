@@ -1,78 +1,43 @@
 # How-to Guides
 
-Use these recipes when you have a specific task to complete. For a guided
-introduction, begin with [Getting Started](getting-started.md) and the
-[Interactive Tutorials](../notebooks/index.md). Scientific background belongs in
-[Physics](../physics/index.md), including the
-[simulation overview](../physics/how-pyrite-works.md); exact contracts belong in [Reference](../reference/index.md).
+```{index} ! how to guides
+```
 
-New to the Python API? Follow the [CLI quickstart](getting-started.md),
-then open [Your first X-ray spectrum](../notebooks/fundamentals/01-first-spectrum.ipynb).
-For an existing script or session, use [the one-scene recipe](../reference/python-scene-recipes.md#run-one-scene-in-memory).
+Already have a goal? [Run a scene in Python](../reference/python-scene-recipes.md#run-one-scene-in-memory),
+[edit a campaign](configuration-cookbook.md) or [open saved results](working-with-results.md).
+If a command fails, start with [troubleshooting](troubleshooting.md).
+
+## Choose a workflow
+
+- **[Configure a campaign](campaigns.md).** Use the [terminal editor](configuration-terminal.md)
+  or [configuration app](configuration-notebook.md), resolve missing tables
+  or optimize a design.
+- **[Prepare inputs](inputs.md).** [Add a material](adding-materials.md),
+  [import a beam](gpt-gdf-beams.md) or use physical units in a script.
+- **[Analyze results and model detectors](results-and-detectors.md).**
+  [Inspect trajectories](saved-trajectories.md), plot the directional source,
+  add filters or [predict pixel counts](detector-observations.md).
+- **[Run and tune simulations](execution.md).** [Submit a cluster job](running-on-a-cluster.md),
+  investigate slow runs or limit memory.
+- **[Use specialist models](specialist-workflows.md).** Work with channeling,
+  transition radiation, Cherenkov observations or bunch diagnostics.
+
+## Other starting points
+
+To learn from a worked example, use [Getting Started](getting-started.md)
+or the [Interactive Tutorials](../notebooks/index.md). Look up signatures,
+command options and file formats in [Reference](../reference/index.md).
+For assumptions and limits, see [Physical Models](../physics/index.md)
+and [Physics Validation](../validation/index.md).
 
 ```{toctree}
-:maxdepth: 1
-:caption: Simulations
+:hidden:
 
 Python scene recipes <../reference/python-scene-recipes>
-configuration-cookbook
-configuration-terminal
-configuration-notebook
-physics-fallbacks
-directional-source-heatmap
-detector-observations
-cherenkov-observation
-named-filters
-physical-quantities
-issue-816-scientific-quantities
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Results
-
-working-with-results
-saved-trajectories
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Advanced workflows
-
-adding-materials
-gpt-gdf-beams
-optimization-studies
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Execution and performance
-
-running-on-a-cluster
-performance-profile-analysis
-batch-chunk-tuning
-streamed-scoring
-host-resources
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Specialist recipes
-
-experimental-planar-channeling
-experimental-axial-channeling
-transition-radiation-demo
-radiation-diagnostics
-flat-field-spectrometer
-```
-
-Quantum/channeling examples are **experimental and not rigorously validated**.
-The [experimental API reference](../reference/experimental-api.md) distinguishes
-compatibility status from scientific validation.
-
-```{toctree}
-:maxdepth: 1
-:caption: Help
-
+campaigns
+inputs
+results-and-detectors
+execution
+specialist-workflows
 troubleshooting
 ```

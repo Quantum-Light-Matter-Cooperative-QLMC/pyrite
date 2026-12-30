@@ -1,5 +1,6 @@
 ---
 orphan: true
+no-search: true
 ---
 
 # Tune CUDA batches and CXR chunks (experimental)

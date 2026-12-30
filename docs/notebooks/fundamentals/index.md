@@ -2,7 +2,7 @@
 
 1. [Trace electrons and understand where X-rays originate](00-electron-trajectories.ipynb).
 2. [Understand physical units, quantities and conversions](00a-units-and-quantities.ipynb).
-3. [Set up the environment and plot your first spectrum](01-first-spectrum.ipynb).
+3. [Plot your first X-ray spectrum and locate the crystal lines](01-first-spectrum.ipynb).
 4. [Separate source spectra, integrated yields and physical photon rates](02-understanding-results.ipynb).
 5. [Predict ideal vacuum line centres](03-pxr-line-energies.ipynb).
 
@@ -11,7 +11,7 @@ target geometry, resolve angular emission, acquire pixel counts and compare
 numerical budgets and parameter studies.
 
 ```{toctree}
-:maxdepth: 1
+:hidden:
 
 00-electron-trajectories
 00a-units-and-quantities

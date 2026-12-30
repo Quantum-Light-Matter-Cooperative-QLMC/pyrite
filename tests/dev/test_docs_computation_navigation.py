@@ -85,6 +85,7 @@ def test_computation_index_is_a_link_only_compatibility_page():
 
     assert "Computation <computation/index>" not in index
     assert "orphan: true" in legacy
+    assert "no-search: true" in legacy
     assert "```{toctree}" not in legacy
     assert "numerical-methods/index" in physics
     assert (DOCS / "physics/numerical-methods/index.md").is_file()
@@ -97,6 +98,7 @@ def test_validation_evidence_has_one_domain_owner():
     owned = []
     for group in groups:
         assert group.name == "index.md"
+        assert "](../ledger-" in group.read_text(), f"No direct claim records on {group}"
         targets = _toc_targets(group)
         assert targets == {p.resolve() for p in group.parent.glob("*.md") if p != group}
         owned.extend(targets)

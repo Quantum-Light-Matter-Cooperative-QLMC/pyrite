@@ -457,7 +457,7 @@ def captured_notebook(source, notebook, footer, *, capture=None):
         raise ValueError(f"{source.stem}: exported notebook contains an execution error")
 
     badge = f"[![Open in Molab](https://marimo.io/molab-shield.svg)]({MOLAB}{source.name})"
-    download = f"{{download}}`Download the Marimo source <../{source.name}>`"
+    download = f"{{download}}`Download Marimo .py <../{source.name}>`"
     for index, cell in enumerate(notebook["cells"]):
         if cell["cell_type"] != "markdown":
             continue
@@ -472,6 +472,9 @@ def captured_notebook(source, notebook, footer, *, capture=None):
                 f"\n\n*Saved output from PyRITE {capture['pyrite_version']} "
                 f"on {capture['backend'].upper()}.*"
             )
+        # Index the public filename as a topic, e.g. 01-first-spectrum.py.
+        topic = re.sub(r"^\d+[a-z]?-", "", source.stem).replace("-", " ")
+        heading += f"\n\n```{{index}} ! {topic}\n```"
         cell["source"] = markdown[: match.start()] + heading + markdown[match.end() :]
         # Marimo's first cell prepares the environment. Introduce the tutorial
         # before showing that code, without reordering any executable cells.
