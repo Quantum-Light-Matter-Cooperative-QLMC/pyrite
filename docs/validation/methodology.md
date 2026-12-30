@@ -24,8 +24,9 @@ The main CI workflow runs on PRs, pushes to `main`, and weekly on Sundays at
 Pushes to `main`, weekly runs, and manual dispatches partition the primary
 test suites with `NUMBA_DISABLE_JIT=1` and `PYRITE_ONLINE_TESTS=1`. The
 streamed selection, streamed line-grid, streamed adaptive scoring, grooved
-transport, runner reflection selection, adaptive cutoffs, and cone-splitting
-modules have dedicated jobs because they dominate JIT-disabled worker time.
+transport, fiber checkpoint, runner reflection selection, adaptive cutoffs,
+shard scoring, adaptive fiber history, cone-splitting, beam energy spread grid,
+and sinc bin integration modules have dedicated jobs because they dominate JIT-disabled worker time.
 Each module runs once in this tier. The shared
 silicon reflection-selection fixture uses a thinner slab with JIT disabled
 to reduce the number of trajectory rows processed by the Python node reducer.
@@ -52,6 +53,9 @@ oracle records a skip rather than a pass. The bounded full-default
 channeling-modulated emission gate also runs; it records a skip if none of its
 prescribed energies exercises the conditional lossless-comb comparison.
 The run uploads the records and output for 90 days; failures turn the job red.
+The CPU refresh and lab parity probe set `PYRITE_MATH=reproducible` in every
+producer process. The manifest and parity report record this setting so an
+operator's fast-mode preference cannot silently change the reference.
 
 In a repository checkout, run or extend the manifest explicitly:
 
@@ -81,49 +85,78 @@ After reviewing recorded provenance, a maintainer may run the collector with
 and regenerates `status-summary.md` locally; that change requires ordinary
 code review before reaching `main`.
 
-For GPU parity, first run `pyrite remote sync` from a clean checkout. On the lab
-host, submit `sbatch checks/scheduled_cuda_parity.sbatch`; it requests the
-`gpu-cuda` partition, because the plain `gpu` partition also spans the ROCm
-node. `pyrite remote sync` ships `checks/` but not `tests/`. Each SLURM
-allocation writes `~/runs/344-validation/<job-id>/report.json` (override the
-root with `VALIDATION_344_DIR`), the per-case spectrum
-snapshots and subprocess logs; copy these records back and review the results
-before closing the issue. This is a **hardware-gated**, same-trajectory parity
-check (line, brem, characteristic, coherent; three seeds and energy settings),
-not an independent statistical or cross-code validation. The provisional FP32
-peak/yield tolerance is 3% to allow the discrepancy reported in #298 to be
-measured, while FP64 is initially guarded at `1e-5`; these must be calibrated
-against real hardware evidence, rather than asserted as established accuracy.
-For recurring runs, sync a **dedicated** checkout with
-`PYRITE_REMOTE_DIR=~/pyrite-validation pixi run --locked pyrite remote sync` (ensure any
-selected named target uses that directory too). On the lab host, install this
-entry in the operator's crontab, preserving existing entries:
+#### Lab-host CUDA parity
 
-```text
-17 8 * * 1 mkdir -p "$HOME/runs/344-validation" && PATH=/usr/local/bin:/usr/bin:/bin /bin/bash "$HOME/pyrite-validation/checks/schedule_cuda_parity.sh" >> "$HOME/runs/344-validation/cron.log" 2>&1
+The probe compares CPU FP64 with CUDA FP64 and FP32 on the same trajectories
+for three seeded cases. It checks line, bremsstrahlung, characteristic and
+coherent spectra. Peak-relative and integrated errors must both stay within
+`1e-5` for FP64 and 3% for FP32. These are provisional regression limits.
+The probe isolates scoring and cannot establish statistical or cross-code
+agreement.
+
+Deploy the reviewed launcher from a clean checkout with
+`pixi run --locked pyrite remote sync --pin --target TARGET`. Use a lab
+target with a dedicated directory such as `~/pyrite-validation`. Keep the
+reported deployment and its 12-character revision. On the lab host, run
+the following command once with `LAUNCHER` set to that deployment directory.
+
+```bash
+/bin/bash "$LAUNCHER/checks/schedule_cuda_parity.sh" --main
 ```
 
-This runs Mondays at 08:17 in the lab host's timezone. The host and cron service
-must be running. It tests the last explicitly synced revision; it does not fetch
-or deploy new code. Update that dedicated checkout only while no parity job is
-queued or running. The wrapper serializes submissions, skips an existing
-`validation-344` job, and records UTC submission times, job IDs and the synced
-`code_revision` in `~/runs/344-validation/submissions.tsv`. Evidence, lock and
-logs stay outside the checkout: other sessions have deleted
-`~/pyrite-validation`, and that also removed evidence stored inside it. If the
-checkout is missing, `cron.log` records the failed run; resync it. SLURM singleton dependencies also
-serialize jobs with the same name and user. Submission failures go to
-`cron.log`; execution failures appear in SLURM accounting and
-`~/runs/344-validation/validation-344-<job-id>.log`, with scientific results in `report.json` when the
-probe completes. Inspect these outputs after each run; no automated alert or
-GitHub upload is configured. Remove the crontab entry to disable recurring runs.
+The `--main` path requires Git access to the public repository, Pixi,
+`flock`, SLURM, the lab's scientific data and noninteractive SSH from the
+submitter to its own short hostname. It fetches `refs/heads/main` into
+`~/runs/344-validation/weekly/source`, runs `pyrite remote sync --pin`
+on the host and submits from `weekly/deployments/<main-sha12>`. The
+launcher supplies the batch script. The selected deployment supplies the
+probe, catalog, data and `pixi.lock`. Preflight checks the pin at submission
+and again in the allocation. A failed fetch, dirty source checkout or
+failed sync stops the run. To rehearse the launcher's own revision, omit
+`--main`.
 
-The first lab run (2026-11-10, RTX 5080, revision `f95c0c65`) passed every
-channel and case. The largest CUDA FP64 deviation was `8e-16`, and the largest
-FP32 deviations were `8.3e-4` peak-relative (coherent) and `1.0e-4`
-integrated. FP32 scoring on identical trajectories therefore does not
-reproduce the 1.9 % difference in #298. That difference must come from
-somewhere upstream of spectrum scoring, such as transport or sampling.
+Check the job and report before switching the Monday 08:17 host-local cron
+entry. Replace the existing entry in place, substituting the reviewed
+launcher's 12-character revision below. An old launcher may ignore
+`--main` and keep testing its last sync.
+
+```text
+17 8 * * 1 mkdir -p "$HOME/runs/344-validation" && PATH=/usr/local/bin:/usr/bin:/bin /bin/bash "$HOME/pyrite-validation/deployments/<launcher-sha12>/checks/schedule_cuda_parity.sh" --main >> "$HOME/runs/344-validation/cron.log" 2>&1
+```
+
+The host and cron service must be running. The wrapper serializes submissions
+and skips an existing `validation-344` job. SLURM's singleton dependency
+also serializes jobs of that name for the same user. The `gpu-cuda`
+partition excludes the ROCm node. Remove the entry to disable recurring runs.
+
+Evidence lives outside the checkout in `~/runs/344-validation` (override
+with `VALIDATION_344_DIR`). After each run, review the following files.
+
+- `cron.log` records launcher output and submission failures.
+- `submissions.tsv` records UTC submission time, job ID and tested revision.
+- `validation-344-<job-id>.log` and SLURM accounting show execution failures.
+- `<job-id>/report.json` should name the submitted revision and pass all 24
+  comparisons. The same directory holds spectrum snapshots and subprocess logs.
+
+Copy reviewed evidence back from the host. The job sends no alerts and
+does not publish to GitHub or the ledger.
+
+The first lab run (2026-11-10, RTX 5080, `f95c0c65`) passed every case.
+Maximum FP64 error was `8e-16`. FP32 peak and integrated errors reached
+`8.3e-4` and `1.0e-4`. On 2026-12-28, jobs 26046 and 26054 also passed,
+but 26046 repeated the Dec 21 revision (`51a94de61`). After a manual sync
+to `58868402e`, job 26054 reached `6.28e-16` peak and `6.16e-16` integrated
+error in FP64, and `9.55e-4` and `1.11e-4` in FP32. These scoring cases
+did not reproduce the 1.9% difference in #298. That discrepancy was traced
+to the CPU [finite-footprint exit rule](geometry/finite-transverse-crystal.md)
+and fixed before these runs in [PR #405](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/405).
+
+On 2026-12-29, a one-off `--main` rehearsal with launcher `a69a3199ef8d`
+fetched `7f5421ff6903` on King. Job 26173 passed all 24 comparisons in
+49 seconds. The submission, deployment manifest and report agreed on
+the full revision. All nine snapshots matched job 26054 byte for byte.
+Use the recorded revision to check freshness even when scores are identical.
+The rehearsal left the installed cron entry unchanged.
 
 ### Optional external crystallography oracle
 

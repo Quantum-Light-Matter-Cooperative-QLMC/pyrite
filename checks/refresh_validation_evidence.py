@@ -32,6 +32,7 @@ from pyrite.validation.check_records import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+REFERENCE_MATH = "reproducible"
 # Deliberately small and non-interactive. Other checks may require a compiler,
 # independent oracle, heavyweight transport, stored golden, or GPU hardware.
 DEFAULT_CPU_CHECKS = (
@@ -152,7 +153,7 @@ def refresh(
             check,
             *CPU_RECIPES[check],
         ]
-        env = {**os.environ, "PYRITE_MC_BACKEND": "cpu"}
+        env = {**os.environ, "PYRITE_MC_BACKEND": "cpu", "PYRITE_MATH": REFERENCE_MATH}
         env.pop("PYRITE_TEST_BACKEND", None)
         log_file = output_dir / f"{Path(check).stem}.log"
         started = time.monotonic()
@@ -189,6 +190,7 @@ def refresh(
     report = {
         "schema": 1,
         "revision": revision,
+        "math": REFERENCE_MATH,
         "recorded_at": datetime.now(UTC).isoformat(),
         "checks": rows,
         "commands": commands,

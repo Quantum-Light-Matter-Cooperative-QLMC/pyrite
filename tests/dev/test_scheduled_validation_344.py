@@ -34,6 +34,32 @@ def test_parity_case_seeds_are_distinct():
     assert parity.CHANNELS == ("line", "brem", "characteristic", "coherent")
 
 
+def test_parity_pins_reference_math_for_every_snapshot(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    parity = _script("scheduled_cuda_parity.py")
+    monkeypatch.setenv("PYRITE_MATH", "fast")
+    seen = []
+
+    def snapshot(command, *, env, **kwargs):
+        seen.append((env["PYRITE_MC_BACKEND"], env.get("PYRITE_FP64"), env["PYRITE_MATH"]))
+        output = Path(command[command.index("--out") + 1])
+        np.savez(output, grid=[1.0, 2.0], **{key: [0.0, 1.0] for key in parity.CHANNELS})
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("pyrite.validation.check_records.current_revision", lambda: "abc")
+    monkeypatch.setattr(parity.subprocess, "run", snapshot)
+    output = tmp_path / "parity"
+    assert parity.run(output) == 0
+    assert seen == [
+        ("cpu", None, "reproducible"),
+        ("cuda", "1", "reproducible"),
+        ("cuda", None, "reproducible"),
+    ] * len(parity.CASES)
+    assert json.loads((output / "report.json").read_text())["math"] == "reproducible"
+
+
 def test_validation_refresh_rejects_unregistered_checks():
     refresh = _script("refresh_validation_evidence.py")
     with pytest.raises(ValueError, match="not a mapped check"):
@@ -124,10 +150,12 @@ def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch, messag
 
     refresh = _script("refresh_validation_evidence.py")
     check = "checks/brem_source_comparison.py"
+    monkeypatch.setenv("PYRITE_MATH", "fast")
 
     def collect(command, **kwargs):
         # Emulate a missing reference, preserving the collector's real JSONL contract.
         assert command[-2:] == [check, "--download"]
+        assert kwargs["env"]["PYRITE_MATH"] == "reproducible"
         kwargs["stdout"].write(f"{message}\n")
         output = Path(command[command.index("--output-dir") + 1])
         write_records(output / "brem_source_comparison.jsonl", records_for_exit(check, 2, "abc"))
@@ -138,6 +166,7 @@ def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch, messag
     output = tmp_path / "evidence"
     assert refresh.refresh([check], output) == 0
     manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["math"] == "reproducible"
     assert manifest["checks"][0]["verdict"] == "skip"
     assert manifest["commands"][0]["args"] == ["--download"]
     assert manifest["commands"][0]["elapsed_seconds"] >= 0

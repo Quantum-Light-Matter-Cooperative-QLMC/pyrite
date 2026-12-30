@@ -132,6 +132,55 @@ def test_rsync_mirrors_deletions_and_spares_box_state(tmp_path, monkeypatch):
 
 
 @needs_rsync
+def test_rsync_bootstraps_nested_directory_and_only_mirrors_that_subtree(tmp_path, monkeypatch):
+    local, box = tmp_path / "local", tmp_path / "empty box"
+    source = local / "scripts" / "reliable_precision"
+    source.mkdir(parents=True)
+    (source / "driver.py").write_text("pass\n")
+    (local / "scripts" / "__init__.py").touch()
+    box.mkdir()
+    _configure(monkeypatch, local, box, "rsync")
+    monkeypatch.setattr(config, "SYNC_PATHS", ["scripts/__init__.py", "scripts/reliable_precision"])
+    _fake_box(monkeypatch)
+
+    transport.sync_code()
+
+    target = box / "scripts" / "reliable_precision"
+    assert (target / "driver.py").read_text() == "pass\n"
+    assert (box / "scripts" / "__init__.py").is_file()
+    sibling = box / "scripts" / "local.sh"
+    sibling.write_text("keep")
+    (target / "stale.py").touch()
+
+    transport.sync_code()
+
+    assert sibling.read_text() == "keep"
+    assert not (target / "stale.py").exists()
+    assert _stamp_digest(box) == transport._payload_digest(transport._sync_entries())
+
+
+@needs_rsync
+def test_nested_parent_failure_precedes_any_mirror_or_stamp(tmp_path, monkeypatch):
+    local, box = tmp_path / "local", tmp_path / "box"
+    _tree(local)
+    (local / "scripts" / "a" / "b").mkdir(parents=True)
+    box.mkdir()
+    (box / "scripts").write_text("existing file")
+    (box / config.SYNC_STAMP_NAME).write_text("previous stamp")
+    _configure(monkeypatch, local, box, "rsync")
+    monkeypatch.setattr(config, "SYNC_PATHS", ["src", "scripts/a/b"])
+    calls = _fake_box(monkeypatch)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        transport.sync_code()
+
+    assert [c[0] for c in calls] == ["ssh"]
+    assert not (box / "src").exists()
+    assert (box / "scripts").read_text() == "existing file"
+    assert (box / config.SYNC_STAMP_NAME).read_text() == "previous stamp"
+
+
+@needs_rsync
 def test_sync_moves_legacy_box_outputs_under_pyrite_output(tmp_path, monkeypatch):
     local, box = tmp_path / "local", tmp_path / "box"
     _tree(local)
