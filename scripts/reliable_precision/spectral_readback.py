@@ -38,6 +38,28 @@ def read_fields(path, digest):
     return fields
 
 
+def check_omission(full, output):
+    """Check the #1939 node gate separately from #1938 statistical transfer."""
+    grid = full["E_grid_brem"]
+    analog, retained = full["brem_wide"], output["brem_wide"]
+    bound = output.get("brem_omission_bound")
+    if (
+        bound is None
+        or grid.ndim != 1
+        or not grid.size
+        or not np.array_equal(output["E_grid_brem"], grid)
+        or any(
+            x.shape != grid.shape or not np.all(np.isfinite(x) & (x >= 0))
+            for x in (analog, retained, bound)
+        )
+    ):
+        raise FloatingPointError("incomplete or invalid continuum evidence")
+    peak = float(analog.max())
+    allowance = 1e-6 * np.maximum(retained, 1e-9 * peak)
+    if np.any(bound > allowance) or np.any(np.abs(analog - retained) > allowance + 1e-12 * peak):
+        raise FloatingPointError("continuum node allowance exceeded")
+
+
 def check_centers(values, centers, observables):
     for name, value in values.items():
         np.testing.assert_allclose(value, centers[name], atol=1e-25, rtol=observables[name]["rtol"])
@@ -51,6 +73,10 @@ def write_output(run, offsets, records, decision, observables):
     pooled = {}
     grids = {row["grid"] for row in observables.values()} | {"E_grid", "E_grid_brem"}
     for key in arrays[0]:
+        if key == "brem_omission_bound":
+            # Preserve the original per-realization bounds in the hashed unit
+            # files. An ordinary floating-point mean is not an outward bound.
+            continue
         if key in grids:
             for row in arrays[1:]:
                 np.testing.assert_array_equal(row[key], arrays[0][key])

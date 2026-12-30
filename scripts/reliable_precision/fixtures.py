@@ -26,3 +26,32 @@ def silicon_slab(
     case = dict(case)
     case.pop("line_grid_policy", None)
     return {**case, "E_grid_brem": np.linspace(*brem_grid_eV)}
+
+
+def tungsten_slab(draws, *, energy_keV, thickness_ang, math_mode="reproducible"):
+    """Pin the #1939 point-beam tungsten case independently of the ambient math mode."""
+    import pyrite as pr
+    from pyrite.api import build_case
+
+    scene = pr.Scene(
+        pr.Beam(energy_keV, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
+        pr.geometry.Slab(
+            "tungsten",
+            thickness_ang,
+            tilt_deg=10.0,
+            tilt_azim_deg=100.0,
+            footprint=pr.geometry.Footprint(5, 5),
+        ),
+        pr.Detector(),
+    )
+    return dict(
+        build_case(
+            scene,
+            pr.Numerics(
+                sampling=pr.config.FixedSampling(draws, draws),
+                seed=11,
+                execution=pr.config.KernelTuning(math=math_mode),
+            ),
+            physics=pr.Physics(cxr_source="none"),
+        )
+    )
