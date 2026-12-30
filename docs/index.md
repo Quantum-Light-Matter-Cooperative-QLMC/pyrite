@@ -94,7 +94,8 @@ Switch between **1 mm bulk graphite** and a **29 nm film** to compare
 spectra, then open **Transport** to rotate the electron tracks. The
 saved PyRITE 0.15.2 example follows the setup of Zhai et al., Fig. 1c
 {cite:p}`zhai2025`. Opening the demo downloads a Python runtime and
-packages, which can take a minute.
+packages, which can take a minute. The 3D view requires WebGL. Without
+it, use **Spectrum** or see the bulk graphite tracks in the preview below.
 
 ```{button-link} demo/index.html
 :color: primary
@@ -103,7 +104,7 @@ Open the interactive demo
 ```
 
 ```{image} _static/demo/results-demo-preview.png
-:alt: Compare graphite X-ray spectra and electron tracks in the interactive demo
+:alt: Open the interactive demo showing X-ray spectra and electron tracks in 1 mm of graphite
 :target: demo/index.html
 :width: 100%
 ```

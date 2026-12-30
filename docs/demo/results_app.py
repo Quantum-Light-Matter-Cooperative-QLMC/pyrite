@@ -254,8 +254,12 @@ def _(brem_ui, case_ui, compare_ui, data, log_ui, quantity_ui, secondaries_ui):
     )
     _view = data["trajectories"][_case]
     _has_secondaries = any(t.get("meta", {}).get("generation", 0) > 0 for t in _view["traces"])
+    _track_help = "The 3D view requires WebGL. You can use **Spectrum** without it."
+    if sys.platform == "emscripten":
+        _track_help += " [View a static example for 1 mm bulk graphite](./preview.png)."
     _transport_tab = mo.vstack(
         [
+            mo.md(_track_help),
             secondaries_ui if _has_secondaries else mo.md(""),
             trajectory_figure(data, _case, secondaries=secondaries_ui.value),
             mo.md(

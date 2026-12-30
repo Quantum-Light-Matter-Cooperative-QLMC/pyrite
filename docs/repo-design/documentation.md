@@ -475,8 +475,10 @@ freshness/rendering checks live in `tests/dev/test_docs_tutorials.py`.
 ## Browser results demo
 
 The overview shows a static preview and links to the standalone demo
-at `demo/index.html`. Keep the runtime opt-in. The README also links to the
-published `demo/preview.png`. Both previews come from the same source.
+at `demo/index.html`. Keep the runtime opt-in. The README and the demo's
+Transport tab link to `demo/preview.png`. This static view shows the
+1 mm bulk case even when the reader selects the film. It keeps the tracks
+visible to readers without WebGL. Both previews come from the same source.
 
 The demo source is `docs/demo/results_app.py`, a Marimo notebook that
 imports only `marimo`, `numpy`, and `plotly` so it runs under Pyodide. The
@@ -538,6 +540,8 @@ Check the rendered links, including source-to-API returns and fragments
 inside notebook outputs. A strict build cannot resolve every link in
 generated HTML. Open the homepage without activating the demo, confirm
 the runtime stays unloaded, then try its spectrum and transport views.
+Check that the 3D tracks are visible in a WebGL browser. Without WebGL,
+check that Spectrum still works and Transport links to the static preview.
 
 Use Sphinx main index entries for canonical topics. The CLI generator
 indexes visible command paths. Tutorial pages index their descriptive

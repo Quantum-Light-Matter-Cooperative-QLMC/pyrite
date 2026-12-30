@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 DOCS = Path(__file__).resolve().parent
 DEMO = DOCS / "demo"
-# Keep the published demo/preview.png URL alongside Sphinx's tracked image.
+# Both the README and the Transport tab link to demo/preview.png.
 PREVIEW = DOCS / "_static" / "demo" / "results-demo-preview.png"
 
 
@@ -59,8 +59,7 @@ def _export(app: Sphinx, exception: Exception | None) -> None:
     branding = DOCS.parent / "src" / "pyrite" / "_assets" / "branding"
     (out / "public").mkdir(exist_ok=True)
     shutil.copyfile(branding / "pyrite-wordmark.png", out / "public" / "pyrite-wordmark.png")
-    if PREVIEW.is_file():
-        shutil.copyfile(PREVIEW, out / "preview.png")
+    shutil.copyfile(PREVIEW, out / "preview.png")
 
 
 def setup(app: Sphinx) -> dict[str, bool]:

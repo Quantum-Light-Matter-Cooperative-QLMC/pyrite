@@ -38,7 +38,9 @@ for supported GPU workloads and their limits.
 
 [Explore sample spectra and electron trajectories](https://pyrite.readthedocs.io/en/latest/demo/index.html)
 without installing PyRITE. The browser loads saved data and an interactive
-viewer. To follow a calculation from its inputs to the plotted result, start
+viewer. The 3D tracks require WebGL. You can explore the spectra without it
+or [view the static bulk graphite example](https://pyrite.readthedocs.io/en/latest/demo/preview.png).
+To follow a calculation from its inputs to the plotted result, start
 with [Your first X-ray spectrum](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/01-first-spectrum.html).
 
 ## Get started locally
