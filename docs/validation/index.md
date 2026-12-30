@@ -1,29 +1,48 @@
 # Physics Validation
 
-Published evidence uses generic placeholders for operator-specific paths and
-machine names. Numerical results, scientific configuration, source revisions
-and content digests retain their recorded values.
-Recorded digests identify the original inputs, not the redacted report bytes.
+```{index} ! validation, ! validation status
+```
 
-Start with the generated [status summary](status-summary.md): it separates
-formal human sign-off from the latest recorded automated evidence. A passing
-comparison or independent derivation supports a claim without certifying every
-model or regime.
+Use the [status summary](status-summary.md) to check current coverage,
+discrepancies and human sign-off. Find the relevant model in the
+[domain inventories](domain-inventories.md). Each entry links to a claim
+in the [validation ledger](physics-validation-ledger.md).
 
-1. Read the [methodology](methodology.md) for status meanings and promotion rules.
-2. Browse the [domain inventories](domain-inventories.md) to find a claim and its status.
-3. Read the [PyRITE–Geant4 accuracy and performance comparison](geant4-comparison.md) for a short cross-code overview.
-4. Follow its link into the [full ledger](physics-validation-ledger.md) for sources, checks, limitations and evidence.
+## Trace a claim
 
-The [detailed evidence index](evidence-index.md) groups individual derivations,
-analytic checks, external-oracle comparisons and experimental reproductions.
-Each record should identify the claim, independent reference, agreement
-criterion and result. The [physical models](../physics/index.md) section owns
-model descriptions; validation pages record evidence about them.
+Suppose you want to know how PyRITE checked the crystal susceptibility
+used in parametric X-ray radiation (PXR).
+
+1. Find the susceptibility in the [PXR amplitude](../physics/radiation-physics/coherent-radiation.md#amplitudes).
+   Identify the quantity and the assumptions in the calculation.
+2. Open the [`pxr-amplitude` ledger entry](ledger-core-coherent-physics.md#pxr-amplitude).
+   Match the claim to its implementation, source equation and recorded checks.
+3. Read the [independent derivation](radiation-physics/pxr-amplitude.md).
+   Find the lithium fluoride (200) check at 3,890 eV. Compare its
+   reflection, photon energy and assumptions with your own.
+4. Check the [status definitions](methodology.md#status-lifecycle).
+   For example, `rederived` means an independent derivation agrees with the
+   implementation. The check covers the susceptibility. Predicting a
+   detector count also depends on transport, acceptance and response.
+
+## Find other evidence
+
+The summary reports **automated verdicts** and **ledger status** separately.
+A missing automated verdict means the summary has no recorded run for that
+claim. Check the ledger for derivations, tests and known discrepancies.
+
+The [evidence index](evidence-index.md) collects derivations, analytic
+checks, external calculations and experimental comparisons. For a specific
+cross-code study, read the [PyRITE–Geant4 comparison](geant4-comparison.md).
+Check the materials, energy range, observable and uncertainty before
+applying an agreement figure to another setup.
+
+Published records use placeholders for operator paths and machine names.
+They retain numerical results, scientific settings and source revisions.
+Digests refer to the original inputs, before redaction.
 
 ```{toctree}
-:maxdepth: 1
-:caption: Validation overview
+:hidden:
 
 status-summary
 geant4-comparison

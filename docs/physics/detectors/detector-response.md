@@ -1,5 +1,8 @@
 # Detector and instrument response
 
+```{index} ! detector response
+```
+
 Detector response is a downstream transformation of source spectra. PyRITE keeps source generation, geometric acceptance, absorption/efficiency, energy redistribution, and presentation distinct so that instrument effects can be enabled and audited independently.
 
 ## Response stages

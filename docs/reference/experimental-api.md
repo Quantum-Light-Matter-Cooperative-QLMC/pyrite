@@ -1,5 +1,8 @@
 # Experimental Python API: lifecycle and admission
 
+```{index} ! experimental Python API
+```
+
 `experimental` is a **compatibility status**, not a scientific domain and not a
 validation claim. The reviewed entry points are discoverable under
 `pyrite.experimental.<domain>` and remain owned by their existing domains.
@@ -47,9 +50,9 @@ all research diagnostics can be used in production `Case` instances.
 | `LatticeStrain`, `QuasiStaticDistribution`, `line_energy_ensemble`, `strained_catalog`, `strained_planar_profile`, `planar_strain_ensemble` and results | `materials` (planar adapter in `montecarlo.channeling`) | Experimental quasi-static tilt/strain ensemble research input (#1340). Tilt in rad, strain dimensionless, energies in eV; never mutates the catalog registry. | `experimental.materials` |
 | `PhotonTransport` | `config` | Experimental configuration; accepted cases and feature combinations remain governed by lowering. | Not yet admitted |
 | Scalar optical response from `materials.optical` | `materials` | Provisional optical/TR reference response: explicit source, interpolation intervals, isotropic scalar model, no material inference. | Not yet admitted |
-| Density-matrix/MCWF solvers, axial diagnostics and planar source bridge | `quantum` / `pyrite.quantum` | Experimental diagnostics. Only the existing planar density-matrix recipe is admitted to production; axial/coherent diagnostics are not. Runtime states are nonportable. | `experimental.quantum` |
+| Density-matrix/MCWF solvers, axial diagnostics and planar source bridge | `quantum` / `pyrite.quantum` | Runtime states are nonportable. Direct diagnostics are independent of the [planar and axial cases admitted to transport](quantum-api.md#admission-and-the-unadmitted-opt-in). | `experimental.quantum` |
 | `Channeling`, `ChannelingNumerics` | `quantum` | Experimental channeling section for `simulate(..., channeling=...)` (#1017); replaced `QuantumSetup` without a deprecation window. | Intentionally excluded |
-| `TransverseStateSpec`, runtime factories | `quantum` | **Advanced-stable** API contracts; scientific validation still separately bounded. | Intentionally excluded |
+| `TransverseStateSpec`, runtime factories | `quantum` | Experimental. Only the [source specification](quantum-api.md#imports-and-contracts) provides a portable recipe for a state. | Intentionally excluded |
 
 Physical parameter ranges, model assumptions, data restrictions, and backend
 limitations remain documented in the existing [planar](../guides/experimental-planar-channeling.md),

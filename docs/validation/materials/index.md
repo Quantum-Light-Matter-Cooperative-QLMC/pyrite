@@ -1,9 +1,10 @@
-# Materials and crystallography
+# Materials and crystallography checks
 
-Checks of crystal structures, material inputs and orientation models.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+<span id="materials-and-crystallography"></span>
+Choose a [material model](../../physics/materials/index.md). To trace its
+inputs, check [crystal structures and CIF sources](../ledger-crystal-structure-provenance.md).
+For orientation and structure factors, use the
+[crystallography ledger](../ledger-crystallography-atomic-data.md).
 
 ```{toctree}
 :maxdepth: 1

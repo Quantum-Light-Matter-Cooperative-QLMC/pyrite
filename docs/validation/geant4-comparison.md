@@ -1,5 +1,8 @@
 # PyRITE versus Geant4: accuracy and performance
 
+```{index} ! Geant4
+```
+
 Geant4 is an **independent simulation reference**, not experimental ground truth.
 The checks below match incident particles, materials, geometry and selected
 scoring conditions where documented, but the codes do not always use identical

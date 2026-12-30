@@ -1,9 +1,9 @@
-# Atomic physics
+# Atomic physics checks
 
-Independent checks of atomic form factors, structure factors and crystal adapters.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+<span id="atomic-physics"></span>
+Check the [atomic physics model](../../physics/atomic-physics/index.md) against
+the derivations below. Use the [crystallography and atomic data ledger](../ledger-crystallography-atomic-data.md)
+for claim status, assumptions and checks of form factors and crystal data.
 
 ```{toctree}
 :maxdepth: 1

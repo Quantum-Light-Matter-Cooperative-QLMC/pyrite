@@ -1,9 +1,11 @@
-# Channeling
+# Channeling validation
 
-Derivations and comparisons for channeling states, dynamics and emission.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+<span id="channeling"></span>
+The [channeling ledger](../ledger-channeling.md) links each claim to
+its implementation and current status. Read the derivations below for
+the assumptions behind the states, dynamics and emission. Check
+[transport admission](../../reference/quantum-api.md#admission-and-the-unadmitted-opt-in)
+separately when choosing a simulation.
 
 ```{toctree}
 :maxdepth: 1

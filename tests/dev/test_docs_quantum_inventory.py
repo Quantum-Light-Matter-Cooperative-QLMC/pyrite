@@ -12,6 +12,14 @@ def test_quantum_exports_are_experimental_and_documented():
     manifest = tomllib.loads((ROOT / "src/api-surface.toml").read_text(encoding="utf-8"))
     exports = manifest["package_exports"]["pyrite.quantum"]
     assert {declaration["status"] for declaration in exports.values()} == {"experimental"}
+    # The lifecycle and persistence tables also describe the portable sources
+    # and factories. Serialization support does not promise API stability.
+    for name in ("quantum-api.md", "experimental-api.md"):
+        page = QUANTUM_PAGE.parent.parent / name
+        for row in page.read_text(encoding="utf-8").splitlines():
+            if row.startswith("|") and "advanced-stable" in row.lower():
+                symbols = set(re.findall(r"`(\w+)`", row))
+                assert not symbols.intersection(exports), (name, row)
     portable = {
         name
         for name, declaration in exports.items()

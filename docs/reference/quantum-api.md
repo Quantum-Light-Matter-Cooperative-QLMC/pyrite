@@ -1,5 +1,8 @@
 # Quantum API contracts
 
+```{index} ! quantum API
+```
+
 Use `pyrite.quantum` for quantum specifications, configuration, runtime states,
 and selected advanced diagnostics. It remains a module, with lazy exports:
 importing it or its configuration/specification classes loads no solver,
@@ -10,11 +13,11 @@ resolve the entire advanced surface and therefore load those dependencies.
 The entire quantum and channeling API, planar included, has `experimental`
 compatibility status and may change incompatibly in a minor release
 ([lifecycle](experimental-api.md)). Quantum channeling is also research
-software, not a validated production model. The production adapter
-admits only the existing planar Bloch density-matrix channeling recipe, and
-axial cases only inside their calibrated envelope; the planar diagnostic
-bridge refuses unitary, MCWF and real-space knobs. Direct diagnostic solvers do not imply production
-admission. See the [planar](../guides/experimental-planar-channeling.md) and
+software. By default, transport requires a planar Bloch density-matrix case
+or an axial case in the [admission table](#admission-and-the-unadmitted-opt-in).
+The planar diagnostic bridge refuses unitary, MCWF and real-space controls.
+Running a diagnostic alone does not establish transport admission or
+predictive accuracy. See the [planar](../guides/experimental-planar-channeling.md) and
 [axial](../guides/experimental-axial-channeling.md) workflow restrictions.
 
 ## Imports and contracts
@@ -28,10 +31,10 @@ runtime factories stay under `pyrite.quantum`. See the
 
 | Role | Names | API status and persistence |
 | --- | --- | --- |
-| Portable source | `TransverseStateSpec` | Advanced-stable; `to_dict`/`from_dict`, canonical JSON and content digest retain schema `pyrite.quantum.transverse-state.v1`. Sampled `.npy` content stays external and is checked on runtime conversion. |
+| Portable source | `TransverseStateSpec` | Experimental. `to_dict`/`from_dict`, canonical JSON and the content digest retain schema `pyrite.quantum.transverse-state.v1`. Sampled `.npy` content stays external and is checked on runtime conversion. |
 | Configuration | `Channeling`, `ChannelingNumerics` | Experimental frozen values (#1017): the single public channeling section passed as `simulate(..., channeling=...)` or `Scene(..., channeling=...)`; `channeling=None` is off. They lower to the stored flat `channeling_*` case record, so case keys are unchanged. Quantum-owned rather than duplicated in `pyrite.config`. |
-| Runtime state types | `TransverseState`, `SampledState`, `Superposition`, `MixedState`, `Translated`, `EntryState` | Advanced-stable diagnostic interfaces; nonportable wavefunctions, arrays, or mixtures, with no portable JSON contract. |
-| Runtime factories | `gaussian`, `hermite_gauss`, `laguerre_gauss`, `donut`, `bessel_gauss`, `airy`, `aperture_probe`, `from_array`, `from_abtem`, `superpose`, `mixture`, `translate` | Advanced-stable runtime interfaces; coherent superpositions add amplitudes, incoherent mixtures add weighted densities. `from_abtem` needs the caller's abTEM wave object. |
+| Runtime state types | `TransverseState`, `SampledState`, `Superposition`, `MixedState`, `Translated`, `EntryState` | Experimental diagnostic interfaces. Runtime wavefunctions, arrays and mixtures have no portable JSON contract. |
+| Runtime factories | `gaussian`, `hermite_gauss`, `laguerre_gauss`, `donut`, `bessel_gauss`, `airy`, `aperture_probe`, `from_array`, `from_abtem`, `superpose`, `mixture`, `translate` | Experimental runtime interfaces. Coherent superpositions add amplitudes. Incoherent mixtures add weighted densities. `from_abtem` needs the caller's abTEM wave object. |
 | Planar source bridge | `PlanarStateProjection`, `project_planar_source`, `propagate_planar_source`, `score_planar_source` | Experimental diagnostic projection, evolution and radiation scoring; does not construct a production case. |
 | Planar solvers/results | `DensityMatrixSolver`, `DensityMatrixResult`, `MCWFSolver`, `MCWFResult` | Experimental direct solvers; results are runtime numerical histories, not portable source specifications or checkpoints. |
 | Scattering inputs | `ScatteringKernel`, `tds_kernel`, `electronic_kernel` | Experimental solver-building interfaces; retain existing operator normalization and defaults. Profiles come from `planar_profile`/`axial_profile`. |
@@ -214,8 +217,8 @@ dimensionless count per incident electron, `line_rates` is per Å of depth and
 
 ### Admission and the unadmitted opt-in
 
-Standard planar and axial channeling runs execute only cases held in a
-repository admission table (#1105). Every other case refuses before any
+By default, planar and axial channeling runs execute only cases in the
+repository admission table. Every other case is refused before
 transport with `PlanarAdmissionError` or `AxialAdmissionError`, both
 `ValueError` subclasses. The message names the closest entry's mismatched
 fields and the opt-in.

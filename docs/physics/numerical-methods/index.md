@@ -1,7 +1,13 @@
 # Numerical and statistical methods
 
-Understand what the numerical estimators report, how to assess uncertainty,
-and how to distinguish Monte Carlo variation from physical or numerical error.
+```{index} ! convergence
+```
+
+Use the [convergence tutorial](../../notebooks/designing/07-sampling-convergence-performance.ipynb)
+to compare uncertainty as the number of histories increases.
+The [statistical methods guide](../../computation/statistical-methods.md)
+explains what the estimators report and how to distinguish Monte Carlo
+variation from physical or numerical error.
 
 ```{toctree}
 :maxdepth: 1

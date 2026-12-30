@@ -1,5 +1,10 @@
 # Physics-table fallback policy
 
+If a campaign stops at a missing table, first
+[check the installation](troubleshooting.md#missing-reference-tables).
+To keep the intended model, fetch the required data and retry. Only choose
+an alternative model if its assumptions suit your calculation.
+
 PyRITE's default `bremsstrahlung_model="bremslib"` (and legacy `"auto"`)
 requires BremsLib tables for every emitting element **before** a campaign
 starts. If a table is missing, the run

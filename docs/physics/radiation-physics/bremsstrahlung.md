@@ -1,5 +1,8 @@
 # Bremsstrahlung
 
+```{index} ! bremsstrahlung
+```
+
 PyRITE's default `bremsstrahlung_model="bremslib"` uses the direction-resolved BremsLib double differential cross section and requires tables for every layer element. Missing tables raise before computation unless `--allow-physics-fallback` explicitly permits the isotropic Livermore Evaluated Electron Data Library (EEDL) {cite:p}`perkins1991eedl`; EEDL can also be selected explicitly, together with `radiative_model="uncoupled"`. Both score the incoherent background along transported electron segments. The continuum shares the transport segments, escape geometry, and per-electron normalization with the [line kernel](coherent-radiation.md), but can use a separate photon-energy grid. Combining line and continuum requires compatible energy coordinates and density conventions; see [spectral observables](spectral-observables.md).
 
 ## EEDL fallback: MF=23/MT=527 and MF=26/MT=527

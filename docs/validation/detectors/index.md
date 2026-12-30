@@ -1,9 +1,10 @@
-# Detectors and optics
+# Detector and optics validation
 
-Evidence for detector acceptance, response and optical transport.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+<span id="detectors-and-optics"></span>
+Start with the [detector models](../../physics/detectors/index.md) to
+identify the measurement. Check acceptance and response in the
+[detector ledger](../ledger-detector-forward-models.md) and spectrometer
+optics in the [grating ledger](../ledger-grazing-grating-spectrometer.md).
 
 ```{toctree}
 :maxdepth: 1
