@@ -22,18 +22,20 @@ Agreement with Zhai/Feranchuk is necessary but not sufficient — it can hide **
 The main CI workflow runs on PRs, pushes to `main`, and weekly on Sundays at
 06:53 UTC. CPU tests with compiled JIT remain enabled in the regular matrix.
 Pushes to `main`, weekly runs, and manual dispatches partition the primary
-test suites with `NUMBA_DISABLE_JIT=1` and `PYRITE_ONLINE_TESTS=1`. The
-streamed selection, streamed line-grid, streamed adaptive scoring, grooved
-transport, fiber checkpoint, runner reflection selection, adaptive cutoffs,
-shard scoring, adaptive fiber history, cone-splitting, beam energy spread grid,
-and sinc bin integration modules have dedicated jobs because they dominate JIT-disabled worker time.
-Each module runs once in this tier. The compiled matrix keeps the primary
+test suites with `NUMBA_DISABLE_JIT=1` and `PYRITE_ONLINE_TESTS=1`.
+Each module runs once in this tier. The inventory in
+`src/pyrite/devtools/suite_inventory.py` groups short transport and runner
+replays by suite. Mixed scattering and straggling share a job. Grid,
+coupled transport, cone-splitting and angular heatmap checks each have
+separate jobs. Channeling and quantum share a job
+independent of the spectrum suites. The compiled matrix keeps the primary
 suite layout. Some interpreted replay tests use shorter tracks while
 preserving the block boundaries, split populations and grid decisions they
 exercise. See the [test cost audit](../repo-design/compute/slow-test-audit.md#december-2026-ci-costs).
 The PR runtime quickstart uses [fast final scoring](../repo-design/compute/math-mode.md#tests-and-ci).
-On the interpreted CPU, the reduced Python guide and the beam peak shift
-also opt in. The beam tail check retains reproducible scoring.
+Three interpreted CPU tests also opt in per call. They check the reduced
+Python guide, the beam peak shift and the copper Kα line on the continuum
+grid. The beam tail and direct continuum checks retain reproducible scoring.
 The quickstart on other events and the correctness matrices default to
 reproducible math. Separate default and SVML jobs compare the two modes.
 Weekly runs and manual dispatches with `-f slow=true` add

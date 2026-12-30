@@ -30,39 +30,71 @@ CI_ENVIRONMENTS = ("default", "py314")
 REFERENCE_ENVIRONMENT = "default"
 # Keep measured JIT-disabled shard budgets; unassigned new suites go to data.
 ONLINE_SHARDS = {
-    "collisions": ("transport-collisions",),
+    "collisions": ("transport-collisions", "transport-cascades"),
     "transport": ("transport",),
     "runner": ("transport-runner",),
-    "spectrum": (
-        "transport-cascades",
-        "spectrum",
-        "spectrum-coherent",
-        "spectrum-brem",
-        "channeling",
-        "quantum",
-    ),
+    "spectrum": ("spectrum", "spectrum-coherent", "spectrum-brem"),
+    "channeling": ("channeling", "quantum"),
     "core": ("core",),
 }
 
-# Timed JIT-disabled runs 46052539664, 46590328382 and 49361866896 identify
-# these modules as the largest contributors to their shard runtimes.
-# Compiled jobs still use the full primary suite.
-ONLINE_SPLIT_SHARDS = {
-    "transport-selection": ("transport", "montecarlo/transport/test_streamed_selection.py"),
-    "transport-line-grid": ("transport", "montecarlo/transport/test_streamed_line_grid.py"),
-    "transport-streamed-adaptive": ("transport", "montecarlo/transport/test_streamed_adaptive.py"),
-    "transport-groove": ("transport", "montecarlo/transport/test_groove.py"),
-    "runner-selection": (
-        "transport-runner",
-        "montecarlo/runner/test_reflection_selection_spectrum.py",
+# Weekly run 52119722685 timed out. The slow rehearsal 52782561420 measures
+# the shorter replays. Group those by suite in one pytest invocation. Keep the
+# slow reference calculations separate from the rest of their parent suite.
+# Run 52802850685 left spectrum at 33 min and spectrum-grids at 8 min.
+# Place the full-scale Fourier reductions alongside the grid controls.
+# Compiled jobs still use the full primary suites.
+ONLINE_SPLIT_SHARDS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "collisions-mixed": (
+        "transport-collisions",
+        (
+            "montecarlo/collisions/test_mixed_elastic.py",
+            "montecarlo/collisions/test_straggling_remaining_cores.py",
+        ),
     ),
-    "runner-adaptive-cutoffs": (
-        "transport-runner",
-        "montecarlo/runner/test_adaptive_cutoffs_cache.py",
+    "core-heatmap": ("core", ("notebooks/test_angular_heatmap_app.py",)),
+    "spectrum-grids": (
+        "spectrum",
+        (
+            "montecarlo/spectrum/test_beam_energy_spread_grid.py",
+            "montecarlo/spectrum/test_fourier_host.py",
+            "montecarlo/spectrum/test_fourier_over_cap_retry.py",
+            "montecarlo/spectrum/test_node_support_window.py",
+            "montecarlo/spectrum/test_sinc_bin_integration.py",
+        ),
     ),
-    "runner-cone-split": ("transport-runner", "montecarlo/runner/test_cone_split_option.py"),
-    # Recovery accounted for 2,651 of 5,007 cumulative seconds in run 52335112623.
-    "runner-cone-recovery": ("transport-runner", "montecarlo/runner/test_cone_split_recovery.py"),
+    "transport-coupled": (
+        "transport",
+        (
+            "montecarlo/transport/test_cylinder_boundary.py",
+            "montecarlo/transport/test_photon_reentry.py",
+            "montecarlo/transport/test_transport_core_parity_mev.py",
+        ),
+    ),
+    "transport-replay": (
+        "transport",
+        (
+            "montecarlo/transport/test_groove.py",
+            "montecarlo/transport/test_history_fiber_checkpoint.py",
+            "montecarlo/transport/test_streamed_adaptive.py",
+            "montecarlo/transport/test_streamed_line_grid.py",
+            "montecarlo/transport/test_streamed_selection.py",
+        ),
+    ),
+    "runner-replay": (
+        "transport-runner",
+        (
+            "montecarlo/runner/test_adaptive_cutoffs_cache.py",
+            "montecarlo/runner/test_cone_split_recovery.py",
+            "montecarlo/runner/test_fiber_adaptive_1503.py",
+            "montecarlo/runner/test_reflection_selection_spectrum.py",
+            "montecarlo/runner/test_shard_scoring.py",
+        ),
+    ),
+    "runner-cone-split": (
+        "transport-runner",
+        ("montecarlo/runner/test_cone_split_option.py",),
+    ),
 }
 
 

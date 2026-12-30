@@ -109,6 +109,24 @@ def test_display_cells_do_not_feed_calculation():
                 assert not {"current", "color", "selection"} & {arg.arg for arg in node.args.args}
 
 
+# Keep the two long real-map checks in separate halves of the module so
+# the online shard's two workers can start them independently.
+@pytest.mark.slow
+def test_initial_notebook_renders_real_bounded_maps():
+    from pyrite.apps.angular_heatmap_app import app
+
+    calculate_maps.cache_clear()
+    _, definitions = app.run()
+    assert definitions["scene_form"].value is None
+    assert definitions["config"] == MapConfig()
+    assert not definitions["cached"]
+    assert len(definitions["maps"]) == 2
+    first = definitions["maps"][0]["pxr-cbs"]
+    assert first.density.shape == (72, 1025)
+    assert first.supported.all()  # finite default footprint
+    assert first.energy_eV[-1] == first.provenance["line_window_ceiling_eV"]
+
+
 @pytest.mark.parametrize(
     "updates,message",
     [
@@ -176,20 +194,6 @@ def test_default_grid_refinement_and_history_normalization():
             / len(result.angle_deg)
         )
     assert abs(q[0] / q[1] - 1) < 0.02
-
-
-@pytest.mark.slow
-def test_initial_notebook_renders_real_bounded_maps():
-    from pyrite.apps.angular_heatmap_app import app
-
-    _, definitions = app.run()
-    assert definitions["scene_form"].value is None
-    assert definitions["config"] == MapConfig()
-    assert len(definitions["maps"]) == 2
-    first = definitions["maps"][0]["pxr-cbs"]
-    assert first.density.shape == (72, 1025)
-    assert first.supported.all()  # finite default footprint
-    assert first.energy_eV[-1] == first.provenance["line_window_ceiling_eV"]
 
 
 def test_download_archive_round_trip():

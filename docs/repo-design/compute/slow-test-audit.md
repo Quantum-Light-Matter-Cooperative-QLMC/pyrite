@@ -17,6 +17,15 @@ cone recovery alone used 4,874 of 24,048 worker-seconds and took 2,477 s
 elapsed. Splitting that work protects the other suites but does little for
 the cost of a single case.
 
+The [14-job rehearsal](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/52812676931)
+at `935f3d0c4` recorded 24,002 distinct cases in 23 XML files, including
+1,669 skips. Across 21,681 common executed IDs, case time fell from
+53,245 to 26,506 worker-seconds (50.2%). The 1,629 cases in edited test
+modules fell from 38,834 to 12,154 s. The other 20,052 fell from
+14,411 to 14,352 s. No shared ID changed skip status. The longest
+JIT-disabled test step fell from 3,301 s to 1,605 s. These are individual
+hosted runs. Worker time includes concurrent tests and excludes queueing.
+
 ### Reducing the work
 
 | Test family | What can be smaller | Coverage to retain |
@@ -31,6 +40,12 @@ the cost of a single case.
 | Channeling source and handoff | Use a point observer at the original polar angle for direction, source reconstruction, handoff and component accounting. | Keep the two distinct rays, Gaussian injection, real transport, finite positive emission and exact replay. The separate finite-aperture replay checks retain 72 directions. |
 | Faddegon stack | Use two primaries per sign for interpreted per-history closure. | Require photons from distinct parents above the cutoff, real charged feedback, every material and the original energy residual. Keep four primaries when compiled and in the cylinder. |
 | GaAs on/off | Fix four reflection families and a point observer for the characteristic-line regression. | Retain the 155° ray, Kossel terms, all 24 scenes, 40 histories per scene, all five windows, the two measured K/L shapes and flat controls. Leave the measurement command unchanged. |
+| Grid ladder, thread replay and copper Kα | Use 1,000 Å slabs on interpreted CPU. | Require live components, the production grid of each slab, exact replay and the copper line on the continuum axis. Keep the compiled and device geometries. |
+| Transition-radiation app | Exercise the live app with 8 line and 16 continuum histories on interpreted CPU. | Require both modes, the cached result, signed bunch signal, exact plot data and the original sum tolerance. |
+| Angular heatmap | Refine the 32-history map on interpreted CPU. | Keep 128 histories for the displayed example and its compiled and device refinement. Both tiers compare 32 with 128 histories on the coarse grid. |
+| Contiguous flights | Sample the flights with grid-wide windows on interpreted CPU. | Keep every partial window, the entire energy band and the independent full-node calculation. Compiled and device runs retain all 120 flights. |
+| Line sizing | Skip the untimed compiler warm-up when JIT is disabled. | Keep all ten million lines, the full search, the spacing quantile and the 20 s compiled budget. |
+| Joint spectral monitor | Use 500 Å on interpreted CPU. | Keep the automatic grid, both line bands, the independent continuum stop and positive signal in each channel. |
 
 ### Matched CPU measurements
 
@@ -73,6 +88,15 @@ observations from each job's slowest calls. Runner load and cache state vary.
 For the floor test, four materials across 17 profiles generated 206,410
 cases to inspect 68 first grids. Keeping the first geometry produced the
 same 68 first grids. The test now checks all 486 cases at those geometries.
+
+For schedule identity, model settings and stopping composition, another
+16 first-case comparisons covered silicon, HOPG and WSe₂. Preparing all
+63,504 cases took 24.08 s on the i7. Keeping the first pose and all
+beam energies took 1.02 s. Every field and content key matched. With
+one worker on Python 3.14 the same 55 interpreted tests passed in 63.29 s
+and 19.22 s. The schedule check still starts four fresh interpreters.
+Its call took 16.71 s and 6.98 s respectively. Tests that check every
+pose, including the kinematic warning screen, retain the whole sweep.
 
 On the lab CPU, two deterministic groove checks and the CLI fallback
 test took 485.6 worker-seconds before and 54.8 after (jobs 28079 and
@@ -136,6 +160,138 @@ vectors, seeds, thicknesses and segment counts. Both minima stayed at
 gate, with flat controls at 2.070 and 3.913. These results concern the
 characteristic spectrum only.
 
+### Avoiding repeated work
+
+Job 28131 compared interpreted CPU calls at `42c8cc654` in six parallel
+lanes. Job 28148 used three lanes at `935f3d0c4`. Times sum the affected
+calls, including reference preparation where applicable. Each arm used a
+fresh process. These are direct probes of test functions, separate from
+the full CI rehearsals.
+
+| Comparison | Job | Original (s) | Revised (s) | What still runs |
+|---|---:|---:|---:|---|
+| Split replay and repair | 28131 | 330.1 | 12.3 | Real copies, interruptions and batch means on fixed comparison grids. The six-seed statistical check keeps automatic grids. |
+| Fiber artifact replay | 28131 | 181.8 | 7.8 | The same histories, all three modes and both 1- and 11-row chunks. Use the direct pair sum at 1e-10 of peak for interpreted replay. |
+| Fiber provenance | 28131 | 79.0 | 11.1 | Reconstruction and the live record on the same paths. |
+| Automatic fiber grids | 28131 | 113.3 | 10.0 | Both grid comparisons with shorter interpreted tracks. |
+| Fused host kernels | 28131 | 181.4 | 22.5 | Seven calls, 500 Å tracks in the interpreted comparisons. |
+| Allocation recovery | 28131 | 101.2 | 30.5 | Six retries with 52 histories. Keep full depth in the separate rollback check, which needs a single history above 40 rows. |
+| Case ladder | 28148 | 143.1 | 27.1 | Nine checks, including production selection, three grid spacings, continuum convergence, resume and a mismatched fingerprint. |
+| Thread replay | 28148 | 77.4 | 8.8 | Two workers, 13 histories, a shared cutoff and bitwise comparison to serial output. |
+| Coordinated orientation draws | 28148 | 50.2 | 6.3 | Both draw counts, two block sizes and two artifact chunk sizes. Ordinary draws still fail at the original 1e-6 threshold. |
+
+The separate overlap probes in 28131 skipped in both arms because the
+concurrent Numba threading prerequisite was absent. Their time is excluded.
+Both passed in pytest with the thread-count check in the same process.
+The shorter case ladder used 9 rows and 78,375 nodes instead of 57 and
+123,889. The point-beam thread test used 35 rows instead of 266. Line,
+characteristic and continuum spectra stayed positive at their peaks.
+
+The ten-million-line sizing test called the stop search twice to keep
+JIT compilation outside the timed interval. With JIT disabled the first
+search alone cost 151.90 s. Job 28189 ran two processes together with
+seed 13. Omitting that search reduced the interpreted call from 252.25
+to 165.95 s. All three input arrays matched by hash. Both measured
+searches returned the same 59,600 eV stop and 0.00827086 tail fraction.
+Spacing (1.98026 eV), aliased fraction (0.00999995) and line count also
+matched exactly. The test checks both fractions against the 1% limit.
+
+Job 28190 measured the joint spectral monitor at 5,000 and 500 Å on
+interpreted CPU. Call time fell from 99.43 to 25.05 s. The automatic
+grid used 31,149 and 12,882 line nodes respectively. Each run stopped
+at 30 histories for lines and 20 for the continuum. The 500–1,000 and
+1,000–1,500 eV bands and the continuum all had positive means.
+Both runs warned at the 3,700 eV ceiling. The upper bounds on the
+fraction above it were 0.000296 and 0.000528. Neither measures lost
+yield. Use this test for in-band stopping only.
+
+The split provenance and streamed comparison in job 28190 took 182.90 s
+on automatic grids. The standard replay grid starts above the carbon
+characteristic peak. Job 28191 extended the comparison down to 50 eV
+with 25 eV spacing and kept 59 continuum energies. The same two tests
+took 6.78 s with nine copies on the original 483 transport rows. The
+characteristic peak was interior at 275 eV. These checks compare two
+routes on a common grid. The six-seed analog comparison and the compiled
+and device tests keep their original grids.
+
+For Fourier comparisons, keep the full automatic continuum grid.
+In job 28191, thinning it from 2,772 to 59 nodes took the two mosaic
+calls from 119.58 to 134.98 s. The three weighted comparisons fell
+from 196.15 to 183.25 s, but the continuum mean at 24 histories in
+the adaptive case changed by 21.5%. Line and characteristic arrays
+were byte-identical. A shorter run alone gives no accuracy guarantee.
+
+Job 28190 shortened the Fourier replay tracks to 5,000 Å at seed 4.
+This kept 11 copies at three distinct weights across all three blocks
+of eight histories. Shared Fourier, adaptive and selection comparisons
+took 227.51 → 66.31 s in total. Both adaptive arms converged at 24
+histories with 20 batches. Retained and streamed mosaic comparisons
+took 146.60 → 85.32 s in total. Each pair checks its own realized
+tilts and spectra. Job 28192 also tried 2,500 Å at the original seed.
+Only two parents split, both beyond the first block.
+
+For the GaAs (400) systematic row, a module-scoped fixture repeated
+the same 57-tilt propagation when pytest distributed the two tests to
+different workers. In [PR CI](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/52812678469)
+the two setups cost 74.13 and 60.55 s on Python 3.13, 75.13 and 60.44 s
+on 3.14. One test now computes the row once and checks the four ratios
+as separate subtests, including the measured cross-element discrepancies.
+The local 3.14 call took 32.61 s. Injecting four wrong ratios in a
+disposable check reported four separate failures. Count one JUnit case
+in place of the earlier two when comparing inventories.
+
+On the i7, one worker ran six optical checks and the channeling artifact
+replays with JIT disabled in 289.32 s before and 244.55 s after. The two
+public annulus simulations took 72.44 s together, then 36.17 s sharing
+the already computed host Green sums. Each worker can reuse a reference
+only for the same launch snapshots and starting grid. Both entry points
+still run the complete refinements. The separate single-electron check
+stays independent. Channeling now scores full, one-row and large-block
+replay once each against the live 72-direction result. Their calls took
+29.36 s together, down from 39.02 s with duplicate full replay.
+
+The transition-radiation demo took 30.04 s for 8/16 histories, followed
+by 77.83 s for 32/64 on the same interpreted CPU. Both arms returned
+801 finite bins per mode. The smaller bunch result had 443 negative
+and 358 positive bins. This fixture checks accounting and plotting.
+It cannot establish population convergence.
+
+For the high-energy radiative flight test, the highest launch is 105 MeV
+and flights only lose energy. On interpreted CPU cap the moment table
+there, preserving both sides of the 100 MeV boundary and 101 held-out
+checks. The upper table used 4 nodes instead of 398 for a 1 GeV ceiling.
+Keep the full range for compiled, device and coverage-refusal tests.
+In jobs 28152 and 28160 the same 12 calls (three energies, two CPU cores
+and two moment modes) took 163.49 and 15.74 s. Every top-level numeric
+transport array matched byte for byte. The table metadata changed.
+The original ran alongside two other variants and the capped run ran
+alone, so the timing also includes differences in host load.
+
+### Interpreted grid comparisons
+
+In job 28178, two single-threaded processes each evaluated the same
+30° Si example at seed 1. The 128-history, 72 × 1,025 densities matched
+byte for byte. The 144 × 2,049 map took 697.37 s with 128 histories
+and 232.67 s with 32. At 32 histories the maximum shared-node error
+relative to the peak was 3.02e-5, the relative L1 of the angle integrals
+1.48e-4, the peak discrepancy 1.57e-6 and the plane-integral discrepancy
+0.103%. The fourfold history change shifted coarse yield by 9.53%.
+All five limits are unchanged. The initial notebook still renders both
+default maps.
+
+The [earlier weekly policy](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1367)
+used all 120 flights even in the Python comparison. At seed 1142,
+109 covered the full band. The first 30 flights alone missed every
+interior window. The shorter comparison uses fixed indices for the
+11 partial windows plus 14 full-band controls. It checks both clipped
+edges and the interior, with 1–32 rows per flight. All 37,334 nodes
+still enter the reference and the yield, mass L1 and centroid checks.
+In job 28181 the two reducers together took 387.07 s at 2,044 rows
+and 90.05 s at 347 rows. The shorter input gave relative yield,
+mass L1 and relative centroid errors of 1.41e-6, 2.27e-4 and 4.68e-7.
+Omitting the analytic far-tail correction failed the same limits
+on both inputs. The compiled CPU matrix keeps the original population.
+
 ### What stays reproducible
 
 The original weekly rehearsal also exposes the cost of controls worth
@@ -143,10 +299,10 @@ keeping. Times below sum only the cases taking at least two minutes.
 
 | Control | Worker-seconds | Why keep the work |
 |---|---:|---|
-| Angular heatmap | 1,801 | The real 72- and 144-angle grids and a fourfold history change are the subject of the test. |
+| Angular heatmap | 1,801 | Keep the real 72- and 144-angle grids and fourfold history change with the same scoring mode. |
 | Mixed elastic scattering | 1,245 | Thinning needs enough hard events to test agreement with detailed counts. |
 | Beam energy sensitivity and GaAs on/off | 2,072 | Keep the full compiled beam reference and every GaAs characteristic bin. Only the interpreted beam peak comparison qualifies for interpolation. |
-| MeV stack and contiguous-flight window | 1,400 | These compare transport cores and full-support spectra at production settings. |
+| MeV stack and contiguous-flight window | 1,400 | Keep both production transport cores and the independent full-support line scorer. |
 | Line sizing | 406 | The ten-million-line workload is an explicit stress test. |
 
 Exact resume, identity and CPU/CUDA parity checks would lose their
@@ -223,6 +379,53 @@ automatic grid reaches 7,600 eV. In a compiled CPU replay the 90% edge
 above the peak fell at 2,322 eV. The test checks that edge against the
 independent [historical stop of 2,600 eV](../../validation/beam-transport/line-grid-sinc-convergence.md#historical-hopg-catalog-resolution-non-validating)
 and requires positive emission beyond it.
+
+For copper Kα with CXR switched off, the test needs fluorescence on
+the continuum grid. It does not compare continuum yields. Job 28151
+ran four histories at seed 7, retained and streamed in pairs. On the
+original 10,000 Å slab the calls totalled 20.63 s. Fast BremsLib
+interpolation alone took 4.77 s. Reducing the slab to 1,000 Å without
+interpolation took 2.69 s. Each run had the same 2,534 grid nodes,
+15 nodes in the test window and a peak at 8,051.98 eV. Thickness changes
+the yield. Switching math at fixed thickness left the characteristic
+arrays byte-identical within each route.
+
+On the i7 the shorter slab took 3.16 and 3.18 s in reproducible mode
+and 2.40 and 2.38 s with fast scoring, in that order reversed for the
+second pair. The fast path scored 54 rows and two blocks of 69 and
+31 rows. Use both changes on interpreted CPU. Compiled times overlapped
+at 22–25 s, so keep the original compiled slab. The test that actually
+compares continuum arrays stays reproducible.
+
+### CUDA measurements
+
+Jobs 28080 and 28118 used an RTX 5080 at `af267b2ddd63`. Each column
+gives the median elapsed time of eight warm, synchronized case calls
+in milliseconds, with the order rotated. Compare modes within a row.
+The quickstart's adaptive populations differed between precision settings.
+These are runner timings, excluding the CLI, startup and output writes.
+
+| CUDA workload | Histories | Rows | Reproducible (ms) | Fast (ms) | Line relative L1 |
+|---|---:|---:|---:|---:|---:|
+| Quickstart, mixed precision | 3,909 | 272,742 | 534.17 | 349.55 | 6.23e-9 |
+| Quickstart, FP64 | 10,810 | 775,880 | 11,309.79 | 750.16 | 1.85e-8 |
+| Explicit grid, FP64 | 1,000 | 21,794 | 62.51 | 59.02 | 0 |
+| Cone splitting, mixed precision | 24 | 483 | 143.26 | 136.89 | 0 |
+| Cone splitting, FP64 | 24 | 483 | 137.30 | 128.70 | 4.04e-8 |
+
+Both quickstarts used interpolation and retained the peak bin. The
+ratios of medians were 1.53 and 15.08. The explicit FP64 timing ranges
+overlapped. The mixed explicit reference failed its repeatability check
+in job 28063, so it has no timing comparison here. Repetition in 28080
+confirmed that even the reference changed at roundoff scale.
+
+The public CUDA split fixture produced nine copies and 38,435 line
+nodes. Fast won six of eight pairs in mixed precision and five in FP64.
+Keep that smoke test and the device parity checks reproducible. The
+stronger case for fast scoring is a large, smooth, dense calculation
+whose acceptance criterion tolerates approximation. Verify the
+[actual batch sizes and scoring route](math-mode.md#choosing-a-test-for-fast-scoring)
+before applying the quickstart ratios to another workload.
 
 ## October 2026 CPU audit
 

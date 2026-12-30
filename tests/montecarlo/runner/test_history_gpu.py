@@ -208,6 +208,7 @@ def ranges(device, monkeypatch):
 
 
 def test_eager_scores_past_a_slow_first_block_but_bounds_the_window(case, ranges, monkeypatch):
+    first_started = Event()
     release = Event()
     started, scored = ranges
     transport = host_parallel._thread_shard
@@ -216,12 +217,15 @@ def test_eager_scores_past_a_slow_first_block_but_bounds_the_window(case, ranges
     def slow(case, start, *args):
         payload = transport(case, start, *args)
         if start == 0:
+            first_started.set()
             assert release.wait(5)
         return payload
 
     def ready(case, rows, plan):
         state = score(case, rows, plan)
         if len(scored) == 2:
+            # Later ranges can finish before the first worker enters transport.
+            assert first_started.wait(5)
             assert 0 not in scored
             assert sorted(started) == [0, 3, 6]
             release.set()
