@@ -61,3 +61,23 @@ zero line relative to the distance from zero to the frame top (8 or 25
 units). The replot's squares agree with the article to within two pixels.
 The later series in Fig. 5.8 uses different background processing and is
 excluded.
+
+### Filtered detector sensitivity
+
+`knulst_2004_fig4_6.csv` gives numerical readings from the solid Si/Zr
+curve in [Knulst (2004), Fig. 4.6, p. 67](https://pure.tue.nl/ws/files/2268067/200410462.pdf#page=78).
+The TU/e copy has SHA-256
+`56050f900a64a537962663e6b4f74e49757e6c87e547bace6fd63076b4a86396`.
+Only the relevant numerical interval is used. Rights to the thesis and
+its artwork remain with the author and other rights holders.
+
+In the figure's local path coordinates (`mutool draw -F trace`, PDF page
+78), use the four-decade horizontal axis and six-decade vertical axis.
+For a vertex `(x,y)`, read `log10(E/eV) = 4(x − 1113.99)/2892.45` and
+`log10(G) = 6(−y − 2814.72)/1314.57 − 3`. Here `G` is electrons collected
+per incident photon, including the filter. Start one vertex below 59.5 eV.
+Stop at the intersection with the lower frame at 114.193 eV. The curve
+stays below the frame to 150.5 eV. The digits retain the plotted geometry
+for interpolation. They convey no experimental precision. The segment
+from 98.27 to 99.84 eV spans the Si edge, so the trace cannot establish
+the gain at the resonance.
