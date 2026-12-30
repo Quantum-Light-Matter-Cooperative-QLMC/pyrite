@@ -65,6 +65,10 @@ or expensive GPU jobs. The refresh driver accepts only reviewed CPU recipes
 with explicit failure gates. Its exact recipe arguments, including pinned
 reference downloads for the source/shell comparisons, are declared in
 `CPU_RECIPES`; each manifest records arguments and elapsed wall seconds.
+The refresh rejects nonfinite numeric fields and requires a UTC timestamp.
+Exit code 2 counts as a skip only when the producer log contains a line
+starting with `SKIP:` or `RESULT: SKIP`. Missing scripts and command-line
+errors also exit 2 and must fail the refresh.
 Mapped diagnostic-only producers are refused before execution, including
 explicit `--check` and direct `refresh()` publication calls. `--all-mapped`
 is refused until every selected producer has a reviewed recipe. See the producer

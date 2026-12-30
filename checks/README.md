@@ -25,6 +25,10 @@ On remote workers, use the collector's `--output-dir`; copy reviewed records int
 `docs/validation/check-records/` before regenerating the status summary. The collector
 marks exit code 0 as pass, 2 (explicit skip) or 75 (missing remote/cache
 prerequisite) as skip, and any other nonzero exit as fail.
+The scheduled refresh also requires a producer log line starting with
+`SKIP:` or `RESULT: SKIP` for exit 2. This keeps interpreter and argument
+errors from replacing reviewed evidence. A pinned deployment reads its own
+`.pyrite-sync` revision even inside another Git checkout.
 
 Records carry the git revision but not the compute backend. Several anchors are
 host-only -- flight-grouped incoherent CXR has no device port -- so run the
@@ -806,7 +810,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `axial_source_performance.py` | Remote CPU/GPU; workload dependent | Synced clean checkout; qlmc-queen CPU or CUDA allocation; explicit case, numerical settings, count, chunks and repeats | Diagnostic |
 | `axial_outgoing_convergence.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
 | `axial_outgoing_maps.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
-| `brem_angular_comparison.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
+| `brem_angular_comparison.py` | CPU analytic/table, 23.67 s (job 28089) | Packaged physics/catalog data and pinned BremsLib tables | Gate |
 | `brem_source_comparison.py` | Remote CPU table; 16.08 s (one warm sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
 | `channeling_handoff.py` | Remote CPU; 9.25 s (one sample) | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Gate (explicit mode where applicable) |
 | `planar_zone_row_cbs.py` | Remote CPU transport/solver; ~3 min wall per 200 electrons locally | Pinned tables/catalog; production channeling grid | Measurement record (no gate) |
@@ -923,7 +927,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `kinematic_validity_check.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `line_setup_support_286.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Diagnostic |
 | `line_window_backend_agreement.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Gate (explicit mode where applicable) |
-| `longitudinal_coherence_regimes.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
+| `longitudinal_coherence_regimes.py` | CPU analytic/table, 8.86 s (job 28089) | Packaged physics/catalog data | Gate |
 | `mosaic_mc_check.py` | Remote CPU; 12.95 s (one sample) | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Gate (explicit mode where applicable) |
 | `multilayer_check.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `multilayer_slice3_check.py` | Remote CPU transport; 36.71 s (one sample) | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Gate (explicit mode where applicable) |
@@ -943,7 +947,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `soft_deflection_line_sensitivity.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `soft_inelastic_deflection.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `substep_invariance.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
-| `transition_radiation_omission.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Gate (explicit mode where applicable) |
+| `transition_radiation_omission.py` | Remote CPU transport, 52.15 s (job 28089) | Pinned tables/catalog and case inputs | Gate |
 | `xray_cherenkov_588.py` | Local CPU, 92 s and 340 MiB peak RSS with `--refine` | Fig. 11 digitization and pinned CXRO/EPDL97 tables (`--download` once) | Diagnostic only, no calibration gate |
 | `xray_cherenkov_knulst.py` | Local CPU, 15 s and 196 MiB peak RSS with `--download --refine` | Article Figs. 2b and 4, thesis Fig. 4.6, hash-pinned DABAX Henke and CXRO Si (`--download` once), native Chantler factors | Research diagnostic only, no absolute calibration gate |
 | `transport_core_goldens.py` | Remote CPU capture/check; unmeasured | Existing reviewed golden directory; capture is not a validation verdict | Gate (explicit mode where applicable) |
@@ -1013,10 +1017,23 @@ in the dedicated profiling checkout; claim records were not promoted.
 
 ### Full recipe refresh
 
+Job 28089 on 2026-12-30 ran all 14 recipes at `384a15f3af94` on one CPU
+thread. All 186 table and dataset pins verified. With `PYRITE_MATH=fast`
+in the parent, the collector selected reproducible math. The seven defaults
+took 146 s in total. The full preview took 1,022 s, including 744 s for
+shell-secondary transport. All 14 passed. This sample measures one run
+including process startup, with no separate warm-up.
+
+The 18 records cover **16 distinct claims**. Both multilayer checks cover
+`multilayer-stack` and `self-absorption`. Rebuilding the summary from the
+records and historical evidence reproduced the preview byte for byte.
+The manifest, logs and records remain unpublished under
+`~/runs/344-validation/ci-28089/preview/` on the lab host.
+
 Job 10927, revision `d659e9133` (after #1071), 2026-11-11, ran
 `refresh_validation_evidence.py` with the seven defaults plus every
 explicit-only recipe on one CPU node (4 threads), including the ledger
-preflight. All 14 producers passed, covering 18 claims; the harness took
+preflight. All 14 producers passed with 18 records. The harness took
 21 min 37 s and peaked at 1.7 GB RSS. Records are unreviewed and were not
 published.
 

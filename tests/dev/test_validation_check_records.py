@@ -31,6 +31,27 @@ def test_records_round_trip(tmp_path) -> None:
     assert read_records(path.parent) == (record,)
 
 
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("schema_revision", True),
+        ("recorded_at", "2026-12-30"),
+        ("recorded_at", "2026-12-30T00:00:00-08:00"),
+        ("reference_value", float("inf")),
+        ("tolerance", False),
+    ],
+)
+def test_record_reader_rejects_invalid_values(field, bad):
+    from dataclasses import asdict
+
+    from pyrite.validation.check_records import records_for_exit
+
+    row = asdict(records_for_exit("checks/mosaic_mc_check.py", 0, "abc")[0])
+    row[field] = bad
+    with pytest.raises(ValueError, match="validation record"):
+        ValidationRecord.from_json(row)
+
+
 def test_current_revision_is_a_git_sha() -> None:
     assert len(current_revision()) == 40
 
@@ -47,6 +68,30 @@ def test_revision_falls_back_to_the_synced_stamp_outside_a_git_checkout(tmp_path
     _write_stamp(tmp_path, code_digest="a" * 64, code_revision="f" * 40, code_dirty="False")
 
     assert _revision_for(tmp_path) == "f" * 40
+
+
+def test_pinned_deployment_never_reports_the_enclosing_git_checkout(tmp_path, monkeypatch):
+    """The lab's deployments/ lives inside a separate developer checkout."""
+    from types import SimpleNamespace
+
+    from pyrite.validation import check_records
+
+    (tmp_path / ".git").mkdir()
+    # Ordinary rev-parse in either directory below walks up to this parent.
+    monkeypatch.setattr(
+        check_records.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="a" * 40)
+    )
+    root = tmp_path / "deployments" / ("b" * 12)
+    root.mkdir(parents=True)
+    _write_stamp(root, code_revision="b" * 40, code_dirty="False")
+    assert _revision_for(root) == "b" * 40
+    (root / SYNC_STAMP_NAME).unlink()
+    with pytest.raises(RuntimeError, match="not a git checkout"):
+        _revision_for(root)
+    # A worktree root itself owns its .git file, even with a stale stamp.
+    (root / ".git").touch()
+    _write_stamp(root, code_revision="c" * 40)
+    assert _revision_for(root) == "a" * 40
 
 
 def test_stamped_revision_marks_a_dirty_payload(tmp_path) -> None:
