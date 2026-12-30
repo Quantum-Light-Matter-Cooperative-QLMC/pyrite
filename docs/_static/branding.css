@@ -6,6 +6,24 @@
 
 .bd-article h1 { text-wrap: balance; }
 
+/* Read the Docs adds a fixed comparison bar to pull request previews.
+   Leave room for its taller mobile layout above the sticky header. Keep
+   the theme's normal control height and use the total for anchor jumps
+   and both sidebars. */
+@media screen {
+  html:has(readthedocs-filetreediff) {
+    --pyrite-diff-bar: 2.5rem;
+    --pyrite-preview-header: calc(var(--pst-header-height) + var(--pyrite-diff-bar));
+    scroll-padding-top: calc(var(--pyrite-preview-header) + 1rem);
+  }
+  body:has(> readthedocs-filetreediff) #pst-header {
+    padding-top: var(--pyrite-diff-bar);
+  }
+  body:has(> readthedocs-filetreediff) .bd-container {
+    --pst-header-height: var(--pyrite-preview-header);
+  }
+}
+
 /* Use the whole card as a link, with the same cue on keyboard focus. */
 .pyrite-start .sd-card-title {
   color: var(--pst-color-link);

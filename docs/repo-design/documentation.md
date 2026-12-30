@@ -536,6 +536,11 @@ scrolling, focus/tab order, mobile opening and closing, and deep links. Generate
 references must be regenerated at their source, including family CLI pages and
 validation status/domain summaries.
 
+On the hosted PR preview, keep the Read the Docs **Show diff** bar visible.
+Click the center of the menu and search buttons. Follow an **On this page**
+link and check that its heading clears both the comparison bar and the site
+header. On `latest` and `stable`, check that no space is reserved for the bar.
+
 Check the rendered links, including source-to-API returns and fragments
 inside notebook outputs. A strict build cannot resolve every link in
 generated HTML. Open the homepage without activating the demo, confirm
