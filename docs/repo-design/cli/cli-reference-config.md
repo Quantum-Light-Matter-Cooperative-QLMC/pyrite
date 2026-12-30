@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite config`
 
+```{index} ! pyrite config
+```
+
 ```text
 Usage: pyrite config [OPTIONS] COMMAND [ARGS]...
 
@@ -37,6 +40,9 @@ Commands:
 
 ## `pyrite config explain`
 
+```{index} ! pyrite config explain
+```
+
 ```text
 Usage: pyrite config explain [OPTIONS] KEY
 
@@ -47,6 +53,9 @@ Options:
 ```
 
 ## `pyrite config get`
+
+```{index} ! pyrite config get
+```
 
 ```text
 Usage: pyrite config get [OPTIONS] KEY
@@ -61,6 +70,9 @@ Options:
 
 ## `pyrite config keys`
 
+```{index} ! pyrite config keys
+```
+
 ```text
 Usage: pyrite config keys [OPTIONS] [PREFIX]
 
@@ -72,6 +84,9 @@ Options:
 
 ## `pyrite config list`
 
+```{index} ! pyrite config list
+```
+
 ```text
 Usage: pyrite config list [OPTIONS] [PREFIX]
 
@@ -82,6 +97,9 @@ Options:
 ```
 
 ## `pyrite config paths`
+
+```{index} ! pyrite config paths
+```
 
 ```text
 Usage: pyrite config paths [OPTIONS]
@@ -96,6 +114,9 @@ Options:
 
 ## `pyrite config set`
 
+```{index} ! pyrite config set
+```
+
 ```text
 Usage: pyrite config set [OPTIONS] KEY VALUE
 
@@ -106,6 +127,9 @@ Options:
 ```
 
 ## `pyrite config unset`
+
+```{index} ! pyrite config unset
+```
 
 ```text
 Usage: pyrite config unset [OPTIONS] KEY
@@ -121,6 +145,9 @@ Options:
 ```
 
 ## `pyrite config setup`
+
+```{index} ! pyrite config setup
+```
 
 ```text
 Usage: pyrite config setup [OPTIONS]
@@ -141,6 +168,9 @@ Options:
 
 ## `pyrite config completion`
 
+```{index} ! pyrite config completion
+```
+
 ```text
 Usage: pyrite config completion [OPTIONS] COMMAND [ARGS]...
 
@@ -159,6 +189,9 @@ Commands:
 ```
 
 ## `pyrite config completion install`
+
+```{index} ! pyrite config completion install
+```
 
 ```text
 Usage: pyrite config completion install [OPTIONS]
@@ -181,6 +214,9 @@ Options:
 ```
 
 ## `pyrite config completion remove`
+
+```{index} ! pyrite config completion remove
+```
 
 ```text
 Usage: pyrite config completion remove [OPTIONS]

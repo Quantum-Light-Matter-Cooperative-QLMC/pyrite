@@ -65,10 +65,11 @@ realized counts; intrinsic spectra remain photons/(incident electron eV sr),
 whereas pixel-integrated and acquired results have different acceptances and
 normalizations (see the [spectral observables](../../physics/radiation-physics/spectral-observables.md)).
 
-The [quantum API contracts](../quantum-api.md) documents portable specs, runtime
-states, configuration, solver results, and experimental diagnostics through
-`pyrite.quantum`. Existing quantum imports retain object identity, serialization,
-and production admission.
+The [quantum API contracts](../quantum-api.md) describe portable specifications,
+runtime states, configuration, solver results and diagnostics in
+`pyrite.quantum`. These interfaces are experimental. Check the
+[admission table](../quantum-api.md#admission-and-the-unadmitted-opt-in)
+before running a channeling case.
 
 Other namespaces retain their existing documented import paths. In particular,
 `pyrite.config.KernelTuning` selects *local kernel controls*; its former name
@@ -146,11 +147,10 @@ decisions are resolved.
 by the linked follow-up. The governed classification is in `src/api-surface.toml`;
 removal dates are owned by the existing deprecation registry.
 
-`__version__` and `DATA_DIR` remain package metadata. The lazy `states` module
-remains a supported compatibility exposure for the runtime factories now
-available canonically from `pyrite.quantum`;
-it is outside the domain-object allowlist. Logger and import plumbing are not
-public API.
+`__version__` and `DATA_DIR` remain package metadata. The former
+`pyrite.states` module was removed. Import
+[runtime state factories](quantum.md#runtime-state-factories) from
+`pyrite.quantum`. Logger and import plumbing are private.
 
 | Root name | Classification | Recommended import | Reason |
 | --- | --- | --- | --- |

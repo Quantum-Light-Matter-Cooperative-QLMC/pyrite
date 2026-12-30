@@ -3,10 +3,10 @@
   "source": "14-axial-channeling-evolution.py",
   "footer": "Use the [axial diagnostic how-to](../../guides/experimental-axial-channeling.md)\nfor solver controls and the [quantum API](../../reference/python-api/quantum.md)\nfor exact signatures.\n[Real-space propagation evidence](../../validation/channeling/cr-axial-realspace-propagation.md)\nchecks periodic-grid normalization and propagation limits.\nThe [first axial envelope](../../research/physics/axial-first-envelope-886.md)\nlists the admitted standard-run cases and what every other case needs.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "a864815c718c015f1c97e7d3718d4c5e2d1b8c26aa286bc89bc516c0a11a9209",
-  "computation_sha256": "3404f369a643b3df9f4fd73645b44ac3c03833daca81eaa2f3a36959622b6264",
-  "session_sha256": "82d3294024137bd477e994e9c5dd9b7c014e49dd9d8afce9b0be797eddcb1f63",
-  "pyrite_version": "0.40.1",
+  "source_sha256": "8463e2583b0dc98cf542d84163ab0729b4c56f586d0bbe02d3bd86fc8359d1d4",
+  "computation_sha256": "dceac69c1c7a711581ab7c5fd0ea31997a23e37d68b4894450d11ae915f4015b",
+  "session_sha256": "3ced875938233ec6cdf36bb7be2cd251d2021a4382fe1bb248902d01da1ce09c",
+  "pyrite_version": "0.43.0",
   "backend": "cpu",
   "marimo_version": "0.26.1"
 }

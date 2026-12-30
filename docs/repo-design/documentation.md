@@ -70,14 +70,14 @@ their audience, rather than additional tutorials or interface specifications.
 
 | Pages | Primary mode and audience | Canonical owner |
 | --- | --- | --- |
-| `notebooks/fundamentals/`, `notebooks/designing/`, `notebooks/specialized/`, `notebooks/quantum/` | Tutorial; learners | [Interactive Tutorials](../notebooks/index.md); canonical Marimo sources own the tutorial; commit generated native MyST-NB snapshots with their sources. HTML is disposable build output. |
+| `notebooks/fundamentals/`, `notebooks/designing/`, `notebooks/specialized/`, `notebooks/quantum/` | Tutorial for learners | [Interactive Tutorials](../notebooks/index.md). The Marimo source owns the tutorial. Commit its [native session and descriptor](#native-marimo-sessions) together. HTML is disposable build output. |
 | `guides/getting-started.md` | Entry point; new users | [Getting Started](../guides/getting-started.md) is a single top-level page without child pages; link to the first notebook for guided Python learning. |
-| `guides/configuration-cookbook.md`, `guides/configuration-notebook.md` | How-to; campaign authors | [How-to Guides](../guides/index.md); fields and editor behavior belong in [configuration reference](../reference/configuration/index.md). |
-| `guides/directional-source-heatmap.md`, `guides/detector-observations.md`, `guides/working-with-results.md`, `guides/saved-trajectories.md` | How-to; simulation and analysis users | [How-to Guides](../guides/index.md); link to notebooks for learning and reference for complete contracts. |
+| `guides/configuration-cookbook.md`, `guides/configuration-notebook.md` | How-to; campaign authors | [Campaign guides](../guides/campaigns.md). Fields and editor behavior belong in [configuration reference](../reference/configuration/index.md). |
+| `guides/directional-source-heatmap.md`, `guides/detector-observations.md`, `guides/working-with-results.md`, `guides/saved-trajectories.md` | How-to; simulation and analysis users | [Results and detectors](../guides/results-and-detectors.md). Link to notebooks for learning and reference for complete contracts. |
 | `reference/python-scene-recipes.md` | How-to; Python API users composing scenes, observations and sweeps | [How-to Guides](../guides/index.md) owns its navigation; keep the published URL and recipe anchors. Signatures stay in the namespace reference. |
-| `guides/adding-materials.md`, `guides/gpt-gdf-beams.md`, `guides/optimization-studies.md` | How-to; users with specialized inputs or studies | [How-to Guides](../guides/index.md); schemas and restrictions remain in reference. |
-| `guides/running-on-a-cluster.md`, `guides/performance-profile-analysis.md`, `guides/batch-chunk-tuning.md` | How-to; cluster users and performance investigators | [Execution guides](../guides/index.md); runtime contracts and developer benchmarks have separate owners. |
-| `guides/experimental-planar-channeling.md`, `guides/experimental-axial-channeling.md`, `guides/transition-radiation-demo.md`, `guides/radiation-diagnostics.md`, `guides/flat-field-spectrometer.md` | How-to; specialist users | [Specialist recipes](../guides/index.md); retain experimental boundaries and evidence links. These app recipes do not own the progressive notebook curriculum. |
+| `guides/adding-materials.md`, `guides/gpt-gdf-beams.md`, `guides/optimization-studies.md` | How-to; users with specialized inputs or studies | [Inputs](../guides/inputs.md) and [campaigns](../guides/campaigns.md). Schemas and restrictions remain in reference. |
+| `guides/running-on-a-cluster.md`, `guides/performance-profile-analysis.md`, `guides/batch-chunk-tuning.md` | How-to; cluster users and performance investigators | [Execution guides](../guides/execution.md). Runtime contracts and developer benchmarks have separate owners. |
+| `guides/experimental-planar-channeling.md`, `guides/experimental-axial-channeling.md`, `guides/transition-radiation-demo.md`, `guides/radiation-diagnostics.md`, `guides/flat-field-spectrometer.md` | How-to; specialist users | [Specialist recipes](../guides/specialist-workflows.md). Retain experimental boundaries and evidence links. These app recipes do not own the progressive notebook curriculum. |
 | `guides/troubleshooting.md` | How-to; users diagnosing failures | [How-to Guides](../guides/index.md). |
 | Other `reference/` pages, `api.md`, `references.md` | Reference; API, CLI and citation users | [Reference](../reference/index.md); generated signatures and the governed API inventory own interface details. |
 | `repo-design/result-storage-contracts.md`, `physics/beam-transport/transport-outputs.md` | Reference; result, persistence and trajectory API users | [Results and storage](../reference/results/index.md); retain the existing URLs, units, schema anchors and evidence links. Developer storage pages link here for shared contracts. |
@@ -118,8 +118,11 @@ canonical owner. Do not expand them into competing guides. This applies to
 `guides/python-api-workflow.md`, `analysis-tutorial.md`, `external-catalog.md`, `sweep-profiles.md`,
 `quantum-api.md`, `experimental-api.md` and `how-pyrite-works.md` (all under
 `guides/`), plus `computation/index.md` and the former computation workflow
-pages. Keep their destination links current; new inbound links should target
-the canonical page directly. Retained fixed scripts and their output records
+pages. Set `no-search: true` in the MyST front matter of these compatibility
+pages and `api.md` so full-text search returns the current instructions.
+Keep research records and data artifacts searchable even when marked
+`orphan`. Keep destination links current and link new pages directly to
+the canonical page. Retained fixed scripts and their output records
 are reproduction artifacts, not a second learning sequence.
 
 ## Structure, labels, and references
@@ -160,14 +163,20 @@ For example:
 API pages also provide Sphinx's `[source]` links. For functions that preserve
 a historical `__module__` after relocation, the documentation extension resolves
 the implementation from the function's code filename through Sphinx's
-`viewcode-follow-imported` hook. Runtime import and pickle identities stay intact.
-Alias pages link to their documented class; data exports use `autodata` without
+`viewcode-follow-imported` hook. For the return link from highlighted source,
+the extension uses the public name on the generated page to look up the exact
+Python-domain target. Test both directions when a file defines objects in
+several public namespaces. Runtime import and pickle identities stay intact.
+Alias pages link to their documented class. Data exports use `autodata` without
 expanded values. Do not add private helpers to the public API inventory solely
 to obtain links.
 
 Generated object pages use concise titles in navigation and display the full
 canonical import in their content. Qualify repeated names with readable context
-(for example, `get_response (Timepix)`). Keep the fully qualified
+(for example, `get_response (Timepix)` and `tools.atomic_form_factor`).
+Use the default autosummary template for a function even when the same
+callable has two imports. The `public-alias` template uses `autoclass`.
+Keep the fully qualified
 generated filenames, former heading anchors, and Python-domain targets stable;
 the domain landing pages remain the primary API reference navigation.
 
@@ -272,6 +281,11 @@ Simulated spectrum for the stated beam and crystal configuration; generated by
 ````
 
 ## Equations and physical claims
+
+In MyST pages, use `$...$` for inline math. Sphinx reads Python docstrings
+as reStructuredText. Use a raw docstring with `` :math:`...` `` inline and
+`.. math::` for display equations. Check the rendered page for literal
+delimiters, which can survive a strict build.
 
 Prefer display-math directives for equations that are referenced elsewhere or that carry a substantive scientific claim.
 
@@ -429,16 +443,21 @@ MPLCONFIGDIR=/tmp/pyrite-matplotlib PYRITE_MC_BACKEND=cpu \
   pixi run python docs/_tutorials.py --regenerate python_api_workflow
 ```
 
-The results tutorial loads an existing single-case quickstart checkpoint:
+The results tutorial loads an existing single-case quickstart checkpoint.
+Use `pyrite checkpoint list -o json` in the quickstart workspace. Replace
+`CHECKPOINT_PATH` below with the full `path` from the matching entry in
+`payload.checkpoints`.
 
 ```bash
-pixi run python docs/_tutorials.py --regenerate working_with_results \
-  --input pyrite-output/checkpoints/hopg@quickstart-cdf8eed9af74
+pixi run --locked python docs/_tutorials.py --regenerate working_with_results \
+  --input "CHECKPOINT_PATH"
 ```
 
-Use the stem reported by your run when its resolved inputs differ. This
-regeneration reads stored components and preserves their hashes and dataset
-identity; it does not run transport.
+This reads stored components and preserves their hashes and dataset identity
+without rerunning transport. Check the capture size before committing. Keep
+the displayed version and sampling notes in
+[Working with results](../guides/working-with-results.md#read-the-plot) aligned
+with the figure's own data, even when the CLI transcript is newer.
 
 Review source and JSON changes together. For a deterministic check in the same
 environment, regenerate twice and compare spectral arrays and resolved identity;
@@ -455,24 +474,31 @@ freshness/rendering checks live in `tests/dev/test_docs_tutorials.py`.
 
 ## Browser results demo
 
-The overview page embeds `docs/demo/results_app.py`, a marimo notebook that
+The overview shows a static preview and links to the standalone demo
+at `demo/index.html`. Keep the runtime opt-in. The README and the demo's
+Transport tab link to `demo/preview.png`. This static view shows the
+1 mm bulk case even when the reader selects the film. It keeps the tracks
+visible to readers without WebGL. Both previews come from the same source.
+
+The demo source is `docs/demo/results_app.py`, a Marimo notebook that
 imports only `marimo`, `numpy`, and `plotly` so it runs under Pyodide. The
 `_marimo_demo` Sphinx extension exports it with `marimo export html-wasm` into
 `demo/` of every HTML build (about 27 MB of marimo frontend assets) and copies
 `docs/demo/public/` beside it; Pyodide and packages load from a CDN at view
-time. Keep the directory export: a `--single-file` page runs Pyodide from a
+time. Keep the directory export. A `--single-file` page runs Pyodide from a
 `blob:` worker, so `mo.notebook_location()` cannot find the bundled data. The
-page needs HTTP; preview a local build with
-`python -m http.server -d docs/_build/html`, not `file://`. The notebook reads only the committed
+page needs HTTP. Preview the local build with
+`pixi run --locked python -m http.server --bind 127.0.0.1 -d docs/_build/html`.
+The notebook reads only the committed
 `docs/demo/public/results_demo.json`, which carries its own provenance
 (version, commit, model markers, ledger statuses read at export time).
 
-Regenerate the data and the README preview image after populating the Zhai
-cache:
+To refresh the demo, populate the Zhai cache and regenerate the data
+and preview image. Update the displayed capture version on the homepage.
 
 ```bash
 pyrite app validation reproduce          # or --remote, then pull the cache back
-pixi run python scripts/export_docs_demo.py
+pixi run --locked python scripts/export_docs_demo.py
 ```
 
 The export refuses a missing or stale cache and never reruns the reproduction.
@@ -510,6 +536,23 @@ scrolling, focus/tab order, mobile opening and closing, and deep links. Generate
 references must be regenerated at their source, including family CLI pages and
 validation status/domain summaries.
 
+On the hosted PR preview, keep the Read the Docs **Show diff** bar visible.
+Click the center of the menu and search buttons. Follow an **On this page**
+link and check that its heading clears both the comparison bar and the site
+header. On `latest` and `stable`, check that no space is reserved for the bar.
+
+Check the rendered links, including source-to-API returns and fragments
+inside notebook outputs. A strict build cannot resolve every link in
+generated HTML. Open the homepage without activating the demo, confirm
+the runtime stays unloaded, then try its spectrum and transport views.
+Check that the 3D tracks are visible in a WebGL browser. Without WebGL,
+check that Spectrum still works and Transport links to the static preview.
+
+Use Sphinx main index entries for canonical topics. The CLI generator
+indexes visible command paths. Tutorial pages index their descriptive
+filename without the lesson number. Try the site search for a command,
+a lesson, an API object and a claim. Keep the underlying evidence searchable.
+
 The homepage metadata is maintained in `index.md`; Sphinx's `html_baseurl` uses
 `READTHEDOCS_CANONICAL_URL` with a local-build fallback to `en/latest/`. Read the
 Docs supplies the preferred domain/version as described in its
@@ -518,20 +561,20 @@ Inspect the built homepage and an API page for distinct per-page canonical
 links. Repeat on the deployed site: local output cannot prove the hosting
 version policy or a search engine's selected canonical.
 
-On October 17, 2026, public HTTP checks returned a sitemap containing
-`en/latest/` and `en/stable/`; robots.txt allowed crawling and linked that
-sitemap. The then-deployed homepage lacked a canonical link. After deployment,
-recheck [the sitemap](https://pyrite.readthedocs.io/sitemap.xml), homepage
-metadata, and an API page. A project owner must use Google Search Console to
-inspect homepage indexability, last crawl, selected canonical, and sitemap
-submission. Repository-only automation has no authenticated access to that
-property. Metadata and indexing requests do not guarantee search ranking;
-retain useful API and validation pages in search.
+Public checks on December 30, 2026 found both `en/latest/` and `en/stable/`
+in the [sitemap](https://pyrite.readthedocs.io/sitemap.xml).
+[robots.txt](https://pyrite.readthedocs.io/robots.txt) allowed crawling and
+linked the sitemap. The sampled home and API pages had distinct canonical
+URLs on both [latest](https://app.readthedocs.org/projects/pyrite/builds/37056756/)
+and [stable](https://app.readthedocs.org/projects/pyrite/builds/37019411/).
+A site owner can check actual indexing, crawl dates, selected canonicals
+and sitemap submission in Google Search Console.
 
 
 ## Interactive notebook builds
 
-### Preferred native Marimo sessions (incremental migration)
+(preferred-native-marimo-sessions-incremental-migration)=
+### Native Marimo sessions
 
 The canonical `.py` remains the only authored scientific notebook. New captures
 use `marimo export session` and the upstream Molab-compatible
@@ -542,23 +585,31 @@ MyST-NB reads the source and session into a temporary in-memory notebook; the
 Sphinx build does not execute cells, download physics tables, write a Jupyter
 file or start a server. The same `.html` document name is preserved.
 
-Start with the analytic tutorial, then verify the HTML before wider promotion:
+Read the saved figures without a runtime, or use **Open in Molab** or
+the source download to run the notebook. Sphinx places these controls,
+the captured PyRITE version and the backend under the title, before setup
+code. Keep absolute links to the public documentation in the standalone
+source. For matching pages on Read the Docs, `_notebooks` converts
+`en/latest/` links to the version being built.
+
+To refresh a single tutorial, replace the example name with its source stem.
 
 ```bash
-pixi run python docs/_notebooks.py --capture-session 03-pxr-line-energies
-pixi run python docs/_notebooks.py --check
-pixi run sphinx-build -E -j auto -b html -W --keep-going docs docs/_build/html
+pixi run --locked python docs/_notebooks.py --regenerate 03-pxr-line-energies
+pixi run --locked python docs/_notebooks.py --check
+pixi run --locked -e docs docs
 ```
 
-Commit the descriptor, native session, and deletion of the old `.ipynb` together
-with any changed source. Review the plots, prose, Molab preview, links and Git
-diff. Do not commit editor-written session caches without explicit validation.
-Repeat for a CPU transport example, an expensive CPU example and a CUDA example
-using `checks/tutorial_capture_cuda.sbatch`. After these pass, use
-`--capture-sessions` to promote the remaining available tutorials. A host without
-CUDA keeps the existing CUDA captures; missing optional optimization dependencies
-retain the existing captures as well. `--regenerate` and `--regenerate-all`
-continue to work for both formats, selecting the format already published.
+Review the plots, prose, launch link, download and Git diff. Commit the
+source, descriptor and session together for a changed calculation.
+Never publish editor-written session caches without validation.
+Use `--capture-session NAME` when promoting a legacy snapshot and remove
+its old `.ipynb` in the same change. `--regenerate` and `--regenerate-all`
+preserve the published format. For CUDA examples use the remote capture
+workflow in `checks/tutorial_capture_cuda.sbatch` and review both the
+session and descriptor. A host without CUDA retains existing GPU captures.
+Missing optional optimization dependencies also leave existing captures in place.
+
 The bulk forms (`--regenerate-all`, `--capture-sessions`) skip a promoted
 tutorial whose descriptor still matches its computation fingerprint, backend,
 marimo and PyRITE versions and session digest; pass `--force` to re-execute it
@@ -618,13 +669,10 @@ restore the old `.ipynb` and remove its new descriptor/session together in Git.
 
 ### Legacy Jupyter snapshots (unpromoted tutorials only)
 
-Canonical tutorials live in `docs/notebooks/*.py`, independently of
-`pyrite.apps`. Their `.ipynb` documentation pages are **generated snapshots**
-from the same source used by local marimo and Molab. Marimo Markdown cells become
-native page headings/prose; code visibility and captured Matplotlib outputs are
-carried into MyST-NB. Keep units, seeds, model assumptions and scientific
-limitations in the visible notebook; use physics and validation pages for formal
-evidence. Only the `.py` is an authored executable notebook.
+The following migration instructions apply only to legacy `.ipynb` pages.
+Use [native sessions](#native-marimo-sessions) for the current curriculum.
+A legacy snapshot holds Markdown, code visibility and captured Matplotlib
+outputs from the same authored `.py` used by local Marimo and Molab.
 
 A regular Sphinx/RTD build **never executes any tutorial**. The `_notebooks`
 extension verifies a format-insensitive Python AST/script-metadata fingerprint,
@@ -635,7 +683,7 @@ except for a tutorial whose script metadata declares `[tool.pyrite] backend =
 "cuda"`: a stale CUDA capture prints a warning to stderr (not a Sphinx warning)
 and publishes the old capture, since a GPU is not always available.
 `[tool.pyrite] freshness = false` skips the freshness check entirely for a
-tutorial too slow or hardware-bound to regenerate routinely (notebook 15); its
+legacy tutorial too slow or hardware-bound to regenerate routinely. Its
 committed capture is published as is until someone regenerates it explicitly.
 Expensive execution, reference-table fetching and required CPU memory belong to
 an explicit regeneration step on a sufficiently provisioned machine. The
@@ -666,21 +714,6 @@ earlier successful captures remain published. The migration carries over each pa
 Molab badge is inserted immediately after the native notebook title, never into
 Marimo source. Repeated regeneration uses stored page metadata. Commit the
 `.ipynb` captures, removed `.md` wrappers and updated `pixi.lock` together.
-
-For subsequent notebook changes, regenerate only the affected capture, then
-check and review its rendered plots, source digest, and scientific limitations:
-
-```bash
-pixi run python docs/_notebooks.py --regenerate 03-pxr-line-energies
-pixi run python docs/_notebooks.py --check
-pixi run marimo edit docs/notebooks/01-first-spectrum.py
-```
-
-CUDA tutorials (`backend = "cuda"`) are regenerated on the lab GPU whenever it
-is free. From a clean checkout of the commit on the box, submit
-`sbatch checks/tutorial_capture_cuda.sbatch 19-tuning-cuda-execution`, then copy
-the `.ipynb` back and commit it with its source. Local regeneration stops
-before exporting when CuPy finds no device.
 
 Regeneration Ruff-formats each capture's code cells before promotion, so
 regenerated pages pass `ruff format --check` without a manual follow-up.
@@ -723,11 +756,7 @@ Changed computations or plots require normal regeneration. Review the refreshed
 page and commit it with its source; Sphinx never performs either migration or
 presentation refresh automatically.
 
-Sphinx keeps the same document names and published `.html` URLs when Markdown
-wrappers are replaced by `.ipynb` pages. Captured outputs are static: reactive
-controls require Molab or local marimo. Keep standalone/Molab dependencies in
-inline script metadata; when bumping PyRITE, update notebook pins and regenerate.
-A badge targeting `main` becomes launchable after its source is merged.
-This workflow deliberately adds tracked rendered artifacts but removes generated
-HTML and nested iframes. The output-format transition should be validated on
-notebook 03, then the full curriculum, before publishing the converted pages.
+Keep the original document names and published `.html` URLs when changing
+capture format. Keep standalone dependencies in inline script metadata.
+For live controls use Molab or local Marimo. A badge targeting `main`
+becomes launchable after its source is merged.

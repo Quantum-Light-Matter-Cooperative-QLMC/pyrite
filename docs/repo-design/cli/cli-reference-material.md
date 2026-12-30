@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite material`
 
+```{index} ! pyrite material
+```
+
 ```text
 Usage: pyrite material [OPTIONS] COMMAND [ARGS]...
 
@@ -31,6 +34,9 @@ Commands:
 
 ## `pyrite material show`
 
+```{index} ! pyrite material show
+```
+
 ```text
 Usage: pyrite material show [OPTIONS] MATERIAL
 
@@ -43,6 +49,9 @@ Options:
 ```
 
 ## `pyrite material create`
+
+```{index} ! pyrite material create
+```
 
 ```text
 Usage: pyrite material create [OPTIONS] COMMAND [ARGS]...
@@ -61,6 +70,9 @@ Commands:
 ```
 
 ## `pyrite material create amorphous`
+
+```{index} ! pyrite material create amorphous
+```
 
 ```text
 Usage: pyrite material create amorphous [OPTIONS] NAME
@@ -82,6 +94,9 @@ Options:
 ```
 
 ## `pyrite material create crystal`
+
+```{index} ! pyrite material create crystal
+```
 
 ```text
 Usage: pyrite material create crystal [OPTIONS] NAME
@@ -116,6 +131,9 @@ Options:
 
 ## `pyrite material list`
 
+```{index} ! pyrite material list
+```
+
 ```text
 Usage: pyrite material list [OPTIONS]
 
@@ -128,6 +146,9 @@ Options:
 ```
 
 ## `pyrite material blaze`
+
+```{index} ! pyrite material blaze
+```
 
 ```text
 Usage: pyrite material blaze [OPTIONS] MATERIAL
@@ -156,6 +177,9 @@ Options:
 ```
 
 ## `pyrite material validate`
+
+```{index} ! pyrite material validate
+```
 
 ```text
 Usage: pyrite material validate [OPTIONS] [MANIFEST]

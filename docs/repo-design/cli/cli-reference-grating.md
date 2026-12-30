@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite grating`
 
+```{index} ! pyrite grating
+```
+
 ```text
 Usage: pyrite grating [OPTIONS] COMMAND [ARGS]...
 
@@ -26,6 +29,9 @@ Commands:
 ```
 
 ## `pyrite grating create`
+
+```{index} ! pyrite grating create
+```
 
 ```text
 Usage: pyrite grating create [OPTIONS] NAME
@@ -63,6 +69,9 @@ Options:
 
 ## `pyrite grating delete`
 
+```{index} ! pyrite grating delete
+```
+
 ```text
 Usage: pyrite grating delete [OPTIONS] NAME
 
@@ -78,6 +87,9 @@ Options:
 
 ## `pyrite grating list`
 
+```{index} ! pyrite grating list
+```
+
 ```text
 Usage: pyrite grating list [OPTIONS]
 
@@ -90,6 +102,9 @@ Options:
 ```
 
 ## `pyrite grating rename`
+
+```{index} ! pyrite grating rename
+```
 
 ```text
 Usage: pyrite grating rename [OPTIONS] OLD NEW
@@ -104,6 +119,9 @@ Options:
 ```
 
 ## `pyrite grating set`
+
+```{index} ! pyrite grating set
+```
 
 ```text
 Usage: pyrite grating set [OPTIONS] NAME
@@ -138,6 +156,9 @@ Options:
 ```
 
 ## `pyrite grating show`
+
+```{index} ! pyrite grating show
+```
 
 ```text
 Usage: pyrite grating show [OPTIONS] NAME

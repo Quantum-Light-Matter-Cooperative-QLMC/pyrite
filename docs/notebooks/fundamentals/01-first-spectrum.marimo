@@ -3,10 +3,10 @@
   "source": "01-first-spectrum.py",
   "footer": "Next: [Understanding simulation results](02-understanding-results.ipynb).\nFor installation and table acquisition, use [Getting started](../../guides/getting-started.md).\nConsult the [scene API](../../reference/python-api/core.md) for object contracts,\n[spectral observables](../../physics/radiation-physics/spectral-observables.md)\nfor normalization, and [validation status](../../validation/status-summary.md)\nfor the evidence behind the selected models.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "2156fd0789b44018f9387fffd03522736e9388ad6abb1d1cadae0e8e06812fee",
-  "computation_sha256": "c2e8184fd16c4b0995216113ac13b2433533b5b499c1b6b61bf8209f8c57b2f6",
-  "session_sha256": "07655e93d778989e26813d6fa8b0b442d4154360ba81c9010f98c9f2ab33d865",
-  "pyrite_version": "0.40.1",
+  "source_sha256": "85f8f0b987fd41790c92713dce9edc062ff92fbd6204829956cbeb70fb4b58a2",
+  "computation_sha256": "336f1a1edbca6face220ad907c68388b21696bba77e3999a7bfc067613ffa803",
+  "session_sha256": "9c9aeb63c47c355dc5eab9cc35d2657ec003dfe7ba7add02c8061910f0afa7bc",
+  "pyrite_version": "0.43.0",
   "backend": "cpu",
   "marimo_version": "0.26.1"
 }

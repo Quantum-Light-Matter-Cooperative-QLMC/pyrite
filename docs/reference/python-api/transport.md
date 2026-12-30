@@ -1,8 +1,13 @@
-# Electron transport
+(electron-transport)=
+# Electron transport API
 
-Advanced-stable trajectory and capture operations. For everyday simulations prefer the high-level `simulate` entry point.
+Use {py:func}`pyrite.simulate` for a complete scene. The advanced-stable
+operations below run transport and summarize captured trajectories.
 
-The entries below use generated docstrings, signatures, and source links. API support and scientific validation are separate contracts.
+See [saved trajectories](../../guides/saved-trajectories.md) for the analysis
+workflow, [electron transport](../../physics/beam-transport/electron-transport.md)
+for the model and [transport checks](../../validation/beam-transport/index.md)
+for the evidence.
 
 ```{eval-rst}
 .. autosummary::

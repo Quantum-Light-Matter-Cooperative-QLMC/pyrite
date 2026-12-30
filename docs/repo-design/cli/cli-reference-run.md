@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite run`
 
+```{index} ! pyrite run
+```
+
 ```text
 Usage: pyrite run [OPTIONS] [PROFILE]
 

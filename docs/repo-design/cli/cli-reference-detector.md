@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite detector`
 
+```{index} ! pyrite detector
+```
+
 ```text
 Usage: pyrite detector [OPTIONS] COMMAND [ARGS]...
 
@@ -49,6 +52,9 @@ Commands:
 
 ## `pyrite detector create`
 
+```{index} ! pyrite detector create
+```
+
 ```text
 Usage: pyrite detector create [OPTIONS] COMMAND [ARGS]...
 
@@ -68,6 +74,9 @@ Commands:
 
 ## `pyrite detector create clone`
 
+```{index} ! pyrite detector create clone
+```
+
 ```text
 Usage: pyrite detector create clone [OPTIONS] NAME
 
@@ -81,6 +90,9 @@ Options:
 ```
 
 ## `pyrite detector create planar`
+
+```{index} ! pyrite detector create planar
+```
 
 ```text
 Usage: pyrite detector create planar [OPTIONS] NAME
@@ -138,6 +150,9 @@ Options:
 
 ## `pyrite detector create scalar`
 
+```{index} ! pyrite detector create scalar
+```
+
 ```text
 Usage: pyrite detector create scalar [OPTIONS] NAME
 
@@ -158,6 +173,9 @@ Options:
 
 ## `pyrite detector delete`
 
+```{index} ! pyrite detector delete
+```
+
 ```text
 Usage: pyrite detector delete [OPTIONS] NAME
 
@@ -173,6 +191,9 @@ Options:
 
 ## `pyrite detector list`
 
+```{index} ! pyrite detector list
+```
+
 ```text
 Usage: pyrite detector list [OPTIONS]
 
@@ -186,6 +207,9 @@ Options:
 
 ## `pyrite detector rename`
 
+```{index} ! pyrite detector rename
+```
+
 ```text
 Usage: pyrite detector rename [OPTIONS] NAME NEW_NAME
 
@@ -197,6 +221,9 @@ Options:
 ```
 
 ## `pyrite detector reset`
+
+```{index} ! pyrite detector reset
+```
 
 ```text
 Usage: pyrite detector reset [OPTIONS] NAME {scorer|response|acquisition}...
@@ -212,6 +239,9 @@ Options:
 ```
 
 ## `pyrite detector set`
+
+```{index} ! pyrite detector set
+```
 
 ```text
 Usage: pyrite detector set [OPTIONS] NAME
@@ -276,6 +306,9 @@ Options:
 ```
 
 ## `pyrite detector show`
+
+```{index} ! pyrite detector show
+```
 
 ```text
 Usage: pyrite detector show [OPTIONS] NAME

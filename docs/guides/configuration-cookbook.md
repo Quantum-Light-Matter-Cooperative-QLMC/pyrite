@@ -52,9 +52,10 @@ with `pyrite config set workspace.root PATH`. A complete, separately versioned
 catalog is useful when the whole laboratory configuration must travel together;
 follow [catalog setup](../reference/catalogs-and-workspaces.md#copy-a-complete-catalog).
 
-Once reviewed, `pyrite run lab-scan` executes the saved campaign. Running
-transport needs the [reference tables](getting-started.md#fetch-reference-data)
-in the selected workspace. Changing the workspace also changes table discovery.
+Before running `pyrite run lab-scan`, [fetch the reference tables](getting-started.md#fetch-reference-data).
+PyRITE shares these inputs across workspaces. Changing `workspace.root`
+changes where the results go. To relocate the inputs, set `PYRITE_DATA_DIR`
+and [verify the shared data](../reference/catalogs-and-workspaces.md#input-tables-in-a-workspace).
 
 Use [profile fields](../repo-design/profile-settings.md) for units and setters,
 [campaign contracts](../reference/campaign-configuration.md) for sampling,

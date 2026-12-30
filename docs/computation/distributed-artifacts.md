@@ -1,5 +1,6 @@
 ---
 orphan: true
+no-search: true
 ---
 
 (worker-safe-distributed-case-artifacts-issue-681-milestone-2)=

@@ -1,9 +1,10 @@
 # Beam physics and electron transport
 
-Evidence for beam sampling, collisions, trajectory integration and numerical estimators.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+Find the [transport model](../../physics/beam-transport/index.md), then use
+the [transport ledger](../ledger-transport-background.md) to check the
+status of beam sampling, collision and integration claims. For example,
+compare the [shell partition verification](shell-soft-hard-transport.md)
+with the [corresponding claim](../ledger-transport-background.md#shell-soft-hard-transport).
 
 ```{toctree}
 :maxdepth: 1

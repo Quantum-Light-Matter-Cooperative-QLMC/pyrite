@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite doctor`
 
+```{index} ! pyrite doctor
+```
+
 ```text
 Usage: pyrite doctor [OPTIONS]
 

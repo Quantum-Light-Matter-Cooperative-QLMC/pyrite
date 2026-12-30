@@ -47,6 +47,7 @@ def test_reference_families_cover_live_commands_and_preserve_legacy_fragments():
     pages = cli_reference.build_reference_pages()
     assert pages == cli_reference.build_reference_pages()
     overview = pages["cli-reference.md"]
+    assert overview.index("## Command families") < overview.index("## Command tree")
     assert "schema_version" in overview
     assert "resumable compute exits 75" in overview
     anchors = AnchorParser()
@@ -56,6 +57,9 @@ def test_reference_families_cover_live_commands_and_preserve_legacy_fragments():
     assert len(anchors.ids) == len(set(anchors.ids))
     for path, current, ctx in nodes:
         heading = f"## `{' '.join(path)}`\n"
+        # A main index entry takes exact command searches to this help block.
+        page = overview if len(path) == 1 else pages[f"cli-reference-{path[1]}.md"]
+        assert page.count(f"{heading}\n```{{index}} ! {' '.join(path)}\n```") == 1
         if len(path) == 1:
             assert heading in overview
             continue

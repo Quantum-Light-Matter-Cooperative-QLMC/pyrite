@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite numerics`
 
+```{index} ! pyrite numerics
+```
+
 ```text
 Usage: pyrite numerics [OPTIONS] COMMAND [ARGS]...
 
@@ -38,6 +41,9 @@ Commands:
 
 ## `pyrite numerics adopt`
 
+```{index} ! pyrite numerics adopt
+```
+
 ```text
 Usage: pyrite numerics adopt [OPTIONS] PROFILE NAME
 
@@ -55,6 +61,9 @@ Options:
 ```
 
 ## `pyrite numerics create`
+
+```{index} ! pyrite numerics create
+```
 
 ```text
 Usage: pyrite numerics create [OPTIONS] NAME
@@ -145,6 +154,9 @@ Options:
 
 ## `pyrite numerics delete`
 
+```{index} ! pyrite numerics delete
+```
+
 ```text
 Usage: pyrite numerics delete [OPTIONS] NAME
 
@@ -157,6 +169,9 @@ Options:
 ```
 
 ## `pyrite numerics list`
+
+```{index} ! pyrite numerics list
+```
 
 ```text
 Usage: pyrite numerics list [OPTIONS]
@@ -171,6 +186,9 @@ Options:
 
 ## `pyrite numerics rename`
 
+```{index} ! pyrite numerics rename
+```
+
 ```text
 Usage: pyrite numerics rename [OPTIONS] NAME NEW_NAME
 
@@ -183,6 +201,9 @@ Options:
 
 ## `pyrite numerics reset`
 
+```{index} ! pyrite numerics reset
+```
+
 ```text
 Usage: pyrite numerics reset [OPTIONS] NAME [FIELDS]...
 
@@ -194,6 +215,9 @@ Options:
 ```
 
 ## `pyrite numerics set`
+
+```{index} ! pyrite numerics set
+```
 
 ```text
 Usage: pyrite numerics set [OPTIONS] NAME
@@ -283,6 +307,9 @@ Options:
 
 ## `pyrite numerics show`
 
+```{index} ! pyrite numerics show
+```
+
 ```text
 Usage: pyrite numerics show [OPTIONS] NAME
 
@@ -296,6 +323,9 @@ Options:
 
 ## `pyrite numerics validate`
 
+```{index} ! pyrite numerics validate
+```
+
 ```text
 Usage: pyrite numerics validate [OPTIONS] NAME
 
@@ -306,6 +336,9 @@ Options:
 ```
 
 ## `pyrite numerics energy-grid`
+
+```{index} ! pyrite numerics energy-grid
+```
 
 ```text
 Usage: pyrite numerics energy-grid [OPTIONS] COMMAND [ARGS]...
@@ -330,6 +363,9 @@ Commands:
 ```
 
 ## `pyrite numerics energy-grid derive`
+
+```{index} ! pyrite numerics energy-grid derive
+```
 
 ```text
 Usage: pyrite numerics energy-grid derive [OPTIONS]
@@ -369,6 +405,9 @@ Options:
 
 ## `pyrite numerics energy-grid show`
 
+```{index} ! pyrite numerics energy-grid show
+```
+
 ```text
 Usage: pyrite numerics energy-grid show [OPTIONS] [MATERIAL]
 
@@ -384,6 +423,9 @@ Options:
 
 ## `pyrite numerics energy-grid cxr`
 
+```{index} ! pyrite numerics energy-grid cxr
+```
+
 ```text
 Usage: pyrite numerics energy-grid cxr [OPTIONS] COMMAND [ARGS]...
 
@@ -397,6 +439,9 @@ Commands:
 ```
 
 ## `pyrite numerics energy-grid cxr show`
+
+```{index} ! pyrite numerics energy-grid cxr show
+```
 
 ```text
 Usage: pyrite numerics energy-grid cxr show [OPTIONS] [MATERIAL]
@@ -413,6 +458,9 @@ Options:
 
 ## `pyrite numerics energy-grid brem`
 
+```{index} ! pyrite numerics energy-grid brem
+```
+
 ```text
 Usage: pyrite numerics energy-grid brem [OPTIONS] COMMAND [ARGS]...
 
@@ -426,6 +474,9 @@ Commands:
 ```
 
 ## `pyrite numerics energy-grid brem show`
+
+```{index} ! pyrite numerics energy-grid brem show
+```
 
 ```text
 Usage: pyrite numerics energy-grid brem show [OPTIONS] [MATERIAL]

@@ -5,8 +5,8 @@ Pyodide and packages load from a CDN when viewed. The directory export (not
 ``--single-file``) is required: Pyodide's worker must be served from
 ``demo/assets/`` for ``mo.notebook_location()`` to resolve to ``demo/``, where
 the bundled ``public/`` data sits. A ``--single-file`` page runs its worker
-from a ``blob:`` URL, so the notebook cannot locate its data. The README
-preview still is copied beside it as the no-JS fallback.
+from a ``blob:`` URL, so the notebook cannot locate its data. The overview
+shows a static preview and loads the interactive runtime only on request.
 """
 
 from __future__ import annotations
@@ -22,8 +22,7 @@ if TYPE_CHECKING:
 
 DOCS = Path(__file__).resolve().parent
 DEMO = DOCS / "demo"
-# README still written by scripts/export_docs_demo.py; the overview page's
-# no-JS fallback. Copied by hand because the raw-HTML embed is not tracked.
+# Both the README and the Transport tab link to demo/preview.png.
 PREVIEW = DOCS / "_static" / "demo" / "results-demo-preview.png"
 
 
@@ -60,8 +59,7 @@ def _export(app: Sphinx, exception: Exception | None) -> None:
     branding = DOCS.parent / "src" / "pyrite" / "_assets" / "branding"
     (out / "public").mkdir(exist_ok=True)
     shutil.copyfile(branding / "pyrite-wordmark.png", out / "public" / "pyrite-wordmark.png")
-    if PREVIEW.is_file():
-        shutil.copyfile(PREVIEW, out / "preview.png")
+    shutil.copyfile(PREVIEW, out / "preview.png")
 
 
 def setup(app: Sphinx) -> dict[str, bool]:

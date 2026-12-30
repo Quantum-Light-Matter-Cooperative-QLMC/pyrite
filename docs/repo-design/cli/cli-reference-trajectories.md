@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite trajectories`
 
+```{index} ! pyrite trajectories
+```
+
 ```text
 Usage: pyrite trajectories [OPTIONS] COMMAND [ARGS]...
 
@@ -35,6 +38,9 @@ Commands:
 
 ## `pyrite trajectories ls`
 
+```{index} ! pyrite trajectories ls
+```
+
 ```text
 Usage: pyrite trajectories ls [OPTIONS] [DIR]...
 
@@ -59,6 +65,9 @@ Options:
 
 ## `pyrite trajectories info`
 
+```{index} ! pyrite trajectories info
+```
+
 ```text
 Usage: pyrite trajectories info [OPTIONS] ARTIFACT
 
@@ -81,6 +90,9 @@ Options:
 ```
 
 ## `pyrite trajectories export`
+
+```{index} ! pyrite trajectories export
+```
 
 ```text
 Usage: pyrite trajectories export [OPTIONS] ARTIFACT...
@@ -131,6 +143,9 @@ Options:
 ```
 
 ## `pyrite trajectories score`
+
+```{index} ! pyrite trajectories score
+```
 
 ```text
 Usage: pyrite trajectories score [OPTIONS] ARTIFACT...

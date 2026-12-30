@@ -1,9 +1,10 @@
 # Geometry
 
-Checks of finite targets, surfaces and beam intersections.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+Check the [coordinate and tilt conventions](../../physics/geometry/index.md)
+first. The ledger separates [finite beam size](../ledger-transport-background.md#finite-beam-size),
+[finite crystal size](../ledger-transport-background.md#finite-transverse-crystal)
+and [surface orientation](../ledger-crystallography-atomic-data.md#surface-hkl-orientation).
+Use the derivations below to check which assumptions apply to your geometry.
 
 ```{toctree}
 :maxdepth: 1

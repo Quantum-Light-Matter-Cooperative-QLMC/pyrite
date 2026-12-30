@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite checkpoint`
 
+```{index} ! pyrite checkpoint
+```
+
 ```text
 Usage: pyrite checkpoint [OPTIONS] COMMAND [ARGS]...
 
@@ -36,6 +39,9 @@ Commands:
 
 ## `pyrite checkpoint slim`
 
+```{index} ! pyrite checkpoint slim
+```
+
 ```text
 Usage: pyrite checkpoint slim [OPTIONS] CHECKPOINT
 
@@ -58,6 +64,9 @@ Options:
 
 ## `pyrite checkpoint recompute`
 
+```{index} ! pyrite checkpoint recompute
+```
+
 ```text
 Usage: pyrite checkpoint recompute [OPTIONS] COMMAND [ARGS]...
 
@@ -72,6 +81,9 @@ Commands:
 ```
 
 ## `pyrite checkpoint recompute brem`
+
+```{index} ! pyrite checkpoint recompute brem
+```
 
 ```text
 Usage: pyrite checkpoint recompute brem [OPTIONS] [MATERIALS]...
@@ -116,6 +128,9 @@ Options:
 
 ## `pyrite checkpoint recompute cxr`
 
+```{index} ! pyrite checkpoint recompute cxr
+```
+
 ```text
 Usage: pyrite checkpoint recompute cxr [OPTIONS] [MATERIALS]...
 
@@ -157,6 +172,9 @@ Options:
 
 ## `pyrite checkpoint archive`
 
+```{index} ! pyrite checkpoint archive
+```
+
 ```text
 Usage: pyrite checkpoint archive [OPTIONS] COMMAND [ARGS]...
 
@@ -179,6 +197,9 @@ Commands:
 
 ## `pyrite checkpoint archive list`
 
+```{index} ! pyrite checkpoint archive list
+```
+
 ```text
 Usage: pyrite checkpoint archive list [OPTIONS]
 
@@ -191,6 +212,9 @@ Options:
 ```
 
 ## `pyrite checkpoint archive merge`
+
+```{index} ! pyrite checkpoint archive merge
+```
 
 ```text
 Usage: pyrite checkpoint archive merge [OPTIONS] STEM LABEL
@@ -210,6 +234,9 @@ Options:
 
 ## `pyrite checkpoint archive restore`
 
+```{index} ! pyrite checkpoint archive restore
+```
+
 ```text
 Usage: pyrite checkpoint archive restore [OPTIONS] LABEL
 
@@ -225,6 +252,9 @@ Options:
 ```
 
 ## `pyrite checkpoint archive store`
+
+```{index} ! pyrite checkpoint archive store
+```
 
 ```text
 Usage: pyrite checkpoint archive store [OPTIONS] STEM [LABEL]
@@ -242,6 +272,9 @@ Options:
 
 ## `pyrite checkpoint list`
 
+```{index} ! pyrite checkpoint list
+```
+
 ```text
 Usage: pyrite checkpoint list [OPTIONS]
 
@@ -254,6 +287,9 @@ Options:
 ```
 
 ## `pyrite checkpoint aperture`
+
+```{index} ! pyrite checkpoint aperture
+```
 
 ```text
 Usage: pyrite checkpoint aperture [OPTIONS] STEM
@@ -269,6 +305,9 @@ Options:
 ```
 
 ## `pyrite checkpoint cherenkov`
+
+```{index} ! pyrite checkpoint cherenkov
+```
 
 ```text
 Usage: pyrite checkpoint cherenkov [OPTIONS] STEM
@@ -288,6 +327,9 @@ Options:
 
 ## `pyrite checkpoint gc`
 
+```{index} ! pyrite checkpoint gc
+```
+
 ```text
 Usage: pyrite checkpoint gc [OPTIONS]
 
@@ -303,6 +345,9 @@ Options:
 ```
 
 ## `pyrite checkpoint rm`
+
+```{index} ! pyrite checkpoint rm
+```
 
 ```text
 Usage: pyrite checkpoint rm [OPTIONS] [MATERIALS]...

@@ -4,6 +4,29 @@
 
 Run `pyrite config list`; it reports the winning source for every value. A command option beats `PYRITE_*`, the persistent store, and the built-in default. Remove or change the higher-precedence value.
 
+## Missing reference tables
+
+If a simulation reports a missing input, check which data directory is active.
+
+```bash
+pyrite config paths
+pyrite tables verify
+```
+
+Look for **data_dir**. `PYRITE_DATA_DIR` overrides the shared user data
+directory. `PYRITE_HOME` controls results. Changing the output workspace
+does not move the [shared inputs](../reference/catalogs-and-workspaces.md#input-tables-in-a-workspace).
+
+- **Online**, run `pyrite tables fetch` in the same environment. PyRITE
+  checks downloads against pinned hashes and reuses complete installations.
+- **Offline**, use the matching file for each missing dataset with
+  [`pyrite tables fetch CODE --archive FILE`](../repo-design/cli/cli-reference-tables.md#pyrite-tables-fetch).
+  Check the projectile for ELSEPA and SBETHE tables.
+- **Upgrading from a workspace with local tables**, preview
+  [`pyrite tables migrate --dry-run`](../repo-design/cli/cli-reference-tables.md#pyrite-tables-migrate).
+
+Run `pyrite tables verify` again before retrying the simulation.
+
 ## The catalog does not load
 
 Use `pyrite material validate [PATH]`. Errors are grouped by TOML location. Common causes are an unknown key, missing required root table, invalid grid descriptor, profile membership naming an unknown material, beam references to an unknown beam, CIF paths outside packaged data, or elements without transport support. See the [catalog schema](../repo-design/materials-catalog-schema.md).
@@ -51,7 +74,24 @@ Compare each active stem's component metadata beneath the effective `pyrite-outp
 
 ## Analysis cannot find output
 
-Confirm the effective `workspace.root`, any `PYRITE_HOME`, and any `--checkpoint-dir` used for the run. Inspect that same active checkpoint root or the analysis app's dataset selector. Analysis needs component checkpoint data; exported HTML alone is not an input dataset.
+From the terminal where you ran the simulation, check the **output_root**
+and the active checkpoint directories.
+
+```bash
+pyrite config paths
+pyrite checkpoint list -o json
+```
+
+Find the dataset in `payload.checkpoints`. Check its `path`, `readable` and
+`record_count`. If the list is empty, check `PYRITE_HOME`, `workspace.root`
+and any explicit `--checkpoint-dir` used for the run. A custom checkpoint
+directory may be outside the current workspace. Use its full dataset
+path in the [Python plotting example](working-with-results.md#plot-one-saved-case).
+
+For the bundled example, run `pyrite app analysis launch hopg` in the
+quickstart workspace and select the **quickstart** checkpoint. The viewer
+needs the `apps` extra and the saved component files. An exported HTML
+report alone cannot supply them.
 
 ## Only one spectral component is present
 

@@ -598,12 +598,12 @@ def _(mo):
 
     This notebook demonstrates modeled behavior. It is **not** independent
     validation or sign-off. See
-    [coherent emission](../../physics/radiation-physics/coherent-emission.md),
-    [temporal intensity profile](../../physics/radiation-physics/temporal-intensity-profile.md),
-    [longitudinal structure](../../physics/beam-transport/longitudinal-structure.md),
+    [coherent emission](https://pyrite.readthedocs.io/en/latest/physics/radiation-physics/coherent-emission.html),
+    [temporal intensity profile](https://pyrite.readthedocs.io/en/latest/physics/radiation-physics/temporal-intensity-profile.html),
+    [longitudinal structure](https://pyrite.readthedocs.io/en/latest/physics/beam-transport/longitudinal-structure.html),
     and the validation pages
-    [inter-electron decoherence](../../validation/radiation-physics/coherent-inter-electron-decoherence.md)
-    and [physical bunch population](../../validation/radiation-physics/coherent-physical-bunch-population.md).
+    [inter-electron decoherence](https://pyrite.readthedocs.io/en/latest/validation/radiation-physics/coherent-inter-electron-decoherence.html)
+    and [physical bunch population](https://pyrite.readthedocs.io/en/latest/validation/radiation-physics/coherent-physical-bunch-population.html).
     """)
     return
 

@@ -37,7 +37,7 @@ beam = Beam.from_particle_group(particles, z_origin_m=0.1, rep_rate_hz=1e6)
 saved = Beam.from_openpmd("beam.h5", z_origin_m=0.1, rep_rate_hz=1e6)
 ```
 
-Use either beam in [a scalar simulation](../../guides/python-api-workflow.md).
+Use either beam in [a scalar simulation](../python-scene-recipes.md#run-one-scene-in-memory).
 For a file with multiple particle groups, add e.g.
 `group="/particles/screen_1/electron"` to select one. The reader expects
 explicit status and weight records, SI conversion factors and compatible unit
@@ -200,12 +200,12 @@ unchanged. Sweep and optimization paths `beam.repetition_rate` and
 | --- | --- | --- |
 | `capture_beam_metrics` | Beam diagnostics, advanced-stable | Reads a bounded deterministic prefix of stored initial particles (including missed entries); returns beam metrics plus sampled/available counts. Metric field units follow `BeamMetrics`; invalid prefix limits or missing artifact data raise. No new transport. |
 
-The historical generated reference remains available:
+The original campaign import and {py:func}`pyrite.beams.capture_beam_metrics`
+refer to the same function.
 
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary
-   :template: autosummary/public-alias.rst
    :nosignatures:
 
    pyrite.campaign.beam_metrics.capture_beam_metrics

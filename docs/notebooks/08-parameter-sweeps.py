@@ -99,7 +99,7 @@ def _(mo):
     cases; each case gets its own seed. `run_sweep` executes them. It needs a
     checkpoint location, and here a temporary one keeps the example from mixing
     with other studies. See
-    [Persisted parameter studies](18-persisted-parameter-studies.ipynb)
+    [Persisted parameter studies](https://pyrite.readthedocs.io/en/latest/notebooks/designing/18-persisted-parameter-studies.html)
     for saving and resuming.
     """)
     return
@@ -388,7 +388,7 @@ def _(mo):
     sampling before quantitative use, and compare against a few independent
     `simulate` runs.
 
-    Use [notebook 07](07-sampling-convergence-performance.ipynb)
+    Use [notebook 07](https://pyrite.readthedocs.io/en/latest/notebooks/designing/07-sampling-convergence-performance.html)
     to choose a larger sampling budget for a selected region.
     """)
     return

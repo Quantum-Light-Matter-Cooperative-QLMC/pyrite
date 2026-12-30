@@ -2,6 +2,7 @@
 
 import ast
 import importlib.util
+import re
 import tomllib
 from pathlib import Path
 
@@ -11,10 +12,13 @@ import pytest
 DOCS = Path(__file__).parents[2] / "docs"
 
 
-def test_released_tutorial_environment_pins_compatible_endf_parser():
+def test_released_tutorial_environment_pins_pyrite_and_compatible_endf_parser():
     for path in (DOCS / "notebooks").glob("*.py"):
         metadata = path.read_text().split("# /// script\n", 1)[1].split("# ///", 1)[0]
         script = tomllib.loads("\n".join(line.removeprefix("# ") for line in metadata.splitlines()))
+        assert any(
+            re.fullmatch(r"pyrite-mc(?:\[[^\]]+\])?==\S+", dep) for dep in script["dependencies"]
+        ), path.name
         # The published 0.22.5 loader expects the pre-0.18 MF26 dictionary layout.
         # Revisit this pin when the notebooks move to a release with the adapter.
         assert "endf-parserpy==0.17.0" in script["dependencies"], path.name
@@ -128,11 +132,20 @@ def test_notebook_links_source_and_navigation_agree(notebooks):
     assert 'nb_execution_mode = "off"' in (DOCS / "conf.py").read_text()
     for source in sorted(notebooks.NOTEBOOKS.glob("*.py")):
         name = source.stem
+        # Standalone downloads and Molab have no adjacent Sphinx sources.
+        assert not re.search(r"\]\((?!https?://)[^)]*\.(?:md|ipynb)\)", source.read_text()), name
         page = notebooks.page_location(source)
         assert page.suffix in {".ipynb", ".marimo"}, name
         assert name in (page.parent / "index.md").read_text()
         notebook = notebooks.read_published_page(page)
         assert notebooks.MOLAB + source.name in str(notebook["cells"])
+        if page.suffix == ".marimo":
+            intro = notebook.cells[0]
+            assert intro.cell_type == "markdown" and intro.source.startswith("# "), name
+            assert f"<../{source.name}>" in intro.source
+            assert notebook.metadata.pyrite_docs.pyrite_version in intro.source
+            if name == "01-first-spectrum":
+                assert "```{index} ! first spectrum\n```" in intro.source
         assert "iframe" not in str(notebook["cells"])
 
 
@@ -166,6 +179,7 @@ def test_page_found_by_number_and_title_follows_source(notebooks, tmp_path, monk
     figure = {"output_type": "display_data", "data": {"image/png": "x"}, "metadata": {}}
     nb = nbformat.v4.new_notebook(
         cells=[
+            nbformat.v4.new_code_cell("import marimo as mo"),
             nbformat.v4.new_markdown_cell("# New title\n\nProse"),
             nbformat.v4.new_code_cell("1", outputs=[figure]),
         ]
@@ -173,6 +187,8 @@ def test_page_found_by_number_and_title_follows_source(notebooks, tmp_path, monk
     result = notebooks.captured_notebook(source, nb, "Next")
     assert result.metadata["pyrite_docs"]["title"] == "New title"
     assert result.cells[0].source.startswith("# New title\n\n[![Open in Molab]")
+    assert "Prose" in result.cells[0].source
+    assert [c.source for c in result.cells if c.cell_type == "code"] == ["import marimo as mo", "1"]
 
 
 def test_line_energy_notebook_cpu_smoke(monkeypatch):

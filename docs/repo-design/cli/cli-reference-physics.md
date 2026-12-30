@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite physics`
 
+```{index} ! pyrite physics
+```
+
 ```text
 Usage: pyrite physics [OPTIONS] COMMAND [ARGS]...
 
@@ -35,6 +38,9 @@ Commands:
 
 ## `pyrite physics adopt`
 
+```{index} ! pyrite physics adopt
+```
+
 ```text
 Usage: pyrite physics adopt [OPTIONS] PROFILE NAME
 
@@ -52,6 +58,9 @@ Options:
 ```
 
 ## `pyrite physics create`
+
+```{index} ! pyrite physics create
+```
 
 ```text
 Usage: pyrite physics create [OPTIONS] NAME
@@ -160,6 +169,9 @@ Options:
 
 ## `pyrite physics delete`
 
+```{index} ! pyrite physics delete
+```
+
 ```text
 Usage: pyrite physics delete [OPTIONS] NAME
 
@@ -172,6 +184,9 @@ Options:
 ```
 
 ## `pyrite physics list`
+
+```{index} ! pyrite physics list
+```
 
 ```text
 Usage: pyrite physics list [OPTIONS]
@@ -186,6 +201,9 @@ Options:
 
 ## `pyrite physics rename`
 
+```{index} ! pyrite physics rename
+```
+
 ```text
 Usage: pyrite physics rename [OPTIONS] NAME NEW_NAME
 
@@ -198,6 +216,9 @@ Options:
 
 ## `pyrite physics reset`
 
+```{index} ! pyrite physics reset
+```
+
 ```text
 Usage: pyrite physics reset [OPTIONS] NAME [FIELDS]...
 
@@ -209,6 +230,9 @@ Options:
 ```
 
 ## `pyrite physics set`
+
+```{index} ! pyrite physics set
+```
 
 ```text
 Usage: pyrite physics set [OPTIONS] NAME
@@ -316,6 +340,9 @@ Options:
 
 ## `pyrite physics show`
 
+```{index} ! pyrite physics show
+```
+
 ```text
 Usage: pyrite physics show [OPTIONS] NAME
 
@@ -328,6 +355,9 @@ Options:
 ```
 
 ## `pyrite physics validate`
+
+```{index} ! pyrite physics validate
+```
 
 ```text
 Usage: pyrite physics validate [OPTIONS] NAME

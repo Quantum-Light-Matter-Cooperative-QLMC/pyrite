@@ -1,5 +1,6 @@
 ---
 orphan: true
+no-search: true
 ---
 
 # External catalogs and workspace data

@@ -1,7 +1,7 @@
 {
   "schema": "pyrite.marimo-tutorial.v1",
   "source": "00-electron-trajectories.py",
-  "footer": "Continue to [Your first X-ray spectrum](01-first-spectrum.ipynb). Compare the\n[transport physics](../../physics/beam-transport/electron-transport.md),\n[transport outputs](../../physics/beam-transport/transport-outputs.md),\n[How PyRITE works](../../physics/how-pyrite-works.md), and\n[transport validation ledger](../../validation/ledger-transport-background.md).",
+  "footer": "Continue to [Units and quantities in PyRITE](00a-units-and-quantities.ipynb)\nor go straight to [Your first X-ray spectrum](01-first-spectrum.ipynb).",
   "fingerprint": "python-ast-static-prose-v1",
   "source_sha256": "7bf42c73163c5cfa7dac54c1b503b3edc98a0272a47042d23605aea1c5bcad0d",
   "computation_sha256": "784c2ed0c1b186278068426fa6b225b6e2b22d502d4565c02092f041a588cae8",

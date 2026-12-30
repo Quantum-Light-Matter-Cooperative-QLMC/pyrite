@@ -230,8 +230,10 @@ def test_cli_transcript_matches_recorded_success(tutorials, monkeypatch, tmp_pat
     assert data["run"]["ok"]
     assert data["run"]["payload"]["completed_materials"] == ["hopg"]
     assert not data["run"]["payload"]["resumable"]
-    assert "1 records" in data["display_text"]
-    assert "quickstart" in data["display_text"]
+    header, row = data["display_text"].splitlines()
+    assert header.split() == ["CHECKPOINT", "SIZE", "RECORDS", "PROFILE"]
+    assert row.split()[0] == Path(data["run"]["payload"]["checkpoints"][0]).name
+    assert row.split()[-2:] == ["1", "quickstart"]
 
     monkeypatch.setattr(tutorials, "EXAMPLES", tmp_path)
     (tmp_path / "data").mkdir()

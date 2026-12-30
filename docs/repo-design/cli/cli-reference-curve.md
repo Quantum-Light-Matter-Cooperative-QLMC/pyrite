@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite curve`
 
+```{index} ! pyrite curve
+```
+
 ```text
 Usage: pyrite curve [OPTIONS] COMMAND [ARGS]...
 
@@ -23,6 +26,9 @@ Commands:
 
 ## `pyrite curve list`
 
+```{index} ! pyrite curve list
+```
+
 ```text
 Usage: pyrite curve list [OPTIONS]
 
@@ -35,6 +41,9 @@ Options:
 ```
 
 ## `pyrite curve show`
+
+```{index} ! pyrite curve show
+```
 
 ```text
 Usage: pyrite curve show [OPTIONS] NAME

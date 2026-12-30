@@ -782,21 +782,26 @@ def unravel_fiber_outgoing(
     r"""Unravel the carrier-fibred absorbing model into terminal events.
 
     Castin, Dalibard & Mølmer, arXiv:0805.4002, Eqs. (4), (8). In fibre
-    $\kappa$ the retained state evolves under
-    $P(\kappa)[H(\kappa)-i\hbar v(\Gamma_\mathrm{lat}+\Gamma_\mathrm{kick})/2]P(\kappa)$
-    with $\Gamma_\mathrm{kick}=\sum_iS_i^\dagger S_i$. At a jump (depth from the
-    norm law, root found) a channel is drawn with weights
-    $\lVert BL_j\chi\rVert^2$, $\langle\chi|\Gamma_\mathrm{lat}|\chi\rangle-
-    \sum_j\lVert BL_j\chi\rVert^2$ (unresolved) and $\lVert S_i\chi\rVert^2$,
-    with $B$ the outgoing order box. A kick then draws its azimuth, folds
-    $\kappa+q\hat e$ into the first zone and relabels orders; every output is
-    split into retained $P(\kappa')$ (continue), represented outgoing
-    $B-P(\kappa')$ (Weyl-measured, terminate) and outside the box
+    :math:`\kappa` the retained state evolves under
+
+    .. math::
+
+        P(\kappa)[H(\kappa)-i\hbar v(\Gamma_\mathrm{lat}+\Gamma_\mathrm{kick})/2]P(\kappa)
+
+    with :math:`\Gamma_\mathrm{kick}=\sum_iS_i^\dagger S_i`. At a jump (depth
+    from the norm law, root found) a channel is drawn with weights
+    :math:`\lVert BL_j\chi\rVert^2`,
+    :math:`\langle\chi|\Gamma_\mathrm{lat}|\chi\rangle-\sum_j\lVert BL_j\chi\rVert^2`
+    (unresolved) and :math:`\lVert S_i\chi\rVert^2`, with :math:`B` the outgoing
+    order box. A kick then draws its azimuth, folds
+    :math:`\kappa+q\hat e` into the first zone and relabels orders; every output is
+    split into retained :math:`P(\kappa')` (continue), represented outgoing
+    :math:`B-P(\kappa')` (Weyl-measured, terminate) and outside the box
     (unresolved, terminate). A continuum-string output outside the box
     within ``tail_q_max_inv_ang`` instead terminates as a ``"tail"`` record of
     its sampled momentum and displacement. A kick's rate does not depend on the
-    azimuth because $e^{i\mathbf q\cdot\mathbf r}$ is unitary and commutes
-    with $S_i$, so drawing the azimuth after the node is exact.
+    azimuth because :math:`e^{i\mathbf q\cdot\mathbf r}` is unitary and commutes
+    with :math:`S_i`, so drawing the azimuth after the node is exact.
 
     ``entry_orders`` (K,) is the entrance amplitude in the window order basis
     at ``carrier_inv_ang``; its projection on P gives the incident ``weight``.

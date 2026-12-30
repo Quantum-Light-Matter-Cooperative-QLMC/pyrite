@@ -222,6 +222,22 @@ def test_redirects_only_promoted_local_tutorials(session_module):
     assert module.resolve_tutorial_page(directory / "second.ipynb") == directory / "second.ipynb"
 
 
+def test_standalone_tutorial_links_stay_on_the_documentation_version(session_module):
+    directory = session_module.NOTEBOOKS / "fundamentals"
+    (directory / "first.marimo").write_text("{}")
+    (session_module.DOCS / "models.md").write_text("# Models")
+    latest = "https://pyrite.readthedocs.io/en/latest/"
+    stable = "https://pyrite.readthedocs.io/en/stable/"
+    links = (
+        f"[Model]({latest}models.html#limits) [First]({latest}notebooks/fundamentals/first.html) "
+        f"[Stable]({stable}models.html) [Demo]({latest}demo/index.html)"
+    )
+    assert session_module.rewrite_tutorial_links(links, directory / "next.marimo") == (
+        "[Model](../../models.md#limits) [First](first.marimo) "
+        f"[Stable]({stable}models.html) [Demo]({latest}demo/index.html)"
+    )
+
+
 def test_session_publication_rolls_back(session_module, monkeypatch):
     module = session_module
     source = module.NOTEBOOKS / "first.py"

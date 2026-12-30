@@ -1,9 +1,10 @@
-# Radiation physics
+# Radiation physics validation
 
-Evidence for radiation sources, propagation and spectral estimators.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+<span id="radiation-physics"></span>
+Identify the [radiation model](../../physics/radiation-physics/index.md)
+before comparing a spectrum. Check the [coherent terms](../ledger-core-coherent-physics.md)
+and [background](../ledger-transport-background.md) separately.
+For crystal stacks, also check [mosaicity and multilayers](../ledger-mosaicity-multilayer.md).
 
 ```{toctree}
 :maxdepth: 1

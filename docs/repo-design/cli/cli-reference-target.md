@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite target`
 
+```{index} ! pyrite target
+```
+
 ```text
 Usage: pyrite target [OPTIONS] COMMAND [ARGS]...
 
@@ -33,6 +36,9 @@ Commands:
 
 ## `pyrite target attach`
 
+```{index} ! pyrite target attach
+```
+
 ```text
 Usage: pyrite target attach [OPTIONS] PROFILE NAME
 
@@ -46,6 +52,9 @@ Options:
 ```
 
 ## `pyrite target create`
+
+```{index} ! pyrite target create
+```
 
 ```text
 Usage: pyrite target create [OPTIONS] NAME
@@ -73,6 +82,9 @@ Options:
 
 ## `pyrite target delete`
 
+```{index} ! pyrite target delete
+```
+
 ```text
 Usage: pyrite target delete [OPTIONS] NAME
 
@@ -85,6 +97,9 @@ Options:
 ```
 
 ## `pyrite target detach`
+
+```{index} ! pyrite target detach
+```
 
 ```text
 Usage: pyrite target detach [OPTIONS] PROFILE MATERIAL
@@ -100,6 +115,9 @@ Options:
 
 ## `pyrite target list`
 
+```{index} ! pyrite target list
+```
+
 ```text
 Usage: pyrite target list [OPTIONS]
 
@@ -113,6 +131,9 @@ Options:
 
 ## `pyrite target rename`
 
+```{index} ! pyrite target rename
+```
+
 ```text
 Usage: pyrite target rename [OPTIONS] OLD NEW
 
@@ -124,6 +145,9 @@ Options:
 ```
 
 ## `pyrite target set`
+
+```{index} ! pyrite target set
+```
 
 ```text
 Usage: pyrite target set [OPTIONS] NAME
@@ -148,6 +172,9 @@ Options:
 
 ## `pyrite target show`
 
+```{index} ! pyrite target show
+```
+
 ```text
 Usage: pyrite target show [OPTIONS] NAME
 
@@ -160,6 +187,9 @@ Options:
 ```
 
 ## `pyrite target validate`
+
+```{index} ! pyrite target validate
+```
 
 ```text
 Usage: pyrite target validate [OPTIONS] NAME

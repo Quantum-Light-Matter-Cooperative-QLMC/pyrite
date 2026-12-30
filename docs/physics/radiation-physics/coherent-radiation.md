@@ -1,5 +1,8 @@
 # Coherent PXR and CBS radiation
 
+```{index} ! PXR, ! CBS, ! parametric X-ray radiation, ! coherent bremsstrahlung
+```
+
 The line-spectrum kernel is the core radiation model of PyRITE. It uses vector PXR/CBS amplitudes with relativistic velocity and CBS corrections, drawing on {cite:t}`feranchuk2000` and {cite:t}`zhai2025` for van der Waals crystals; {cite:t}`baryshevsky2005` gives a book-length treatment. It combines parametric X-ray radiation (PXR) and coherent bremsstrahlung (CBS) amplitudes for a set of reciprocal-lattice reflections, evaluates them once per transported trajectory segment, applies the finite-flight-time line profile, attenuates the photon on its way out of the sample, and sums the result over segments, electrons, reflections, and crystallite orientations.
 
 The kernel is kinematic (Born): the crystal supplies static Fourier components of its susceptibility and its electrostatic potential, the electron supplies a straight constant-velocity flight, and the emitted field is first order in both.

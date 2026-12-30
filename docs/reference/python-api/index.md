@@ -1,8 +1,17 @@
 # Python API reference
 
-Start with `Beam`, `Target`, `Detector`, `Physics`, `Numerics`, and `simulate`. Use the canonical public namespaces for specialized types. Each section lists generated class and function documentation (including source links).
+```{index} ! Python API, ! API
+```
 
-Public API stability is governed by `src/api-surface.toml`. It is **not** equivalent to scientific validation: see the [capability matrix](../../physics/capabilities.md) and [validation status](../../validation/status-summary.md).
+Look up {py:func}`pyrite.simulate`, {py:class}`pyrite.Scene` or
+{py:class}`pyrite.Result`, or choose a topic below. Each topic links to
+generated signatures, docstrings and source code.
+
+For runnable examples, [build one scene](../python-scene-recipes.md#run-one-scene-in-memory)
+or [plot a first spectrum](../../notebooks/fundamentals/01-first-spectrum.ipynb).
+The [API policy](../../development/api-policy.md) describes compatibility.
+Check [model limits](../../physics/capabilities.md) and
+[validation status](../../validation/status-summary.md) separately.
 
 | Reference | Purpose |
 | --- | --- |
@@ -26,7 +35,7 @@ Public API stability is governed by `src/api-surface.toml`. It is **not** equiva
 | [Compatibility](compatibility.md) | Root aliases and migration paths |
 
 ```{toctree}
-:maxdepth: 1
+:hidden:
 
 core
 beams
@@ -48,6 +57,8 @@ storage
 compatibility
 Legacy section links <../../api>
 ```
+
+See [legacy section links](../../api.md) for the earlier reference layout.
 
 ## Supplementary reference contracts
 

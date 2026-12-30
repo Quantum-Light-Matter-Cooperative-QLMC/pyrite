@@ -440,7 +440,7 @@ def suppress_model_warnings(notebook):
         cell["outputs"] = outputs
 
 
-def captured_notebook(source, notebook, footer):
+def captured_notebook(source, notebook, footer, *, capture=None):
     """Add site-only material without changing the editable marimo source.
 
     The page title always follows the marimo source heading.
@@ -457,7 +457,8 @@ def captured_notebook(source, notebook, footer):
         raise ValueError(f"{source.stem}: exported notebook contains an execution error")
 
     badge = f"[![Open in Molab](https://marimo.io/molab-shield.svg)]({MOLAB}{source.name})"
-    for cell in notebook["cells"]:
+    download = f"{{download}}`Download Marimo .py <../{source.name}>`"
+    for index, cell in enumerate(notebook["cells"]):
         if cell["cell_type"] != "markdown":
             continue
         markdown = str(cell["source"])
@@ -465,20 +466,25 @@ def captured_notebook(source, notebook, footer):
         if not match:
             continue
         title = match.group(1).strip()
-        heading = f"# {title}\n\n{badge}"
+        heading = f"# {title}\n\n{badge} · {download}"
+        if capture is not None:
+            heading += (
+                f"\n\n*Saved output from PyRITE {capture['pyrite_version']} "
+                f"on {capture['backend'].upper()}.*"
+            )
+        # Index the public filename as a topic, e.g. 01-first-spectrum.py.
+        topic = re.sub(r"^\d+[a-z]?-", "", source.stem).replace("-", " ")
+        heading += f"\n\n```{{index}} ! {topic}\n```"
         cell["source"] = markdown[: match.start()] + heading + markdown[match.end() :]
+        # Marimo's first cell prepares the environment. Introduce the tutorial
+        # before showing that code, without reordering any executable cells.
+        notebook["cells"].insert(0, notebook["cells"].pop(index))
         break
     else:
         raise ValueError(f"{source.stem}: missing Markdown title cell")
 
     suppress_model_warnings(notebook)
-    notebook["cells"].append(
-        nbformat.v4.new_markdown_cell(
-            "## Continue learning\n\n"
-            + footer
-            + f"\n\n{{download}}`Download canonical Marimo notebook <../{source.name}>`"
-        )
-    )
+    notebook["cells"].append(nbformat.v4.new_markdown_cell("## Continue learning\n\n" + footer))
     notebook["metadata"]["pyrite_docs"] = {
         "schema": SCHEMA,
         "title": title,
@@ -909,7 +915,7 @@ def restore_session_notebook(source, descriptor, snapshot, *, exact=False):
             if not chart or len(data) != 1:
                 raise ValueError(f"{source.name}: unsupported Matplotlib selection output")
             output.data = nbformat.from_dict({"image/png": chart[1]})
-    notebook = captured_notebook(source, notebook, descriptor["footer"])
+    notebook = captured_notebook(source, notebook, descriptor["footer"], capture=descriptor)
     # captured_notebook adds presentation metadata; don't claim that rendering
     # a prose edit or a new release actually executed that source/version.
     notebook.metadata["pyrite_docs"] = descriptor
@@ -972,11 +978,27 @@ def read_published_page(path):
 
 
 def rewrite_tutorial_links(text, page):
-    """Keep old relative .ipynb links valid without modifying legacy captures.
+    """Resolve tutorial links against the current documentation version.
 
-    Only links to an existing promoted tutorial are rewritten. External URLs,
-    unrelated Jupyter downloads and non-tutorial links remain untouched.
+    Standalone notebooks use absolute URLs so their links work outside Sphinx.
+    On RTD, prefer a local document when one exists, including on release tags.
     """
+
+    def local_doc(match):
+        stem, anchor = match.groups()
+        for suffix in (".md", ".marimo", ".ipynb"):
+            path = DOCS / (stem + suffix)
+            if path.is_file():
+                relative = path.relative_to(page.parent, walk_up=True)
+                return f"]({relative.as_posix()}{anchor or ''})"
+        return match[0]
+
+    if page.suffix in {".marimo", ".ipynb"}:
+        text = re.sub(
+            r"\]\(https://pyrite\.readthedocs\.io/en/latest/([\w/-]+)\.html(#[^\s)]+)?\)",
+            local_doc,
+            text,
+        )
 
     def replace(match):
         target = match.group(1)

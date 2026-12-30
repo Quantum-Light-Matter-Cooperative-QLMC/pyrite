@@ -1,17 +1,21 @@
 # Quantum and channeling
 
-Use `pyrite.quantum` for portable source specifications, the channeling section,
-nonportable runtime states, and state factories. The API contract is distinct
-from scientific validation: most direct channeling solvers are **experimental**,
-and only the bounded planar Bloch density-matrix recipe is admitted by
-`simulate`. See the [quantum API contracts](../quantum-api.md) for details.
+```{index} ! channeling
+```
 
-Learn the interfaces in [Constructing transverse quantum states](../../notebooks/quantum/12-transverse-quantum-states.ipynb),
-then continue to the planar and axial diagnostics.
+Use `pyrite.quantum` for portable source specifications, channeling settings,
+runtime states and state factories. These interfaces are **experimental**.
+The default transport path admits only specific planar and axial cases.
+See the [admission table and override](../quantum-api.md#admission-and-the-unadmitted-opt-in)
+for the supported inputs and how runs record their status.
 
-The tables below link to generated signatures, docstrings, and source code.
-Every name on this page, planar included, is experimental in `src/api-surface.toml`; exposing a factory here
-does not make its outputs serializable or production-admitted.
+Start with [Constructing transverse quantum states](../../notebooks/quantum/12-transverse-quantum-states.ipynb),
+then try a [planar](../../guides/experimental-planar-channeling.md)
+or [axial diagnostic](../../guides/experimental-axial-channeling.md).
+
+The tables below link to signatures, docstrings and source code. Check
+the [quantum contracts](../quantum-api.md) for which objects can be serialized
+and the [channeling ledger](../../validation/ledger-channeling.md) for evidence.
 
 ## Portable sources and configuration
 
@@ -101,7 +105,7 @@ existing code owners. The same axial objects can be imported from the
 | Entry | Owner / status | Scientific contract and effects |
 | --- | --- | --- |
 | `spatial_density` | Quantum/channeling, experimental | Density matrix, basis eigenfunctions and spatial grid (angstrom); Born-rule probability density (1/angstrom), including retained survival weight, without conditioning or renormalization. Array compatibility errors propagate; no transport or artifact I/O. |
-| `AxialPropagationConfig`, `AxialPropagationResult`, `propagate_axial` | Quantum/channeling, experimental | Bounded solver configuration (field-specific units), populations and incident-normalized spatial density on recorded depths; retained solver/configuration diagnostics. Explicit solver/allocation limits and invalid configurations raise. No standard axial transport integration. Ownership consolidation belongs to #704. |
+| `AxialPropagationConfig`, `AxialPropagationResult`, `propagate_axial` | Quantum/channeling, experimental | Bounded solver configuration (field-specific units), populations and incident-normalized spatial density on recorded depths; retained solver/configuration diagnostics. Explicit solver/allocation limits and invalid configurations raise. This diagnostic runs independently of transport admission. |
 
 For planar channeling, `DensityMatrixSolver.propagate(spatial_x_ang=...)`
 records density per incident electron per Å on the supplied grid. Its cell

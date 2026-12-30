@@ -1,9 +1,12 @@
 # Literature cross-checks
 
-Comparisons with published calculations and experimental configurations.
-For claim status, use the [domain inventories](../domain-inventories.md);
-for sources, criteria and limitations, follow each record or the
-[ledger](../physics-validation-ledger.md).
+For a background comparison, check how the
+[external spectrum is scaled](../ledger-transport-background.md#external-brem-subtraction).
+The Zhai supplementary record documents the inputs for the published
+configurations. Check the underlying [line energy](../ledger-core-coherent-physics.md#line-energy-dispersion),
+[spectrum](../ledger-core-coherent-physics.md#coherent-line-spectrum)
+and [transport](../ledger-transport-background.md#electron-transport)
+claims separately.
 
 ```{toctree}
 :maxdepth: 1

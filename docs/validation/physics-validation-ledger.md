@@ -1,5 +1,8 @@
 # Physics validation ledger
 
+```{index} ! validation ledger
+```
+
 The single source of truth for **what physics PyRITE claims and whether it has been verified.** One labeled record per atomic physics claim. Goal: every load-bearing equation reaches `signed-off` before publication. See the [validation methodology](methodology.md) for the status lifecycle and re-derivation workflow.
 
 > [!note]

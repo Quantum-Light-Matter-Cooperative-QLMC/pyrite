@@ -1,4 +1,5 @@
-# Scientific helper quantities (#816)
+(scientific-helper-quantities-816)=
+# Use physical units with scientific calculators
 
 Import these calculators from `pyrite.tools`; the
 [Scientific calculators reference](../reference/python-api/calculators.md) lists

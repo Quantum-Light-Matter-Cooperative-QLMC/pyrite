@@ -1,3 +1,7 @@
+---
+no-search: true
+---
+
 # Supported Python API
 
 Use the [namespace-oriented Python API reference](reference/python-api/index.md)
@@ -51,7 +55,7 @@ See the [current crystal cuts reference](reference/python-api/geometry.md#crysta
 
 ## Materials and crystallography
 
-See the [current materials and crystallography reference](reference/python-api/materials.md#materials-and-crystallography).
+See the [materials and crystallography API](reference/python-api/materials.md#materials-and-crystallography-api).
 
 (simulation-kernels)=
 ## Advanced transport and radiation

@@ -1,5 +1,8 @@
 # Shell soft/hard inelastic transport
 
+```{index} ! shell soft/hard, ! shell-soft-hard
+```
+
 Continuous stopping removes the whole corrected collision stopping continuously (see [Stopping power](stopping-power.md)). `simulate_trajectories(..., physics=Physics(inelastic_model="shell-soft-hard"))` instead follows PENELOPE's mixed scheme{cite:p}`salvat2024penelope`: energy losses $W\le W_c$ stay continuous, and losses $W>W_c$ become discrete hard collisions that lower the primary energy by $W$ and deflect it by the sampled recoil. Both parts come from one stopping-closed shell generalized-oscillator-strength (GOS) model, so neither is added on top of the other. The mode requires `energy_model="midpoint"`. Production runs select it by default (see [Configuration](#configuration)); public `simulate_trajectories` calls use the same `Physics` defaults. Private reference-engine calls retain continuous stopping by default.
 
 ## Model

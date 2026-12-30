@@ -1,10 +1,85 @@
-.navbar-brand img.logo {
-  width: 190px;
+#pst-header .navbar-brand .logo__image {
+  max-width: 190px;
   height: auto;
   max-height: 3.25rem;
 }
+
+.bd-article h1 { text-wrap: balance; }
+
+/* Read the Docs adds a fixed comparison bar to pull request previews.
+   Leave room for its taller mobile layout above the sticky header. Keep
+   the theme's normal control height and use the total for anchor jumps
+   and both sidebars. */
+@media screen {
+  html:has(readthedocs-filetreediff) {
+    --pyrite-diff-bar: 2.5rem;
+    --pyrite-preview-header: calc(var(--pst-header-height) + var(--pyrite-diff-bar));
+    scroll-padding-top: calc(var(--pyrite-preview-header) + 1rem);
+  }
+  body:has(> readthedocs-filetreediff) #pst-header {
+    padding-top: var(--pyrite-diff-bar);
+  }
+  body:has(> readthedocs-filetreediff) .bd-container {
+    --pst-header-height: var(--pyrite-preview-header);
+  }
+}
+
+/* Use the whole card as a link, with the same cue on keyboard focus. */
+.pyrite-start .sd-card-title {
+  color: var(--pst-color-link);
+  font-size: 1.125rem;
+}
+.pyrite-start .sd-card:is(:hover, :focus-within) {
+  border-color: var(--pst-color-link);
+}
+.pyrite-start .sd-card:focus-within {
+  outline: 2px solid var(--pst-color-link);
+  outline-offset: 2px;
+}
+.pyrite-start .sd-card:is(:hover, :focus-within) .sd-card-title {
+  text-decoration: underline;
+}
+
+/* Let long type names shrink to the reading column. Retain the theme's
+   independent horizontal scrolling for code blocks and data tables. */
+.bd-article dl.py .field-list > dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A single inline file::symbol reference can exceed even a desktop column. */
+.bd-article code.literal .pre {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 575.98px) {
-  .navbar-brand img.logo { width: 150px; }
+  #pst-header .navbar-brand .logo__image {
+    max-width: min(40vw, 150px);
+  }
+  .bd-article h1 {
+    font-size: clamp(1.65rem, 7vw, 2rem);
+    overflow-wrap: anywhere;
+  }
+  .bd-article h2 { font-size: 1.45rem; }
+  .bd-article h3 { font-size: 1.25rem; }
+  .bd-article dl.py > dd,
+  .bd-article dl.py .field-list > dd {
+    margin-inline-start: 0;
+  }
+  .bd-article dl.py > dd,
+  .bd-article dl.py .sig {
+    overflow-wrap: anywhere;
+  }
+  .bd-article dl.py .sig .pre {
+    white-space: normal;
+  }
+  .bd-article dl.py .sig-name,
+  .bd-article dl.py .sig-prename,
+  .bd-article dl.py .sig-param {
+    display: inline-block;
+    max-width: 100%;
+  }
 }
 
 /* Preserve a single desktop header row: logo left, search and appearance

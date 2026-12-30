@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import inspect
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -111,6 +112,34 @@ def follow_function_source(app, modname: str, attribute: str) -> str | None:
     return ".".join(parts)
 
 
+# Viewcode remembers one public module per implementation file, even when
+# classes in that file have different public imports. Autosummary's filenames
+# retain the full per-object name, including for class member backlinks.
+_BACKLINK = re.compile(r'(<a class="viewcode-back" href="[^"#]*/(pyrite\.[\w.]+)\.html#)([\w.]+)"')
+
+
+def resolve_viewcode_backlinks(app, pagename, templatename, context, doctree):
+    """Return from highlighted source to the public class, method or function."""
+    if not pagename.startswith("_modules/pyrite/"):
+        return
+
+    objects = app.env.get_domain("py").objects
+
+    def resolve(match):
+        prefix, public, fragment = match.groups()
+        name = public.rsplit(".", 1)[-1]
+        parts = fragment.split(".")
+        if name not in parts:
+            return match[0]
+        target = ".".join([public, *parts[parts.index(name) + 1 :]])
+        entry = objects.get(target)
+        if entry is None or entry.docname.rsplit("/", 1)[-1] != public:
+            return match[0]
+        return f'{prefix}{entry.node_id}"'
+
+    context["body"] = _BACKLINK.sub(resolve, context["body"])
+
+
 def setup(app):
     app.setup_extension("sphinx.ext.viewcode")
     app.add_config_value("source_repository", "", "html")
@@ -118,4 +147,5 @@ def setup(app):
     app.add_role("source", SourceRole())
     app.connect("doctree-read", require_authored_references)
     app.connect("viewcode-follow-imported", follow_function_source)
+    app.connect("html-page-context", resolve_viewcode_backlinks)
     return {"parallel_read_safe": True, "parallel_write_safe": True}

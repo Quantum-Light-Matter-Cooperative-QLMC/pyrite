@@ -1,4 +1,9 @@
-# Shell soft/hard inelastic transport
+(shell-soft-hard-inelastic-transport)=
+(shell-softhard-inelastic-transport)=
+# Verification of shell soft/hard inelastic transport
+
+See the [model explanation](../../physics/beam-transport/shell-soft-hard-transport.md)
+and [current claim status](../ledger-transport-background.md#shell-soft-hard-transport).
 
 ## Independent verification (2026-09-27; derived before implementation inspection)
 

@@ -14,8 +14,9 @@ outputs, not experimental data or measured dechanneling. No convergence or
 predictive-accuracy claim is made. Standard runs with
 `channeling=pyrite.quantum.Channeling("axial", axial=...)` (profile
 `[channeling]` table `model = "axial"`) admit only the two calibrated cases of the
-[first axial envelope](../research/physics/axial-first-envelope-886.md) and
-refuse every other case.
+[first axial envelope](../research/physics/axial-first-envelope-886.md) by
+default. See the [admission rules](../reference/quantum-api.md#admission-and-the-unadmitted-opt-in)
+for the explicit override and how PyRITE marks unadmitted results.
 :::
 
 (run-an-axial-diagnostic)=
