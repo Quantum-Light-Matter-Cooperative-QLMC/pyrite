@@ -11,7 +11,6 @@ import json
 import os
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -27,15 +26,15 @@ GRID = "093aec06a8944961457d0b848b10e5684f4c8eb4d246b02d9fd3968b785642c5"
 # Reuse only development prefixes of 25757 and 25495. Never draw held-out streams.
 SEEDS = (20872001, 30872001, 40872001, 190242)
 MODES = ("reproducible", "fast")
-DIAGNOSTICS = ("reproducible", "nvrtc", "resident", "resident-2048")
+# Coupled cone copies require host photon rows on this science revision.
+DIAGNOSTICS = ("reproducible", "nvrtc", "block-1024", "block-2048")
 ROOTS = 4096
 BLOCK = 512
 
 
 def _settings(variant):
     mode = "fast" if variant == "fast" else "reproducible"
-    block = 2048 if variant == "resident-2048" else BLOCK
-    return mode, block, variant in ("resident", "resident-2048")
+    return mode, {"block-1024": 1024, "block-2048": 2048}.get(variant, BLOCK)
 
 
 @dataclass(frozen=True)
@@ -94,12 +93,11 @@ def compare(folder, base, candidate, variant="fast"):
     if variant not in ("fast", *DIAGNOSTICS[1:]):
         raise ValueError("unknown diagnostic variant")
     for row, arm in ((base, "reproducible"), (candidate, variant)):
-        mode, block, resident = _settings(arm)
+        mode, block = _settings(arm)
         elapsed = row["process_through_write_s"]
         if (
             row["mode"] != mode
             or row.get("variant", row["mode"]) != arm
-            or row.get("resident_roots", 0) != (ROOTS if resident else 0)
             or row["arm"] != "cone"
             or row["backend"] != "cuda"
             or row["real_dtype"] != "float64"
@@ -118,7 +116,10 @@ def compare(folder, base, candidate, variant="fast"):
         raise ValueError("the compound band trial was inactive")
     delta = np.abs(_scores(folder, base) - _scores(folder, candidate))
     changed = int(np.count_nonzero(delta.any(axis=1)))
-    counts_match = base["counts"] == candidate["counts"]
+    counts_match = (
+        base["counts"] == candidate["counts"]
+        and base["dispatch"]["scored_rows"] == candidate["dispatch"]["scored_rows"]
+    )
     ratio = base["process_through_write_s"] / candidate["process_through_write_s"]
     return dict(
         seed=base["seed"],
@@ -130,17 +131,14 @@ def compare(folder, base, candidate, variant="fast"):
 
 
 def measure(scorer, folder, variant, seed, roots):
-    from pyrite._backend import xp
     from pyrite._math_mode import MATH_FAST_MODEL, active_math_mode, math_mode_scope
     from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_observe
 
-    mode, block_size, resident = _settings(variant)
-    transport = partial(scorer.transport_case_adaptive, keep_segments_on_device=resident)
+    mode, block_size = _settings(variant)
     build = scorer.hard_brem_case
     make_measure = scorer.case_measure
     seconds = {}
     copy_rows = 0
-    resident_roots = 0
 
     def build_case(*args):
         case = build(*args)
@@ -153,14 +151,12 @@ def measure(scorer, folder, variant, seed, roots):
         band = "-".join(str(int(e / 1e6)) for e in settings.band_eV)
 
         def capture(first, last, block):
-            nonlocal copy_rows, resident_roots
+            nonlocal copy_rows
             if active_math_mode() != mode:
                 raise RuntimeError("wrong math mode inside the transport monitor")
             if characteristic:
                 if last - first != block_size:
                     raise RuntimeError("unexpected monitored block size")
-                if isinstance(block["L_ang"], xp.ndarray):
-                    resident_roots += last - first
                 record = block.get("cone_split")
                 if record is not None and record["copies"] is not None:
                     copy_rows += record["copies"]["L_ang"].size
@@ -176,7 +172,6 @@ def measure(scorer, folder, variant, seed, roots):
     with (
         math_mode_scope(mode),
         band_compiler_trial() if variant == "nvrtc" else nullcontext(),
-        patch.object(scorer, "transport_case_adaptive", transport),
         patch.object(scorer, "hard_brem_case", build_case),
         patch.object(scorer, "case_measure", timed),
         patch.object(scorer.independent, "case_measure", timed),
@@ -193,7 +188,6 @@ def measure(scorer, folder, variant, seed, roots):
     report["counts"]["copy_rows"] = copy_rows
     report.update(
         variant=variant,
-        resident_roots=resident_roots,
         mode=mode,
         fast_model=MATH_FAST_MODEL,
         scoring_s=sum(seconds.values()),
@@ -272,7 +266,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--diagnostics",
         action="store_true",
-        help="Compare the CUDA band compiler flag and resident 512/2048-root blocks separately.",
+        help="Compare the CUDA band compiler flag and 1024/2048-root blocks separately.",
     )
     parser.add_argument(
         "--scorer", type=Path, help="Acquire using this sealed scorer. Omit to replay."

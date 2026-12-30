@@ -41,6 +41,7 @@ def _receipt(path, mode, elapsed, *, shifted=False):
         roots=bench.ROOTS,
         grid_sha256=bench.GRID,
         counts={"copies": 5, "primary_rows": 100, "copy_rows": 15},
+        dispatch={"scored_rows": 460, "compound_launches": 8},
         root_scores_sha256=file_sha256(path / "whole-roots.npz"),
         process_through_write_s=elapsed,
         scoring_s=elapsed * 0.5,
@@ -95,14 +96,18 @@ def test_corrupt_scores_and_unsealed_scorer_are_rejected(tmp_path):
         bench.load_scorer(path)
 
 
-def test_resident_trials_must_retain_the_original_rows_on_device(tmp_path):
+@pytest.mark.parametrize("block", [1024, 2048])
+def test_larger_blocks_must_score_the_same_work(tmp_path, block):
     base = _receipt(tmp_path / "reproducible", "reproducible", 2.0)
-    candidate = _receipt(tmp_path / "resident-2048", "reproducible", 1.0)
-    candidate.update(variant="resident-2048", block=2048, resident_roots=bench.ROOTS)
-    assert bench.compare(tmp_path, base, candidate, "resident-2048")["speedup"] == 2
-    candidate["resident_roots"] -= 2048
+    variant = f"block-{block}"
+    candidate = _receipt(tmp_path / variant, "reproducible", 1.0)
+    candidate.update(variant=variant, block=block)
+    assert bench.compare(tmp_path, base, candidate, variant)["speedup"] == 2
+    candidate["dispatch"]["scored_rows"] -= 1
+    assert bench.compare(tmp_path, base, candidate, variant)["speedup"] is None
+    candidate["block"] = 512
     with pytest.raises(ValueError, match="unmatched"):
-        bench.compare(tmp_path, base, candidate, "resident-2048")
+        bench.compare(tmp_path, base, candidate, variant)
 
 
 def test_nvrtc_trial_only_compiles_the_compound_band_and_leaves_transport_alone():
@@ -132,4 +137,4 @@ def test_nvrtc_trial_only_compiles_the_compound_band_and_leaves_transport_alone(
 def test_diagnostic_orders_balance_all_four_positions():
     orders = [bench._order(index, diagnostics=True) for index in range(len(bench.SEEDS))]
     for position in zip(*orders, strict=True):
-        assert set(position) == {"reproducible", "nvrtc", "resident", "resident-2048"}
+        assert set(position) == {"reproducible", "nvrtc", "block-1024", "block-2048"}
