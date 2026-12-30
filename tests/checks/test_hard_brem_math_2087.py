@@ -93,3 +93,43 @@ def test_corrupt_scores_and_unsealed_scorer_are_rejected(tmp_path):
         bench.compare(tmp_path, base, fast)
     with pytest.raises(ValueError, match="scorer"):
         bench.load_scorer(path)
+
+
+def test_resident_trials_must_retain_the_original_rows_on_device(tmp_path):
+    base = _receipt(tmp_path / "reproducible", "reproducible", 2.0)
+    candidate = _receipt(tmp_path / "resident-2048", "reproducible", 1.0)
+    candidate.update(variant="resident-2048", block=2048, resident_roots=bench.ROOTS)
+    assert bench.compare(tmp_path, base, candidate, "resident-2048")["speedup"] == 2
+    candidate["resident_roots"] -= 2048
+    with pytest.raises(ValueError, match="unmatched"):
+        bench.compare(tmp_path, base, candidate, "resident-2048")
+
+
+def test_nvrtc_trial_only_compiles_the_compound_band_and_leaves_transport_alone():
+    from pyrite.montecarlo.spectrum import _brem_compound_shared as compound
+
+    class Compiler:
+        @staticmethod
+        def RawKernel(source, name, *, options):
+            return name, options
+
+    kwargs = (2, True, "shared_each", "single")
+    original = compound._kernel
+    _, usual = original(Compiler, "compound_band", *kwargs)
+    with bench.band_compiler_trial():
+        assert compound._kernel(Compiler, "compound_band", *kwargs) == (
+            "compound_band",
+            (*usual, "--use_fast_math"),
+        )
+        assert compound._kernel(Compiler, "compound_spectrum", *kwargs) == (
+            "compound_spectrum",
+            usual,
+        )
+    assert compound._kernel is original
+    assert original(Compiler, "compound_band", *kwargs) == ("compound_band", usual)
+
+
+def test_diagnostic_orders_balance_all_four_positions():
+    orders = [bench._order(index, diagnostics=True) for index in range(len(bench.SEEDS))]
+    for position in zip(*orders, strict=True):
+        assert set(position) == {"reproducible", "nvrtc", "resident", "resident-2048"}

@@ -9,6 +9,9 @@ import argparse
 import importlib.util
 import json
 import os
+from contextlib import nullcontext
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -24,8 +27,36 @@ GRID = "093aec06a8944961457d0b848b10e5684f4c8eb4d246b02d9fd3968b785642c5"
 # Reuse only development prefixes of 25757 and 25495. Never draw held-out streams.
 SEEDS = (20872001, 30872001, 40872001, 190242)
 MODES = ("reproducible", "fast")
+DIAGNOSTICS = ("reproducible", "nvrtc", "resident", "resident-2048")
 ROOTS = 4096
 BLOCK = 512
+
+
+def _settings(variant):
+    mode = "fast" if variant == "fast" else "reproducible"
+    block = 2048 if variant == "resident-2048" else BLOCK
+    return mode, block, variant in ("resident", "resident-2048")
+
+
+@dataclass(frozen=True)
+class _FastBand:
+    """Separate factory and cache key for the compound band kernel only."""
+
+    backend: object
+
+    def RawKernel(self, source, name, *, options):
+        return self.backend.RawKernel(source, name, options=(*options, "--use_fast_math"))
+
+
+def band_compiler_trial():
+    from pyrite.montecarlo.spectrum import _brem_compound_shared as compound
+
+    original = compound._kernel
+
+    def kernel(xp, name, *args):
+        return original(_FastBand(xp) if name == "compound_band" else xp, name, *args)
+
+    return patch.object(compound, "_kernel", kernel)
 
 
 def load_scorer(path):
@@ -41,7 +72,7 @@ def load_scorer(path):
 
 
 def _scores(folder, row):
-    path = folder / row["mode"] / "whole-roots.npz"
+    path = folder / row.get("variant", row["mode"]) / "whole-roots.npz"
     if file_sha256(path) != row["root_scores_sha256"]:
         raise ValueError("root score digest mismatch")
     with np.load(path, allow_pickle=False) as data:
@@ -58,12 +89,17 @@ def _scores(folder, row):
     return np.column_stack((band, bins))
 
 
-def compare(folder, base, fast):
+def compare(folder, base, candidate, variant="fast"):
     """Withhold the ratio on any mismatch, even if pooled means agree."""
-    for row, mode in zip((base, fast), MODES, strict=True):
+    if variant not in ("fast", *DIAGNOSTICS[1:]):
+        raise ValueError("unknown diagnostic variant")
+    for row, arm in ((base, "reproducible"), (candidate, variant)):
+        mode, block, resident = _settings(arm)
         elapsed = row["process_through_write_s"]
         if (
             row["mode"] != mode
+            or row.get("variant", row["mode"]) != arm
+            or row.get("resident_roots", 0) != (ROOTS if resident else 0)
             or row["arm"] != "cone"
             or row["backend"] != "cuda"
             or row["real_dtype"] != "float64"
@@ -71,17 +107,19 @@ def compare(folder, base, fast):
             or row["seed"] != base["seed"]
             or row["revision"] != base["revision"]
             or row["grid_sha256"] != GRID
-            or row["block"] != BLOCK
+            or row["block"] != block
             or row["roots"] != ROOTS
             or min(row["counts"][k] for k in ("primary_rows", "copy_rows", "copies")) <= 0
             or not np.isfinite(elapsed)
             or not 0 < row["scoring_s"] < elapsed
         ):
             raise ValueError("unmatched math-mode workload or invalid timing")
-    delta = np.abs(_scores(folder, base) - _scores(folder, fast))
+    if variant == "nvrtc" and not candidate["dispatch"]["compound_launches"]:
+        raise ValueError("the compound band trial was inactive")
+    delta = np.abs(_scores(folder, base) - _scores(folder, candidate))
     changed = int(np.count_nonzero(delta.any(axis=1)))
-    counts_match = base["counts"] == fast["counts"]
-    ratio = base["process_through_write_s"] / fast["process_through_write_s"]
+    counts_match = base["counts"] == candidate["counts"]
+    ratio = base["process_through_write_s"] / candidate["process_through_write_s"]
     return dict(
         seed=base["seed"],
         counts_match=counts_match,
@@ -91,14 +129,18 @@ def compare(folder, base, fast):
     )
 
 
-def measure(scorer, folder, mode, seed, roots):
+def measure(scorer, folder, variant, seed, roots):
+    from pyrite._backend import xp
     from pyrite._math_mode import MATH_FAST_MODEL, active_math_mode, math_mode_scope
     from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_observe
 
+    mode, block_size, resident = _settings(variant)
+    transport = partial(scorer.transport_case_adaptive, keep_segments_on_device=resident)
     build = scorer.hard_brem_case
     make_measure = scorer.case_measure
     seconds = {}
     copy_rows = 0
+    resident_roots = 0
 
     def build_case(*args):
         case = build(*args)
@@ -111,11 +153,16 @@ def measure(scorer, folder, mode, seed, roots):
         band = "-".join(str(int(e / 1e6)) for e in settings.band_eV)
 
         def capture(first, last, block):
-            nonlocal copy_rows
+            nonlocal copy_rows, resident_roots
             if active_math_mode() != mode:
                 raise RuntimeError("wrong math mode inside the transport monitor")
-            if characteristic and (record := block.get("cone_split")) is not None:
-                if record["copies"] is not None:
+            if characteristic:
+                if last - first != block_size:
+                    raise RuntimeError("unexpected monitored block size")
+                if isinstance(block["L_ang"], xp.ndarray):
+                    resident_roots += last - first
+                record = block.get("cone_split")
+                if record is not None and record["copies"] is not None:
                     copy_rows += record["copies"]["L_ang"].size
             start = perf_counter()
             values = score(first, last, block)
@@ -128,6 +175,8 @@ def measure(scorer, folder, mode, seed, roots):
     # runner's separate integral (which also measures characteristic emission).
     with (
         math_mode_scope(mode),
+        band_compiler_trial() if variant == "nvrtc" else nullcontext(),
+        patch.object(scorer, "transport_case_adaptive", transport),
         patch.object(scorer, "hard_brem_case", build_case),
         patch.object(scorer, "case_measure", timed),
         patch.object(scorer.independent, "case_measure", timed),
@@ -135,7 +184,7 @@ def measure(scorer, folder, mode, seed, roots):
     ):
         scorer.run(
             SimpleNamespace(
-                arm="cone", core="cuda", seed=seed, looks=[roots], block=BLOCK, output=folder
+                arm="cone", core="cuda", seed=seed, looks=[roots], block=block_size, output=folder
             )
         )
     report = json.loads((folder / "report.json").read_text())
@@ -143,6 +192,8 @@ def measure(scorer, folder, mode, seed, roots):
         raise RuntimeError("missing band timing or split copy transport")
     report["counts"]["copy_rows"] = copy_rows
     report.update(
+        variant=variant,
+        resident_roots=resident_roots,
         mode=mode,
         fast_model=MATH_FAST_MODEL,
         scoring_s=sum(seconds.values()),
@@ -153,26 +204,29 @@ def measure(scorer, folder, mode, seed, roots):
     return report
 
 
-def _order(index):
+def _order(index, *, diagnostics=False):
+    if diagnostics:
+        return DIAGNOSTICS[index:] + DIAGNOSTICS[:index]
     return MODES[::-1] if index % 2 else MODES
 
 
-def summarize(output):
+def summarize(output, variant="fast"):
     pairs = []
     revision = None
     for index, seed in enumerate(SEEDS):
         folder = output / str(seed)
-        rows = [json.loads((folder / mode / "measurement.json").read_text()) for mode in MODES]
+        arms = ("reproducible", variant)
+        rows = [json.loads((folder / arm / "measurement.json").read_text()) for arm in arms]
         if rows[0]["seed"] != seed or not rows[0]["revision"]:
             raise ValueError("mismatched development pair")
         if index == 0:
             revision = rows[0]["revision"]
         if rows[0]["revision"] != revision:
             raise ValueError("cannot pool science revisions")
-        pair = compare(folder, *rows)
-        pair["order"] = list(_order(index))
-        for row in rows:
-            pair[row["mode"]] = {
+        pair = compare(folder, *rows, variant)
+        pair["order"] = list(_order(index, diagnostics=variant != "fast"))
+        for arm, row in zip(arms, rows, strict=True):
+            pair[arm] = {
                 key: row[key] for key in ("process_through_write_s", "scoring_s", "band_seconds")
             }
         pairs.append(pair)
@@ -186,7 +240,7 @@ def summarize(output):
     )
 
 
-def run(path, output):
+def run(path, output, *, diagnostics=False):
     from pyrite._backend import BACKEND, REAL
     from pyrite._gpu_phases import phase_timing
 
@@ -199,11 +253,11 @@ def run(path, output):
         raise RuntimeError("a pinned CUDA FP64 deployment is required")
     scorer = load_scorer(path)
     output.mkdir()
-    for mode in MODES:
-        measure(scorer, output / f"warm-{mode}", mode, 1938105, BLOCK)
+    for variant in _order(0, diagnostics=diagnostics):
+        measure(scorer, output / f"warm-{variant}", variant, 1938105, _settings(variant)[1])
     for index, seed in enumerate(SEEDS):
-        for mode in _order(index):
-            measure(scorer, output / str(seed) / mode, mode, seed, ROOTS)
+        for variant in _order(index, diagnostics=diagnostics):
+            measure(scorer, output / str(seed) / variant, variant, seed, ROOTS)
     # A separate block avoids charging GPU event instrumentation to either arm.
     with phase_timing(capacity=8192) as recorder:
         measure(scorer, output / "profile", MODES[0], SEEDS[0], BLOCK)
@@ -216,9 +270,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Compare the CUDA band compiler flag and resident 512/2048-root blocks separately.",
+    )
+    parser.add_argument(
         "--scorer", type=Path, help="Acquire using this sealed scorer. Omit to replay."
     )
     args = parser.parse_args()
     if args.scorer is not None:
-        run(args.scorer, args.output)
-    print(json.dumps(summarize(args.output), indent=2, allow_nan=False))
+        run(args.scorer, args.output, diagnostics=args.diagnostics)
+    if args.diagnostics:
+        result = {name: summarize(args.output, name) for name in DIAGNOSTICS[1:]}
+    else:
+        result = summarize(args.output)
+    print(json.dumps(result, indent=2, allow_nan=False))
