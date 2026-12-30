@@ -12,10 +12,15 @@ import pytest
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.spectrum.cxr import _fourier_host, _host_lines, _per_hkl
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+from tests.helpers.runner import replay_thickness_ang
 
 from ..runner.test_fiber_history_replay_1527 import _case
 
 VARIANTS = {"roll": {}, "quadrature": {"mosaic": True}, "sampled": {"joint": True}}
+
+
+def _line_case(**options):
+    return _case(8, 4, thickness_ang=replay_thickness_ang(5000.0, interpreted=500.0), **options)
 
 
 def _spectrum(case, tp, fused, monkeypatch):
@@ -26,7 +31,7 @@ def _spectrum(case, tp, fused, monkeypatch):
 
 @pytest.mark.parametrize("variant", sorted(VARIANTS))
 def test_fused_rows_match_numpy_rows(monkeypatch, variant):
-    case = _case(8, 4, **VARIANTS[variant])
+    case = _line_case(**VARIANTS[variant])
     tp = runner._transport_case(case, transport_core="per-electron")
     real = _per_hkl._reflection_lines
     rows = []
@@ -63,7 +68,7 @@ def test_fused_rows_match_numpy_rows(monkeypatch, variant):
 
 @pytest.mark.parametrize("variant", sorted(VARIANTS))
 def test_fused_spectrum_matches_numpy_route(monkeypatch, variant):
-    case = _case(8, 4, **VARIANTS[variant])
+    case = _line_case(**VARIANTS[variant])
     tp = runner._transport_case(case, transport_core="per-electron")
     reference = _spectrum(case, tp, False, monkeypatch)["spec"]
     actual = _spectrum(case, tp, True, monkeypatch)["spec"]
@@ -72,7 +77,7 @@ def test_fused_spectrum_matches_numpy_route(monkeypatch, variant):
 
 
 def test_fused_spectrum_is_independent_of_thread_count(monkeypatch):
-    case = _case(8, 4)
+    case = _line_case()
     tp = runner._transport_case(case, transport_core="per-electron")
     threads = numba.get_num_threads()
     try:

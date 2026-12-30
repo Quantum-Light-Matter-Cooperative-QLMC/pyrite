@@ -2,10 +2,13 @@
 
 import json
 import sys
+from contextlib import nullcontext
 
 import pytest
 
 from checks import orientation_roulette_1535 as pilot
+from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+from tests.helpers.runner import interpreted_cpu
 
 
 @pytest.mark.parametrize("first", [1, 17])
@@ -64,8 +67,6 @@ def test_paired_seed_window(monkeypatch, tmp_path, first):
 @pytest.mark.parametrize("route", ["fiber-mc", "joint", "fiber", "roll"])
 @pytest.mark.parametrize("arm", pilot.ARMS)
 def test_family_replay_keeps_full_screen(route, arm):
-    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
-
     base = pilot.scene(30, route, 16)
     with bin_reduction_override("pairs"):
         full = pilot.measure(base, arm, 1)
@@ -93,8 +94,14 @@ def test_family_replay_keeps_full_screen(route, arm):
 @pytest.mark.parametrize("energy,route", [(30, "fiber"), (300, "joint")])
 def test_individual_lines_reconstruct_families(energy, route):
     base = pilot.scene(energy, route, 16)
-    grouped = pilot.measure(base, "combined", 1, families=True)
-    lines = pilot.measure(base, "combined", 1, families=True, lines=True)
+    # This checks regrouping with one common bin scorer. As in the family
+    # replay, avoid interpreted Fourier loops. Keep the default when compiled.
+    with bin_reduction_override("pairs") if interpreted_cpu() else nullcontext():
+        grouped = pilot.measure(base, "combined", 1, families=True)
+        lines = pilot.measure(base, "combined", 1, families=True, lines=True)
+    assert lines["at_floor"] > 0
+    if energy == 30:
+        assert lines["copies"] > 0
     for key in ("spectrum", "copies", "at_floor", "mass_error", "dbr_spectrum"):
         assert grouped[key] == lines[key]
     for family, labels in (("basal", ("002", "004")), ("nonbasal", ("100", "101", "102"))):

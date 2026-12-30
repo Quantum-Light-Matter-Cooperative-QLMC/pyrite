@@ -15,6 +15,7 @@ from checks.orientation_draws_1899 import (
 )
 from pyrite.montecarlo.spectrum.cxr import _mosaic_sampled as mosaic
 from pyrite.montecarlo.spectrum.cxr._fiber_history import SECTOR_RAD, HistoryRollSeed
+from tests.helpers.runner import interpreted_cpu, replay_reduction, replay_thickness_ang
 
 FWHM = np.deg2rad(0.8)
 
@@ -139,6 +140,7 @@ def test_tail_attribution_separates_paths_from_draws(origin):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("draws", [1, 3])
+@replay_reduction()
 def test_coordinated_orientations_survive_blocks_and_artifact_replay(tmp_path, draws):
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
@@ -147,8 +149,11 @@ def test_coordinated_orientations_survive_blocks_and_artifact_replay(tmp_path, d
     from tests.montecarlo.runner.test_fiber_history_replay_1527 import _case, _parity
 
     count = 8
-    case = dict(_case(count, 6, joint=True), mosaic_mc_nodes=draws)
+    line_tol = 1e-10 if interpreted_cpu() else FOURIER_RESIDUAL_TOL
+    thickness = replay_thickness_ang(5000.0, interpreted=1500.0)
+    case = dict(_case(count, 6, joint=True, thickness_ang=thickness), mosaic_mc_nodes=draws)
     tp = runner._transport_case(case, transport_core="per-electron")
+    assert tp["segs"]["L_ang"].size > 11  # Both artifact chunk sizes split the replay.
     inputs = {key: value for key, value in tp.items() if key != "segs"}
     path = write_trajectory_artifact(
         tmp_path / "fiber.h5", tp["segs"], case=case, spectrum_inputs=inputs
@@ -157,11 +162,11 @@ def test_coordinated_orientations_survive_blocks_and_artifact_replay(tmp_path, d
         retained = runner._spectrum_case(case, tp)
         for block in (3, 5):
             live = run_case_streamed(case, block, transport_core="per-electron")
-            _parity(retained, live, line_tol=FOURIER_RESIDUAL_TOL)
+            _parity(retained, live, line_tol=line_tol)
         for rows in (1, 11):
             replay = runner.stream_spectrum_from_artifact(path, max_segments=rows)
-            _parity(retained, replay, line_tol=FOURIER_RESIDUAL_TOL)
-    # Control: production draws on the same paths must fail the same comparison.
+            _parity(retained, replay, line_tol=line_tol)
+    # Production draws on the same paths must fail even at the looser Fourier tolerance.
     iid = runner.stream_spectrum_from_artifact(path, max_segments=11)
     with pytest.raises(AssertionError):
         _parity(retained, iid, line_tol=FOURIER_RESIDUAL_TOL)

@@ -101,29 +101,34 @@ def test_adaptive_transport_allocates_nothing_sized_by_max_histories(monkeypatch
     """Peak host memory is flat in ``max_histories`` (it was ~48 B per history)."""
     # The admission projection to max_histories would switch routes; transport only.
     monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 10**13)
+    # Measure the allocation ceiling with a short, fixed realized prefix.
+    # Tracing a production-sized transport chunk obscures the allocation under test.
+    set_chunk_floor(monkeypatch, 20)
     case = _case(energy_spread_frac=1e-3)
+    settings = replace(
+        _SETTINGS,
+        target_rse=1.0,
+        brem_target_rse=1.0,
+        max_history_share=1.0,
+        min_effective_histories=0.0,
+        max_variance_of_variance=1.0,
+        stability_checks=0,
+    )
+    transport_case_adaptive(case, settings, transport_core="per-electron")  # Warm tables and JIT.
 
     def peak_bytes(max_histories):
-        settings = replace(
-            _SETTINGS,
-            min_histories=40,
-            max_histories=max_histories,
-            brem_max_histories=max_histories,
-            min_effective_histories=0.0,
-            max_variance_of_variance=1.0,
-        )
+        request = replace(settings, max_histories=max_histories, brem_max_histories=max_histories)
         tracemalloc.start()
         try:
-            transport = transport_case_adaptive(case, settings, transport_core="per-electron")
+            transport = transport_case_adaptive(case, request, transport_core="per-electron")
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
         return peak, transport["adaptive_sampling"]["realized_electrons"]
 
-    peak_bytes(1_000)  # one-off table loads and compilation
     small, n_small = peak_bytes(100_000)
     large, n_large = peak_bytes(10_000_000)
-    assert n_small == n_large
+    assert n_small == n_large == settings.min_histories
     # A dense cutoff array alone is 80 MB here.
     assert large - small < 16 * 1024**2
 

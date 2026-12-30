@@ -26,11 +26,11 @@ from pyrite.montecarlo.spectrum.cxr._node_window import (
     grouped_window_plan,
     uniform_step,
 )
+from tests.helpers.runner import interpreted_cpu
 
 HBARC = 1973.269804
-# The compiled matrix runs every module test on each push. Under
-# NUMBA_DISABLE_JIT the ~1900-row reference over the full band takes ~9 min of
-# Python loops, so that tier runs the full-size flight check weekly (--slow).
+# The compiled matrix runs all 120 flights. The weekly Python comparison
+# keeps the full band and every flight with a partial support window.
 _SLOW_WITHOUT_JIT = (
     pytest.mark.slow if os.environ.get("NUMBA_DISABLE_JIT") == "1" else (lambda f: f)
 )
@@ -51,7 +51,7 @@ def _rows(E_grid, x_c, E_r, a, weights):
     return refs, got
 
 
-def _contiguous_flights(rng, n_flights, *, chirp=0.01, mu_max=5e-4, max_rows=32):
+def _contiguous_flights(rng, n_flights, *, chirp=0.01, mu_max=5e-4, max_rows=32, retain=None):
     """Straight flights split into contiguous substeps, as the transport does.
 
     Per row: formation lines, phases referenced to the flight's first row, and
@@ -60,7 +60,7 @@ def _contiguous_flights(rng, n_flights, *, chirp=0.01, mu_max=5e-4, max_rows=32)
     keys = ("E_vac", "a_vac", "half_dL", "apb", "bma", "q", "d", "g", "L", "c1", "c2")
     cols = {k: [] for k in keys}
     starts = [0]
-    for _ in range(n_flights):
+    for i in range(n_flights):
         n = int(rng.integers(1, max_rows + 1))
         length = rng.uniform(200.0, 5000.0)
         beta0, cos, vg = rng.uniform(0.5, 0.9), rng.uniform(-0.5, 0.7), rng.uniform(0.2, 1.4)
@@ -78,6 +78,8 @@ def _contiguous_flights(rng, n_flights, *, chirp=0.01, mu_max=5e-4, max_rows=32)
         d = t_mid - cos * s_mid
         L_mid = 0.5 * (L_start + L_end)
         amp = rng.uniform(0.5, 1.0) * np.exp(1j * rng.uniform(0, 2 * np.pi))
+        if retain is not None and i not in retain:
+            continue  # Draw everything first so each retained flight is unchanged.
         for k, v in (
             ("E_vac", HBARC * beta * vg / (1 - beta * cos)),
             ("a_vac", (1 - beta * cos) * T / (2 * HBARC)),
@@ -161,8 +163,19 @@ def test_far_pole_whose_window_reaches_the_band_is_evaluated_directly():
 @_SLOW_WITHOUT_JIT
 def test_contiguous_flights_match_full_node_within_margins():
     rng = np.random.default_rng(1142)
-    case = _contiguous_flights(rng, 120)
+    retain = None
+    if interpreted_cpu():
+        # At this seed 109 windows span the entire band. Sample those and
+        # keep all 11 partial windows, independent of the kernel under test.
+        retain = {*range(0, 120, 8), 22, 51, 63, 68, 81, 86, 90, 94, 95, 100, 104}
+    case = _contiguous_flights(rng, 120, retain=retain)
     grids = _grids(E_BAND)
+    _, lo, hi, *_ = grouped_window_plan(NodeTail(E_BAND, 1, 100.0), *case, grids)
+    last = E_BAND.size - 1
+    active = hi >= lo
+    assert np.any(active & (lo == 0) & (hi < last))
+    assert np.any(active & (lo > 0) & (hi == last))
+    assert np.any(active & (lo > 0) & (hi < last))
     ref, got = _grouped(case, grids, 100.0)
     dy, l1 = _yield_l1(ref, got)
     E = grids[0]

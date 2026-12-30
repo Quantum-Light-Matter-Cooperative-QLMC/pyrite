@@ -23,6 +23,7 @@ from pyrite.montecarlo.runner.case_driver import case_spectrum_inputs
 from pyrite.montecarlo.runner.cxr_grid import cxr_truncation_audit
 from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
 from pyrite.montecarlo.runner.line_roulette import LineScreen
+from tests.helpers.runner import interpreted_cpu
 from tests.montecarlo.runner.test_adaptive_stopping import _case
 from tests.montecarlo.runner.test_cone_split_option import POLICY
 from tests.montecarlo.runner.test_split_line_roulette import _frozen, _policy
@@ -38,6 +39,39 @@ def _grid_policy(policy):
     return resolve_cxr_grid_policy(
         start_eV=BAND[0], stop_eV=BAND[1], bandwidth_policy=policy
     ).payload()
+
+
+def _physical_case(bandwidth, floor=None):
+    """Replay the same split population on the grid, adaptive and streamed paths."""
+    # Keep all 32 parents and real split copies on both sides of a block
+    # boundary. Only shorten the interpreted transport for automatic grids.
+    short = bandwidth is not None and interpreted_cpu()
+    case = {
+        **_case(n_families=2, thickness_ang=2500.0 if short else 1e4),
+        "elastic_model": "elsepa",
+        "cone_split": POLICY.to_dict(),
+        "Ne": 32,
+        "Ne_brem": 32,
+        "mosaic_fwhm_rad": None,
+        "mosaic_mc_fwhm_rad": None,
+    }
+    if short:
+        case["seed"] = 2  # split parents 5, 14, 19, 20 and 28
+    if floor is not None:
+        case["line_roulette"] = _policy(floor)
+    for key in (
+        "mosaic_mc_sampling",
+        "mosaic_route_model",
+        "reflection_selection",
+        "line_grid_policy",
+    ):
+        case.pop(key, None)
+    if bandwidth is not None:
+        case["line_grid_policy"] = _grid_policy(bandwidth)
+        if bandwidth == "resonance-population":
+            # Test parity independently of truncation acceptance.
+            case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.99
+    return case
 
 
 def _mock_score(segments, grid, _case, *_args, Ne, truncation_audit=None, **_kwargs):
@@ -226,21 +260,7 @@ def test_windowed_split_roulette_refused():
 @pytest.mark.parametrize("bandwidth", ["kinematic-ceiling", "resonance-population"])
 @pytest.mark.slow
 def test_automatic_grid_floor_one_matches_split_only(bandwidth):
-    case = {
-        **_case(n_families=2),
-        "elastic_model": "elsepa",
-        "cone_split": POLICY.to_dict(),
-        "Ne": 32,
-        "Ne_brem": 32,
-        "mosaic_fwhm_rad": None,
-        "mosaic_mc_fwhm_rad": None,
-        "line_grid_policy": _grid_policy(bandwidth),
-    }
-    for key in ("mosaic_mc_sampling", "mosaic_route_model", "reflection_selection"):
-        case.pop(key, None)
-    if bandwidth == "resonance-population":
-        # Test parity rather than the separate truncation acceptance gate.
-        case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.99
+    case = _physical_case(bandwidth)
     combined = {**case, "line_roulette": _policy(1.0)}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)

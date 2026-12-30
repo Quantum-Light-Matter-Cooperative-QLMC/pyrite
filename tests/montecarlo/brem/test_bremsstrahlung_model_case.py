@@ -17,11 +17,11 @@ from pyrite.montecarlo.spectrum.brem_bremslib import BREMSSTRAHLUNG_BREMSLIB_MOD
 
 def _any_case(model="eedl"):
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.sweep import build_cases
+    from tests.helpers.case_compare import first_case
 
-    return build_cases(
+    return first_case(
         material_sweep("silicon"), 4, 4, bremsstrahlung_model=model, radiative_model="uncoupled"
-    )[0]
+    )
 
 
 def test_physics_accepts_only_known_bremsstrahlung_models():
@@ -110,20 +110,20 @@ def test_build_cases_records_the_resolved_continuum(monkeypatch):
     from functools import partial
 
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.sweep import build_cases
+    from tests.helpers.case_compare import first_case
 
-    build_cases = partial(build_cases, bremsstrahlung_model="auto", radiative_model="auto")
+    build = partial(first_case, bremsstrahlung_model="auto", radiative_model="auto")
 
     monkeypatch.setattr(
         "pyrite.xsgen.bremslib.tables.resolve_bremsstrahlung_model",
         lambda model, elements: "bremslib",
     )
-    resolved = build_cases(material_sweep("silicon"), 4, 4)[0]
+    resolved = build(material_sweep("silicon"), 4, 4)
     monkeypatch.setattr(
         "pyrite.xsgen.bremslib.tables.resolve_bremsstrahlung_model",
         lambda model, elements: "eedl",
     )
-    fallback = build_cases(material_sweep("silicon"), 4, 4)[0]
+    fallback = build(material_sweep("silicon"), 4, 4)
 
     assert resolved["bremsstrahlung_model"] == "bremslib"
     assert "bremsstrahlung_model" not in fallback

@@ -565,7 +565,9 @@ the hole, including primaries that miss the downstream target.
 checks a 3–4–5 trajectory at $\gamma=2$. The path is 500 Å,
 the local offset is $(40,-15)$ Å and the relative clock in Å is
 $100-500/\beta$. `test_run_case_through_hole_from_launch_snapshots`
-replays eight primaries without material rows. A common time shift
-cancels and the flux is 64 times the single-electron flux. Both tests
+replayed eight primaries without material rows at the reviewed revision.
+A common time shift cancelled and the flux was 64 times the single-electron
+flux. The [current fixture](../../physics/radiation-physics/optical-wavefront-and-detectors.md)
+checks the same quadratic scaling for three primaries on CPU and eight on GPU. Both tests
 passed. The handoff is rederived independently of the published disc
 anchor. Neither test validates the physical-optics aperture approximation.

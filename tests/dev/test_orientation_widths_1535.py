@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from tests.helpers import host_backend_only
+from tests.helpers.runner import interpreted_cpu
 
 
 def test_pool_spectra_before_measuring_width():
@@ -50,12 +51,16 @@ def test_combined_replay_preserves_the_full_domain_decision():
     from checks.orientation_roulette_1535 import measure, scene
     from checks.orientation_widths_1535 import trace
 
-    row = measure(scene(30, "joint", 16), "combined", 1, lines=True)
+    # Keep the Fourier scorer for the comparison with exact bin integrals.
+    # The first eight histories include split parents 0, 2 and 7 and both
+    # retained and rejected roulette decisions at the probability floor.
+    histories = 8 if interpreted_cpu() else 16
+    row = measure(scene(30, "joint", histories), "combined", 1, lines=True)
     assert row["copies"] > 0 and row["at_floor"] > 0
-    result = trace(row, 30, 16)
+    result = trace(row, 30, histories)
     for label in ("002", "004"):
         group = result[label]
-        assert 0 <= group["primary"] < 16
+        assert 0 <= group["primary"] < histories
         assert 0 < group["moment_share"] <= 1
         assert 0 < group["all_copies_share"] <= 1
         assert group["rms_eV"] == pytest.approx(row[label + "_rms_eV"], rel=1e-6)

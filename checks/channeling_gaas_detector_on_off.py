@@ -36,6 +36,7 @@ import json
 import runpy
 import time
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import repeat
 from multiprocessing import get_context
 from pathlib import Path
@@ -76,13 +77,19 @@ def beam_tilt_deg(xi: float) -> tuple[float, float]:
 
 
 def build_case(
-    xi: float, thickness_ang: float, *, channeling: bool, histories: int, basis: int = 8
+    xi: float,
+    thickness_ang: float,
+    *,
+    channeling: bool,
+    histories: int,
+    basis: int = 8,
+    limit_unused_scoring: bool = False,
 ) -> dict:
     """Runner case for one tilt and thickness; ``channeling=False`` drops the zone."""
     import pyrite as pr
     from pyrite import api
-    from pyrite.config import FixedSampling, RadiationNumerics
-    from pyrite.detectors import EnergyBins
+    from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
+    from pyrite.detectors import EnergyBins, PointDetector
 
     polar, azimuth = beam_tilt_deg(xi)
     zone = pr.Channeling(
@@ -100,14 +107,16 @@ def build_case(
             tilt_azim_deg=azimuth,
             footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
-        pr.Detector(DETECTOR_DEG),
+        PointDetector(DETECTOR_DEG) if limit_unused_scoring else pr.Detector(DETECTOR_DEG),
         physics=pr.Physics(radiative_model="uncoupled"),
         channeling=zone if channeling else None,
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
         radiation=RadiationNumerics(
-            energy_bins=EnergyBins(cxr=GRID_EV, brem=np.array([5000.0, 10000.0]))
+            energy_bins=EnergyBins(cxr=GRID_EV, brem=np.array([5000.0, 10000.0])),
+            # Fix the same four Kossel families without a yield search for PXR.
+            cxr_reflections=CxrReflections(n_families=4 if limit_unused_scoring else None),
         ),
     )
     case = api.build_case(scene, numerics).to_dict()
@@ -116,12 +125,25 @@ def build_case(
 
 
 def line_yields(
-    xi: float, thickness_ang: float, channeling: bool, histories: int, basis: int = 8
+    xi: float,
+    thickness_ang: float,
+    channeling: bool,
+    histories: int,
+    basis: int = 8,
+    *,
+    limit_unused_scoring: bool = False,
 ) -> list[float]:
     """Band yields [photons/sr/electron] of ``WINDOWS`` from the live runner."""
     from pyrite.montecarlo import runner
 
-    case = build_case(xi, thickness_ang, channeling=channeling, histories=histories, basis=basis)
+    case = build_case(
+        xi,
+        thickness_ang,
+        channeling=channeling,
+        histories=histories,
+        basis=basis,
+        limit_unused_scoring=limit_unused_scoring,
+    )
     spectrum = np.asarray(
         runner._spectrum_case(case, runner._transport_case(case))["spec_characteristic"]
     )
@@ -138,11 +160,23 @@ def wedge_nodes(order: int) -> tuple[np.ndarray, np.ndarray]:
     return 0.5 * ROW["THICKNESS_ANG"] * (nodes + 1.0), 0.5 * weights
 
 
-def on_off_ratios(xis, order: int, histories: int, basis: int = 8, mapper=map) -> np.ndarray:
+def on_off_ratios(
+    xis,
+    order: int,
+    histories: int,
+    basis: int = 8,
+    mapper=map,
+    *,
+    limit_unused_scoring: bool = False,
+) -> np.ndarray:
     """Wedge-averaged ``R[xi, line]``; the off arm is taken once, at ``xi = 0``.
 
     Its values are constants that the free scale absorbs. Without the zone the
     yields are flat in tilt to 4e-4, except As-K (up to 1.4%).
+
+    The regression test can omit the angular average of zone radiation
+    and the automatic PXR search. Characteristic emission uses only the
+    central direction and the original Kossel reflections.
 
     Validation: cr-channeling-detector-components
     """
@@ -150,7 +184,8 @@ def on_off_ratios(xis, order: int, histories: int, basis: int = 8, mapper=map) -
     jobs = [(0.0, float(t), False) for t in depths]
     jobs += [(float(x), float(t), True) for x in xis for t in depths]
     columns = [list(c) for c in zip(*jobs, strict=True)]
-    rows = list(mapper(line_yields, *columns, repeat(histories), repeat(basis)))
+    score = partial(line_yields, limit_unused_scoring=True) if limit_unused_scoring else line_yields
+    rows = list(mapper(score, *columns, repeat(histories), repeat(basis)))
     yields = np.asarray(rows).reshape(len(xis) + 1, order, len(WINDOWS))
     wedge = np.einsum("j,xjl->xl", weights, yields)
     return wedge[1:] / wedge[0]

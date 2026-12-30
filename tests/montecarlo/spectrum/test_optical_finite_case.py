@@ -5,6 +5,7 @@ Validation: optical-finite-boundary-field, optical-instrument-observable
 """
 
 from dataclasses import replace
+from functools import cache
 
 import numpy as np
 import pytest
@@ -38,6 +39,7 @@ from pyrite.montecarlo.spectrum.transition_radiation_crossings import boundary_c
 _CHARGE_C = 1.602176634e-19
 _ENERGY = np.array([0.8, 1.0, 1.2])
 _GRID = dict(nx=64, ny=64, dx_m=0.1e-6, dy_m=0.1e-6)
+_HOLE_GRID = dict(nx=64, ny=64, dx_m=2.5e-8, dy_m=2.5e-8)
 _RADIUS_M = 2e-6
 
 # Includes real transport and first-use table/kernel setup (>5 s cold).
@@ -46,10 +48,15 @@ pytestmark = pytest.mark.slow
 
 @pytest.fixture(scope="module")
 def scene_inputs():
-    return _scene_inputs(30.0)
+    # Preserve the CUDA validation fixture. On CPU, three scored primaries
+    # still distinguish field addition (N), flux (N²) and the larger CXR
+    # population because the point bunch has identical launch states.
+    if BACKEND.name != "cpu":
+        return _scene_inputs(30.0)
+    return _scene_inputs(30.0, cxr=5, brem=3)
 
 
-def _scene_inputs(energy_keV):
+def _scene_inputs(energy_keV, *, cxr=12, brem=8):
     # Ne > Ne_brem exercises selection of scored primaries from real segments.
     # No planar TR is scored; the separately specified PEC is a diagnostic.
     scene = pr.Scene(
@@ -73,7 +80,7 @@ def _scene_inputs(energy_keV):
         ),
     )
     numerics = pr.Numerics(
-        sampling=FixedSampling(cxr_histories=12, brem_histories=8),
+        sampling=FixedSampling(cxr_histories=cxr, brem_histories=brem),
         radiation=RadiationNumerics(
             energy_bins=EnergyBins(
                 cxr=np.linspace(150.0, 1500.0, 28), brem=np.array([500.0, 5000.0])
@@ -93,6 +100,8 @@ def transported(scene_inputs):
     np.testing.assert_allclose(crossings.kinetic_energy_keV[entry], 30.0)
     np.testing.assert_allclose(crossings.position_ang[entry, :2], 0.0, atol=1e-8)
     count = int(transport["Ne_brem"])
+    assert count == case.Ne_brem
+    assert (case.Ne, count) == ((5, 3) if BACKEND.name == "cpu" else (12, 8))
     source = OpticalBunchSource.realization(
         count * _CHARGE_C * 1e12, "seed 11, point bunch of transported physical electrons"
     )
@@ -110,7 +119,6 @@ def _single(energy):
 def test_real_transport_preserves_entrance_fields_and_population(transported):
     case, transport, source = transported
     count = transport["Ne_brem"]
-    assert count == 8
     field = case_finite_screen_realization_field(
         case, transport, 1.0, source=source, outer_radius_m=_RADIUS_M, **_GRID
     )
@@ -349,34 +357,53 @@ def test_run_case_collects_separate_converged_pec_band(transported):
         runner.run_case(plain, finite_screen=options | {"pitch_rtol": 1e-12, "refinements": 1})
 
 
-@pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
-def test_run_case_through_hole_from_launch_snapshots(transported, automatic):
+def _hole_options(source):
     # Synthetic quadrature/parity fixture. The small hole does not qualify
     # the physical-optics approximation at these wavelengths.
-    case, transport, source = transported
-    plain = dict(case)
-    del plain["transition_radiation"]
-    grid = dict(nx=64, ny=64, dx_m=2.5e-8, dy_m=2.5e-8)
-    aperture = PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=2e-7)
-    options = dict(
+    return dict(
         source=source,
         energy_eV=[0.95, 1.0, 1.05],
         outer_radius_m=6e-7,
         inner_radius_m=1.5e-7,
         upstream_gap_ang=1e5,
         plane_z_m=5e-7,
-        aperture=aperture,
+        aperture=PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=2e-7),
         pitch_rtol=0.02,
         energy_rtol=0.001,
-        **grid,
+        **_HOLE_GRID,
     )
-    request = options.copy()
+
+
+@pytest.fixture(scope="module")
+def hole_reference(transported):
+    # Both entry points replay identical launch snapshots on the host. Share
+    # only that read-only reference, once per initial energy grid per worker.
+    case, transport, source = transported
+    plain = dict(case)
+    del plain["transition_radiation"]
+    snapshots = {k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
+    replay = dict(Ne_brem=transport["Ne_brem"], segs=snapshots)
+
+    @cache
+    def reference(automatic):
+        options = _hole_options(source)
+        if automatic:
+            options["energy_eV"] = np.linspace(0.95, 1.05, 5)
+        return case_finite_screen_plane_convergence(plain, replay, **options)
+
+    return plain, reference
+
+
+@pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
+def test_run_case_through_hole_from_launch_snapshots(transported, hole_reference, automatic):
+    _, transport, source = transported
+    plain, reference = hole_reference
+    request = _hole_options(source)
     if automatic:
         request["auto_grid"] = True
-        for name in grid:
+        for name in _HOLE_GRID:
             del request[name]
-        options["energy_eV"] = np.linspace(0.95, 1.05, 5)
-    (out,) = runner.run_cases([plain], finite_screens=[request], progress=False)
+    (out,) = runner.run_cases([plain.copy()], finite_screens=[request], progress=False)
     check = out["finite_screen"]
     assert check.converged
     assert check.band.configuration["screen"]["upstream_gap_ang"] == 1e5
@@ -384,16 +411,14 @@ def test_run_case_through_hole_from_launch_snapshots(transported, automatic):
     assert isinstance(photons, BACKEND.array_type)
     # Replay with no material rows at all. This also compares CPU to the
     # active device on every refined energy node.
-    snapshots = {k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
-    replay = dict(Ne_brem=8, segs=snapshots)
-    host = case_finite_screen_plane_convergence(plain, replay, **options)
+    host = reference(automatic)
     assert host.converged
     np.testing.assert_allclose(check.energy_rows, host.energy_rows, rtol=1e-10)
     np.testing.assert_allclose(check.pitch_rows, host.pitch_rows, rtol=1e-10)
     np.testing.assert_allclose(
         BACKEND.to_cpu(photons), host.band.collected_photons_per_eV_per_pulse, rtol=1e-10
     )
-    # A common vacuum flight time cancels from the flux of eight identical
+    # A common vacuum flight time cancels from the flux of identical
     # primaries. Compare to a single standalone annulus at the central node.
     screen = PECCircularScreen(
         outer_radius_m=6e-7,
@@ -401,43 +426,27 @@ def test_run_case_through_hole_from_launch_snapshots(transported, automatic):
         beta_z=-np.sqrt(1 - (1 + 30 / 510.99895069) ** -2),
     )
     single = collect_screen_green(
-        circular_pec_transition_field(1.0, screen, **grid),
+        circular_pec_transition_field(1.0, screen, **_HOLE_GRID),
         plane_z_m=5e-7,
-        aperture=aperture,
-        pitch_m=grid["dx_m"],
+        aperture=request["aperture"],
+        pitch_m=_HOLE_GRID["dx_m"],
     )
     assert single.photons_per_eV > 0
     assert float(photons[len(photons) // 2]) == pytest.approx(
-        64 * single.photons_per_eV, rel=1e-10, abs=0
+        transport["Ne_brem"] ** 2 * single.photons_per_eV, rel=1e-10, abs=0
     )
 
 
 @pytest.mark.parametrize("hole", [False, True], ids=["disc", "hole"])
 @pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
-def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole, automatic):
+def test_simulate_dispatches_converged_screen(
+    scene_inputs, transported, hole_reference, hole, automatic
+):
     scene, numerics = scene_inputs
     _, transport, source = transported
     physics = replace(scene.physics, transition_radiation="none")
     if hole:
-        # Only launch snapshots enter the independent replay.
-        transport = dict(
-            Ne_brem=8, segs={k: v for k, v in transport["segs"].items() if k.startswith("initial_")}
-        )
-        options = dict(
-            source=source,
-            energy_eV=[0.95, 1.0, 1.05],
-            outer_radius_m=6e-7,
-            inner_radius_m=1.5e-7,
-            upstream_gap_ang=1e5,
-            plane_z_m=5e-7,
-            aperture=PlaneAcceptance("rectangle", width_m=1e-7, height_m=1e-7, center_x_m=2e-7),
-            pitch_rtol=0.02,
-            energy_rtol=0.001,
-            nx=64,
-            ny=64,
-            dx_m=2.5e-8,
-            dy_m=2.5e-8,
-        )
+        options = _hole_options(source)
     else:
         # The two endpoints alone leave > pi/4 per refined interval.
         options = dict(
@@ -471,13 +480,16 @@ def test_simulate_dispatches_converged_screen(scene_inputs, transported, hole, a
         plan = check.band.configuration["auto_grid"]
         assert plan["requested_energy_eV"] == request["energy_eV"]
         assert plan["initial_pitch_m"] == options["dx_m"]
+    if hole:
+        expected_case, reference = hole_reference
+        np.testing.assert_equal(dict(plain.case), expected_case)
+        host = reference(automatic)
+    else:
         # Manually replay on a wider source window at the same pitch.
-        options["energy_eV"] = np.linspace(0.95, 1.05, 5) if hole else np.linspace(0.8, 1.2, 9)
-    elif not hole:
-        options["energy_eV"] = _ENERGY
-    host = case_finite_screen_plane_convergence(
-        plain.case, transport, subpixel_core=not hole, **options
-    )
+        options["energy_eV"] = np.linspace(0.8, 1.2, 9) if automatic else _ENERGY
+        host = case_finite_screen_plane_convergence(
+            plain.case, transport, subpixel_core=True, **options
+        )
     assert host.converged
     photons = check.band.collected_photons_per_eV_per_pulse
     assert isinstance(photons, BACKEND.array_type)

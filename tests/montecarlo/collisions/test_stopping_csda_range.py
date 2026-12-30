@@ -26,8 +26,8 @@ import numpy as np
 import pytest
 
 from pyrite.campaign.config import material_sweep
-from pyrite.campaign.sweep import build_cases
 from pyrite.montecarlo import transport
+from tests.helpers.case_compare import first_case
 
 # The transport cutoff every core uses; the integral has to stop somewhere and
 # below it the electron is no longer tracked, so R here is the tracked range,
@@ -52,9 +52,7 @@ def joy_luo_only(monkeypatch):
 
 
 def composition(material):
-    return build_cases(material_sweep(material), n_electrons=8, n_electrons_brem=4)[0][
-        "composition"
-    ]
+    return first_case(material_sweep(material), n_electrons=8, n_electrons_brem=4)["composition"]
 
 
 def csda_range_ang(comp, E0_keV):

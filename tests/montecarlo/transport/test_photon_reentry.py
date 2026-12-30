@@ -11,6 +11,7 @@ from pyrite.montecarlo.transport.photon_feedback import FeedbackChargedStage
 from pyrite.montecarlo.transport.photon_histories import ELECTRON, POSITRON
 from pyrite.montecarlo.transport.photon_navigation import PhotonBox
 from pyrite.montecarlo.transport.photon_reentry import scene_feedback_stage
+from tests.helpers.runner import interpreted_cpu
 from tests.montecarlo.transport.test_photon_coupling import silicon_stage as silicon_stage
 from tests.montecarlo.transport.test_photon_feedback import REST, _closed, _rows
 
@@ -407,12 +408,14 @@ def test_faddegon_stack_couples_charged_and_photon_histories(species):
         radiative_cutoff_eV=100_000.0,
         photon_cutoff_eV=photon_cutoff_eV,
     )
-    primary = _rows(np.full(4, 15.18e6), species, -3.314 * ang_per_cm)
-    primary["key"] = np.arange(10, 14, dtype=np.uint64)
+    # Two primaries per sign exercise distinct parents in the per-history ledger.
+    count = 2 if interpreted_cpu() else 4
+    primary = _rows(np.full(count, 15.18e6), species, -3.314 * ang_per_cm)
+    primary["key"] = np.arange(10, 10 + count, dtype=np.uint64)
     result = _closed(stage, primary, seed=1042)
     photons = result.photons
     keep = photons["energy_eV"] > photon_cutoff_eV
-    assert np.any(keep)
+    assert np.unique(photons["parent"][keep]).size >= 2
     coupled = track_coupled_histories(
         photons["position_ang"][keep],
         photons["direction"][keep],

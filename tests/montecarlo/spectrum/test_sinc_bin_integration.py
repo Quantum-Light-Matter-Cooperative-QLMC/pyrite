@@ -30,6 +30,7 @@ from pyrite.montecarlo.spectrum.cxr import _bin_quadrature as bq
 from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
 from tests.helpers import host_backend_only, real_eps, scaled_rtol, to_device, to_host
 from tests.helpers.backend import IS_FLOAT32
+from tests.helpers.runner import interpreted_cpu
 from tests.montecarlo.spectrum.test_spectrum_phases import B_ANG2, CRYSTAL, HKL, N_HAT, _segments
 
 # The #116 acceptance spacings: the catalog's 3 eV and an eighth of it.
@@ -487,24 +488,31 @@ def test_host_segmented_queue_matches_exact_and_near_far_bin_means_per_run():
     grid = _windowed_axis()
     edges, widths = _energy_bin_edges_and_widths(grid)
     rng = np.random.default_rng(1390)
-    n = 600
+    # Mode count grows inversely with the narrowest line. Keep sub-bin
+    # lines on the 3 eV backbone in Python and the 1 meV stress case in JIT.
+    n, minimum_eV = (48, 0.1) if interpreted_cpu() else (600, 1e-3)
     E = np.r_[rng.uniform(7980.0, 9020.0, n - 4), 8500.0, 8003.0, 2e4, 100.0]
-    a = np.pi / np.exp(rng.uniform(np.log(1e-3), np.log(50.0), n))
+    a = np.pi / np.exp(rng.uniform(np.log(minimum_eV), np.log(50.0), n))
     w = rng.uniform(-1.0, 1.0, n)
     w[::7] = 0.0
     first, second = np.zeros(grid.size), np.zeros(grid.size)
-    queues = HostSegmentedLineQueues(edges, 1.0 / widths, flush_lines=250)
+    # Only the second add crosses the threshold. It also adds another target.
+    split = n // 3
+    queues = HostSegmentedLineQueues(edges, 1.0 / widths, flush_lines=5 * n // 12)
     fourier = np.zeros(grid.size, dtype=bool)
     for start, stop, axis in queues._runs:
         fourier[start:stop] = axis is not None
     assert fourier.any() and not fourier.all()
     mask = np.ones(n, dtype=bool)
-    queues.add([(w[:200], first)], E[:200], a[:200], mask[:200])
-    queues.add([(w[200:], first), (2 * w[200:], second)], E[200:], a[200:], mask[200:])
+    queues.add([(w[:split], first)], E[:split], a[:split], mask[:split])
+    queues.add([(w[split:], first), (2 * w[split:], second)], E[split:], a[split:], mask[split:])
     queues.flush()
     near_far = bq._host_bin_mean(a, E, edges, 1.0 / widths, bq.BIN_MEAN_EXACT_WIDTHS)
     exact = bq._host_bin_mean(a, E, edges, 1.0 / widths)
-    for got, weights, lines in ((first, w, slice(None)), (second, 2 * w[200:], slice(200, None))):
+    for got, weights, lines in (
+        (first, w, slice(None)),
+        (second, 2 * w[split:], slice(split, None)),
+    ):
         peak = np.abs(weights @ exact[lines]).max()
         diff = np.abs(got - weights @ exact[lines])[fourier]
         assert diff.max() <= 5e-6 * peak

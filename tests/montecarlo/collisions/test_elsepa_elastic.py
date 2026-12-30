@@ -21,6 +21,7 @@ from pyrite.montecarlo.transport.scattering import (
     pack_elsepa_tables,
 )
 from pyrite.xsgen.elsepa import parse_dcs, table_arrays
+from tests.helpers.runner import interpreted_cpu
 
 
 @pytest.fixture(scope="module")
@@ -325,11 +326,17 @@ def _exactness_draws(cdf, n_dense=1 << 14, seed=826):
 
 def _assert_guided_inversion_is_exact(cdf, pdf, mu, cells=None):
     guide = elsepa_guide_table(cdf) if cells is None else elsepa_guide_table(cdf, cells)
-    xi_rows = _exactness_draws(cdf)
+    # In the interpreted sweep, visit each guide boundary and midpoint on
+    # every released row, plus uniforms, CDF nodes, neighbours and endpoints.
+    # Compiled CPU and CUDA keep the denser stress grid.
+    if cells is None and interpreted_cpu():
+        xi_rows = _exactness_draws(cdf, n_dense=2 * (guide.shape[1] - 1))
+    else:
+        xi_rows = _exactness_draws(cdf)
     assert _count_guided_mismatches(cdf, pdf, mu, guide, xi_rows) == 0
 
 
-@pytest.mark.parametrize("cells", [1, 2, 64, 1024, 4096])
+@pytest.mark.parametrize("cells", [None, 1, 2, 64, 1024, 4096])
 def test_guided_inversion_is_bitwise_the_full_bisection(reference, cells):
     """Ties, zero-mass panels and a flat tail select the bisection's panel."""
     dcs = np.vstack([reference.dcs_cm2_sr, reference.dcs_cm2_sr])

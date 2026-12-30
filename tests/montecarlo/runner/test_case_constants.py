@@ -126,9 +126,9 @@ def test_drop_keeps_the_scope_and_its_table_caches():
 def test_shards_share_tables_and_match_unscoped_scoring(monkeypatch):
     """Shard scoring inside one case scope stages each constant once, bit for bit."""
     from pyrite.montecarlo.runner import shard_scoring
-    from tests.montecarlo.runner.test_shard_scoring import _case, _shards
+    from tests.montecarlo.runner.test_shard_scoring import _replay_case, _shards
 
-    case = _case()
+    case = _replay_case()
     shards = _shards(case, 4)
     plan = shard_scoring.resolve_shard_plan(case, lambda: iter(shards))
     plain = [shard_scoring.score_history_shard(case, rows, plan) for rows in shards]

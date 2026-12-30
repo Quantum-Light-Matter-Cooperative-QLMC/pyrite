@@ -16,6 +16,7 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case
 from pyrite.montecarlo.transport.hard_inelastic import INELASTIC_MODELS
 from pyrite.results.store import Settings
+from tests.helpers.case_compare import first_case
 
 
 def test_numerics_inelastic_models_track_the_transport_constant():
@@ -52,8 +53,7 @@ def test_inelastic_settings_validate_coupling(owner):
 
 
 def _case(**kw):
-    case = build_cases(material_sweep("silicon"), 4, 4, energy_model="midpoint", **kw)[0]
-    return case
+    return first_case(material_sweep("silicon"), 4, 4, energy_model="midpoint", **kw)
 
 
 @pytest.mark.slow

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.detectors import EnergyBins
 from pyrite.execution import CaseArtifactStore, DaskConfig, RetryPolicy
 from pyrite.execution.dask import single_native_thread
@@ -26,22 +25,26 @@ from pyrite.montecarlo.runner.history_shards import (
 )
 from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
 from tests.helpers.backend import ON_DEVICE
+from tests.helpers.runner import spread_replay_case
 
 KEY = "c" * 64
 
 
 def _case(*, material="hopg", n_families=None, energy_bins=None):
-    sweep = Sweep(
+    # The native and mixed-device checks keep the original sample.
+    case = spread_replay_case(
+        11,
+        6,
         material=material,
         n_families=n_families,
         energy_bins=EnergyBins() if energy_bins is None else energy_bins,
         thickness_ang=1e4,
-        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
-        tilt_deg=30.0,
-        n_electrons=11,
-        n_electrons_brem=6,
     )
-    return bind_realization(build_cases(sweep)[0], TransportRealization())
+    return bind_realization(case, TransportRealization())
+
+
+def _replay_case():
+    return bind_realization(spread_replay_case(11, 6), TransportRealization())
 
 
 def _assert_identical(got, ref, path=""):
@@ -70,8 +73,10 @@ def _stamp(path):
 
 
 @pytest.fixture(scope="module")
-def client():
+def client(tmp_path_factory):
     distributed = pytest.importorskip("distributed")
+    # Process workers start before the per-test cache override and outlive it.
+    worker_cache = tmp_path_factory.mktemp("dask-worker-cache")
     with (
         distributed.LocalCluster(
             n_workers=2,
@@ -79,6 +84,7 @@ def client():
             processes=True,
             dashboard_address=None,
             memory_limit="2GiB",
+            env={"PYRITE_CACHE_DIR": str(worker_cache)},
         ) as cluster,
         distributed.Client(cluster) as client,
     ):
@@ -291,7 +297,7 @@ def test_installed_ferrite_producer_replays_across_dask_history_workers(
 
 @pytest.mark.slow
 def test_sharded_dask_case_equals_the_single_run_and_resumes(tmp_path, client):
-    case = _case()
+    case = _replay_case()
     ref = runner.run_case(case, transport_core="per-electron")
     for key in _UNTIMED_OUTPUT_KEYS:
         ref.pop(key, None)
@@ -364,7 +370,7 @@ def test_shard_policy_refuses_other_cores():
 
 @pytest.mark.slow
 def test_submission_is_bounded_and_identical_cases_share_work(tmp_path, client, monkeypatch):
-    case = _case()
+    case = _replay_case()
     executor = _executor(tmp_path, client, shard_electrons=4)
     executor.config = replace(executor.config, max_in_flight=1)
     submit = client.submit
@@ -444,7 +450,7 @@ def test_sharded_final_cannot_reuse_ordinary_artifact(tmp_path, client):
     from pyrite.campaign.profiles import case_content_key
     from pyrite.execution import DaskExecutor
 
-    marked = dict(_case())
+    marked = dict(_replay_case())
     # Fix coordinates so this identity regression is independent of ordinary
     # unmarked cores' historical population-grid speed-cache behavior.
     marked.pop("line_grid_policy", None)
@@ -508,8 +514,7 @@ def test_shard_sum_dask_case_equals_the_in_process_run_and_resumes(tmp_path, cli
         score_history_shard,
     )
 
-    plain = _case()
-    plain = {k: v for k, v in plain.items() if k != "transport_realization"}
+    plain = dict(spread_replay_case(11, 6))
     realization = TransportRealization(reduction="shard-sum", shard_electrons=size)
     marked = bind_realization(plain, realization)
     ref = runner.run_case(marked)

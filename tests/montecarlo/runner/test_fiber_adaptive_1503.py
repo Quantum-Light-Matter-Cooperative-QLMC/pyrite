@@ -25,16 +25,17 @@ from pyrite.montecarlo.runner import fiber_emission
 from pyrite.montecarlo.runner.adaptive import AdaptiveSettings, case_measure
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
 from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+from tests.helpers.runner import replay_thickness_ang
 
 FIELDS = ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem")
 
 
-def _scene():
+def _scene(*, thickness_ang=5000.0):
     return pr.Scene(
         pr.Beam(energy_keV=30.0, transverse=pr.beams.Spot(), longitudinal=pr.beams.PointBunch()),
         pr.geometry.Slab(
             "hopg",
-            thickness_ang=5000.0,
+            thickness_ang=thickness_ang,
             tilt_deg=15.0,
             footprint=pr.geometry.Footprint(5.0, 5.0),
             mosaic=True,
@@ -63,7 +64,7 @@ def _precision(**extra):
     )
 
 
-def _case(precision, *, history=False, joint=False, auto_grid=False):
+def _case(precision, *, history=False, joint=False, auto_grid=False, thickness_ang=5000.0):
     numerics = pr.Numerics(
         sampling=adaptive_sampling(precision),
         radiation=RadiationNumerics(
@@ -84,7 +85,7 @@ def _case(precision, *, history=False, joint=False, auto_grid=False):
         ),
         execution=KernelTuning(transport_core="per-electron"),
     )
-    return api.build_case(_scene(), numerics)
+    return api.build_case(_scene(thickness_ang=thickness_ang), numerics)
 
 
 def _fixed(case, n, n_brem):
@@ -220,7 +221,13 @@ def test_adaptive_history_auto_grid_matches_fixed_realized_case(joint, monkeypat
 
     monkeypatch.setattr(cxr_grid, "cached_coordinates", lambda _key: None)
     monkeypatch.setattr(cxr_grid, "store_coordinates", lambda _key, _record: None)
-    case = _case(_precision(), history=True, joint=joint, auto_grid=True)
+    case = _case(
+        _precision(),
+        history=True,
+        joint=joint,
+        auto_grid=True,
+        thickness_ang=replay_thickness_ang(5000.0, interpreted=500.0),
+    )
     retained = runner.run_case(case, transport_core="per-electron")
     streamed = run_case_streamed(case, 7, transport_core="per-electron")
     stats = retained["adaptive_sampling"]

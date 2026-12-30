@@ -24,10 +24,27 @@ CHECK = Path(__file__).resolve().parents[3] / "checks/channeling_gaas_detector_o
 TILTS = np.array([0.0, 0.25, 0.375, 0.5, 0.625, 1.0, 1.625])
 
 
+@pytest.mark.parametrize(("xi", "channeling"), [(0.0, False), (0.625, True)])
+def test_limited_scoring_keeps_characteristic_inputs(xi, channeling):
+    check = runpy.run_path(str(CHECK))
+    depth = float(check["wedge_nodes"](3)[0][1])
+    build = check["build_case"]
+    full = build(xi, depth, channeling=channeling, histories=40)
+    limited = build(xi, depth, channeling=channeling, histories=40, limit_unused_scoring=True)
+    for key in ("dtheta_obs_rad", "domega_sr"):
+        assert full.pop(key) > 0
+        assert limited.pop(key) == 0
+    if not channeling:
+        assert full.pop("reflection_selection")["automatic"]
+    np.testing.assert_equal(limited, full)
+
+
 @pytest.mark.slow
 def test_on_off_k_to_l_shapes_match_measurement():
     check = runpy.run_path(str(CHECK))
-    ratios = check["compare"](TILTS, check["on_off_ratios"](TILTS, order=3, histories=40))
+    yields = check["on_off_ratios"](TILTS, order=3, histories=40, limit_unused_scoring=True)
+    assert np.isfinite(yields).all()
+    ratios = check["compare"](TILTS, yields)
     for name in ("Ga-K/Ga-L", "As-K/As-L"):
         row = ratios[name]
         assert row["chi2_per_point"] <= 1.5, (name, row)

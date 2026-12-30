@@ -51,6 +51,7 @@ from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan
 from pyrite.montecarlo.spectrum.brem import mc_brem_spectrum
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from tests.helpers.chunks import set_chunk_floor
+from tests.helpers.runner import replay_thickness_ang
 
 # Device spectra accumulate in float32 by default, so two summation orders of
 # one spectrum agree to float32 rounding there, not float64.
@@ -667,14 +668,14 @@ def test_per_electron_brem_band_integrals_average_to_the_band_integral():
 # ---- runner ---------------------------------------------------------------------
 
 
-def _case(n_families=4, *, energy_bins=_REPLAY_BINS, **beam):
+def _case(n_families=4, *, energy_bins=_REPLAY_BINS, thickness_ang=1e4, **beam):
     # Adaptive replay is independent of automatic reflection-shell selection.
     # Keep a four-family workload on a bounded grid for the replay assertions.
     sweep = Sweep(
         material="hopg",
         n_families=n_families,
         energy_bins=EnergyBins() if energy_bins is None else energy_bins,
-        thickness_ang=1e4,
+        thickness_ang=thickness_ang,
         beam=BeamSpec(energy_keV=30.0, **beam),
         tilt_deg=30.0,
         n_electrons=8,
@@ -1084,7 +1085,8 @@ def test_periodic_stop_and_stream_reproduce_fixed_prefix(tmp_path, reflection):
         n_families=2,
         energy_bins=_REPLAY_BINS,
         beam=BeamSpec(energy_keV=30.0),
-        thickness_ang=5e4,
+        # Keep the grooved entrance and its vacuum legs. Move only the back plane.
+        thickness_ang=replay_thickness_ang(5e4, interpreted=1e4),
         groove_spacing_ang=2000.0,
         tilt_deg=45.0,
         tilt_azim_deg=180.0,

@@ -20,6 +20,7 @@ from pyrite.execution import LocalExecutor
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.transport_options import transport_tuning
 from pyrite.transport import simulate_trajectories
+from tests.helpers.runner import replay_thickness_ang
 
 BINS = EnergyBins(cxr=np.linspace(250.0, 320.0, 15), brem=np.arange(1000.0, 30001.0, 1000.0))
 
@@ -38,11 +39,14 @@ def _numerics(block=None, core="per-electron", bins=BINS, segments=None, **radia
     )
 
 
-def _scene(detector=None):
+def _scene(detector=None, *, thickness_ang=10_000.0):
     return pr.Scene(
         pr.Beam(energy_keV=30.0, transverse=pr.beams.Spot(), longitudinal=pr.beams.PointBunch()),
         pr.geometry.Slab(
-            "hopg", thickness_ang=10_000.0, tilt_deg=30.0, footprint=pr.geometry.Footprint(5.0, 5.0)
+            "hopg",
+            thickness_ang=thickness_ang,
+            tilt_deg=30.0,
+            footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
         pr.Detector() if detector is None else detector,
     )
@@ -250,17 +254,18 @@ def _clear_grid_cache():
 
 def test_spill_controls_choose_directory_and_threshold(monkeypatch, tmp_path):
     """The automatic grid spills under the chosen directory, bitwise unchanged."""
+    scene = _scene(thickness_ang=replay_thickness_ang(1e4, interpreted=1000.0))
     _clear_grid_cache()
-    reference = pr.simulate(_scene(), numerics=_numerics(bins=None))
+    reference = pr.simulate(scene, numerics=_numerics(bins=None))
     parents = _spill_parents(monkeypatch)
     # The default run cached its grid: same speed-cache key, no grid pass.
-    cached = pr.simulate(_scene(), numerics=_spill_numerics(tmp_path / "s", 0, bins=None))
+    cached = pr.simulate(scene, numerics=_spill_numerics(tmp_path / "s", 0, bins=None))
     assert parents == []
     _clear_grid_cache()
-    held = pr.simulate(_scene(), numerics=_spill_numerics(tmp_path / "s", 1024, bins=None))
+    held = pr.simulate(scene, numerics=_spill_numerics(tmp_path / "s", 1024, bins=None))
     assert parents == []
     _clear_grid_cache()
-    spilled = pr.simulate(_scene(), numerics=_spill_numerics(tmp_path / "s", 0, bins=None))
+    spilled = pr.simulate(scene, numerics=_spill_numerics(tmp_path / "s", 0, bins=None))
     assert parents == [tmp_path / "s"]
     assert list((tmp_path / "s").iterdir()) == []
     want = reference.cxr.incoherent.photon_energy_eV

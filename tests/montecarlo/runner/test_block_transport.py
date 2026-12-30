@@ -45,6 +45,7 @@ from pyrite.montecarlo.transverse import (
     resolved_from_mapping,
     sample_transverse,
 )
+from tests.helpers.runner import spread_replay_case
 
 U64_MASK = (1 << 64) - 1
 GOLDEN = 0x9E3779B97F4A7C15
@@ -366,15 +367,7 @@ def test_runner_blocks_equal_fixed_n_spectra(monkeypatch):
     brem as a prefix population of the one transport."""
     from pyrite.montecarlo.transport import hard_radiative
 
-    sweep = Sweep(
-        material="hopg",
-        thickness_ang=1e4,
-        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
-        tilt_deg=30.0,
-        n_electrons=12,
-        n_electrons_brem=7,
-    )
-    case = build_cases(sweep)[0]
+    case = spread_replay_case(12, 7)
     ref_tp = runner._transport_case(case, transport_core="per-electron")
     ref = runner._spectrum_case(case, ref_tp)
     complete = hard_radiative.complete_hard_radiative_events

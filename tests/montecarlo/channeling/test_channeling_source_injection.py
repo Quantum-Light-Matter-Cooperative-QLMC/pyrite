@@ -9,6 +9,7 @@ import pyrite as pr
 from pyrite import api
 from pyrite.campaign.profiles import case_content_key
 from pyrite.config import FixedSampling, RadiationNumerics
+from pyrite.detectors import PointDetector
 from pyrite.montecarlo.channeling.planar_injection import (
     SOURCE_MODEL,
     conditional_handoffs,
@@ -25,7 +26,7 @@ ZONE = pr.Channeling(
 )
 
 
-def _scene(state=None, *, physics=None, channeling=ZONE, energy_spread_frac=None):
+def _scene(state=None, *, physics=None, channeling=ZONE, energy_spread_frac=None, detector=None):
     return pr.Scene(
         pr.Beam(
             energy_keV=5000.0,
@@ -41,7 +42,7 @@ def _scene(state=None, *, physics=None, channeling=ZONE, energy_spread_frac=None
             tilt_azim_deg=45.0,
             footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
-        pr.Detector(),
+        pr.Detector() if detector is None else detector,
         physics=physics or pr.Physics(radiative_model="uncoupled"),
         channeling=channeling,
     )
@@ -158,8 +159,13 @@ def test_live_and_replayed_channeling_cr_agree_with_quantum_source():
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner.channeling_emission import rescore_channeling_spectrum
 
-    case = api.build_case(_scene(_gaussian(10)), _numerics()).to_dict()
+    # Compare the same source at one direction. Finite acceptance adds a
+    # cone integral to both paths and is covered in test_channeling_replay.
+    scene = _scene(_gaussian(10), detector=PointDetector(observation_angle_deg=90.0))
+    case = api.build_case(scene, _numerics()).to_dict()
     result = runner._transport_case(case)
+    # Require live zone data so we cannot compare two reconstructions.
+    assert "channeling_beam_dir" in result and "channeling" in result["segs"]
     live = runner._spectrum_case(case, result)["spec_channeling"]
     replay = rescore_channeling_spectrum(case, result["E_grid"])
     assert live.shape == (9,)

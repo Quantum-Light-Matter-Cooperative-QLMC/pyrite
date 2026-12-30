@@ -12,6 +12,7 @@ from pyrite.montecarlo.runner.case_tables import (
     _case_elastic_kwargs,
     _case_elastic_table_records,
 )
+from tests.helpers.case_compare import first_case
 
 
 def test_physics_accepts_only_known_elastic_models():
@@ -77,9 +78,8 @@ def test_case_names_both_models_and_defaults_to_elsepa():
 
 def _any_case():
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.sweep import build_cases
 
-    return build_cases(material_sweep("silicon"), 4, 4, atomic_electron_deflection="none")[0]
+    return first_case(material_sweep("silicon"), 4, 4, atomic_electron_deflection="none")
 
 
 def test_elastic_kwargs_are_numpy_ready(monkeypatch):
@@ -99,14 +99,13 @@ def test_every_transport_call_site_names_the_case_elastic_model(monkeypatch, mod
     """Live transport, brem repair and the penetration gate all pass the case model (#293)."""
     from pyrite.campaign import config
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.sweep import build_cases
     from pyrite.montecarlo import runner
 
     monkeypatch.setattr(
         "pyrite.xsgen.elsepa.catalog.resolve_layer_tables",
         lambda composition: (SimpleNamespace(arrays={}, tables=()),),
     )
-    case = build_cases(material_sweep("silicon"), 4, 4, elastic_model=model or "elsepa")[0]
+    case = first_case(material_sweep("silicon"), 4, 4, elastic_model=model or "elsepa")
     if model is None:
         case = dict(case)
         case.pop("elastic_model")
@@ -136,11 +135,10 @@ def test_every_transport_call_site_names_the_case_elastic_model(monkeypatch, mod
 @pytest.mark.parametrize("model", ["mott", "elsepa"])
 def test_live_transport_uses_the_selected_preparation_adapter(monkeypatch, model):
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.sweep import build_cases
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner import case_tables
 
-    case = build_cases(material_sweep("silicon"), 4, 4, elastic_model=model)[0]
+    case = first_case(material_sweep("silicon"), 4, 4, elastic_model=model)
     monkeypatch.setattr(
         "pyrite.xsgen.elsepa.catalog.resolve_layer_tables",
         lambda composition: (SimpleNamespace(arrays={}, tables=()),),

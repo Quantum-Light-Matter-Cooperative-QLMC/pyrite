@@ -40,8 +40,10 @@ import pytest
 CHECK = Path(__file__).resolve().parents[3] / "checks/channeling_gaas_systematic_row.py"
 
 
-@pytest.fixture(scope="module")
-def row():
+@pytest.mark.slow
+def test_systematic_row_same_and_cross_element_ratios(subtests):
+    # One 57-tilt solve for all four ratios. A module fixture can run once
+    # on each xdist worker when the two comparisons land on different workers.
     check = runpy.run_path(str(CHECK))
     xis = check["tilt_grid"](16)
     keys, weights, _ = check["row_weights"](8, 16, 10.0, xis)
@@ -51,26 +53,19 @@ def row():
         chi2, _, curve = check["ratio_chi2"](xis, keys, weights, name, ratios[name], sigma)
         return chi2 / len(ratios[name]), curve
 
-    return xis, chi2_per_point
-
-
-@pytest.mark.slow
-def test_same_element_ratio_shapes_match_measurement(row):
-    xis, chi2 = row
     for name in ("Ga-K/Ga-L", "As-K/As-L"):
-        value, curve = chi2(name)
-        assert value <= 1.5, (name, value)
-        dip = xis[xis < 1.0][curve[xis < 1.0].argmin()]
-        assert 0.55 <= dip <= 0.62, (name, dip)
+        with subtests.test(ratio=name):
+            value, curve = chi2_per_point(name)
+            assert value <= 1.5, (name, value)
+            dip = xis[xis < 1.0][curve[xis < 1.0].argmin()]
+            assert 0.55 <= dip <= 0.62, (name, dip)
 
-
-@pytest.mark.slow
-def test_cross_element_ratio_shapes_record_the_measured_discrepancy(row):
-    _, chi2 = row
+    # Cross-element curves have a measured discrepancy. Keep both pins.
     for name, plane_wave, smeared in (("Ga-K/As-L", 10.79, 2.61), ("Ga-K/As-K", 13.13, 3.18)):
-        assert chi2(name)[0] == pytest.approx(plane_wave, abs=0.5), name
-        best = min(chi2(name, sigma)[0] for sigma in (0.15, 0.18, 0.21, 0.24))
-        assert best == pytest.approx(smeared, abs=0.5), name
+        with subtests.test(ratio=name):
+            assert chi2_per_point(name)[0] == pytest.approx(plane_wave, abs=0.5), name
+            best = min(chi2_per_point(name, sigma)[0] for sigma in (0.15, 0.18, 0.21, 0.24))
+            assert best == pytest.approx(smeared, abs=0.5), name
 
 
 def test_disk_projects_yields_with_correct_variance():

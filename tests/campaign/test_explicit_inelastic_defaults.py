@@ -11,6 +11,7 @@ from pyrite.campaign.profiles import case_content_key, dataset_identity, resolve
 from pyrite.campaign.sweep import build_cases
 from pyrite.config import Physics
 from pyrite.results import Settings
+from tests.helpers.case_compare import first_case
 
 
 @pytest.mark.parametrize("owner", [Physics, Settings])
@@ -76,7 +77,7 @@ def test_unsupported_default_scenes_require_explicit_continuous(material, energy
 
 
 def test_layer_and_groove_admission():
-    base = dict(build_cases(material_sweep("silicon"), 4, 4)[0])
+    base = dict(first_case(material_sweep("silicon"), 4, 4))
     layers = [(0.0, 10.0, base["composition"]), (10.0, 20.0, base["composition"])]
     stacked = {
         **base,

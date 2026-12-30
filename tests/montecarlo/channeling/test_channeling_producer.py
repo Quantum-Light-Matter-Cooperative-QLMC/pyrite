@@ -9,7 +9,7 @@ import pyrite as pr
 from pyrite._spectral_components import cxr_spectrum
 from pyrite.checkpoints import _checkpoint_store
 from pyrite.config import FixedSampling, RadiationNumerics
-from pyrite.detectors import EnergyBins
+from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.montecarlo.channeling.emission import _History
 from pyrite.montecarlo.runner.channeling_emission import source_frame
 from pyrite.results.store import store_result
@@ -120,8 +120,14 @@ def produced():
         numerics=pr.ChannelingNumerics(basis_size=8, bloch_cells=4, step_ang=500.0),
         admission="accept-inaccurate",
     )
+    # Component accounting uses densities along one ray, before acceptance.
     return pr.simulate(
-        beam, target, pr.Detector(), physics=physics, numerics=numerics, channeling=channeling
+        beam,
+        target,
+        PointDetector(observation_angle_deg=90.0),
+        physics=physics,
+        numerics=numerics,
+        channeling=channeling,
     )
 
 

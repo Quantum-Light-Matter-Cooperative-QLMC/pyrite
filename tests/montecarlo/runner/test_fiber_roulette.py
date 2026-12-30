@@ -19,6 +19,7 @@ from pyrite.montecarlo.runner.fiber_emission import fiber_domain
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 from tests.helpers import host_backend_only
+from tests.helpers.runner import replay_reduction
 from tests.montecarlo.runner.test_cone_split_option import (
     ORIENTATION_ROUTES,
     POLICY,
@@ -364,7 +365,7 @@ def test_joint_public_identity_and_provenance():
         ),
     )
     assert len({key(arm) for arm in (base, split, roulette, combined)}) == 4
-    with pytest.warns(ConeSplitLowGainWarning):
+    with pytest.warns(ConeSplitLowGainWarning), replay_reduction():
         record = pr.simulate(scene, numerics=combined, physics=physics).provenance
     assert record["cone_split"]["primaries"] == record.line_roulette["primaries"] == 16
     assert record["cone_split"]["copies"] > 0

@@ -20,7 +20,6 @@ import pickle
 import numpy as np
 import pytest
 
-from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.realization import (
     TransportRealization,
@@ -42,6 +41,7 @@ from pyrite.montecarlo.runner.shard_scoring import (
     shard_scoring_refusal,
 )
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+from tests.helpers.runner import shard_reference_cache, spread_replay_case
 from tests.montecarlo.transport.test_streamed_line_grid import _measured_policy
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
@@ -49,17 +49,14 @@ SCALARS = ("eta", "hit_frac", "n_segments")
 
 
 def _case():
+    """Full depth for the device and bandwidth controls."""
+    return spread_replay_case(13, 7, thickness_ang=1e4)
+
+
+def _replay_case():
     # Spot, spread and bunch: the join redoes both population-wide host steps,
     # which shard scoring skips. Brem is a prefix of the transport.
-    sweep = Sweep(
-        material="hopg",
-        thickness_ang=1e4,
-        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
-        tilt_deg=30.0,
-        n_electrons=13,
-        n_electrons_brem=7,
-    )
-    return build_cases(sweep)[0]
+    return spread_replay_case(13, 7)
 
 
 def _shards(case, size):
@@ -85,10 +82,11 @@ def _assert_within_reordering(got, ref):
 
 
 @pytest.fixture(scope="module")
-def plain():
-    case = _case()
+def plain(tmp_path_factory):
+    case = _replay_case()
     assert shard_scoring_refusal(case) is None
-    return case, run_case_from_shards(case, _shards(case, 13))
+    with shard_reference_cache(tmp_path_factory):
+        return case, run_case_from_shards(case, _shards(case, 13))
 
 
 @pytest.mark.parametrize("size", [5, 4])
@@ -141,7 +139,7 @@ def test_bin_mean_fourier_lines_differ_from_the_join_only_by_their_batches():
     """
     from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 
-    case = {**_case(), "line_quadrature": "bin-mean"}
+    case = {**_replay_case(), "line_quadrature": "bin-mean"}
     with bin_reduction_override("auto"):
         dense_joined = run_case_from_shards(case, _shards(case, 13))
         dense = run_case_shard_scored(case, 4)
@@ -156,7 +154,7 @@ def test_bin_mean_fourier_lines_differ_from_the_join_only_by_their_batches():
 
 def test_measured_policy_grid_is_frozen_from_the_shards():
     """resonance-population bandwidth, resonance-local bin-mean axis (the #1320 shape)."""
-    case = _case()
+    case = _replay_case()
     case = {**case, "line_grid_policy": _measured_policy(case)}
     joined = run_case_from_shards(case, _shards(case, 13))
     got = run_case_shard_scored(case, 4)

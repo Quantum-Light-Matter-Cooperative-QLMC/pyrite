@@ -4,7 +4,6 @@ Validation: reflection-yield-tolerance-selector
 """
 
 from functools import cache
-from os import environ
 
 import numpy as np
 import pytest
@@ -16,12 +15,13 @@ from pyrite.detectors import EnergyBins
 from pyrite.materials.crystal import dominant_reflections
 from pyrite.montecarlo import runner
 from tests.helpers import scaled_rtol
+from tests.helpers.runner import replay_thickness_ang
 
 SELECTION = dict(tolerance=0.3, g_max_invang=16.0, shell_width_invang=2.0)
 
-# Keep the full-depth fixture in compiled CI. The interpreted node reducer
-# visits each trajectory row in Python, so use a thinner slab in that tier.
-_SELECTION_THICKNESS_ANG = 2_000.0 if environ.get("NUMBA_DISABLE_JIT") == "1" else 20_000.0
+# The interpreted reducer visits every row in Python. At 1,000 Å all six
+# histories still span multiple rows and select the same three shells.
+_SELECTION_THICKNESS_ANG = replay_thickness_ang(20_000.0, interpreted=1_000.0)
 
 #: The selected set is scored in reflection chunks (``selection_call_sizes``),
 #: the reference in one call: the same positive per-bin contributions in other

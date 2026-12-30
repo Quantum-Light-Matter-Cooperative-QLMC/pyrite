@@ -15,6 +15,7 @@ from pyrite.campaign.profiles import (
 from pyrite.campaign.sweep import build_cases
 from pyrite.config import Physics
 from pyrite.results import Settings
+from tests.helpers.case_compare import assert_same_case, assert_same_sweep_keys, first_case
 
 CHOICE = "requires an explicit straggling choice"
 
@@ -51,9 +52,9 @@ def test_explicit_continuous_choice_is_honoured(straggling):
     assert physics.straggling is straggling
     resolved = resolve_numerics({"inelastic_model": "continuous", "straggling": straggling})
     assert resolved.effective["straggling"] is straggling
-    case = build_cases(
+    case = first_case(
         material_sweep("sapphire"), 4, 4, inelastic_model="continuous", straggling=straggling
-    )[0]
+    )
     assert case.get("straggling", False) is straggling
 
 
@@ -61,9 +62,10 @@ def test_explicit_off_restores_historical_cases_and_identity():
     sweep = material_sweep("silicon")
     off = build_cases(sweep, 4, 4, straggling=False)
     legacy = build_cases(sweep, 4, 4, inelastic_model="auto")
-    assert [case_content_key(c) for c in off] == [case_content_key(c) for c in legacy]
-    on = build_cases(sweep, 4, 4)
-    assert case_content_key(on[0]) != case_content_key(off[0])
+    assert_same_sweep_keys(zip(off, legacy, strict=True))
+    assert_same_case(first_case(sweep, 4, 4, straggling=False), off[0])
+    on = first_case(sweep, 4, 4)
+    assert case_content_key(on) != case_content_key(off[0])
 
     settings = default_settings()
     default_id = dataset_identity("silicon", settings, sweep)

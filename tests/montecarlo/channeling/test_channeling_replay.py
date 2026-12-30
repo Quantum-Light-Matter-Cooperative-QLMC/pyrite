@@ -65,7 +65,7 @@ def test_case_rescore_matches_live_source_without_transport(channeling_run, monk
     assert np.any(actual > 0)
 
 
-@pytest.mark.parametrize("block_size", [1, 100000])
+@pytest.mark.parametrize("block_size", [pytest.param(None, id="full"), 1, 100000])
 def test_full_and_streamed_artifact_replay_score_cr_once(
     channeling_run, tmp_path, monkeypatch, block_size
 ):
@@ -77,18 +77,21 @@ def test_full_and_streamed_artifact_replay_score_cr_once(
         tmp_path / "channeling.h5", transport["segs"], case=case, spectrum_inputs=inputs
     )
     monkeypatch.setattr(runner, "_transport_case", lambda *_a, **_k: pytest.fail("transported"))
-    full = runner.spectrum_from_artifact(read_trajectory_artifact(path))
-    streamed = runner.stream_spectrum_from_artifact(path, max_segments=block_size)
-    for actual in (full, streamed):
-        np.testing.assert_array_equal(actual["spec_channeling"], live["spec_channeling"])
-        # CR has no block summation error; native estimators may reassociate.
-        for key in ("spec", "spec_characteristic", "brem"):
-            np.testing.assert_allclose(actual[key], live[key], rtol=1e-12, atol=0)
-        np.testing.assert_allclose(
-            cxr_spectrum(actual),
-            actual["spec"] + actual["spec_characteristic"] + live["spec_channeling"],
-            rtol=1e-14,
-        )
+    # Full replay is independent of block size. Score every route once
+    # against the same live finite-aperture spectrum.
+    if block_size is None:
+        actual = runner.spectrum_from_artifact(read_trajectory_artifact(path))
+    else:
+        actual = runner.stream_spectrum_from_artifact(path, max_segments=block_size)
+    np.testing.assert_array_equal(actual["spec_channeling"], live["spec_channeling"])
+    # CR has no block summation error; native estimators may reassociate.
+    for key in ("spec", "spec_characteristic", "brem"):
+        np.testing.assert_allclose(actual[key], live[key], rtol=1e-12, atol=0)
+    np.testing.assert_allclose(
+        cxr_spectrum(actual),
+        actual["spec"] + actual["spec_characteristic"] + live["spec_channeling"],
+        rtol=1e-14,
+    )
 
 
 def test_reline_rescores_target_grid_and_round_trips_once(channeling_run, tmp_path, monkeypatch):

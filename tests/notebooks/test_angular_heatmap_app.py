@@ -9,6 +9,7 @@ import pytest
 
 from pyrite.apps.angular_heatmap import MapConfig, calculate_maps, parse_tilts, tilt_panels
 from pyrite.apps.angular_maps import heatmap_figure, profile_figure
+from tests.helpers.runner import interpreted_cpu
 
 
 def _fake_map(tilt, density):
@@ -135,35 +136,46 @@ def test_default_grid_refinement_and_history_normalization():
     """Default-example grid convergence check, not a general grid certificate."""
     calculate_maps.cache_clear()
     config = MapConfig(tilts_deg=(30.0,))
-    coarse = calculate_maps(config)[0]["pxr-cbs"]
-    fine = calculate_maps(replace(config, angle_points=144, energy_points=2049))[0]["pxr-cbs"]
-    shared = coarse.supported & fine.supported[::2]
+    reduced = replace(config, electrons=32)
+    full = calculate_maps(config)[0]["pxr-cbs"]
+    fewer = calculate_maps(reduced)[0]["pxr-cbs"]
+    assert (full.case["Ne"], fewer.case["Ne"]) == (128, 32)
+    # Per-incident-electron normalization: a 4x history change moves the
+    # plane-integrated yield only by statistics (seed spread ~8% at 128).
+    assert abs(np.nansum(fewer.density) / np.nansum(full.density) - 1) < 0.25
+
+    # Refine the same histories on both grids. Keep the full displayed
+    # example on compiled CPU and devices, the shorter pair on Python.
+    base, coarse = (reduced, fewer) if interpreted_cpu() else (config, full)
+    fine = calculate_maps(replace(base, angle_points=144, energy_points=2049))[0]["pxr-cbs"]
+    assert fine.case["Ne"] == coarse.case["Ne"]
+    for result in (full, fewer, fine):
+        assert result.supported.all()
+        assert np.isfinite(result.density).all() and result.density.max() > 0
+    np.testing.assert_allclose(coarse.angle_deg, fine.angle_deg[::2], rtol=1e-14)
+    np.testing.assert_allclose(coarse.energy_eV, fine.energy_eV[::2], rtol=1e-14)
     # Full-node scoring made shared nodes bit-identical; the default support
     # window (#1191, x_c = 100) evaluates far tails analytically per grid, an
     # O(1/x_c^2) difference at the peak's scale.
     np.testing.assert_allclose(
-        coarse.density[shared],
-        fine.density[::2, ::2][shared],
+        coarse.density,
+        fine.density[::2, ::2],
         rtol=1e-12,
         atol=2e-4 * np.nanmax(coarse.density),
     )
-    a = np.trapezoid(coarse.density[shared], coarse.energy_eV, axis=1)
-    b = np.trapezoid(fine.density[::2][shared], fine.energy_eV, axis=1)
+    a = np.trapezoid(coarse.density, coarse.energy_eV, axis=1)
+    b = np.trapezoid(fine.density[::2], fine.energy_eV, axis=1)
     assert np.sum(abs(a - b)) / np.sum(b) < 0.01
     assert abs(np.nanmax(coarse.density) / np.nanmax(fine.density) - 1) < 0.03
-    # Diagnostic plane-slice quadrature; unsupported grazing points omitted.
+    # Diagnostic plane-slice quadrature for the finite default footprint.
     q = []
     for result in (coarse, fine):
         q.append(
-            np.trapezoid(np.nan_to_num(result.density), result.energy_eV, axis=1).sum()
+            np.trapezoid(result.density, result.energy_eV, axis=1).sum()
             * 360
             / len(result.angle_deg)
         )
     assert abs(q[0] / q[1] - 1) < 0.02
-    # Per-incident-electron normalization: a 4x history change moves the
-    # plane-integrated yield only by statistics (seed spread ~8% at 128).
-    fewer = calculate_maps(replace(config, electrons=32))[0]["pxr-cbs"]
-    assert abs(np.nansum(fewer.density) / np.nansum(coarse.density) - 1) < 0.25
 
 
 @pytest.mark.slow

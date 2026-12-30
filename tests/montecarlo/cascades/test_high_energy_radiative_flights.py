@@ -14,6 +14,7 @@ from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
 from pyrite.montecarlo.transport.radiative_moments import MomentPolicy
 from pyrite.validation.high_energy_radiative import prepare_electron_layer
 from tests.helpers.bremslib import synthetic_bremslib_arrays
+from tests.helpers.runner import interpreted_cpu
 
 try:  # pragma: no cover - depends on the machine
     import cupy
@@ -84,8 +85,13 @@ def test_flight_selects_bank_and_keeps_the_radiative_clock(banks, core, energy_k
     from pyrite.montecarlo.transport.kinematics import _stream_uniform_scalar
 
     policy = MomentPolicy(held_out_count=101) if mode == "table" else None
-    result = _run(banks, core, energy_keV, radiative_moments=mode, _radiative_moment_policy=policy)
     tables, layer, source, radiation_length = banks
+    if mode == "table" and core != "cuda" and interpreted_cpu():
+        # Electrons only lose energy. Prepare moments up to the largest launch
+        # energy, keeping the original source knots and both 100 MeV limits.
+        layer = replace(layer, maximum_eV=105e6)
+        banks = tables, layer, source, radiation_length
+    result = _run(banks, core, energy_keV, radiative_moments=mode, _radiative_moment_policy=policy)
     start, end = result["E_start_keV"], result["E_end_keV"]
     kinds = result["event_kind"]
     hard = np.flatnonzero(result["hard_radiative_k_eV"] > 0)
