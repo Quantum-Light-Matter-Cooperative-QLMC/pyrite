@@ -200,12 +200,12 @@ unchanged. Sweep and optimization paths `beam.repetition_rate` and
 | --- | --- | --- |
 | `capture_beam_metrics` | Beam diagnostics, advanced-stable | Reads a bounded deterministic prefix of stored initial particles (including missed entries); returns beam metrics plus sampled/available counts. Metric field units follow `BeamMetrics`; invalid prefix limits or missing artifact data raise. No new transport. |
 
-The historical generated reference remains available:
+The original campaign import and {py:func}`pyrite.beams.capture_beam_metrics`
+refer to the same function.
 
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary
-   :template: autosummary/public-alias.rst
    :nosignatures:
 
    pyrite.campaign.beam_metrics.capture_beam_metrics

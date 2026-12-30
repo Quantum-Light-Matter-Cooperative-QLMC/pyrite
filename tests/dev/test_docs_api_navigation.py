@@ -22,6 +22,8 @@ def test_api_object_page_ownership_and_navigation():
             if ".. autosummary::" not in block:
                 continue
             assert ":toctree: ../../_autosummary" in block
+            if "pyrite.campaign.beam_metrics.capture_beam_metrics" in block:
+                assert "autosummary/public-alias.rst" not in block  # Uses autoclass.
             for obj in re.findall(r"^\s{3}(pyrite\.[A-Za-z_][\w.]*)$", block, re.MULTILINE):
                 assert obj not in owners, (obj, owners.get(obj), page.name)
                 owners[obj] = page.name
@@ -154,7 +156,13 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
             (
                 "pyrite.Beam",
                 "pyrite.beams.TransverseSpot",
+                "pyrite.beams.capture_beam_metrics",
+                "pyrite.campaign.beam_metrics.capture_beam_metrics",
+                "pyrite.tools.atomic_form_factor",
+                "pyrite.materials.atomic.atomic_form_factor",
                 "pyrite.simulate",
+                "pyrite.quantum.Channeling",
+                "pyrite.quantum.unravel_fiber_outgoing",
                 "pyrite.detectors.timepix_response.get_response",
                 "pyrite.detectors.eaglexo_response.get_response",
             ),
@@ -166,7 +174,13 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
         "API navigation\n==============\n",
         "Canonical cross references: :py:class:`pyrite.Beam`, "
         ":py:class:`pyrite.beams.TransverseSpot`, "
+        ":py:func:`pyrite.beams.capture_beam_metrics`, "
+        ":py:func:`pyrite.campaign.beam_metrics.capture_beam_metrics`, "
+        ":py:func:`pyrite.tools.atomic_form_factor`, "
+        ":py:func:`pyrite.materials.atomic.atomic_form_factor`, "
         ":py:func:`pyrite.simulate`, "
+        ":py:class:`pyrite.quantum.Channeling`, "
+        ":py:func:`pyrite.quantum.unravel_fiber_outgoing`, "
         ":py:func:`pyrite.detectors.timepix_response.get_response`, "
         ":py:func:`pyrite.detectors.eaglexo_response.get_response`, "
         ":py:class:`pyrite.detectors.Timepix3Response`, "
@@ -188,6 +202,7 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
     )
     assert result.returncode == 0, result.stdout
     index = BeautifulSoup((output / "index.html").read_text(), "html.parser")
+    titles = set()
     for _, names in groups:
         for name in names:
             path = f"generated/{name}.html"
@@ -195,13 +210,32 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
             assert index.find("a", href=f"{path}#{name}"), name
             page = BeautifulSoup((output / path).read_text(), "html.parser")
             title = name.rsplit(".", 1)[-1]
+            if title in {"capture_beam_metrics", "atomic_form_factor"}:
+                assert page.select_one("dl.py.function")
+                assert page.find(id=title.replace("_", "-"))
+            if name.startswith("pyrite.tools."):
+                title = f"tools.{title}"
+            if name == "pyrite.campaign.beam_metrics.capture_beam_metrics":
+                title = "capture_beam_metrics (campaign)"
+                preferred = "pyrite.beams.capture_beam_metrics"
+                assert page.find("a", href=f"{preferred}.html#{preferred}")
             if title == "get_response":
                 detector = "Timepix" if ".timepix_response." in name else "Eagle XO"
                 title = f"get_response ({detector})"
+            if name == "pyrite.quantum.Channeling":
+                title = "Channeling (configuration)"
+                assert page.find(id="channeling")
             assert page.h1.get_text().rstrip("¶#") == title
+            assert title not in titles
+            titles.add(title)
             assert page.find(id=name.lower().replace(".", "-").replace("_", "-"))
             assert page.find(id=name), name
-            assert f"Canonical import: {name}." in page.get_text()
+            kind = "Supported" if name.startswith("pyrite.campaign.") else "Canonical"
+            assert f"{kind} import: {name}." in page.get_text()
+            if name == "pyrite.quantum.unravel_fiber_outgoing":
+                # Dollar delimiters silently pass through reST docstrings.
+                assert page.select_one("span.math") and page.select_one("div.math")
+                assert "$" not in page.select_one("dl.py").get_text()
 
     # The same implementation module exports objects in two public namespaces.
     # The [docs] link must return to the exact class or method, in either order.

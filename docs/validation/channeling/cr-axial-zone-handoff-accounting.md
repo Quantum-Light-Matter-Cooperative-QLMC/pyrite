@@ -1,4 +1,17 @@
-# Finite-transfer coherent TDS gain: scoped independent verification
+---
+myst:
+  heading_anchors: 4
+---
+
+# Axial zone handoff accounting
+
+For the current status, see the
+[claim in the channeling ledger](../ledger-channeling.md#cr-axial-zone-handoff-accounting).
+Jump to the [full review](#full-claim-verification-2026-10-22) or the
+[fresh-context verification](#fresh-context-verification-2026-11-05).
+The six earlier reviews each cover part of the calculation.
+
+## Finite-transfer coherent TDS gain: scoped independent verification
 
 Validation: `cr-axial-zone-handoff-accounting`.
 
@@ -7,7 +20,7 @@ The overall physical entrance-zone handoff claim remains **unverified**.
 The verifier derived the following expression from the cited source, signature
 and docstring before inspecting the implementation or research derivation.
 
-## Independent derivation
+### Independent derivation
 
 [Castin, Dalibard and Mølmer, arXiv:0805.4002](https://arxiv.org/html/0805.4002),
 Eq. (2), gives a gain as a sum of jump sandwiches; Eq. (8) identifies its
@@ -54,7 +67,7 @@ transfer covariance would generally change the gain. The incident matrix
 is not normalized: multiplying it by any nonnegative weight multiplies
 the gain by that weight. Independent strings add their separate gains.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 Units pass: $s|\mathbf{k}|^2$ and $a_q$ are dimensionless; $G$ has inverse-length
 units solely from $\lambda$. The covariance is a Gram matrix of centered
@@ -70,7 +83,7 @@ isotropic Gaussian covariance; the sign and conjugation of source phases
 are material. Integer orders and Cartesian wavevectors must describe the
 same reciprocal basis.
 
-## Exact implementation comparison
+### Exact implementation comparison
 
 Inspected the body only after recording the derivation above.
 `q2` and `difference2` produce exactly the two squared norms in $K$.
@@ -84,7 +97,7 @@ The research note's coherent finite-transfer section gives the same formula,
 absorbing $\lambda a_q a_r^*$ into its definition of $K$.
 No divergent factor, sign, exponent or index convention was found.
 
-## Numeric evidence (2026-10-18)
+### Numeric evidence (2026-10-18)
 
 An independent 28-by-28 Gauss–Hermite integration formed the displacement
 jump matrices directly and averaged their sandwiches, without using the
@@ -112,7 +125,7 @@ separate 16-by-16 Gaussian quadrature, coherent interference, plane-wave
 rate reduction and zero-limit checks. All eight `tests/dev/test_docs.py`
 checks passed.
 
-## Verdict and limitations
+### Verdict and limitations
 
 **Scoped algebra verdict: rederived. Overall ledger claim: unverified.**
 The finite supplied transfer polynomial gives a positive coherent gain with
@@ -132,7 +145,7 @@ retain `Status: unverified`; add this write-up as scoped independent
 finite-transfer algebra evidence and retain all outstanding physical checks.
 Only a human can grant sign-off.
 
-# Continuum independent-atom window split: scoped verification (2026-10-18)
+## Continuum independent-atom window split: scoped verification (2026-10-18)
 
 This section covers only
 `checks/axial_escape_accounting.py::continuum_tds_window_split` and the way
@@ -144,7 +157,7 @@ The verifier derived the expressions below from the TDS jump definition in the
 before reading the function body or the research-note section "Cutoff-free
 continuum window split". Only the signature and docstring were read first.
 
-## Independent derivation
+### Independent derivation
 
 From the module docstring, an atom at $\mathbf R$ with displacement
 $\mathbf u\sim\mathcal N(0,a^2 I)$ adds the real phase
@@ -239,7 +252,7 @@ centres, so this sum is the midpoint rule of the continuum box integral. The
 statement also holds for coherent inputs, because the outputs
 $\mathbf p_i+\mathbf q$ share one lattice.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 | Check | Result |
 | --- | --- |
@@ -251,7 +264,7 @@ $\mathbf p_i+\mathbf q$ share one lattice.
 | Sign of $t$ | enters only as $t_it_j$, so it is immaterial. The sign of the $\mathbf R$ phase is material for coherences. Pass. |
 | Hermiticity | $g$ is real for Hermitian $\rho$. Pass. |
 
-## Implementation comparison
+### Implementation comparison
 
 The body was inspected only after the derivation above. `mixed` is
 $\rho_{ij}e^{i(\mathbf p_i-\mathbf p_j)\cdot\mathbf R}$, built as
@@ -274,7 +287,7 @@ quantity. The note's Gaussian-test $D$ was rechecked:
 $g^2e^{-bG^2/2}[e^{-a^2G^2/2}\pi/(2b)-e^{-a^2G^2/4}\pi/(2b+a^2)]$.
 No divergent factor, sign, exponent or convention was found.
 
-## Independent numeric evidence (2026-10-18)
+### Independent numeric evidence (2026-10-18)
 
 The case is Si [001] at 5 MeV, from `axial_profile` and `axial_dissipator`,
 with one string. Its parameters are $a^2=6.1003\times10^{-3}$ Å$^2$,
@@ -328,7 +341,7 @@ Out-of-scope aside: the `_tds_transform` docstring labels its result
 eV² Å⁴. The numerics are unaffected, and that docstring belongs to
 `cr-lindblad-jump-operators`.
 
-## Verdict and limitations
+### Verdict and limitations
 
 **Scoped verdict for `continuum_tds_window_split`: rederived. Overall ledger
 claim: unverified.**
@@ -352,7 +365,7 @@ Suggested ledger edit: keep `Status: unverified`, and cite this section as
 scoped fresh-context evidence for the continuum split. Only a human can grant
 sign-off.
 
-# Energy-projector return-flux study: scoped verification (2026-10-18)
+## Energy-projector return-flux study: scoped verification (2026-10-18)
 
 Scope: `checks/axial_matching_study.py::{periodic_tds_rates,vectors_loss,retained_populations,report}`
 and the research-note section "Energy-defined retained projector and return
@@ -361,7 +374,7 @@ flux". The derivation below was written from the TDS jump definition in the
 Eq. (2), and the secular (Pauli) limit. Only the docstrings and signatures were
 read before it. The overall claim stays `unverified`.
 
-## Independent derivation
+### Independent derivation
 
 **Periodic string phase.** One string sits at $\mathbf R$ in a cell of area
 $A$, with reciprocal orders $\mathbf G_n=(n_xg_x,n_yg_y)$. Every image carries
@@ -452,7 +465,7 @@ $$
 Closure is therefore exact for any rates. Each cumulative absorbed weight is a
 linear functional of $\int_0^zn_P\,dz'$.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 | Filter | Result |
 | --- | --- |
@@ -463,7 +476,7 @@ linear functional of $\int_0^zn_P\,dz'$.
 | Sign of the $\mathbf R$ phase | Material for $W$ at an off-centre string with non-symmetric states. Checked numerically below. |
 | Flux closure | Algebraically exact (above). Pass. |
 
-## Implementation comparison
+### Implementation comparison
 
 The bodies were read after the derivation.
 
@@ -491,7 +504,7 @@ The bodies were read after the derivation.
 No divergent factor, sign, exponent, index or convention was found in the four
 functions.
 
-## Independent numeric evidence (2026-10-18)
+### Independent numeric evidence (2026-10-18)
 
 The scratch script is not committed. Its inputs:
 
@@ -550,7 +563,7 @@ Si [001] at 5 MeV, $\pm10$ orders (441 states), $\hbar v=1964.77$ eV Å:
 - **Tests.** The project runner passed all 6 tests in
   `tests/montecarlo/quantum/test_channeling_axial_matching_study.py`.
 
-## Characterisation discrepancies
+### Characterisation discrepancies
 
 1. **"Saddle" means the cell maximum.** The note says "An absorbing boundary
    at the saddle energy … loses 11%" and calls the 8.71/8.74 eV pair "just above
@@ -582,7 +595,7 @@ The caveats (secular approximation, TDS only, a single periodic string per cell
 at the Γ point, zero-tilt entrance) are stated. Bloch-$\mathbf k$ and supercell
 convergence are named as open.
 
-## Verdict and limitations
+### Verdict and limitations
 
 **Scoped verdict for `periodic_tds_rates`, `vectors_loss`,
 `retained_populations` and `report` arithmetic: rederived. Research-note and
@@ -604,7 +617,7 @@ Suggested ledger edit: keep `Status: unverified`. In Notes, replace "saddle"
 with "cell-maximum ($U_{\max}$)" and cite this section as scoped fresh-context
 evidence. Only a human can grant sign-off.
 
-# Bloch-block TDS rates: scoped verification (2026-10-18)
+## Bloch-block TDS rates: scoped verification (2026-10-18)
 
 Scope: `checks/axial_matching_study.py::{bloch_tds_rates,_kraus_rates,_kraus,bloch_report}`
 and the research-note paragraphs "Bloch-$\mathbf k$ sampling" and "Provisional
@@ -614,7 +627,7 @@ arXiv:0805.4002 Eq. (2). Only the docstrings and signatures were read before it.
 The Γ-point functions were reviewed in the previous section. The overall claim
 stays `unverified`.
 
-## Independent derivation
+### Independent derivation
 
 **Supercell and jumps.** Take a $c\times c$ supercell of area $S=c^2A$, periodic
 with the supercell lattice. Its strings sit at $\mathbf R_j=\mathbf R+\mathbf t_j$,
@@ -697,7 +710,7 @@ the ensemble, so the Pauli model only has to treat degeneracies within one
 block. Completeness over all blocks gives
 $\sum_{\boldsymbol\kappa'b}W_{\boldsymbol\kappa'b,\boldsymbol\kappa a}=\Gamma_{\boldsymbol\kappa a}$.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 | Filter | Result |
 | --- | --- |
@@ -707,7 +720,7 @@ $\sum_{\boldsymbol\kappa'b}W_{\boldsymbol\kappa'b,\boldsymbol\kappa a}=\Gamma_{\
 | Zero limits | $a=0$ or $\lambda=0$ gives zero. Pass. |
 | Shift sign | $\mathbf q=\boldsymbol\kappa'-\boldsymbol\kappa+\ldots$ is final minus initial. It is material for $c\ge2$. Tested numerically below. |
 
-## Implementation comparison
+### Implementation comparison
 
 The bodies were read after the derivation.
 
@@ -750,7 +763,7 @@ The bodies were read after the derivation.
 No divergent factor, sign, area, index offset or cache convention was found in
 the four functions.
 
-## Independent numeric evidence (2026-10-18)
+### Independent numeric evidence (2026-10-18)
 
 **Real-space supercell.** The scratch script is not committed and does not call
 `periodic_tds_rates`, `_kraus` or `vectors_loss` for the reference. Its inputs:
@@ -815,7 +828,7 @@ puts the 1% crossing at 1.56 µm and 2.55 µm. Linear interpolation gives 1.44
 and 2.43 µm. With the $c=3$ factor of about 1.35, the crossings are 1.44 and
 2.37 µm. "About 1–2 µm" and "about 2–3 µm" follow from either factor.
 
-## Characterisation discrepancies
+### Characterisation discrepancies
 
 1. **"The Bloch dimension converges by $c\approx3$" is overstated.** At
    $\pm6$ and $3\times10^5$ Å, the $c=1\to2$ step is +0.68 points and the
@@ -844,7 +857,7 @@ and 2.43 µm. With the $c=3$ factor of about 1.35, the crossings are 1.44 and
    and $c$ persists". The $\pm8\to\pm10$ step at $3\times10^4$ Å is still +27%
    relative.
 
-## Minor implementation observation (not a rate error)
+### Minor implementation observation (not a rate error)
 
 `bloch_report` samples $\boldsymbol\kappa\in[0,\mathbf g)$ unfolded, so the
 order window $\lvert n\rvert\le M$ is centred on $\boldsymbol\kappa$, not on
@@ -859,7 +872,7 @@ sample, and it probably contributes to the shifted 93.6 eV cut. Folding
 $\boldsymbol\kappa$ into $(-\mathbf g/2,\mathbf g/2]$ would make the truncation
 symmetric. This is a recommendation; the code was not changed.
 
-## Verdict and limitations
+### Verdict and limitations
 
 **Scoped verdict for `bloch_tds_rates`, `_kraus_rates`, `_kraus` and
 `bloch_report` arithmetic: rederived. Research-note wording: discrepancy
@@ -879,7 +892,7 @@ as the scoped fresh-context review of the Bloch-block functions (`rederived`),
 and record the research-note wording corrections. Only a human can grant
 sign-off.
 
-# MCWF return-flux comparison: scoped verification (2026-10-18)
+## MCWF return-flux comparison: scoped verification (2026-10-18)
 
 Scope: the `jump_hook` argument of `AxialMCWF.run`
 (`src/pyrite/montecarlo/channeling/axial_mcwf.py`), and `GridProjector`,
@@ -887,7 +900,7 @@ Scope: the `jump_hook` argument of `AxialMCWF.run`
 Fresh context; the derivation below was written from the research note and
 the ledger rows before the diff bodies were compared.
 
-## Independent derivation
+### Independent derivation
 
 **Grid Hamiltonian.** The split-step propagates
 $\psi=e^{i\mathbf k_t\cdot\mathbf r}\phi$ with
@@ -924,7 +937,7 @@ is $p_0\cdot\{\text{trajectories from }P\phi_0/\sqrt{p_0}\}+(1-p_0)\cdot0$.
 $P(U_{\max})\le P(E_m)$, so the model and reference bound weights coincide at
 $z=0$ and the deficit starts at zero.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 Units: $\hbar^2/2m$ in eV Å$^2$ divided by $\gamma$, $k$ in Å$^{-1}$, so $T$ is
 in eV; the tilt passed to the hook is $\mathbf k_t$ in Å$^{-1}$
@@ -932,7 +945,7 @@ in eV; the tilt passed to the hook is $\mathbf k_t$ in Å$^{-1}$
 hook; cut below it absorbs at entry. Sign: absorption can only lower the
 ensemble bound weight. All pass.
 
-## Implementation comparison
+### Implementation comparison
 
 - `_half_kinetic` uses `HBAR2_2M_EV_ANG2 / self.gamma * (kx**2 + ky**2)` with
   `kx = grid.kx + tilt`; `_setup` passes the same scale and `grid.kx`. Match.
@@ -948,7 +961,7 @@ ensemble bound weight. All pass.
   independent of the MCWF keys. Entry is projected deterministically and
   `_job` scales by `p0` from the same zero tilt that `run` uses by default.
 
-## Independent numeric evidence (2026-10-18)
+### Independent numeric evidence (2026-10-18)
 
 Default grid ($2\times2$ cells, $64^2$, TDS-only absorptive part): Γ-point gaps
 at the three cuts 7.97, 94.93, 178.07 eV are 1.49, 3.73, 2.26 eV, and
@@ -962,7 +975,7 @@ a gap and $\epsilon$ is not small. One $64^2$ block set costs about 3 s and
 67 MB of eigenvectors. Focused tests pass (3 + 3), and `--smoke` runs in about
 7 s with zero entry deficit.
 
-## Discrepancies and recommendations
+### Discrepancies and recommendations
 
 1. **Caveat incomplete for electronic jumps.** Electronic kicks give each
    electron a generic tilt. The cuts sit in gaps only at Γ, so for runs with
@@ -990,7 +1003,7 @@ a gap and $\epsilon$ is not small. One $64^2$ block set costs about 3 s and
    ordering, Born-rule frequencies, stream disjointness, and the $p_0$
    scaling.
 
-## Verdict and limitations
+### Verdict and limitations
 
 **Scoped verdict: `jump_hook` mechanics and `GridProjector` algebra
 rederived. The research-note caveat is a discrepancy (item 1); items 2 and 3
@@ -1000,7 +1013,7 @@ ledger edit: keep `Status: unverified`. Cite this section as the scoped
 review, and record items 1, 3 and 4 in the note. Only a human can grant
 sign-off.
 
-### Follow-up applied (2026-10-18)
+#### Follow-up applied (2026-10-18)
 
 The review findings were addressed in `checks/axial_mcwf_return_flux.py`.
 `GridProjector.gap_cut` places the cut at each tilt in the widest level gap
@@ -1015,7 +1028,7 @@ choice, and the pooled estimator. `AxialMCWFResult` docstrings now name
 `absorbed`. The hook combined with electronic jumps is still untested here
 because SBETHE data is not installed.
 
-# Coherently projected no-jump reference: scoped verification (2026-10-22)
+## Coherently projected no-jump reference: scoped verification (2026-10-22)
 
 Scope: the opt-in `--projected-no-jump` research reference only.
 `src/pyrite/montecarlo/channeling/axial_projection.py::{SpectralNoJump,run_spectral_mcwf}`
@@ -1028,7 +1041,7 @@ or earlier section of this file was read. The overall
 `cr-axial-zone-handoff-accounting` claim stays `unverified`. A projected
 reference is not a physical escape model.
 
-## Independent derivation
+### Independent derivation
 
 **Source equations.** The Lindblad master equation (Eq. 2) is
 
@@ -1154,7 +1167,7 @@ incident weight $\|P\phi_0\|^2$ multiplies the retained branch's observables
 externally, and $\|F\phi_0\|^2$ is the entry sink weight. A mixture needs
 one such weight per component.
 
-## Cheap filters before implementation inspection
+### Cheap filters before implementation inspection
 
 | Filter | Expectation | Result |
 |---|---|---|
@@ -1168,7 +1181,7 @@ one such weight per component.
 | $P/F$ completeness | retained + sink $=1$ for each post-jump measurement | pass |
 | Compressed vs projected step | they differ at $O(\Delta z^2)$ by $PWFWP/(2\hbar^2v_z^2)$ and are equal when $[P,W]=0$ | pass (claim consistent) |
 
-## Implementation comparison
+### Implementation comparison
 
 Read after the sections above were written. Source checkpoint `c621a04e`.
 
@@ -1202,7 +1215,7 @@ matrix of pointwise multiplication plus the native split-step kinetic term
 $\tilde U$ and $\tilde W$ vanish off multiples of the cell count. The
 constructor enforces this for $W$ by its periodicity check.
 
-## Independent numeric evidence (2026-10-22)
+### Independent numeric evidence (2026-10-22)
 
 The oracle is `/tmp/validation-oracle/oracle.py`,
 a scratch file that is not committed. It uses an $8\times8$ grid with
@@ -1266,7 +1279,7 @@ pass in 0.82 s. `checks/axial_mcwf_return_flux.py --smoke --projected-no-jump`
 completes in 6 s and emits `spectral_comparison`
 (`finite-grid-spectral-expm-v1`).
 
-## Verdict and limitations
+### Verdict and limitations
 
 Scoped verdict for the coherently projected no-jump reference: **`rederived`**.
 The compressed generator, the sign of $-iW$, the
@@ -1300,7 +1313,7 @@ Limitations, none of which is a discrepancy in the scoped algebra:
    instrument, depth budget or stopping/frame mapping. Human sign-off remains
    in #277.
 
-# Full-claim verification (2026-10-22)
+## Full-claim verification (2026-10-22)
 
 Fresh-context review of the whole `cr-axial-zone-handoff-accounting` Claim.
 Inputs read before this section was written: the ledger row, the research
@@ -1310,9 +1323,9 @@ Lindblad structure of {cite:t}`castin2008`, Eqs. (2), (4), (8). No earlier
 section of this write-up and no implementation body was read before the
 derivation below was written.
 
-## Independent derivation
+### Independent derivation
 
-### Setting and units
+#### Setting and units
 
 Transverse Hilbert space $\mathcal H$, axial depth $z$ (Å). A Lindblad
 generator per unit depth has jump operators $J_m$ with units
@@ -1336,7 +1349,7 @@ Let $P$, $F$, $O$ be mutually orthogonal projectors with $P+F+O=I$: retained,
 represented outgoing, and numerically unresolved. ($R=P+F$ is the represented
 space.)
 
-### Positivity
+#### Positivity
 
 For any operator $X$ and projector $Q=Q^\dagger=Q^2$,
 
@@ -1356,7 +1369,7 @@ is positive semidefinite, with units Å$^{-1}$. They are separately defined
 operators; "distinct" means distinct definitions, not that they cannot vanish
 or coincide.
 
-### Closure
+#### Closure
 
 Insert $I=P+F+O$ between $J_m^\dagger$ and $J_m$. The insertion is linear, so
 no cross terms arise:
@@ -1389,7 +1402,7 @@ the trace. Two consequences matter for the Claim's wording:
    outgoing blocks; dropping them is a modelling choice (a projective
    measurement at the boundary), not a consequence of the identity.
 
-### TDS realization and the production diagonal
+#### TDS realization and the production diagonal
 
 For a multiplicative (displacement-type) jump family whose second moment is a
 covariance kernel $C(\mathbf r,\mathbf r')$ — the TDS form of
@@ -1407,7 +1420,7 @@ If the represented part used a truncated kernel $C_{\rm cut}$ while the total
 used the full diagonal, the difference need not be nonnegative; positivity of
 $\Gamma_O$ is guaranteed only as a projected operator product of one $\sigma$.
 
-### Cheap-filter limits
+#### Cheap-filter limits
 
 | Limit | Result |
 |---|---|
@@ -1417,7 +1430,7 @@ $\Gamma_O$ is guaranteed only as a projected operator product of one $\sigma$.
 | Jumps diagonal in a $P$-commuting basis | $\Gamma_F=\Gamma_O=0$; pure recapture (dephasing). |
 | Units | $J$: Å$^{-1/2}$; all effects and $w$: Å$^{-1}$. |
 
-### A loss effect does not identify an outgoing direction law
+#### A loss effect does not identify an outgoing direction law
 
 General statement: $\Gamma$ is unchanged by (i) unitary mixing
 $J_m'=\sum_nU_{mn}J_n$, which also leaves the whole Lindbladian unchanged, and
@@ -1456,7 +1469,7 @@ $d\Phi=\operatorname{tr}[M(d\xi)\sigma_F]\,dz\ge0$ with total
 $\operatorname{tr}\sigma_F=\operatorname{tr}\rho\Gamma_F$. This agrees with the
 research note's statement and counterexample.
 
-### What a Fourier-window plane-wave diagnostic can and cannot test
+#### What a Fourier-window plane-wave diagnostic can and cannot test
 
 Take $F_W=\sum_{\mathbf k\in W}|\mathbf k\rangle\langle\mathbf k|$, a
 momentum-diagonal window projector, and window weights
@@ -1492,14 +1505,14 @@ return flux, joint continuity, matching-surface convergence, omitted
 return-flux bound) belong to the physical handoff, not to this accounting
 identity.
 
-## Open item (a): the `--loss-coupling` diagnostic
+### Open item (a): the `--loss-coupling` diagnostic
 
 Read after the derivation above: `GridProjector.cross_cut_loss`,
 `MatchingDiagnostics`, `projective_hook` and `_setup`/`_job` in
 `checks/axial_mcwf_return_flux.py`, and the matching tests in
 `tests/montecarlo/quantum/test_channeling_axial_mcwf_return_flux.py`.
 
-### What should be computed
+#### What should be computed
 
 The production no-jump generator is $H_{\rm eff}=H-iW$ with
 $W=\tfrac12\hbar v\,\Gamma$ in eV. Here $\Gamma$ is multiplication by the
@@ -1521,7 +1534,7 @@ diagonal in the same order-residue blocks as $H$, so
 $\|FWP\|_2=\max_{\rm blocks}\|F_bW_bP_b\|_2$. The separation, by contrast, is
 global across all blocks.
 
-### Implementation comparison
+#### Implementation comparison
 
 | Item | Derivation | `cross_cut_loss` |
 |---|---|---|
@@ -1536,7 +1549,7 @@ No factor, sign or convention differs. The histograms are filled before the
 projective draw and use no random numbers. They are weighted by hook events
 (entry plus each post-jump call), not by depth or by electron.
 
-### Independent dense oracle
+#### Independent dense oracle
 
 The oracle script
 (`/tmp/validation-oracle/oracle_losscoupling.py`)
@@ -1557,7 +1570,7 @@ for the eigen-subspace rotation. The existing test
 independent route (a real-space dense matrix from FFT kinetic plus pointwise
 terms). All 50 tests in the four relevant modules pass.
 
-### Finding: the production $W$ is not the full TDS diagonal
+#### Finding: the production $W$ is not the full TDS diagonal
 
 `absorptive_eV` uses `total_rate` $=C_{\rm grid}+\max(C-C_{\rm grid},0)+C_{\rm el}
 =\max(C,C_{\rm grid})+C_{\rm el}$, as recorded in
@@ -1580,7 +1593,7 @@ proxy for the claim's $O$ weight, not the claim's $O$ weight.
 reduction and RNG neutrality all agree. As the code docstring states, the
 ratio is neither a leakage bound nor a photon-error bound.
 
-## Implementation agreement with the accounting
+### Implementation agreement with the accounting
 
 Read after the derivation: the verdict sections of the six earlier scoped
 reviews above; `plane_wave_escape_rates` and `report` in
@@ -1619,7 +1632,7 @@ the finding above). Coherences $P\sigma F$ are dropped by projective
 measurement, which is a declared modelling choice. No sign, factor or
 convention diverges.
 
-## Adjudication
+### Adjudication
 
 The Claim contains three sentences:
 
@@ -1692,11 +1705,11 @@ Suggested ledger change (the task owner applies it; never `signed-off`):
   instrumentation, and the clamp magnitude on the $2\times2$-cell $32^2$ grid
   (1.33% mean, up to 98% pointwise). Human sign-off remains in #277.
 
-## Fresh-context verification (2026-11-05)
+### Fresh-context verification (2026-11-05)
 
 Scope: the row's research accounting claim. This derivation was written from the ledger row before opening any implementation body or test body under this review.
 
-### Independent derivation
+#### Independent derivation
 
 Let $P,F,O$ be orthogonal projectors with $P+F+O=I$ on the represented space. For Lindblad operators $J_m$ (Castin, Dalibard and Mølmer) the total jump rate is $\Gamma[\rho]={\rm Tr}\,\rho\sum_mJ_m^\dagger J_m$. For $Q\in\{P,F,O\}$ define $E_Q=\sum_mJ_m^\dagger QJ_m$.
 
@@ -1718,7 +1731,7 @@ Only for $\rho=P\rho P$, $[H,P]=0$ and fixed $P$ does this reduce to $-{\rm Tr}\
 
 **Scope consequence.** All of the above is algebra on supplied projectors. It holds for any choice of $P,F,O$, so it cannot establish that a given choice is a physical matching surface. An anchored status can only cover the accounting identities and their numerical realization.
 
-### Implementation and anchor comparison
+#### Implementation and anchor comparison
 
 Everything below was added after opening the implementation, at commit `1c1e001cd`.
 
@@ -1739,7 +1752,7 @@ Everything below was added after opening the implementation, at commit `1c1e001c
 
 `checks/axial_escape_accounting.py` runs and reproduces the row's counterexample. For Si [001] at 5 MeV the total is $6.0783\times10^{-5}$ Å$^{-1}$ at all four incident orders, while the window escape ranges from $5.13\times10^{-6}$ to $4.15\times10^{-5}$ Å$^{-1}$.
 
-### Anchor evaluation
+#### Anchor evaluation
 
 `test_channeling_axial_escape_accounting.py` and `test_channeling_axial_matching_study.py` give 25 passed locally. CI status was not observed in this review. All the behaviours the Anchor field describes exist, and their references are independent of the routine under test: exact hand rates, direct Gaussian quadrature, closed-form Gaussian integrals, a direct lattice sum, an analytic two-state solution and an explicit $2\times2$ supercell.
 
@@ -1758,7 +1771,7 @@ Ten mutated versions of the check code all failed:
 | loss harmonic without damping | `test_total_loss_matches_direct_variance_harmonics` |
 | wrong area normalization | three tests |
 
-### Findings
+#### Findings
 
 **High and Medium:** none for the stated scope.
 
@@ -1772,6 +1785,6 @@ Ten mutated versions of the check code all failed:
 
 **Scope.** The row does not claim a physical matching surface: the Claim and Anchor fields exclude it, both test docstrings disclaim escape or dechanneling physics, and `cr-axial-zone-handoff-physical` owns the instrument.
 
-### Verdict
+#### Verdict
 
 `rederived`. Advancing to `anchored` is justified for the stated research accounting scope, once the listed anchors are green in CI. This covers the identities and their check-code realization only. Status is left for the task owner; human sign-off stays in #277.
