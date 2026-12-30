@@ -5,14 +5,16 @@ route, or precision and never Monte Carlo:
 
 1. Integrated incoherent line yield. Bin-mean on uniform 3 eV and 0.375 eV
    axes (whose bins tile the same interval) and on a #101 window plan, against
-   node sampling on a uniform reference whose spacing is below the narrowest
-   feature ``pi / a_width`` of every line. ``sinc^2`` is band-limited, so the
-   node sum there is the exact integral (the ``line-grid-sinc-convergence``
-   argument), not merely a finer approximation. Node sampling on the coarse
-   axes is reported alongside to show the aliasing bin-mean removes.
+   node sampling with a uniform step at most the smallest per-row vacuum
+   ``pi / a_width``. This is a numerical reference for the finite band.
+   Node sampling on the coarse axes is reported alongside.
 2. Route agreement: the same evaluation in one process per backend and
-   precision (CPU FP64, CUDA FP64 -> CuPy fallback, CUDA float32 -> fused
-   kernel), compared pointwise and in yield.
+   precision (CPU FP64, CUDA FP64, CUDA float32). Compare pointwise and in
+   yield. Only the bin-mean yield comparisons are gated by ``--rtol``.
+
+Run ``evaluate --bin-reduction pairs`` on all three backends to isolate the
+host dense and device near/far pair evaluators. This control leaves the node
+reference unchanged. Keep the default reduction in a separate comparison.
 
 ``REAL`` is fixed at import, so each backend is its own process::
 
@@ -36,12 +38,17 @@ import json
 import pickle
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
 
+from pyrite._util.hashing import file_sha256
+from pyrite.validation._spectral_error import require_comparable_payloads, require_resolved_density
+
 PAYLOAD_SCHEMA = 1
 UNIFORM_SPACINGS_EV = (3.0, 0.375)
+BIN_REDUCTIONS = ("default", "pairs")
 
 
 def _uniform(start, stop, spacing):
@@ -104,7 +111,7 @@ def cmd_transport(args):
         grids[f"windows_{samples}"] = build_window_plan(start, stop, 3.0, seeds).coordinates()
     payload = {
         "schema": PAYLOAD_SCHEMA,
-        "case": case,
+        "case": ladder.fixed_reflection_case(),
         "transport": ladder.transport,
         "fingerprint": ladder.fingerprint,
         "grids": grids,
@@ -165,6 +172,7 @@ def cmd_evaluate(args):
     from pyrite._backend import BACKEND, REAL
     from pyrite.energy_grid.convergence import segment_fingerprint
     from pyrite.energy_grid.convergence_case import CaseLadder
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
 
     real = np.dtype(REAL).name
     if args.expect_dtype and real != args.expect_dtype:
@@ -174,7 +182,14 @@ def cmd_evaluate(args):
     if payload.get("schema") != PAYLOAD_SCHEMA:
         raise SystemExit(f"{args.payload} is not a schema-{PAYLOAD_SCHEMA} payload")
     wanted = set(args.grids.split(",")) if args.grids else set(payload["grids"])
-    node = CaseLadder(payload["case"], transport=payload["transport"])
+    if not wanted or not wanted.issubset(payload["grids"]):
+        raise SystemExit("select at least one valid grid from the transport payload")
+    if payload["case"].get("reflection_selection") is not None:
+        raise SystemExit("regenerate the payload to freeze the measured reflections")
+    digest = file_sha256(args.payload)
+    node = CaseLadder(
+        {**payload["case"], "line_quadrature": "node"}, transport=payload["transport"]
+    )
     if segment_fingerprint(node.segments) != payload["fingerprint"]:
         raise SystemExit("pickled segments do not match their stored fingerprint")
     binned = CaseLadder(
@@ -188,8 +203,11 @@ def cmd_evaluate(args):
             if quadrature == "node" and name != payload["reference"] and args.skip_node:
                 continue
             started = time.perf_counter()
-            line = _to_host(ladder.lines(grid))
+            pairs = quadrature == "bin-mean" and args.bin_reduction == "pairs"
+            with bin_reduction_override("pairs") if pairs else nullcontext():
+                line = _to_host(ladder.lines(grid))
             key = f"{name}:{quadrature}"
+            require_resolved_density(grid, line, key)
             arrays[key] = line
             arrays[f"{name}:grid"] = grid
             rows[key] = {
@@ -202,7 +220,9 @@ def cmd_evaluate(args):
         "backend": BACKEND.name,
         "real": real,
         "reference": payload["reference"],
+        "bin_reduction": args.bin_reduction,
         "fingerprint": payload["fingerprint"],
+        "payload_sha256": digest,
         "rows": rows,
     }
     np.savez(args.out, meta=np.array(json.dumps(meta)), **arrays)
@@ -210,17 +230,42 @@ def cmd_evaluate(args):
 
 
 def _load(path):
-    data = np.load(path, allow_pickle=False)
-    return json.loads(str(data["meta"])), data
+    with np.load(path, allow_pickle=False) as archive:
+        meta = json.loads(str(archive["meta"]))
+        data = {k: archive[k] for k in archive.files if k != "meta"}
+    if meta.setdefault("bin_reduction", "default") not in BIN_REDUCTIONS:
+        raise SystemExit(f"{path} has an unknown bin reduction")
+    rows = meta["rows"]
+    if not any(k.endswith(":bin-mean") for k in rows):
+        raise SystemExit(f"{path} has no bin-mean comparison")
+    if set(rows) != {k for k in data if not k.endswith(":grid")}:
+        raise SystemExit(f"{path} has inconsistent yield records")
+    for key, row in rows.items():
+        grid = data[key.rsplit(":", 1)[0] + ":grid"]
+        require_resolved_density(grid, data[key], key)
+        value = _bin_yield(grid, data[key])
+        if (
+            not np.isfinite(value)
+            or value <= 0
+            or not np.isclose(value, row["yield"], rtol=1e-12, atol=0)
+        ):
+            raise SystemExit(f"{path} has invalid {key} yield")
+    return meta, data
 
 
 def cmd_yield(args):
     meta, _data = _load(args.evaluation)
     rows = meta["rows"]
-    reference = rows[f"{meta['reference']}:node"]["yield"]
+    reference_key = f"{meta['reference']}:node"
+    if reference_key not in rows:
+        raise SystemExit("yield comparison requires the reference node evaluation")
+    if args.rtol is not None and (not np.isfinite(args.rtol) or args.rtol < 0):
+        raise ValueError("a comparison tolerance must be finite and nonnegative")
+    reference = rows[reference_key]["yield"]
     report = {
         "backend": meta["backend"],
         "real": meta["real"],
+        "bin_reduction": meta["bin_reduction"],
         "reference": f"{meta['reference']}:node",
         "reference_yield": reference,
         "relative": {key: row["yield"] / reference - 1.0 for key, row in rows.items()},
@@ -236,17 +281,33 @@ def cmd_yield(args):
 
 
 def cmd_agree(args):
+    if not 0 <= args.floor < 1:
+        raise ValueError("the pointwise floor must be in [0, 1)")
     ref_meta, ref = _load(args.reference)
     worst = 0.0
-    report = {"reference": ref_meta["backend"] + "/" + ref_meta["real"], "candidates": []}
+    report = {
+        "reference": ref_meta["backend"] + "/" + ref_meta["real"],
+        "bin_reduction": ref_meta["bin_reduction"],
+        "candidates": [],
+    }
     for path in args.candidate:
         meta, data = _load(path)
+        require_comparable_payloads(
+            ref_meta.get("payload_sha256"), meta.get("payload_sha256"), args.rtol
+        )
         if meta["fingerprint"] != ref_meta["fingerprint"]:
             raise SystemExit(f"{path} was evaluated on different segments")
+        if meta["bin_reduction"] != ref_meta["bin_reduction"]:
+            raise SystemExit(f"{path} used a different bin reduction")
         rows = {}
-        for key in data.files:
-            if key == "meta" or key.endswith(":grid") or key not in ref.files:
+        for key in meta["rows"]:
+            if key not in ref:
+                if key.endswith(":bin-mean"):
+                    raise SystemExit(f"{path} lacks a matching bin-mean reference for {key}")
                 continue
+            axis = key.rsplit(":", 1)[0] + ":grid"
+            if not np.array_equal(ref[axis], data[axis]):
+                raise SystemExit(f"{path} was evaluated on a different grid for {key}")
             a, b = ref[key], data[key]
             peak = float(np.abs(a).max())
             significant = np.abs(a) > args.floor * peak
@@ -287,6 +348,12 @@ def build_parser():
     evaluate.add_argument("--payload", required=True)
     evaluate.add_argument("--out", required=True)
     evaluate.add_argument("--expect-dtype", default=None)
+    evaluate.add_argument(
+        "--bin-reduction",
+        choices=BIN_REDUCTIONS,
+        default="default",
+        help="pairs uses the dense CPU and near/far device control for bin means only",
+    )
     evaluate.add_argument("--grids", default=None, help="comma-separated subset")
     evaluate.add_argument(
         "--skip-node", action="store_true", help="node-sample only the reference grid"

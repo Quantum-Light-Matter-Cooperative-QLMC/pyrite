@@ -24,7 +24,7 @@ def main():
         _in_medium_kinematics,
     )
 
-    if getattr(xp, "__name__", "") != "cupy":
+    if getattr(xp, "__name__", "") != "cupy" or xp.cuda.runtime.is_hip:
         parser.error("remote CUDA required")
     records = []
     for crystal, henke, dtype, above, gradient in itertools.product(

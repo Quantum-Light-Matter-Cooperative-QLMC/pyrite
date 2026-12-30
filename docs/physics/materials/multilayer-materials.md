@@ -43,7 +43,7 @@ stack = [
 
 - A layer referencing `[media.<key>]` is amorphous: it absorbs and produces bremsstrahlung but has no coherent radiator.
 - A layer referencing `[crystals.<key>]` receives that crystal's composition, default cut (`surface_hkl` for every packaged crystal), and reflection policy. An inline `beam_uvw` replaces the layer orientation and clears the inherited `surface_hkl` rather than merging with it.
-- A single-layer stack reproduces the single-material result bit-for-bit, so the scalar `crystal`/`thickness_ang`/… path is internally promoted to a one-layer stack.
+- A single-layer stack follows the single-material transport path. Spectrum comparisons must also specify how attenuation is evaluated.
 
 **Flow through the pipeline:**
 
@@ -73,7 +73,7 @@ generalizes to a piecewise optical depth along the straight ray `r(s) = r_mid + 
 T_abs(E) = exp( − (1/|n̂_z|) · Σ_i  μ_i(E) · Δz_i )
 ```
 
-`μ_i(E)` is `_mu_total_inv_ang(layer_i.composition, E)`, vectorized over `E_res`. With few layers, the per-segment cost is a small fixed loop, negligible next to the sinc² matmul. `N=1` collapses to the single-material formula exactly.
+The layered path evaluates `μ_i(E)` at each resonance using the native piecewise-linear EPDL rule in `_mu_total_inv_ang`. At matched coefficients, one layer gives the single-material formula exactly. The ordinary slab interpolates tabulated elemental log attenuation. See [line absorption tabulation](../../validation/radiation-physics/line-absorption-tabulation.md) for the numerical approximation.
 
 ## Per-layer radiation
 
@@ -103,8 +103,8 @@ The material run key is the CLI/checkpoint name; the film crystal key drives cry
 
 ## Invariants
 
-- A one-layer stack reproduces the single-material `spec`/`brem` bit-for-bit; mosaic, tilt, and checkpoint paths are unchanged (`checks/multilayer_check.py`, `tests/montecarlo/transport/test_multilayer.py`).
-- An amorphous substrate adds no lines. On a front (high-flux) exit it does not attenuate film segments, so the result equals the film-only spectrum bit-for-bit (`checks/multilayer_slice3_check.py`, `checks/multilayer_check.py`).
+- `checks/multilayer_check.py` compares a film with the corresponding slab using the same pointwise attenuation on both paths. The maximum relative difference in the line spectrum must be below $10^{-9}$. The check also reports the difference with ordinary slab tabulation. `tests/montecarlo/transport/test_multilayer.py` covers the separate transport identity.
+- An amorphous substrate adds no lines. On a front exit it leaves emission from the same film tracks unattenuated. The fixed-track line and bremsstrahlung flux ratios must each agree with unity within $10^{-9}$. Transport through the substrate can still change the tracks and the total yield (`checks/multilayer_check.py`, `checks/multilayer_slice3_check.py`).
 - With a crystalline substrate, the pipeline spectrum equals the per-layer incoherent sum exactly.
 - The integrated film-line flux ratio with versus without substrate equals `exp(−μ_sub(E)·t_sub/|n̂_z|)` evaluated at the line's resonance energy `E_res`. The per-segment identity `τ_stack − τ_film = μ_sub·t_sub/|n̂_z|` is pinned in `tests/montecarlo/transport/test_multilayer.py::test_stack_tau_back_exit_substrate_closed_form`.
 - The depth-dose centroid and maximum penetration follow Kanaya–Okayama scaling: `z_max ≈ R_KO`, `E^1.67` with energy, and `A/(Z^0.889 ρ)` with material (`checks/multilayer_validation_check.py`).

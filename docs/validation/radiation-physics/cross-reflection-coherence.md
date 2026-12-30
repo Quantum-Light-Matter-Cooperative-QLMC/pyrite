@@ -21,7 +21,7 @@ $$
 
 The implementation keeps the first sum. The `mc_cxr_spectrum` docstring asserts the second is negligible because "their resonances are spectrally separated"; this record measures what that assertion is worth. The same drop is inherited by `coherent-line-hkl-batch`, which is an evaluation-order claim over an already per-row squaring, and by the incoherent path, where dropping cross terms is the definition of the model rather than an approximation.
 
-## Two independent suppression mechanisms
+## Spectral separation and phase spread
 
 **Spectral separation.** Each reflection radiates into a `sinc²` line of first-zero half-width $\Delta E=2\pi\hbar c/(\text{denom}\cdot t_L)$ centred on its own $\omega_{\rm res}=\mathbf v\cdot\mathbf g/(1-\hat{\mathbf n}\cdot\mathbf v)$. Cauchy--Schwarz bounds the cross term pointwise by the per-reflection intensities alone,
 
@@ -33,11 +33,28 @@ $$
 
 so wherever one line is strong the others sit far out on their own tails and the geometric mean collapses. This bound needs no access to the fields, which makes it usable against the shipped per-reflection spectra.
 
-**Reciprocal-lattice decorrelation.** The bound above is worst-case in phase. The cross term also carries a residual spatial phase that the diagonal does not: the $j=k$ contributions to $|F_{\mathbf g}|^2$ are exactly $|c_j|^2$, real and non-cancelling, whereas the same-segment part of $F_{\mathbf g}F_{\mathbf g'}^{*}$ retains $\exp[-i(\mathbf g-\mathbf g')\cdot\mathbf r_j]$. Segment midpoints are spread over a sample thousands of lattice spacings deep and are uncorrelated with the lattice period, so $\langle e^{-i\Delta\mathbf g\cdot\mathbf r}\rangle$ random-walks toward $1/\sqrt{n_{\rm seg}}$. The cross term is therefore zero-mean over the ensemble, not merely bounded — the two mechanisms are independent, and the measurement reports both.
+**Reciprocal-lattice decorrelation.** The same-segment part of
+$F_{\mathbf g} F_{\mathbf g'}^{*}$ carries the residual phase
+$\exp[-i(\mathbf g-\mathbf g')\cdot\mathbf r_j]$. For independent, uniformly
+distributed phases, the root mean square of their unweighted average is
+$1/\sqrt{n_{\rm seg}}$. Actual midpoints along a track can be correlated.
+The diagnostic omits the amplitude weights and the terms with $j\ne k$.
+A small average therefore cannot establish a zero mean for the cross term.
 
 ## Measurement
 
-`checks/cross_reflection_coherence.py` calls the production coherent kernel once per reflection and once for the full list, over three configurations spanning the catalog's mosaic and non-mosaic basal-plane materials. The per-reflection pieces re-sum to the shipped all-reflections call to $1$–$3\times10^{-7}$ of peak in every configuration, which is float32 reassociation and confirms the split is a faithful decomposition of the shipped result rather than a separate model.
+The table below is historical (revision `967a7e7e3`). Its float32
+per-reflection sums agreed with the all-reflections call within
+$1$–$3\times10^{-7}$ of the peak.
+
+Since December 2026, `checks/cross_reflection_coherence.py` explicitly
+requests $(0,0,\pm2)$ and $(0,0,\pm4)$. The automatic catalog can leave
+the fixed list empty. The check uses the current catalog Debye–Waller
+parameters, midpoint transport, uncoupled radiative loss, an axial beam
+and one orientation. It requires finite, nonnegative spectra, both
+forward harmonics and agreement with the combined spectrum within
+$\max(10^{-10},500\epsilon)$ of the peak. The integrated bound covers
+only the sampled energy window.
 
 | configuration | segments | worst bound, bins $>10^{-3}$ peak | bound on integrated yield | $\max_{\rm pairs}\lvert\langle e^{-i\Delta\mathbf g\cdot\mathbf r}\rangle\rvert$ |
 |---|---|---|---|---|
@@ -54,12 +71,12 @@ The same reading applies to the worst qualifying bins in the table: they are *in
 - The bound is Cauchy--Schwarz, so it is worst-case in relative phase and ignores the decorrelation factor entirely; the two columns must be read together, not multiplied.
 - Measured on the catalog's basal-plane families $\{(0,0,\pm2),(0,0,\pm4)\}$, whose harmonics are separated by roughly their own resonance energy. The classical bound does not cover a reflection set with near-degenerate resonances at the chosen observation angle, where it approaches unity at the peak. For unshaped electrons, [Final-state orthogonality](#final-state-orthogonality-1480) argues separately that the cross term vanishes there too.
 - Single-orientation runs. Mosaic orientations are squared per row for the same reason and are not covered here.
-- The decorrelation factor is a property of the transport's midpoint distribution, so it is a Monte Carlo quantity: it shrinks with electron count and does not certify any single realization.
+- The unweighted phase average describes this sample of segment midpoints. It supplies no further multiplicative suppression of the bound.
 
 ## Final-state orthogonality (#1480)
 
-The measurements above are classical: they bound the cross term by spectral
-separation and by the phase decorrelation of segment midpoints. For unshaped
+The classical measurements bound the cross term using spectral
+separation and separately describe phase spread. For unshaped
 plane-wave electrons, a stronger argument holds, and it does not need
 spectral separation. With photon $(\mathbf k,\sigma)$ fixed, reflection
 $\mathbf g$ leaves the electron in final momentum
@@ -86,4 +103,7 @@ is a derivation, not a measurement, and it does not change this row's status.
 
 ## Status
 
-`filtered`. The cheap filters pass — the decomposition is exact to float reassociation, both suppression mechanisms are present and measured, and the dropped term is bounded well below the model's other stated uncertainties over the catalog's production reflection sets. Promotion to `rederived` needs a fresh-context derivation of the cross term with its decorrelation factor carried explicitly, rather than the bound used here. No regression test pins these numbers; the script is a diagnostic.
+`filtered`. The check tests the decomposition and reports the bound on
+this reflection set. A claim about ensemble cancellation would require a
+separate treatment of the weighted phases. The numerical table remains
+diagnostic.

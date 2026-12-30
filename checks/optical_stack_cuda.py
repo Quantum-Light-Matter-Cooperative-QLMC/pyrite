@@ -23,6 +23,8 @@ import cupy
 import numpy as np
 
 from pyrite.montecarlo.spectrum import transition_radiation as tr
+from pyrite.validation._spectral_error import reference_peak
+from pyrite.validation.check_records import current_revision
 
 PAIRS = 256
 PERIOD = [(2.1 + 0.0j, 800.0), (6.0 + 0.01j, 500.0)]
@@ -42,7 +44,9 @@ def _device_name():
 
 
 def _peak_difference(device, host):
-    return float(np.max(np.abs(cupy.asnumpy(device) - host)) / np.max(np.abs(host)))
+    values = cupy.asnumpy(device)
+    peak = reference_peak(values, host, "stack")
+    return float(np.max(np.abs(values - host)) / peak)
 
 
 def _parity(periods):
@@ -97,7 +101,7 @@ def _throughput(periods, *, dense):
 
 
 def main() -> int:
-    if cupy.cuda.runtime.getDeviceCount() < 1:
+    if cupy.cuda.runtime.is_hip or cupy.cuda.runtime.getDeviceCount() < 1:
         raise SystemExit("no CUDA device")
     parity = [_parity(periods) for periods in (10, 150, 1000)]
     timing = [
@@ -107,9 +111,7 @@ def main() -> int:
         json.dumps(
             {
                 "validation_ids": ["optical-stack-fast-solver"],
-                "revision": subprocess.check_output(
-                    ["git", "rev-parse", "HEAD"], text=True
-                ).strip(),
+                "revision": current_revision(),
                 "timestamp_utc": datetime.now(UTC).isoformat(),
                 "device": _device_name(),
                 "cupy": cupy.__version__,

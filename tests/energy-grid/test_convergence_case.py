@@ -87,6 +87,26 @@ def test_spectrum_only_ladder_never_reruns_transport(ladder, monkeypatch):
     assert segment_fingerprint(ladder.segments) == ladder.fingerprint
 
 
+def test_backend_replay_uses_the_measured_reflections_without_rescoring(ladder, monkeypatch):
+    from pyrite.montecarlo.runner.lattice_share import scored_reflections
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("backend replay repeated transport or reflection selection")
+
+    monkeypatch.setattr(runner, "_transport_case", forbidden)
+    monkeypatch.setattr(runner, "_spectrum_case", forbidden)
+    selection = ladder.case["reflection_selection"]
+    saved = ladder.fixed_reflection_case()
+    replay = cc.CaseLadder(saved, transport=ladder.transport)
+    assert ladder.case["reflection_selection"] is selection
+    assert replay.fingerprint == ladder.fingerprint
+    assert scored_reflections(saved, None) == scored_reflections(ladder.case, None)
+    assert saved["hkl_list"]
+    grid = np.linspace(*ladder.bandwidth_eV, 101)
+    np.testing.assert_array_equal(replay.lines(grid), ladder.lines(grid))
+    np.testing.assert_array_equal(replay.continuum(grid), ladder.continuum(grid))
+
+
 def test_continuum_is_evaluated_directly_on_each_candidate_grid(ladder, monkeypatch):
     original = runner._brem_wide_from_segments
     evaluated = []

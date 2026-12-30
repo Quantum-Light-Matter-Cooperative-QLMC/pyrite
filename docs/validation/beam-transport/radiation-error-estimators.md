@@ -39,7 +39,21 @@ No new physics enters. `E_res` is the kernel's own resonance condition (`mc_cxr_
 
 ## Threshold calibration
 
-`checks/radiation_error_estimator_calibration.py` runs a low-Z/high-Z x thin/thick case matrix (C and W, 25 and 100 keV, 2e2--2e4 Ang, 2000 electrons, seed 7, frozen lockstep transport) and compares each estimator against the ACTUAL spectral change when every flight's emission is evaluated at its midpoint energy instead of its start energy -- the same segments with only `E_keV` swapped, so trajectory divergence does not confound the measurement. CXR numbers use the hopg (0,0,2) reflection on the test-suite geometry (`n_hat = (1, 0, 0.01)`, 700--1500 eV grid).
+**Current diagnostic, December 2026.** The rerun uses frozen, uncoupled
+flights. It leaves the start energy and clock intact and sets
+`E_repr_keV` to the arithmetic midpoint in the second arm. Both continuum
+calculations use EEDL. The line calculation uses 119° and samples
+700–2099 eV in 1 eV steps so both carbon peaks are in band. The drift
+estimator uses the vacuum resonance as a proxy. Each comparison requires
+finite, positive yields and a change on the lossy slab. Differences are
+relative to the start-energy spectrum. These inputs define a new
+diagnostic. The warning thresholds below retain their original calibration.
+
+The original `checks/radiation_error_estimator_calibration.py` varied
+material (C and W), incident energy (25 and 100 keV) and thickness. It
+changed `E_keV` on the same frozen segments. Its HOPG (002) calculation
+used the grazing direction `n_hat = (1, 0, 0.01)` and a 700–1500 eV
+grid. That window can be dark with the current in-medium solver.
 
 Measured 2026-08-10 (2000 electrons, seed 7, frozen lockstep; actual change = spectrum evaluated at flight-midpoint energy versus start energy on the same segments):
 
