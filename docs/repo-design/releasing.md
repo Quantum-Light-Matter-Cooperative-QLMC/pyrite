@@ -172,6 +172,69 @@ and Intel macOS select the universal wheel. These foreign-target checks
 skip dependencies and do not execute the wheels. Review the matrix and
 upgrade results before enabling platform uploads in the PyRITE release workflow.
 
+### Test the conda-forge recipes locally
+
+The {source}`packaging/conda-forge/recipes/pyrite-mc/recipe.yaml` and
+{source}`packaging/conda-forge/recipes/pyrite-ferrite/recipe.yaml` recipes
+are local candidates. Tagging a release does not publish them. Before
+submission, confirm with UCLA that the software and bundled data can be
+distributed publicly through conda-forge and its mirrors. Review the
+[conda-forge license requirement](https://conda-forge.org/docs/maintainer/guidelines/#generalities)
+and [Anaconda.org terms, sections 4–5](https://www.anaconda.com/legal/terms/anaconda-org).
+The {source}`LICENSE.txt` grant limits free redistribution to other academic
+or nonprofit researchers for educational or academic research.
+
+For each release, compare the recipe with the published sdist's `PKG-INFO`,
+`pyproject.toml` and license files. Update the source version and SHA-256 together.
+The `pyrite-mc` package owns the Python files and both entry points. It
+already depends on Pint, so the empty `units` extra needs no metapackage.
+For 0.43.0, the terminal UI ships in the base. Each `pyrite-mc-<extra>`
+metapackage selects the matching build and the dependencies for `dask`,
+`optimization`, `openpmd`, `plots`, `apps`, `ferrite` or `intel`. The
+`apps` output includes `plots`. Build the `ferrite` and `intel` metapackages
+only on Linux and Windows x86-64, where the native extension and Intel
+dependencies are available. The base and the other five metapackages
+are `noarch`.
+
+Check accelerator dependencies against the corresponding Pixi runtime.
+Defer NVIDIA until the conda and Python versions of cuFINUFFT both meet
+the extra's minimum. The [2.5.1 source tag](https://github.com/flatironinstitute/finufft/blob/v2.5.1/python/cufinufft/cufinufft/__init__.py)
+reports 2.5.0 to Python. Ordinary `pip check` skips optional requirements.
+AMD needs a HIP build of CuPy for the target GPU and has no output here.
+
+Ferrite has its own version. Verify that the tag used by its recipe contains
+the same `native/ferrite/` tree as the published wheels' source revision.
+Keep the locked Cargo notices and ABI checks when updating it.
+
+On Linux x86-64, build both recipes from the repository root. Use a fresh
+output directory to prevent older local builds from satisfying dependencies.
+The variant arguments supply the compiler settings normally provided by
+conda-forge. Both recipes require Python 3.13 or newer.
+
+```bash
+mkdir -p scratch/conda
+channel=$(mktemp -d "$PWD/scratch/conda/channel.XXXXXXXX")
+pixi exec -c conda-forge rattler-build build --no-config -c conda-forge \
+  --recipe-dir packaging/conda-forge/recipes --output-dir "$channel" \
+  --variant c_compiler=gcc --variant c_compiler_version=15 \
+  --variant c_stdlib=sysroot --variant c_stdlib_version=2.17 \
+  --variant rust_compiler=rust
+```
+
+In the same shell, check that the installed candidate loads the optional
+native extension outside the development environment.
+
+```bash
+pixi exec -c "file://$channel" -c conda-forge \
+  --spec "python=3.13" --spec pyrite-mc-ferrite pyrite doctor
+```
+
+Submit `pyrite-ferrite` first. Once it is on conda-forge, build
+`packaging/conda-forge/recipes/pyrite-mc` alone in a fresh output directory using conda-forge
+as the only upstream channel. For each [staged-recipes pull request](https://github.com/conda-forge/staged-recipes/blob/main/.github/pull_request_template.md),
+include the redistribution permission and collect maintainer confirmations.
+Keep the installation guide on published packages until channel installs pass.
+
 ### Zenodo authorship
 
 The Zenodo GitHub integration archives repository releases under concept
