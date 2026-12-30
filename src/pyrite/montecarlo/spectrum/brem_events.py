@@ -76,6 +76,7 @@ def _uncoupled_view(segments, cutoff_eV, bremslib_tables, kwargs):
         )
     view = dict(segments)
     view.pop("radiative", None)
+    view["_brem_certificate_partition"] = "soft-hard"
     return view
 
 
@@ -127,6 +128,9 @@ def mc_coupled_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables,
     Validation: bremslib-coupled-expected-spectrum
     """
     view = _uncoupled_view(segments, cutoff_eV, bremslib_tables, kwargs)
+    # Frozen full-DDCS rows obey the same positive-sum envelope, even when
+    # hard events affected their transport. The sampled event estimator does not.
+    view["_brem_certificate_partition"] = "expected-value"
     plasma_eV = _scoring_plasma_eV(segments, kwargs)
     return mc_brem_spectrum(
         view,
@@ -207,6 +211,9 @@ def mc_soft_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables, **
 
     Validation: bremslib-radiative-event-spectrum
     """
+    from ._brem_absorption_certificate import refuse_partition
+
+    refuse_partition()
     edges, widths, split = _cutoff_edge(E_grid_eV, cutoff_eV)
     uncoupled_view = _uncoupled_view(segments, cutoff_eV, bremslib_tables, kwargs)
     if cutoff_eV <= edges[0]:
@@ -314,6 +321,9 @@ def mc_hard_brem_event_spectrum(
 
     Validation: bremslib-radiative-event-spectrum
     """
+    from ._brem_absorption_certificate import refuse_partition
+
+    refuse_partition()
     edges, widths, split = _cutoff_edge(E_grid_eV, cutoff_eV)
     _check_transport_partition(segments, cutoff_eV, bremslib_tables)
     for field in (

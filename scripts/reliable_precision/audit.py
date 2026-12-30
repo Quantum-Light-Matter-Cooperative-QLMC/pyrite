@@ -12,7 +12,7 @@ from pyrite.perf._reliable_precision import (
 )
 
 from .protocol import open_seal, read_json
-from .spectral_readback import check_centers, read_fields, scores
+from .spectral_readback import check_centers, check_omission, read_fields, scores
 
 
 def acquisition_rows(run, offsets, contract, repeat, *, spectra):
@@ -43,17 +43,19 @@ def acquisition_rows(run, offsets, contract, repeat, *, spectra):
             and record["unit"] == campaign["unit"]
         ):
             raise ValueError(f"acquisition differs from frozen stream or unit: {run}/{index + 1}")
+        fields = {}
         for label, evidence in (("full", record), ("output", record["matched_output"])):
             digest = evidence["spectrum_sha256"]
             name = f"{offsets[index]}-{label}.npz"
             if digest != worker["sha256"][label]:
                 raise ValueError(f"acquisition and worker digest differ: {run}/{name}")
-            if (
-                spectra
-                and scores(read_fields(run / name, digest), observables) != evidence["scores"]
-            ):
-                raise ValueError(f"acquisition score differs from readback: {run}/{name}")
+            if spectra:
+                fields[label] = read_fields(run / name, digest)
+                if scores(fields[label], observables) != evidence["scores"]:
+                    raise ValueError(f"acquisition score differs from readback: {run}/{name}")
             inventory[name] = digest
+        if spectra and "continuum" in contract["request"]["matched_sample_policy"]["output"]:
+            check_omission(fields["full"], fields["output"])
         memory = run / "memory" / f"{index + 1}.json"
         if memory.exists():
             inventory[f"memory/{memory.name}"] = file_sha256(memory)

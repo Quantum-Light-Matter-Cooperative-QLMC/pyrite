@@ -45,7 +45,12 @@ $\underline\tau_p$ is affine in $s$ on the piece, so its minimum is at an endpoi
 0\le\Delta Y(E_k)\le\epsilon\sum_{p\in\text{dropped}}S_p(E_k).
 ```
 
-The error is one-sided: pruning can only lower the continuum. For any nonnegative weight $w_k$ (an energy band, the quadrature weights), $0\le\sum_k w_k\Delta Y(E_k)\le\epsilon\sum_k w_k\sum_{p\in\text{dropped}}S_p(E_k)$. The right-hand side is the omitted **unattenuated** source. It is not the escaping spectrum, so this is not a relative or per-energy bound on $Y$.
+At each photon node the error is one-sided. Pruning can only lower the continuum.
+For any nonnegative band or quadrature weights $w_k$,
+$0\le\sum_k w_k\Delta Y(E_k)\le\epsilon\sum_k w_k\sum_{p\in\text{dropped}}S_p(E_k)$.
+The right-hand side scales with the omitted **unattenuated** source.
+This gives an absolute bound at each scored node and on the weighted sum,
+with no relative-error guarantee for the escaping yield.
 
 **Admission.** Workload admission (`brem_admission_refusal`) is decided once per top-level continuum call, independently of $\epsilon$. A refused call (non-CuPy backend, non-FP64 precision, a non-BremsLib model, or fewer than $10^6$ row-node cells) scores the analog estimator and omits nothing. Admission changes execution, never the bound. Because a memory-budget block below 512 nodes tightens the minimum, the dropped set, and so the pruned output, can depend on the realized photon blocking; every realization obeys {eq}`eq-pruning-bound`.
 
@@ -102,13 +107,14 @@ The inner sum is one pass over the dropped pieces. The certificate then costs $O
 
 An implementation must reuse the scorer's own row and angle-cell indices (`lower_row`, `cell`) rather than re-binning $T$ and $\theta$, and should inflate $\bar v$ by about $10^{-12}$ relative, because a floating-point convex combination can exceed its node maximum by a few ulps.
 
-Use the depth-weighted or threshold certificate wherever the envelope's atomic
-DDCS assumptions are unavailable. The envelope excludes lattice-share
-corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks.
-The check script evaluates the envelope on the fused atomic BremsLib route and
-reports fallback calls. Its optional coarsening merges adjacent incident-row
+Use the depth-weighted or threshold certificate wherever the envelope's
+positive nodal-DDCS assumptions are unavailable. The original #1570 host audit
+excluded lattice-share corrections, coupled soft–hard continua, and the EEDL
+or Bethe–Heitler fallbacks. Its optional coarsening merges adjacent incident-row
 and angle cells and takes the maximum over every staged node those brackets
-can read.
+can read. The #1939 collector below admits fixed nonnegative nodal corrections
+and the full expected-value continuum on coupled histories; it still excludes
+live source subtraction and the soft-plus-event estimator.
 
 ### Error budget and measured cost
 
@@ -138,6 +144,263 @@ GPU reduction roundoff level. On thick targets, the unmerged envelope was
 was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
 shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
 for the job revisions and case settings.
+
+### Device-resident audit certificate (#1939)
+
+The private
+{source}`src/pyrite/montecarlo/spectrum/_brem_absorption_certificate.py::brem_certificate_scope`
+collects the existing pruning mask and FP64 endpoint depth before compaction.
+It adds no second transport, geometry, pruning or dropped-piece scoring pass.
+{source}`src/pyrite/montecarlo/spectrum/_brem_certificate_kernels.py`
+keeps the piece histogram and envelope reduction on CUDA/HIP devices; the final
+node bounds are read back when the request is complete. This is an opt-in audit
+implementation of {eq}`eq-pruning-cell-certificate`, not a new pruning rule.
+
+**Independent coarsening derivation.** Let a supercell contain incident
+brackets $r_0,\ldots,r_0+15$ and angular brackets $a_0,\ldots,a_0+15$.
+Every interpolant reads vertices in $r_0,\ldots,r_0+16$ and
+$a_0,\ldots,a_0+16$, clipped only at the table boundary. Maximizing all these
+$17\times17$ vertices at each reduced-energy node therefore bounds every
+constituent cell. With $V_{e,c,j}$ that maximum, the coefficient of the
+reduced-energy range maximum is
+
+$$
+B_{e,c}=\frac{10^{-11}Z_e^2 n_e}{N_e}
+\sum_{p\in c\cap\mathrm{dropped}(\mathcal B)}
+L_p f_p e^{-\lambda_{p,\mathcal B}},\qquad
+C(k)=\frac1k\sum_{e,c}\mathbf1[k\le T_c^+]
+B_{e,c}\max_{j\in J_c(k)}V_{e,c,j}.
+$$
+
+Here $n_e$ is in atoms/Å³, $L_p$ in Å, $k$ and $T_c^\pm$ in eV, and
+$N_e$ is the incident-primary count, not the piece count. The factor
+$10^{-11}=10^{24}10^{-8}10^{-27}$ converts density, length and millibarns;
+the scorer's internal $4\pi$ cancels its final $1/(4\pi)$.
+$C$ has units photons/(eV sr incident electron). The actual dropped-piece
+energy extrema and the scorer's own row and angular brackets determine the
+cells and $J_c$. Outward energy endpoints and one extra neighboring reduced
+knot on either side enclose the division and reciprocal evaluation routes.
+
+**Source and route scope.** The proof uses the actual finite nonnegative
+staged DDCS nodes and their convex interpolator. A fixed nonnegative correction
+already tabulated into those nodes is covered; this does not validate that
+correction's physical model. Live isotropic-share subtraction, unavailable
+BremsLib coverage, FP32 source rows, per-history bands, channeling flux and
+externally weighted cone-split copies are refused. Ordinary nonnegative
+element compositions and affine multilayer escape use the same sum. Table
+maxima come from the exact staged snapshot, not its mutable host parent;
+cached inputs retain the case-constant no-mutation contract. Axis shapes,
+ordering, knot identity and positive top-interval widths are checked before
+use. Dropped incident energies below the scorer's $10^{-30}$ eV kinematic
+floor, or above $2^{1022}$ eV where their reciprocal would be subnormal,
+are refused. These guards preserve the support mask and the outward
+reduced-energy interval.
+
+In the admitted normal-reciprocal domain, round-to-nearest binary64 obeys
+$1/\operatorname{nextup}(T)\le\operatorname{fl}(1/T)
+\le1/\operatorname{nextdown}(T)$. To see this, write $T=m2^e$ with
+$1<m<2$ and $h=2^{-52}$. The upward-endpoint reciprocal gap is
+$2^{-e}h/[m(m+h)]$, greater than the half-ulp reciprocal rounding error
+$2^{-e}h/4$ because $m\le2-h$; the downward-endpoint gap is larger.
+At powers of two the reciprocal is exact. Monotonicity of rounded positive
+multiplication therefore places the scorer's reciprocal product inside the
+outward division interval regardless of how tightly the table knots are
+spaced. Neighbor-knot padding is additional margin.
+
+The full expected-value coupled wrapper
+{source}`src/pyrite/montecarlo/spectrum/brem_events.py::mc_coupled_brem_spectrum`
+also preserves this factorization: once its histories are frozen, it scores the
+same full DDCS with no photon-cutoff mask. Hard-event recoil only changed the
+supplied histories. Thus $\Delta Y\le C$ holds for each realized history set,
+without an expectation or compensator argument. The soft partition and sampled
+hard-event estimator are refused, including their early-zero paths. Their
+equality in expectation to a track-length estimator does not give a
+sample-by-sample omission certificate.
+
+**Outward numerical evaluation.** With binary64 machine epsilon
+$\varepsilon_{64}=2^{-52}$, define
+$\Gamma_m=m\varepsilon_{64}/(1-m\varepsilon_{64})$. The implementation rounds
+this guard upward and refuses $m\varepsilon_{64}\ge1/8$. For $n$ absorber
+layers it divides the computed depth by an upward-rounded
+$1+\Gamma_{2n+2}$, rounds downward and clamps at zero to obtain
+$\lambda_{\mathrm{lo}}\le\lambda$. Histogram and cell sums receive
+an upward-rounded multiplier
+$(1+10^{-12})/(1-\Gamma_{4P+8C+128})$, where $P$ is the supplied piece count
+and $C$ the number of supercells. These counts overbound the positive
+reductions; the $10^{-12}$ term covers interpolation-level rounding.
+
+The exponential bound avoids assumptions about device-library exponential
+accuracy. Set $x=\min(\lambda_{\mathrm{lo}},700)$ and use the upper binary64
+constant $a=\texttt{0x1.62e42fefa39f0p-1}\ge\ln2$. For the selected integer
+$n$, the outward remainder $r_\uparrow=\max(0,\operatorname{up}(na-x))$
+satisfies $r_\uparrow\ge n\ln2-x$. When $r_\uparrow\le1$,
+
+$$
+e^{-\lambda}\le e^{-x}
+\le 2^{-n}\left(\sum_{j=0}^{16}\frac{r_\uparrow^j}{j!}
++8.5\times10^{-15}\right),
+\qquad
+\frac{e}{17!}<\frac3{17!}<8.5\times10^{-15}.
+$$
+
+Each positive polynomial product, division and sum is rounded upward.
+The final power-of-two scaling remains normal for $x\le700$. Source products,
+physical normalization and final additions likewise round upward, including
+positive products that round to zero. Nonfinite bounds, missing scoring calls
+or missing photon blocks refuse the certificate. An empty dropped set or
+zero effective lengths for all dropped pieces give an exact zero bound.
+An interpolated zero can still have positive neighboring table vertices.
+
+**Interpretation and evidence.** This is a mathematical omission bound on the
+stored source and attenuation inputs. It does not include differences caused
+by changing reduction order, prepared coefficients or the production
+`auto` scorer's admitted FP32 escape calculation. Pruning can change the
+retained rows' tile-dependent precision admission, so that numerical term must
+be checked separately. The scope is `matched_sample`: it cannot be promoted
+to a population-uniform bound or replace full-estimator uncertainty with a
+pruned-estimator confidence interval in the #1938 procedure.
+
+{source}`tests/montecarlo/spectrum/test_brem_absorption_certificate.py`
+provides analytic constant-source normalization, cell/kinematic boundaries,
+multilayer composition, refusal and scoring-invariance anchors. Its general
+source comparison uses the production interpolator and is not an independent
+validation of the DDCS physics.
+{source}`checks/absorption_pruning_certificate_1939.py`
+compares analog, pruned and pruned-plus-certificate arms with identical frozen
+inputs, plus separate all-FP64 and depth-weighted audits. Its timing boundary
+includes certificate reduction and readback. The engineering overhead
+$(t_{P+C}-t_P)/t_A$ on the seed-11 W replay at 1 MeV, 1 mm, threshold
+$10^{-9}$ and $8\times 8$ cells was 2.96% on CUDA and 6.22% on HIP at
+128 primaries. Both exceeded the 25% gate at two primaries. The
+[device measurements](../../repo-design/compute/bremslib-precision-profile.md#device-certificate-on-frozen-tungsten-histories)
+include the earlier threshold failures and the limits of this comparison.
+
+**Independent review of blocking and reduction (2026-12-28).** A change
+of photon partition changes the minimum attenuation and hence the omitted
+set. Each node belongs to one slice in each population block, so the same
+proof applies with that slice's $\lambda_{p,\mathcal B}$. The private
+experiment can reuse the incident energy, cosine and effective length for
+each original piece and the row and angle brackets for each element during
+a blocked sweep. The direction, rows, geometry and staged tables are fixed
+throughout that sweep. Each slice computes its own depth, mask, extrema and
+envelope. A retry opens a fresh sweep. An independent 41-track C/Si probe
+at 3,814 nodes gave maximum depth-weighted omission divided by the envelope
+of 0.840 and 0.790 for the eight- and eleven-slice layouts. Switching the
+cache on preserved both CPU scores and bounds bit for bit within each layout.
+
+For the single-layer W FP64 kernel, a second check bounds summation
+roundoff **conditionally**. Suppose the computed retained terms are
+identical and nonnegative in both passes, the arithmetic is normal and
+$C$ also covers the computed dropped terms. Let $P$ denote the retained
+score, $F$ the unpruned FP64 score, and $u=2^{-52}$ the binary64 spacing at
+one. With $g=786u/(1-786u)$ the test uses
+
+$$
+P\,\frac{1-g}{1+g}\le F\le\left(\frac{P}{1-g}+C\right)(1+g).
+$$
+
+Indeed the unrounded retained sum lies between $P/(1+g)$ and $P/(1-g)$.
+The full sum adds an amount between zero and $C$ before its own reduction.
+For $m$ nonempty electron blocks sharing the same $N_e$, block $b$ with
+$r_b$ original escape pieces requires $t_b=\lceil r_b/65536\rceil$ raw tiles.
+A path includes one product, at most 512 lane additions, seven tree
+levels, at most $t_b$ tile updates, two normalizing divisions and at most
+$m-1$ block additions. Because every other block has at least one tile,
+
+$$
+1+512+7+t_b+2+(m-1)\le 522+\sum_b t_b\le 778.
+$$
+
+The check reserves eight more operations and uses twice the usual unit
+roundoff. It requires 128 threads, no node split, matching row and
+launch counts and at most 256 raw tiles across population blocks.
+The photon slices must repeat in order for each population block.
+Summing launches across disjoint photon slices would count work at
+other nodes. Neither the tile count nor the padding proves the
+assumptions on interpolation, underflow or device elementary functions.
+
+For the host calculation let $e=786u$, $a=1-2e$ and $b=1-e$.
+Since $g=e/b$, the interval is exactly $aP\le F\le P/a+C/b$.
+Both denominators are representable in binary64. The current
+{source}`checks/absorption_pruning_intervals_1939.py` rounds the lower
+product toward zero and each upper quotient and their sum upward.
+With gradual underflow a positive quotient cannot round to zero because
+both denominators are smaller than one. The check preserves exact zeros
+and refuses nonfinite endpoints.
+
+For a separately reduced dropped score $D$, the offline audit compares
+the stored binary64 numbers as exact rationals. It requires $bD\le aC$,
+equivalent to $D/(1-g)\le C$. The retained and dropped terms are
+nonnegative, so their sum inherits the same relative reduction bound.
+Reconstruction therefore requires $a(P+D)\le F\le (P+D)/a$.
+Rounding $P+D$ first can hide a small omitted contribution at a boundary.
+
+In the separate CUDA 24247 and HIP 24264 term audits, the dropped score
+divided by $C$ was at most 0.764. All 30,512 measured nodes on each
+device enclosed the unpruned FP64 result. These are eight-slice tests
+on selected W calibration histories. The production `auto` comparison
+uses observed differences. Validation remains `rederived` for matched
+omission. Population coverage and externally weighted cone splitting
+remain outside this claim.
+
+### What omission can change in a fixed set of primary histories
+
+Let $n\ge2$ be the realized number of unit-weight original primaries.
+Give each primary all of its descendants and retain zero-yield primaries.
+On this fixed prefix let $p_i$ and $d_i$ be the nonnegative vectors of
+retained and omitted band yields for primary $i$. For fixed, nonnegative
+band weights, suppose the means satisfy $\bar p\le P$ and $\bar d\le C$
+entrywise. Here $P$ and $C$ are upper bounds in band units. Under the
+conditional FP64 assumptions above, project the stored retained spectrum
+divided by $1-g$ and the omission certificate, respectively.
+
+The nominal sample covariance of the vector mean, in products of band
+units, is
+
+$$
+V(x)=\frac{1}{n(n-1)}\sum_{i=1}^n (x_i-\bar x)(x_i-\bar x)^\mathsf{T}.
+$$
+
+For any two nonnegative columns $u,v$,
+$0\le\sum_i u_i v_i\le(\sum_i u_i)(\sum_i v_i)$.
+Subtract $n\bar u\bar v$ and divide by $n(n-1)$ to put the cross term
+between $-\bar u\bar v/(n-1)$ and $\bar u\bar v$. Expanding the two
+retained–omitted cross terms and the omitted covariance gives
+
+$$
+R_{jk}=P_j C_k+C_j P_k+C_j C_k,\qquad
+-\frac{R_{jk}}{n-1}
+\le [V(p+d)-V(p)]_{jk}\le R_{jk}.
+$$
+
+These bounds apply entry by entry. They imply no ordering of the two
+covariance matrices. The upper limit is attained when one primary
+carries all yield and both mean bounds are exact. Disjoint carriers in
+two bands can attain the lower off-diagonal limit. A zero projected
+certificate forces both limits to zero. A positive certificate still
+allows zero actual omission.
+
+The nominal standard error of a band mean is the Euclidean norm of its
+centered column divided by $\sqrt{n(n-1)}$. By the reverse triangle
+inequality its change is at most $\sqrt{V(d)_{jj}}\le C_j$.
+The same argument bounds the change for a signed linear combination
+with coefficients $w$ by $\sum_j |w_j|C_j$.
+
+{source}`checks/absorption_pruning_families_1939.py` computes the nominal
+moments of the recorded unpruned scores with exact rational centering
+and accumulation, then rounds the result to binary64. It also projects
+the stored spectra with the stored binary64 quadrature weights in exact
+rational arithmetic and rounds the reported limits outward.
+The limits cover the effect of omission on the unrounded terms.
+They exclude rounding differences between reduction paths. The
+separately measured unpruned covariance and these limits cannot recover
+a pruned primary covariance matrix or establish coverage after stopping.
+
+An independent derivation (2026-12-29) confirmed the signs, the
+original-primary divisor and the standard-error limit. The T400
+replay (26133) matched all 156 outward-rounded endpoints against
+exact arithmetic on two prefixes. The verdict remains `rederived`
+for fixed-prefix omission under the stated FP64 assumptions.
 
 ## Incoherent CXR lines (#1600)
 

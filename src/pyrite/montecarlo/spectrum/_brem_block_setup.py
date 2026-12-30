@@ -25,6 +25,10 @@ from ..transport._photon_geometry import PhotonGeometry, layer_compositions
 class BremSetupStats:
     reuse: bool
     synchronize: Callable[[], Any] | None
+    reuse_certificate: bool = False
+    photon_stops: tuple[int, ...] | None = None
+    # (nodes, source segments, original pieces, retained pieces) per capture.
+    blocks: list[tuple[int, int, int, int]] = field(default_factory=list)
     calls: dict[str, int] = field(default_factory=dict)
     hits: dict[str, int] = field(default_factory=dict)
     seconds: dict[str, float] = field(default_factory=dict)
@@ -35,9 +39,17 @@ _CACHE: ContextVar[dict[str, Any] | None] = ContextVar("brem_setup_cache", defau
 
 
 @contextmanager
-def brem_setup_override(*, reuse: bool = True, synchronize: Callable[[], Any] | None = None):
-    """Opt in; optionally synchronize around stages for a separate timing replay."""
-    stats = BremSetupStats(reuse, synchronize)
+def brem_setup_override(
+    *,
+    reuse: bool = True,
+    synchronize: Callable[[], Any] | None = None,
+    reuse_certificate: bool = False,
+    photon_stops: tuple[int, ...] | None = None,
+):
+    """Opt in for one experiment. Custom stops apply only to already blocked,
+    pruned BremsLib final spectra. A grid that fits in one block stays intact.
+    """
+    stats = BremSetupStats(reuse, synchronize, reuse_certificate, photon_stops)
     token = _POLICY.set(stats)
     try:
         yield stats
@@ -83,6 +95,40 @@ def cached_brem_setup(label, evaluate, *args, **kwargs):
     result = timed_brem_setup(label, evaluate, *args, **kwargs)
     cache[label] = result
     return result
+
+
+def certificate_setup(label, evaluate):
+    """Reuse only original piece coordinates and per-element brackets within a sweep."""
+    policy = _POLICY.get()
+    if policy is None or not policy.reuse_certificate:
+        return evaluate()
+    return cached_brem_setup(label, evaluate)
+
+
+def photon_slices(size, block, model, weights):
+    """Partition a pruned experiment without exceeding the scorer's block ceiling."""
+    from ._escape_pruning import pruning_bremslib
+
+    policy = _POLICY.get()
+    stops = policy.photon_stops if policy is not None else None
+    if stops is None or weights is not None or model != "bremslib" or not pruning_bremslib():
+        return (slice(start, start + block) for start in range(0, size, block))
+    return partition_slices(size, block, stops)
+
+
+def partition_slices(size, block, stops):
+    """Validate ordered exclusive endpoints for scoring and certificate readback."""
+    starts = (0, *stops[:-1])
+    if (
+        not stops
+        or stops[-1] != size
+        or any(
+            type(stop) is not int or not 0 < stop - start <= block
+            for start, stop in zip(starts, stops, strict=True)
+        )
+    ):
+        raise ValueError("invalid photon partition for this grid or block ceiling")
+    return tuple(slice(start, stop) for start, stop in zip(starts, stops, strict=True))
 
 
 def validate_brem_source(layers, segments, comp, xp):
@@ -170,6 +216,7 @@ def staged_escape_rows(
     stage,
     attenuation,
     electron_band_weights,
+    certificate=None,
 ):
     """Split rows into escape pieces with ``geometry``, stage coverage on all, then prune.
 
@@ -197,6 +244,9 @@ def staged_escape_rows(
         plasma_eV,
     )
     unpruned = int(owner.size)
+    capture = None
+    if certificate is not None:
+        capture = partial(certificate, staged, covers)
     pieces = timed_brem_setup(
         "screen_and_compact",
         prune_brem_pieces,
@@ -210,5 +260,8 @@ def staged_escape_rows(
         xp=xp,
         plasma_eV=plasma_eV,
         model=model,
+        certificate=capture,
     )
+    if certificate is not None and (policy := _POLICY.get()) is not None:
+        policy.blocks.append((int(mu.size), int(rows.size), unpruned, int(pieces[0].size)))
     return EscapeRows(tuple(pieces), staged, covers, unpruned)

@@ -14,7 +14,7 @@ import numpy as np
 
 from ..._physics_fallback import repeated_photon_block
 from ...materials.attenuation import _normalize_composition
-from ._brem_block_setup import brem_block_scope
+from ._brem_block_setup import brem_block_scope, photon_slices
 from .brem import load_bremsstrahlung_cross_sections
 from .brem_bremslib import resolve_auto_model
 from .brem_unit_base import _unit_base_panels
@@ -37,16 +37,19 @@ def eedl_staged_panel_count(element: str) -> int:
 def blocked_brem_spectrum(score, arguments):
     """Score ``arguments`` (one ``mc_brem_spectrum`` call) in photon-grid blocks.
 
-    Exact because no node couples to another: ``mu(E)`` and every layer's
-    attenuation are pointwise in ``E``; the EEDL panel rows, Bethe--Heitler,
+    An unpruned score evaluates each node separately. ``mu(E)`` and each layer's
+    attenuation are pointwise in ``E``. The EEDL panel rows, Bethe--Heitler,
     BremsLib and Ter--Mikaelian factors are elementwise in ``k`` at fixed
-    segment state; and the EEDL ``k <= T`` normalization, the BremsLib incident
-    bracket and the escape paths depend on segments only. By default each block
-    repeats that O(Nsegment) state; the opt-in sweep cache reuses geometry and
-    coverage. The ``(panel, photon)`` and ``(segment, photon)`` arrays shrink.
-    The model is resolved once, and the
-    segment-only fallback warnings are raised by the first block alone. A
-    block covering the grid is one ordinary pass.
+    segment state. The EEDL ``k <= T`` normalization, the BremsLib incident
+    bracket and the escape paths depend on segments only. Opt-in absorption
+    pruning uses each block's minimum attenuation, so changing the boundaries
+    can change the omitted terms.
+
+    Each block normally recomputes the segment state. The opt-in sweep cache
+    reuses geometry and coverage. The ``(panel, photon)`` and ``(segment, photon)``
+    arrays shrink. The scorer resolves the model once. Only the first block
+    reports segment-only fallback warnings. A block covering the grid is one
+    ordinary pass.
 
     Validation: brem-spectrum
     """
@@ -71,11 +74,14 @@ def blocked_brem_spectrum(score, arguments):
         if weights.shape != energy.shape:
             raise ValueError("electron_band_weights must match E_grid_eV")
     parts = []
+    blocks = photon_slices(energy.size, block, kwargs["cross_section_model"], weights)
     with brem_block_scope():
-        for start in range(0, energy.size, block):
-            nodes = slice(start, start + block)
-            with warnings.catch_warnings(), repeated_photon_block() if start else nullcontext():
-                if start:
+        for nodes in blocks:
+            with (
+                warnings.catch_warnings(),
+                repeated_photon_block() if nodes.start else nullcontext(),
+            ):
+                if nodes.start:
                     warnings.simplefilter("ignore")
                 parts.append(
                     score(

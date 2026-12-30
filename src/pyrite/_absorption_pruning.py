@@ -20,7 +20,8 @@ Coherent, temporal and roulette line routes are refused.
 
 For the positive additive continuum source, the omitted yield is at most
 ``threshold`` times the omitted *unattenuated* source yield. That is a
-conditional absolute bound, never a relative or per-energy one.
+conditional absolute bound at each scored photon node. It gives no
+relative-error guarantee for the escaping yield.
 
 Validation: absorption-pruning-escape-bound
 """
