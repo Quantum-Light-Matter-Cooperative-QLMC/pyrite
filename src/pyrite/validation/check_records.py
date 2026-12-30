@@ -122,6 +122,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/hard_brem_suffix_1902.py": (),
     "checks/detector_escape_gate_1902.py": (),
     "checks/hard_brem_admission_2087.py": (),
+    "checks/hard_brem_math_2087.py": (),
     "checks/weighted_descendant_cost_1571.py": (),
     "checks/weighted_mosaic_1638.py": (),
     "checks/transport_core_parity_1618.py": (),  # #1618 measurement; verdict in ledger text
