@@ -114,8 +114,8 @@ def test_adaptive_and_grouped_execution_remain_compatible():
 
 def test_flat_lowering_overrides_its_field_of_a_given_section():
     kernel = pr.config.KernelTuning(cxr_chunk=5, brem_chunk=2)
-    changed = numerics_from_flat(execution=kernel, cxr_chunk=4)
-    assert changed.execution == pr.config.KernelTuning(cxr_chunk=4, brem_chunk=2)
+    changed = numerics_from_flat(execution=kernel, cxr_chunk=4, math="fast")
+    assert changed.execution == pr.config.KernelTuning(cxr_chunk=4, brem_chunk=2, math="fast")
 
 
 def test_section_types_and_unknown_arguments_are_rejected():

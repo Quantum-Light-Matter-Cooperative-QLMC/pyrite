@@ -308,3 +308,41 @@ def test_math_mode_preset_and_profile_key(_isolate_user_catalog):
     assert catalog.profile_numerics("campaign")["math"] == "reproducible"
     refused = invoke(command, ["profile", "numerics", "set", "campaign", "--math", "exact"])
     assert refused.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    ("override", "environment", "expected"),
+    [(None, "reproducible", "fast"), ("reproducible", "fast", "reproducible")],
+)
+def test_pixel_profile_and_python_lower_the_same_math_mode(
+    monkeypatch, override, environment, expected
+):
+    from pyrite import api
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.cli import _catalog_io
+    from pyrite.cli.commands._simulation import resolve_scene
+
+    monkeypatch.setenv("PYRITE_MATH", environment)
+    ok("numerics", "create", "accelerated", "--math", "fast")
+    ok("profile", "create", "camera", "--from", "pixelated_detector_demo")
+    ok("profile", "set", "camera", "--numerics", "accelerated")
+    if override:
+        ok("profile", "numerics", "set", "camera", "--math", override)
+    _, document = _catalog_io.catalog_text()
+    configured = resolve_scene(document, "hopg", "camera")
+
+    def lower(numerics):
+        return api.build_case(
+            configured.scene,
+            physics=configured.physics,
+            numerics=numerics,
+            observation=configured.observation,
+        )
+
+    preset = pyrite.config.load_numerics("accelerated", catalog=load_material_catalog())
+    tuning = preset.execution if override is None else pyrite.config.KernelTuning(math=override)
+    direct = lower(replace(configured.numerics, execution=tuning))
+    actual = lower(configured.numerics)
+    assert actual.get("math", "reproducible") == expected
+    assert case_content_key(actual, xsgen_tables={}) == case_content_key(direct, xsgen_tables={})
+    assert api.run_provenance(actual, {})["math"]["mode"] == expected

@@ -19,7 +19,6 @@ from typing import Any
 from ._cxr_vocabulary import catalog_key
 from ._numerics import (
     CONVERGENCE_KEYS,
-    EXECUTION_KEYS,
     PHYSICS_FIELDS,
     SAMPLING_KEYS,
     Numerics,
@@ -200,13 +199,8 @@ def numerics_from_values(values: Mapping[str, Any]) -> Numerics:
     fields = {
         key: value
         for key, value in values.items()
-        if key in NUMERICS.scalar_keys
-        and key not in (*CONVERGENCE_KEYS, *SAMPLING_KEYS, *EXECUTION_KEYS)
+        if key in NUMERICS.scalar_keys and key not in (*CONVERGENCE_KEYS, *SAMPLING_KEYS)
     }
-    if values.get("math") is not None:  # an execution pin (#1468)
-        from ._numerics_groups import KernelTuning
-
-        fields["execution"] = KernelTuning(math=values["math"])
     sampling: SamplingPolicy
     if "precision" in values:
         sampling = AdaptiveSampling.from_dict(values["precision"], source="numerics preset")
