@@ -1,13 +1,13 @@
 """The emitted line's response to beam energy, end to end through the MC.
 
-`energy_grid.bounds.line_shift_fraction` is what decides whether an
-energy-spread-broadened line still fits the catalog `E_grid_line` window (task
-step H). That bound is a first-order derivative of the PXR resonance, so it is
-only trustworthy if the full kernel actually moves the line by as much as it
-claims -- which is what this pins.
+Check the first-order derivative of the PXR resonance against the full
+kernel. Separately compare the broadened line's upper tail on a wide
+automatic grid to the historical catalog window (task step H).
 
 Validation: beam-energy-spread-injection
 """
+
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -15,12 +15,13 @@ import pytest
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.energy_grid.bounds import CoverageGridTooNarrow, coverage_energy, line_shift_fraction
 from pyrite.montecarlo.runner import run_case
+from tests.helpers.runner import interpreted_cpu
 
 # Keep the slow peak-shift sibling at its established statistical gate.
 _NE = 200
 
 
-def _line_spectrum(energy_keV, *, energy_spread_frac=None, n_electrons=_NE):
+def _line_spectrum(energy_keV, *, energy_spread_frac=None, n_electrons=_NE, fast=False):
     sweep = Sweep(
         material="hopg",
         thickness_ang=1e4,
@@ -36,11 +37,22 @@ def _line_spectrum(energy_keV, *, energy_spread_frac=None, n_electrons=_NE):
     # default shell mode) send a few electrons to low energy, and their broad
     # low-photon-energy emission can outrank the resonance at this electron
     # count. The resonance derivative is independent of the loss law.
-    out = run_case(build_cases(sweep, inelastic_model="continuous", straggling=False)[0])
+    case = build_cases(sweep, inelastic_model="continuous", straggling=False)[0]
+    out = run_case(replace(case, math="fast") if fast else case)
     # The runner's separate-component contract already excludes characteristic
     # emission from spec. Subtracting spec_characteristic again makes the
     # integral negative and turns coverage_energy into a first-bin no-op.
     return np.asarray(out["E_grid"], dtype=float), np.asarray(out["spec"], dtype=float)
+
+
+def _line_peak_eV(energy_keV):
+    # Dense interpolation preserves both peak bins (see the #344 cost audit).
+    # Keep compiled and device references and the separate tail test exact.
+    grid, spec = _line_spectrum(energy_keV, fast=interpreted_cpu())
+    peak = int(np.argmax(spec))
+    assert 0 < peak < grid.size - 1
+    assert np.isfinite(spec).all() and spec[peak] > 0
+    return grid[peak]
 
 
 @pytest.mark.slow
@@ -52,10 +64,8 @@ def test_simulated_line_moves_by_the_predicted_sensitivity():
     at any realistic delta, so the *shift* is the observable that isolates the
     sensitivity factor.
     """
-    grid, mono = _line_spectrum(30.0)
-    peak_eV = grid[int(np.argmax(mono))]
-    shifted_grid, shifted = _line_spectrum(30.0 * 1.05)
-    shifted_peak_eV = shifted_grid[int(np.argmax(shifted))]
+    peak_eV = _line_peak_eV(30.0)
+    shifted_peak_eV = _line_peak_eV(30.0 * 1.05)
 
     measured = (shifted_peak_eV - peak_eV) / peak_eV
     # theta_obs is 90 deg here, so the Doppler denominator is exactly 1.
@@ -75,16 +85,20 @@ def _line_tail_edge(grid, spec, ceiling):
 
 
 def test_spread_line_stays_inside_the_catalog_window():
-    """The upper 90% tail of a 1% RMS spread line clears the catalog ceiling.
+    """Check 90% of the upper tail against the historical 30 keV HOPG stop.
 
-    Normalize above the line peak on the complete production grid. A candidate
-    ceiling inside that tail must fail against the same reference, rather than
-    normalizing away its missing emission on a shortened grid.
+    The bare sweep chooses an automatic grid. Its wider band keeps emission
+    beyond the candidate stop in the normalization for both controls.
     """
+    # Job 1768, docs/validation/beam-transport/line-grid-sinc-convergence.md:
+    # 2,470.3 eV at 95% coverage, margined and rounded to the stored stop.
+    catalog_stop_eV = 2600.0
     grid, spec = _line_spectrum(30.0, energy_spread_frac=0.01, n_electrons=50)
-    edge = _line_tail_edge(grid, spec, grid[-1])
+    assert grid[-1] > catalog_stop_eV
+    assert np.any(spec[grid > catalog_stop_eV] > 0)
+    edge = _line_tail_edge(grid, spec, catalog_stop_eV)
     peak_eV = grid[int(np.argmax(spec))]
-    assert peak_eV < edge < grid[-1]
+    assert peak_eV < edge < catalog_stop_eV
 
     # Cut through the upper side of the broadened line. Reuse the full
     # simulation: no extra transport or stochastic negative-control noise.

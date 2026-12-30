@@ -27,10 +27,15 @@ streamed selection, streamed line-grid, streamed adaptive scoring, grooved
 transport, fiber checkpoint, runner reflection selection, adaptive cutoffs,
 shard scoring, adaptive fiber history, cone-splitting, beam energy spread grid,
 and sinc bin integration modules have dedicated jobs because they dominate JIT-disabled worker time.
-Each module runs once in this tier. The shared
-silicon reflection-selection fixture uses a thinner slab with JIT disabled
-to reduce the number of trajectory rows processed by the Python node reducer.
-The compiled matrix uses the original slab and primary suite layout.
+Each module runs once in this tier. The compiled matrix keeps the primary
+suite layout. Some interpreted replay tests use shorter tracks while
+preserving the block boundaries, split populations and grid decisions they
+exercise. See the [test cost audit](../repo-design/compute/slow-test-audit.md#december-2026-ci-costs).
+The PR runtime quickstart uses [fast final scoring](../repo-design/compute/math-mode.md#tests-and-ci).
+On the interpreted CPU, the reduced Python guide and the beam peak shift
+also opt in. The beam tail check retains reproducible scoring.
+The quickstart on other events and the correctness matrices default to
+reproducible math. Separate default and SVML jobs compare the two modes.
 Weekly runs and manual dispatches with `-f slow=true` add
 `--slow`. Use `pyrite-dev test --numba` to select JIT-disabled mode locally.
 Each shard uploads a `numba-junit-<shard>-<run-id>` artifact with timing XML

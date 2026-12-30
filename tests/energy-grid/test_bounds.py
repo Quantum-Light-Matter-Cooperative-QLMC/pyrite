@@ -8,6 +8,7 @@ from pyrite.energy_grid.bounds import (
     margined_stop,
     spacing_num,
 )
+from pyrite.energy_grid.derive import MARGIN, ROUND_TO_EV
 from pyrite.energy_grid.semantics import resolution_num, validate_backend_spacing
 
 
@@ -46,6 +47,7 @@ def test_coverage_energy_early_spike_is_captured_quickly():
 
 
 def test_margined_stop_exact_multiple_of_round_to():
+    assert margined_stop(2000.0) == pytest.approx(2300.0)
     assert margined_stop(2000.0, margin=0.15, round_to=100.0) == pytest.approx(2300.0)
 
 
@@ -120,18 +122,13 @@ def test_forward_observation_raises_the_sensitivity():
     assert forward > side
 
 
-def test_catalog_margin_covers_any_plausible_beam_spread():
-    """The check task step H asks for: is a broadened line clipped?
+def test_catalog_margin_covers_predicted_line_shift_for_five_percent_energy_step():
+    """Use the catalog policy and a coverage energy with no rounding bonus.
 
-    `margined_stop` cuts the window 15% above the measured coverage energy, and
-    the spread displaces the line by S*delta of its own energy. At the 30 keV
-    worst case S = 0.46, so the margin is only consumed once the beam spread
-    passes ~33% RMS -- an order of magnitude beyond any real photoinjector. No
-    gate on `energy_spread_frac` is needed; a run that does set a spread that
-    large is already outside the first-order model this bound is derived under.
+    This bounds first-order motion at 90 degrees. The full-spectrum tail
+    assertion in test_beam_energy_spread_grid checks clipping separately.
     """
-    margin = margined_stop(1000.0, round_to=1.0) / 1000.0 - 1.0
+    margin = margined_stop(2000.0, margin=MARGIN, round_to=ROUND_TO_EV) / 2000.0 - 1.0
+    assert margin == pytest.approx(MARGIN)
     worst = max(line_shift_fraction(T, 0.05, cos_theta_obs=0.0) for T in (30.0, 100.0, 300.0))
     assert worst < margin
-    breakeven = margin / line_shift_fraction(30.0, 1.0)
-    assert breakeven > 0.3

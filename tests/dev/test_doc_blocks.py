@@ -148,18 +148,23 @@ def test_python_api_workflow_executes_as_one_accumulating_namespace(monkeypatch)
     import runpy
 
     import pyrite
+    from pyrite._backend import BACKEND
     from pyrite.config import FixedSampling
+    from tests.helpers.runner import interpreted_cpu
 
+    fast = interpreted_cpu()
     if os.environ.get("NUMBA_DISABLE_JIT") == "1":
-        # The guide's 2**15 histories take ~40 min of Python-level kernels
-        # (#1367); compiled runs keep them. These checks hold at any count.
+        # Check shapes and finite densities with fewer histories (#1367) and
+        # fast CPU scoring. Compiled runs keep the guide's original settings.
         simulate = pyrite.simulate
 
         def reduced(*args, numerics, **kwargs):
             sampling = FixedSampling(cxr_histories=256, brem_histories=4)
-            return simulate(
-                *args, numerics=dataclasses.replace(numerics, sampling=sampling), **kwargs
-            )
+            execution = numerics.execution
+            if fast:
+                execution = dataclasses.replace(execution, math="fast")
+            options = dataclasses.replace(numerics, sampling=sampling, execution=execution)
+            return simulate(*args, numerics=options, **kwargs)
 
         monkeypatch.setattr(pyrite, "simulate", reduced)
 
@@ -167,7 +172,9 @@ def test_python_api_workflow_executes_as_one_accumulating_namespace(monkeypatch)
     namespace = runpy.run_path(str(path))
     data = namespace["compute"]()
     assert data["seed"] == 1
-    assert data["provenance"]["backend"] == "cpu"
+    assert data["provenance"]["backend"] == BACKEND.name
+    if fast:
+        assert data["provenance"]["math"]["mode"] == "fast"
     for spectrum in data["spectra"].values():
         energy = np.asarray(spectrum["energy_eV"])
         density = np.asarray(spectrum["density"])

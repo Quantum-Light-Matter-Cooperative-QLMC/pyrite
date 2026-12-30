@@ -5,10 +5,11 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling, RadiationNumerics
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.montecarlo import run_case
 from pyrite.montecarlo.runner import emission_adapters
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+from tests.helpers.runner import interpreted_cpu
 
 HISTORIES = 8
 LINE_GRID = np.linspace(1.0e3, 6.0e3, 120)
@@ -97,15 +98,25 @@ def test_case_refuses_line_only_keys(key):
 
 def test_cxr_off_keeps_copper_k_alpha_on_its_output_grid():
     """Lines-off fluorescence lands on the continuum grid, not a 50-150 eV placeholder (#1616)."""
+    # Only the axis and the characteristic line matter. The thinner slab
+    # keeps the Kα signal. Fast scoring interpolates the unused continuum.
+    reduced = interpreted_cpu()
     cu = pr.Scene(
         pr.Beam(30.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
-        pr.geometry.Slab("cu", thickness_ang=1.0e4, tilt_deg=30.0, width=None, height=None),
+        pr.geometry.Slab(
+            "cu", thickness_ang=1000.0 if reduced else 1.0e4, tilt_deg=30.0, width=None, height=None
+        ),
     )
-    sampling = pr.Numerics(sampling=FixedSampling(cxr_histories=4, brem_histories=4), seed=7)
+    sampling = pr.Numerics(
+        sampling=FixedSampling(cxr_histories=4, brem_histories=4),
+        seed=7,
+        execution=KernelTuning(math="fast" if reduced else None),
+    )
     physics = pr.Physics(cxr_source="none", inelastic_model="continuous", straggling=False)
     case = api.build_case(cu, sampling, physics=physics)
     for out in (run_case(case), run_case_streamed(case, 2, transport_core="per-electron")):
         energy = np.asarray(out["E_grid"], dtype=float)
+        np.testing.assert_array_equal(energy, out["E_grid_brem"])
         assert energy[0] < 8.0e3 < 8.1e3 < energy[-1]
         k_alpha = (energy > 7.9e3) & (energy < 8.2e3)
         characteristic = np.asarray(out["spec_characteristic"])

@@ -265,6 +265,11 @@ jobs:
         with:
           environment: runtime-cpu
       - name: Run the bundled quickstart without developer dependencies
+        # This smoke test checks that the lean runtime completes a real run.
+        # Exercise approximate final scoring on PRs. Keep reference runs on
+        # main, scheduled builds and manual qualifications reproducible.
+        env:
+          PYRITE_MATH: ${{ github.event_name == 'pull_request' && 'fast' || 'reproducible' }}
         run: pixi run --locked -e runtime-cpu quickstart
 
   # Keep the existing JIT-compiled suite above. Here --numba intentionally

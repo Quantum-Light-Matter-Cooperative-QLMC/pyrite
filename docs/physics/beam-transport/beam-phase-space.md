@@ -116,13 +116,26 @@ Charge × rep rate does not normalize the spectrum to absolute flux. There are n
 
 `montecarlo/spectrum/lines.py` consumes per-segment `v_hat` and per-segment `E_keV`, so once injection is randomized the emitted line spectrum picks up divergence and energy spread with no further work. Two consequences:
 
-1. **The `detector.energy_bins.line` window is derived from the nominal case energy**, so an energy-spread-broadened line is displaced from where the grid was cut. It does not clip. Differentiating the resonance `omega = v.g / (1 - n.v)` in `beta` gives a fractional line shift of `S * delta` with
+1. **The catalog line window uses the nominal beam energy.** A change in kinetic energy displaces the resonance within that window. At fixed emission direction, differentiating `omega = v.g / (1 - n.v)` in `beta` gives a first-order fractional line shift of `S * delta` with
 
    ```{math}
    S = \frac{\gamma - 1}{\gamma^3 \beta^2 (1 - \beta \cos\theta_\mathrm{obs})}
    ```
 
-(`energy_grid.bounds.line_shift_fraction`). Over the measured 30–300 keV range, `S` is largest at the *low* energy end: 0.46 at 30 keV, falling to 0.24 at 300 keV, with the nonrelativistic limit `S -> 1/2`. `margined_stop` cuts the window 15% above the measured coverage energy, so the margin is only consumed once the beam spread reaches ~33% RMS, far outside both any real photoinjector and the first-order expansion `S` is derived under. No gate on `energy_spread_frac` is warranted. The full kernel is measured against `S` in `tests/montecarlo/spectrum/test_beam_energy_spread_grid.py` (a 5% beam energy step moves the 30 keV hopg line by 2.28%, against 2.30% predicted).
+   At 90° observation, `energy_grid.bounds.line_shift_fraction` gives a sensitivity
+   of 0.46 at 30 keV and 0.24 at 300 keV, tending to 1/2 at low energy.
+   The [200-history HOPG comparison](../../repo-design/compute/slow-test-audit.md#measuring-fast-final-scoring)
+   measures peak motion for a 5% beam energy step.
+
+   Tail coverage is a separate check. The catalog builder in `energy_grid.derive`
+   passes a 5% margin to `margined_stop` and rounds the stop up to 100 eV
+   increments. The [historical HOPG row](../../validation/beam-transport/line-grid-sinc-convergence.md#historical-hopg-catalog-resolution-non-validating)
+   at 30 keV stopped at 2,600 eV. The [beam spread test](../../validation/ledger-transport-background.md#beam-energy-spread-injection)
+   uses a wider, automatic grid. With 1% RMS spread, 90% of the emission
+   above the line peak falls below that historical stop. The test includes
+   emission beyond the stop when normalizing the tail. This single case
+   cannot establish a universal clipping threshold.
+
 2. **The analytic broadening helpers do not widen.** `mosaic_fwhm_eV`, `aperture_fwhm_eV` and `mosaic_psi_rad` (`montecarlo/detector.py`) stay at the nominal `beam_dir` and `E0_keV` by design. They are diagnostics, not the spectrum.
 
 ## Limiting cases

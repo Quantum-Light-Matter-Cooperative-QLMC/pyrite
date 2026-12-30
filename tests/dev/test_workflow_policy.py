@@ -39,6 +39,23 @@ def test_ferrite_macos_requires_manual_opt_in():
     assert optional == [linux, {"os": "macos-15", "arch": "arm64", "environment": "py314"}]
 
 
+def test_fast_quickstart_is_scoped_to_the_pr_smoke_step():
+    ci = _workflow("ci.yml")
+    smoke = ci["jobs"]["runtime-smoke"]
+    command = "pixi run --locked -e runtime-cpu quickstart"
+    (step,) = [s for s in smoke["steps"] if s.get("run") == command]
+    assert step["env"]["PYRITE_MATH"] == (
+        "${{ github.event_name == 'pull_request' && 'fast' || 'reproducible' }}"
+    )
+    for scope in (ci, smoke, *smoke["steps"]):
+        if scope is not step:
+            assert "PYRITE_MATH" not in scope.get("env", {})
+    for name in ("focused", "quantum", "numba-online"):
+        job = ci["jobs"][name]
+        for scope in (ci, job, *job["steps"]):
+            assert scope.get("env", {}).get("PYRITE_TEST_MATH", "reproducible") == "reproducible"
+
+
 def test_quantum_filter_covers_direct_imports_and_build_inputs():
     changes = _workflow("ci.yml")["jobs"]["changes"]
     filters = next(
