@@ -290,13 +290,15 @@ coated calculation were 0.0243% (Be) and 0.0125% (Si). This comparison
 tests quadrature on these inputs. It does not constrain data errors,
 the acceptance shape or unresolved physical edge structure.
 
-## Independent tests to pursue
+(independent-tests-to-pursue)=
+## Independent tests
 
 - **Si with a different instrument.** {cite:t}`knulst2001` measured
   the 99.7 eV band with a 5 MeV beam, 10 µm Si foil, Mo/Si mirror and
-  photodiode. Compare their Fig. 4 at 5° and 10°, including the shift
-  between the two scans. The paper uses scale factors of 2.4 and 0.6
-  in comparing shapes. Its total yield is inferred from partial yields.
+  photodiode. The [two-angle comparison](../../validation/radiation-physics/xray-cherenkov-knulst-2001.md)
+  recovers the direction of the shift in Fig. 4 with historical Si data.
+  The model overpredicts the 10° to 5° peak ratio by a factor of 4.2.
+  The paper's total yield is inferred from partial yields.
 - **Other edges.** {cite:t}`knulst2003` recorded spectra and angular
   distributions for Ti and V at 10 MeV near 453 and 512 eV. They test
   transfer to other materials outside this calculation's band. Neither

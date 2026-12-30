@@ -64,6 +64,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** None. The measured scans constrain a research model with uncertain inputs.
 - **Notes:** [Independent derivation](radiation-physics/xray-cherenkov-uglov-vukolov-2021.md) matches the coherent field and the stated first-order optical model. [Be and Si comparison](../research/physics/xray-cherenkov.md) (#588). Peak heights depend strongly on the low-energy response and fitted pinhole fraction. No production support or experimental calibration claim.
 
+## `xray-cherenkov-knulst-2001`
+
+- **Claim:** Integrating one absorbing finite Si field over the 5° and 10° detector patches and folding through the Mo/Si mirror and filtered diode gives both model scans in 99 eV photon equivalents per electron. Their change tests the near-edge interpretation.
+- **Code:** `checks/xray_cherenkov_knulst.py`
+- **Source:** [Knulst et al. (2001)](https://doi.org/10.1063/1.1415049), pp. 2999–3001, Eq. (2) and Figs. 1–4. [Knulst (2004)](https://doi.org/10.6100/IR572080), §§4.1, 5.1.1, Table 4.1 and Figs. 4.2–4.6, 5.3. Ginzburg–Frank exit limit and [finite planar field](radiation-physics/xray-cherenkov-uglov-vukolov-2021.md). [Henke et al. (1993)](https://doi.org/10.1006/adnd.1993.1013), Eq. (3). [Parratt (1954)](https://doi.org/10.1103/PhysRev.95.359) recursion with [Névot–Croce (1980)](https://doi.org/10.1051/rphysap:01980001503076100) damping.
+- **Status:** rederived
+- **Assumptions:** Straight normal track at 5 MeV kinetic energy, local isotropic passive 10 µm Si in vacuum, rectangular acceptance, transverse mirror scan, rms interface width identified with the quoted interfusion thickness, absorption-only Si/Zr films, relative diode response fixed at 99 eV. The thesis's filtered gain curve provides a separate sensitivity test.
+- **Checks:** `tests/checks/test_xray_cherenkov_knulst.py` covers the figure axes, zero thickness, matched media, opaque limit, acceptance, polarization, one-period reflection, transmission, filtered gain, current and separate scales.
+- **Anchor:** None. Diagnostic comparison with background-subtracted scan readings and incomplete calibration.
+- **Notes:** [Two-angle comparison and independent derivation](radiation-physics/xray-cherenkov-knulst-2001.md) (#2222). The historical model reproduces the sampled shift but overpredicts the peak ratio by a factor of 4.2. The diode response is unresolved near the edge. The high-angle limit of the 5° scan censors its maximum. No all-angle measurement or production claim.
+
 ## `cherenkov-track-integration`
 
 - **Claim:** The internal Cherenkov source of electron/positron histories in one homogeneous weak-loss dielectric layer is the sum over its midpoint transport rows of the Frank–Tamm law integrated exactly along each row, with kinetic energy (so `gamma`) linear in path length between the stored continuous-loss endpoints and the per-photon-energy threshold `gamma_t^2 = n^2/(n^2 - 1)` resolved inside the row; normalized per incident primary including zero-yield histories, secondaries and positrons as analog `z^2 = 1` tracks of their primary history

@@ -45,6 +45,7 @@ MASS = {
     "Be": 9.0122,
     "Si": 28.085,
     "Mo": 95.95,
+    "Zr": 91.224,
     "B": 10.81,
     "C": 12.011,
     "H": 1.008,
@@ -62,7 +63,8 @@ SHA256 = {
     "N": "06024c69974137e7ed06fbe6c00e6ab1a88d86789f0cd16edfd5a765b6414c41",
     "O": "adb1540b11008383aaef0b8c4f5fb1a2bc5df14f3717ac4d58fc54fff92ba6cb",
 }
-DABAX = "https://raw.githubusercontent.com/oasys-kit/DabaxFiles/82de24d6347fea370671e2deace7ae310f940b00/f1f2_EPDL97.dat"
+DABAX_BASE = "https://raw.githubusercontent.com/oasys-kit/DabaxFiles/82de24d6347fea370671e2deace7ae310f940b00"
+DABAX = f"{DABAX_BASE}/f1f2_EPDL97.dat"
 EPDL_SHA256 = "a9b3174698091d1cdef24b4ddd79ecab5c63e62558971b5ded677e86b3fb3861"
 
 
