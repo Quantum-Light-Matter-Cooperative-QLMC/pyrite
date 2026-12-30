@@ -6,7 +6,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite.config import FixedSampling, RadiationNumerics
-from pyrite.detectors import EnergyBins
+from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.montecarlo import runner
 
 ZONE = pr.Channeling(
@@ -28,7 +28,9 @@ def case():
             tilt_azim_deg=45.0,
             footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
-        pr.Detector(),
+        # Each requested ray is the observable. The replay tests retain the
+        # full finite-aperture average over 72 directions per source.
+        PointDetector(observation_angle_deg=90.0),
         physics=pr.Physics(radiative_model="uncoupled"),
         channeling=ZONE,
     )
@@ -48,6 +50,8 @@ def case():
 @pytest.mark.slow
 def test_directions_rescore_channeling_from_one_transport(case, monkeypatch):
     transport = runner._transport_case(case, transport_core="per-electron")
+    # The live scorer falls back to reconstruction when either input is missing.
+    assert "channeling_beam_dir" in transport and "channeling" in transport["segs"]
     calls = []
 
     def reuse(*args, **kwargs):
@@ -63,8 +67,10 @@ def test_directions_rescore_channeling_from_one_transport(case, monkeypatch):
         np.testing.assert_array_equal(
             actual["spec_channeling_by_direction"][index], expected["spec_channeling"]
         )
-    assert np.any(actual["spec_channeling_by_direction"] > 0)
-    assert not np.array_equal(*actual["spec_channeling_by_direction"])
+    spectra = actual["spec_channeling_by_direction"]
+    assert np.isfinite(spectra).all()
+    assert np.all(np.any(spectra > 0, axis=1))
+    assert not np.array_equal(*spectra)
     scalar = runner.run_case(case, observation_directions=directions)
     np.testing.assert_array_equal(
         scalar["directional"]["spec_channeling_by_direction"],

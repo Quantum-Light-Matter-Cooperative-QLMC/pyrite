@@ -20,6 +20,7 @@ from pyrite.apps.transition_radiation import (
     transported_demo,
 )
 from pyrite.config import FixedSampling, RadiationNumerics
+from tests.helpers.runner import interpreted_cpu
 
 
 @pytest.mark.parametrize("profile,mode", [("tr_demo", "history"), ("ctr_demo", "bunch")])
@@ -185,23 +186,30 @@ def test_live_app_runs_production_and_preserves_signed_components():
 
     from pyrite.apps.transition_radiation_app import app
 
+    # This checks the component sum and its plot, not a statistical yield.
+    trials = 8 if interpreted_cpu() else 32
     _, definitions = app.run(
         defs={
             "transport_button": SimpleNamespace(value=True),
-            "trials_ui": SimpleNamespace(value=32),
+            "trials_ui": SimpleNamespace(value=trials),
             "core_ui": SimpleNamespace(value="per-electron"),
         }
     )
     results = definitions["production"]
-    assert transported_demo(DemoConfig(), trials=32, transport_core="per-electron")[0] is results
+    assert (
+        transported_demo(DemoConfig(), trials=trials, transport_core="per-electron")[0] is results
+    )
+    assert set(results) == {"history", "bunch"}
     for result in results.values():
         assert result.transition is not None
         assert np.all(np.isfinite(result.transition.density))
+        assert np.any(result.transition.density > 0)
         np.testing.assert_allclose(
             result.combined_cxr().density - result.combined_cxr(include_transition=False).density,
             result.transition.density,
             atol=1e-20,
         )
+    assert np.any(results["bunch"].transition.density < 0)
     fig = transport_figure(results, DemoConfig())
     np.testing.assert_array_equal(
         fig.axes[1].lines[0].get_ydata(), results["bunch"].transition.density

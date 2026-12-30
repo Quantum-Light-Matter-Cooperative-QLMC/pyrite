@@ -8,14 +8,59 @@ import numpy as np
 import pytest
 
 from checks import coherent_physical_population_remote as check
+from pyrite.validation._spectral_error import require_resolved_density
 
 
 @pytest.mark.parametrize("mode, samples", [("ladder", 40), ("smoke", 200)])
-def test_remote_case_overrides_profile_sample_counts(mode, samples):
+def test_remote_case_overrides_profile_sample_counts(mode, samples, monkeypatch, tmp_path):
+    monkeypatch.setenv("PYRITE_USER_CATALOG", str(tmp_path))
     case = check._case(SimpleNamespace(mode=mode, energy=30.0, max_points=20000000, charge_pc=1.0))
     assert case["Ne"] == samples and case["Ne_brem"] == samples
     assert case["bunch_charge_pc"] == 1.0
     assert case["line_grid_policy"]["resolution"]["max_points"] == 20000000
+    assert sorted(case["hkl_list"]) == [(0, 0, i) for i in (-4, -2, 2, 4)]
+    assert case["B_ang2"] == 1.3
+    assert case["crystal_width_mm"] == case["crystal_height_mm"] == 5.0
+    if mode == "smoke":
+        assert (case["E0_keV"], case["beam_fwhm_mm"], case["seed"]) == (60.0, 0.1, 1)
+        assert case.get("bunch_length_fs") is None
+        assert case["longitudinal_distribution"]["kind"] == "gaussian"
+        assert case["longitudinal_distribution"]["rms_duration_fs"] == 0.001
+    else:
+        assert (case["E0_keV"], case["beam_fwhm_mm"], case["seed"]) == (30.0, 1.0, 7)
+        assert case["bunch_length_fs"] == 100.0
+        assert case.get("longitudinal_distribution") is None
+
+
+def test_pair_controls_keep_expected_warning_out_of_run_diagnostics():
+    from pyrite._backend import REAL
+    from pyrite.montecarlo.spectrum.coherent_population import CoherentSamplingWarning
+
+    if np.dtype(REAL) != np.dtype(np.float64):
+        pytest.skip("the remote qualification targets float64")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", CoherentSamplingWarning)
+        limits = check._gpu_limits()
+    assert limits["negative_warning"]["negative_count"] == 400
+    assert limits["negative_warning"]["nonfinite_count"] == 0
+    assert limits["single_sample_refusal"]
+    assert limits["nonfinite_refusal"]["nonfinite_count"] == 2
+
+
+@pytest.mark.parametrize("backend,dtype", [("rocm", np.float64), ("cuda", np.float32)])
+def test_cuda_controls_refuse_other_backends_and_precisions(monkeypatch, backend, dtype):
+    from pyrite import _backend
+
+    monkeypatch.setattr(_backend, "BACKEND", SimpleNamespace(name=backend))
+    monkeypatch.setattr(_backend, "REAL", dtype)
+    with pytest.raises(RuntimeError, match="CUDA float64"):
+        check._require_gpu()
+
+
+@pytest.mark.parametrize("density", [[1], [0, 0], [0, -1], [1, -1], [1, np.nan], [np.inf, 1]])
+def test_reference_density_needs_a_resolved_signal(density):
+    with pytest.raises(AssertionError, match="density"):
+        require_resolved_density(np.array([1, 2]), np.asarray(density), "smoke")
 
 
 @pytest.mark.parametrize("warning_stage", ["grid", "gpu_limits"])
@@ -67,11 +112,20 @@ def test_scheduler_slice_reuses_persisted_transport(tmp_path, monkeypatch, warni
                 "window_plan": {
                     "start_eV": 900.0,
                     "stop_eV": 902.0,
-                    "backbone_spacing_eV": 0.5,
-                    "seeds": [],
+                    "backbone_spacing_eV": 1.0,
+                    "seeds": [
+                        {
+                            "source": "pxr-coherent",
+                            "label": "(002)",
+                            "centre_eV": 901.0,
+                            "below_eV": 1.0,
+                            "above_eV": 1.0,
+                            "spacing_eV": 1.0,
+                        }
+                    ],
                 },
                 "coherent_windows": {
-                    "rows": [{"points": 3, "step_electron_eV": 0.7, "step_all_eV": 0.7}]
+                    "rows": [{"points": 3, "step_electron_eV": 1.0, "step_all_eV": 1.0}]
                 },
             },
         }
@@ -152,7 +206,8 @@ def test_scheduler_slice_reuses_persisted_transport(tmp_path, monkeypatch, warni
     assert len(calls) == 1
     for grid in evaluated_grids:
         assert grid[0] == 900.0 and grid[-1] == 902.0
-    assert np.max(np.diff(evaluated_grids[-1])) <= 0.7 / args.reference_divisor
+    assert [after["evals"][name]["num"] for name in ("auto", "finer", "reference")] == [3, 5, 7]
+    assert np.max(np.diff(evaluated_grids[-1])) == pytest.approx(1.0 / args.reference_divisor)
     assert after["state"] == "done"
     assert after["warnings"] == before["warnings"]
     assert "sampling_diagnostics" not in after and "error" not in after
@@ -254,6 +309,23 @@ def test_replay_refuses_mismatched_source_evidence(replay_source, change):
         check._replay_transport(path, config, stamp)
 
 
+@pytest.mark.parametrize("existing", ["native", "done", "orphan"])
+def test_replay_must_not_relabel_native_outputs(replay_source, monkeypatch, existing):
+    path, record, saved = replay_source
+    output = path.with_name("native.json")
+    snapshot = output.with_suffix(".transport.pkl")
+    if existing != "orphan":
+        check._atomic(output, {**record, "state": "done" if existing == "done" else "prepared"})
+    if existing != "done":
+        check._atomic(snapshot, saved, binary=True)
+    before = {p: p.read_bytes() for p in (output, snapshot) if p.exists()}
+    monkeypatch.setattr(check, "_stamp", lambda: record["stamp"])
+    args = SimpleNamespace(**record["config"], out=str(output), transport_record=str(path))
+    with pytest.raises(RuntimeError, match="fresh output stem"):
+        check.run(args)
+    assert {p: p.read_bytes() for p in (output, snapshot) if p.exists()} == before
+
+
 def test_smoke_replay_never_generates_transport_and_retains_source_on_resume(
     replay_source, monkeypatch
 ):
@@ -310,6 +382,15 @@ def test_smoke_replay_never_generates_transport_and_retains_source_on_resume(
     assert result["stamp"]["code_digest"] == "new-code"
     assert result["transport_source"]["stamp"]["code_digest"] == "old-code"
     assert check.run(args) == 0
+    result["state"] = "between-rungs"
+    check._atomic(Path(args.out), result)
+    assert check.run(args) == 0
+    # A different snapshot under the same stamp must not supersede the import.
+    saved["digest"] = "new-code"
+    check._atomic(Path(args.out).with_suffix(".transport.pkl"), saved, binary=True)
+    check._atomic(Path(args.out), result)
+    with pytest.raises(RuntimeError, match="different inputs/code/source"):
+        check.run(args)
     args.transport_record = None
     with pytest.raises(RuntimeError, match="requires --transport-record"):
         check.run(args)

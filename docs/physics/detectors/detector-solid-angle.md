@@ -190,10 +190,28 @@ These are recomputed for every direction in the grid:
 
 ### Behavior
 
-- The integrated line shows the asymmetric lineshape, the `n̂`-resolved line shift, and the intensity gradient across the face. Both the flat-Ω flux and the symmetric aperture Gaussian are replaced by the single integral.
-- For a wide detector (Δθ ≈ 37°) the integrated line shifts by about −50 eV and broadens from 13 to 123 eV. The integrated width is narrower than the symmetric `aperture_fwhm_eV` estimate (196 eV).
-- For the Timepix (Δθ ≈ 2°) the centroid shift is about 0.02 eV.
-- As Δθ → 0 the integrated width converges to the true two-dimensional width, which is generally narrower than the symmetric box-Gaussian approximation; exact agreement with `aperture_fwhm_eV` is not expected.
+A shift of the peak can differ in both size and sign from a shift of the
+centroid. The peak tracks the strongest bin, while the centroid includes
+the asymmetric tails. Face integration accounts for the changing resonance
+energy and intensity across the chip in a single weighted sum.
+
+For example, `checks/detector_solid_angle_check.py` scored the same 300 HOPG
+tracks (25 keV, seed 7, uncoupled radiative scoring, observation angle 119°)
+along the central ray and on a 5×5 grid. The CPU run at `bed1756409bf` used
+1 eV bins from 700 through 1199 eV.
+
+- On the 20 mm chip at 30 mm (Δθ ≈ 37°), the peak moved from 962 to 914 eV
+  while the centroid rose from 915.4 to 917.8 eV. The span between the
+  outermost bins at or above half maximum grew from 7 to 140 eV.
+- On the 14 mm Timepix-like chip at 400 mm (Δθ ≈ 2°), the absolute
+  centroid shift was 0.061 eV.
+
+These values illustrate one set of tracks and one grid. The
+[polar aperture formula](../../validation/detectors/detector-line-broadening.md)
+gives a Gaussian width of 112 eV for the wide chip. It estimates one
+contribution to the width and places no upper bound on the integrated
+line. As the angular span shrinks to zero, the aperture contribution
+vanishes and the spectrum per unit solid angle approaches the central ray.
 
 ### Cost and conventions
 

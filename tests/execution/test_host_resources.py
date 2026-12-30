@@ -19,11 +19,10 @@ from pyrite.execution import HostResources, LocalExecutor
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import _host_limits, runner
 from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_MODEL, LOCKSTEP_BLOCK_SIZE
-from pyrite.montecarlo.realization import TransportRealization, bind_realization
 from pyrite.montecarlo.runner import host_parallel
-from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
 from pyrite.montecarlo.transport import host_memory
 from pyrite.units import ureg
+from tests.helpers.runner import replay_thickness_ang, serial_shard_reference, spread_replay_case
 
 GIB = 1 << 30
 
@@ -238,37 +237,23 @@ class _InlinePool:
         pass
 
 
-def _spread_reference(**options):
-    sweep = Sweep(
-        material="hopg",
-        thickness_ang=1e4,
-        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
-        tilt_deg=30.0,
-        n_electrons=13,
-        n_electrons_brem=7,
-        **options,
-    )
-    case = bind_realization(build_cases(sweep)[0], TransportRealization())
-    reference = runner.run_case(case, transport_core="per-electron")
-    for key in _UNTIMED_OUTPUT_KEYS:
-        reference.pop(key, None)
-    return case, reference
+@pytest.fixture(scope="module")
+def shard_case(tmp_path_factory):
+    return serial_shard_reference(spread_replay_case(13, 7), tmp_path_factory)
 
 
 @pytest.fixture(scope="module")
-def shard_case():
-    return _spread_reference()
-
-
-@pytest.fixture(scope="module")
-def routing_case():
+def routing_case(tmp_path_factory):
     """Keep both spectra in the routing tests without scoring the full default grids."""
-    return _spread_reference(
+    case = spread_replay_case(
+        13,
+        7,
         n_families=2,
         energy_bins=EnergyBins(
             cxr=np.linspace(1000.0, 20000.0, 100), brem=np.arange(1000.0, 30000.0, 1000.0)
         ),
     )
+    return serial_shard_reference(case, tmp_path_factory)
 
 
 @pytest.fixture
@@ -394,11 +379,11 @@ def test_host_memory_error_survives_a_process_boundary():
 
 
 @pytest.fixture(scope="module")
-def point_case():
-    """The original single-cutoff point-beam control from #1961."""
+def point_case(tmp_path_factory):
+    """Keep the single cutoff and all 13 point-beam histories from #1961."""
     sweep = Sweep(
         material="hopg",
-        thickness_ang=1e4,
+        thickness_ang=replay_thickness_ang(1e4, interpreted=1000.0),
         beam=BeamSpec(energy_keV=30.0),
         tilt_deg=30.0,
         n_electrons=13,
@@ -412,16 +397,14 @@ def point_case():
         "beam_fwhm_y_mm": None,
         "E_cut_brem_keV": case.get("E_cut_lines_keV", 5.0),
     }
-    case = bind_realization(case, TransportRealization())
-    reference = runner.run_case(case, transport_core="per-electron")
-    for key in _UNTIMED_OUTPUT_KEYS:
-        reference.pop(key, None)
-    return case, reference
+    return serial_shard_reference(case, tmp_path_factory)
 
 
 def test_thread_route_equals_serial_per_electron_run(point_case):
     """Two pool threads join to the one-process per-electron run bit for bit (#1961)."""
     case, reference = point_case
+    for component in ("spec", "spec_characteristic", "brem"):
+        assert np.max(reference[component]) > 0, component
     events = []
     token = runner._TRANSPORT_PROGRESS.set(lambda done, total: events.append((done, total)))
     try:

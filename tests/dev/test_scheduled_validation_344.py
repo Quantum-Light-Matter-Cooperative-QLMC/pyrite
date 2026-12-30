@@ -34,6 +34,32 @@ def test_parity_case_seeds_are_distinct():
     assert parity.CHANNELS == ("line", "brem", "characteristic", "coherent")
 
 
+def test_parity_pins_reference_math_for_every_snapshot(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    parity = _script("scheduled_cuda_parity.py")
+    monkeypatch.setenv("PYRITE_MATH", "fast")
+    seen = []
+
+    def snapshot(command, *, env, **kwargs):
+        seen.append((env["PYRITE_MC_BACKEND"], env.get("PYRITE_FP64"), env["PYRITE_MATH"]))
+        output = Path(command[command.index("--out") + 1])
+        np.savez(output, grid=[1.0, 2.0], **{key: [0.0, 1.0] for key in parity.CHANNELS})
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("pyrite.validation.check_records.current_revision", lambda: "abc")
+    monkeypatch.setattr(parity.subprocess, "run", snapshot)
+    output = tmp_path / "parity"
+    assert parity.run(output) == 0
+    assert seen == [
+        ("cpu", None, "reproducible"),
+        ("cuda", "1", "reproducible"),
+        ("cuda", None, "reproducible"),
+    ] * len(parity.CASES)
+    assert json.loads((output / "report.json").read_text())["math"] == "reproducible"
+
+
 def test_validation_refresh_rejects_unregistered_checks():
     refresh = _script("refresh_validation_evidence.py")
     with pytest.raises(ValueError, match="not a mapped check"):
@@ -115,7 +141,8 @@ def test_refresh_refuses_diagnostic_recipe_before_execution(tmp_path, monkeypatc
     assert not output.exists()
 
 
-def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("message", ["SKIP: missing reference", "RESULT: SKIP — missing oracle"])
+def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch, message):
     import json
     from types import SimpleNamespace
 
@@ -123,10 +150,13 @@ def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch):
 
     refresh = _script("refresh_validation_evidence.py")
     check = "checks/brem_source_comparison.py"
+    monkeypatch.setenv("PYRITE_MATH", "fast")
 
     def collect(command, **kwargs):
         # Emulate a missing reference, preserving the collector's real JSONL contract.
         assert command[-2:] == [check, "--download"]
+        assert kwargs["env"]["PYRITE_MATH"] == "reproducible"
+        kwargs["stdout"].write(f"{message}\n")
         output = Path(command[command.index("--output-dir") + 1])
         write_records(output / "brem_source_comparison.jsonl", records_for_exit(check, 2, "abc"))
         return SimpleNamespace(returncode=2)
@@ -136,6 +166,7 @@ def test_refresh_records_exact_reviewed_invocation(tmp_path, monkeypatch):
     output = tmp_path / "evidence"
     assert refresh.refresh([check], output) == 0
     manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["math"] == "reproducible"
     assert manifest["checks"][0]["verdict"] == "skip"
     assert manifest["commands"][0]["args"] == ["--download"]
     assert manifest["commands"][0]["elapsed_seconds"] >= 0
@@ -467,3 +498,128 @@ def test_channeling_handoff_gates_chunk_distance(monkeypatch, tail, code):
     monkeypatch.setattr(handoff, "electronic_kernel", lambda *args, **kwargs: 0.0)
     monkeypatch.setattr(handoff, "DensityMatrixSolver", Solver)
     assert handoff.main(["--chunks", "2"]) == code
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "duplicate",
+        "wrong-revision",
+        "wrong-exit",
+        "extra",
+        "malformed",
+        "missing",
+        "swapped",
+        "timestamp",
+        "nonfinite",
+        "argparse",
+    ],
+)
+def test_refresh_rejects_inconsistent_collector_output(tmp_path, monkeypatch, fault):
+    """A failed publication must leave the original records and a diagnostic manifest."""
+    import json
+    from types import SimpleNamespace
+
+    from pyrite.validation.check_records import records_for_exit, write_records
+
+    refresh = _script("refresh_validation_evidence.py")
+    checks = ["checks/longitudinal_coherence_regimes.py", "checks/mosaic_mc_check.py"]
+    ledger = tmp_path / "docs/validation/physics-validation-ledger.md"
+    ledger.parent.mkdir(parents=True)
+    ledger.touch()
+    published = ledger.with_name("check-records")
+    published.mkdir()
+    monkeypatch.setattr(refresh, "parse_ledger_parts", lambda path: ())
+    monkeypatch.setattr(refresh, "write_or_check", lambda *args, **kwargs: pytest.fail("published"))
+    monkeypatch.setattr(refresh, "current_revision", lambda: "abc")
+
+    def collect(command, **kwargs):
+        check = command[-1]
+        directory = Path(command[command.index("--output-dir") + 1])
+        name = checks[1 - checks.index(check)] if fault == "swapped" else check
+        path = directory / (Path(name).stem + ".jsonl")
+        rows = records_for_exit(check, 0, "old" if fault == "wrong-revision" else "abc")
+        write_records(path, rows)
+        if check == checks[0]:
+            if fault == "duplicate":
+                write_records(path, rows + [rows[0]])
+            elif fault == "extra":
+                write_records(
+                    directory / "unselected.jsonl",
+                    records_for_exit("checks/kephart_occupation.py", 0, "abc"),
+                )
+            elif fault == "malformed":
+                path.write_text("{")
+            elif fault == "missing":
+                write_records(path, rows[:-1])
+            elif fault in {"timestamp", "nonfinite"}:
+                data = [json.loads(line) for line in path.read_text().splitlines()]
+                if fault == "timestamp":
+                    data[0]["recorded_at"] = "bogus"
+                else:
+                    data[0]["measured_value"] = float("nan")
+                path.write_text("".join(json.dumps(row) + "\n" for row in data))
+            elif fault == "argparse":
+                kwargs["stdout"].write("usage: check.py\ncheck.py: error: unrecognized argument\n")
+                write_records(path, records_for_exit(check, 2, "abc"))
+                return SimpleNamespace(returncode=2)
+        if fault == "wrong-exit":
+            kwargs["stdout"].write("RESULT: SKIP — missing oracle\n")
+            return SimpleNamespace(returncode=2)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(refresh.subprocess, "run", collect)
+    output = tmp_path / "run"
+    with pytest.raises(RuntimeError, match="cannot publish"):
+        refresh.refresh(checks, output, publish=True, repo=tmp_path)
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["result"] == "fail"
+    assert manifest["publication"] == "unreviewed; artifact only"
+    assert len(manifest["commands"]) == 2
+    assert (output / "status-summary.md").is_file()
+    assert not list(published.iterdir())
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 75])
+def test_refresh_promotes_only_validated_results(tmp_path, monkeypatch, exit_code):
+    import json
+    from types import SimpleNamespace
+
+    from pyrite.validation.check_records import read_records, records_for_exit, write_records
+
+    refresh = _script("refresh_validation_evidence.py")
+    check = "checks/mosaic_mc_check.py"
+    records = records_for_exit(check, exit_code, "abc")
+    ledger = tmp_path / "docs/validation/physics-validation-ledger.md"
+    ledger.parent.mkdir(parents=True)
+    ledger.touch()
+    published = ledger.with_name("check-records")
+    previous = records_for_exit(check, 0, "previous")
+    write_records(published / "mosaic_mc_check.jsonl", previous)
+    monkeypatch.setattr(refresh, "parse_ledger_parts", lambda path: ())
+    monkeypatch.setattr(refresh, "write_or_check", lambda *args, **kwargs: True)
+    monkeypatch.setattr(refresh, "current_revision", lambda: "abc")
+
+    def collect(command, **kwargs):
+        directory = Path(command[command.index("--output-dir") + 1])
+        write_records(directory / "mosaic_mc_check.jsonl", records)
+        return SimpleNamespace(returncode=exit_code)
+
+    monkeypatch.setattr(refresh.subprocess, "run", collect)
+    output = tmp_path / "run"
+    if exit_code == 1:
+        with pytest.raises(RuntimeError, match="cannot publish"):
+            refresh.refresh([check], output, publish=True, repo=tmp_path)
+        assert read_records(published) == tuple(previous)
+    else:
+        assert refresh.refresh([check], output, publish=True, repo=tmp_path) == 0
+        assert read_records(published) == tuple(records)
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["checks"][0]["verdict"] == records[0].verdict
+    assert (manifest["publication"] == "maintainer-published") == (exit_code != 1)
+
+
+def test_duplicate_recipe_cannot_overwrite_an_earlier_result(tmp_path):
+    refresh = _script("refresh_validation_evidence.py")
+    with pytest.raises(ValueError, match="only once"):
+        refresh.refresh(["checks/mosaic_mc_check.py"] * 2, tmp_path / "run")

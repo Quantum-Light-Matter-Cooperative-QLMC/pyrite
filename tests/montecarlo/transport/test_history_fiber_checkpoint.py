@@ -8,6 +8,7 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import block_transport, cxr_grid
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+from tests.helpers.runner import replay_thickness_ang
 from tests.montecarlo.runner.test_fiber_adaptive_1503 import _case, _precision
 
 
@@ -33,7 +34,15 @@ def test_history_fiber_restart(monkeypatch, tmp_path, joint, spectral, phase_to_
         if spectral
         else {}
     )
-    case = dict(_case(_precision(**extra), history=True, joint=joint, auto_grid=True))
+    case = dict(
+        _case(
+            _precision(**extra),
+            history=True,
+            joint=joint,
+            auto_grid=True,
+            thickness_ang=replay_thickness_ang(5000.0, interpreted=500.0),
+        )
+    )
     case["seed"] = 101
     # The small test population need not satisfy a production tail tolerance.
     case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.01

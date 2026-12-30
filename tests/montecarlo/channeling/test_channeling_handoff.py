@@ -51,7 +51,8 @@ def _case(plane=(1, -1, 0), *, n=N, numerics=SMALL, thickness_ang=10000.0):
             tilt_azim_deg=45.0,
             footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
-        pr.Detector(),
+        # The zone population and handoff do not depend on angular acceptance.
+        pr.detectors.PointDetector(observation_angle_deg=90.0),
         physics=physics,
         channeling=channeling,
     )
@@ -243,6 +244,7 @@ def test_run_case_scores_spectra_and_reports_the_zone(zone):
         warnings.simplefilter("ignore", UserWarning)
         out = runner.run_case(replace(case, Ne=40, Ne_brem=40), transport_core="per-electron")
     assert np.all(np.isfinite(out["spec"])) and np.all(np.isfinite(out["brem"]))
+    assert np.isfinite(out["spec_channeling"]).all() and np.any(out["spec_channeling"] > 0)
     assert sum(out["channeling"]["fates"].values()) == 40
 
 

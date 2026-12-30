@@ -18,7 +18,7 @@ precision is its own process:
         checks/line_window_backend_agreement.py evaluate --payload p.pkl \\
         --out gpu64.npz --expect-dtype float64
     pixi run python checks/line_window_backend_agreement.py compare \\
-        --reference cpu64.npz --candidate gpu64.npz --candidate gpu32.npz
+        --reference cpu64.npz --candidate gpu64.npz --candidate gpu32.npz --rtol 1e-3
 
 The grid is the real thing: seeds from the registered providers, merged by
 ``build_window_plan`` on a backbone at the policy's maximum spacing. A
@@ -33,6 +33,9 @@ import time
 from pathlib import Path
 
 import numpy as np
+
+from pyrite._util.hashing import file_sha256
+from pyrite.validation._spectral_error import require_comparable_payloads, require_resolved_density
 
 PAYLOAD_SCHEMA = 1
 DEFAULT_MATERIAL = "hopg"
@@ -85,7 +88,7 @@ def cmd_transport(args: argparse.Namespace) -> int:
     grid = plan.coordinates()
     payload = {
         "schema": PAYLOAD_SCHEMA,
-        "case": case,
+        "case": ladder.fixed_reflection_case(),
         "transport": ladder.transport,
         "fingerprint": ladder.fingerprint,
         "E_grid": grid,
@@ -128,6 +131,9 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         payload = pickle.load(stream)  # noqa: S301 - our own measurement artifact
     if payload.get("schema") != PAYLOAD_SCHEMA:
         raise SystemExit(f"{args.payload} is not a schema-{PAYLOAD_SCHEMA} agreement payload")
+    if payload["case"].get("reflection_selection") is not None:
+        raise SystemExit("regenerate the payload to freeze the measured reflections")
+    digest = file_sha256(args.payload)
     ladder = CaseLadder(payload["case"], transport=payload["transport"])
     if segment_fingerprint(ladder.segments) != payload["fingerprint"]:
         raise SystemExit("pickled segments do not match their stored fingerprint")
@@ -137,6 +143,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     sample = ladder.evaluate(grid)
     wall = time.perf_counter() - started
     line = np.asarray(_to_host(sample.cxr), dtype=float)
+    require_resolved_density(grid, line, "line")
     background = np.asarray(_to_host(sample.background), dtype=float)
     observables = spectrum_observables(grid, line, background)
     np.savez(
@@ -149,6 +156,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
                 {
                     "backend": BACKEND.name,
                     "real": real,
+                    "payload_sha256": digest,
                     "wall_s": wall,
                     "observables": observables,
                 }
@@ -165,9 +173,10 @@ def _to_host(array):
 
 
 def _load(path: str) -> tuple[np.ndarray, np.ndarray, dict]:
-    data = np.load(path, allow_pickle=False)
-    meta = json.loads(str(data["meta"]))
-    return data["E_grid"], data["line"], meta
+    with np.load(path, allow_pickle=False) as data:
+        grid, line = data["E_grid"], data["line"]
+        require_resolved_density(grid, line, "line")
+        return grid, line, json.loads(str(data["meta"]))
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -177,11 +186,17 @@ def cmd_compare(args: argparse.Namespace) -> int:
     rows = []
     for path in args.candidate:
         E_candidate, candidate, meta = _load(path)
-        if candidate.shape != reference.shape:
-            raise SystemExit(f"{path} has {candidate.size} nodes, reference has {reference.size}")
+        require_comparable_payloads(
+            reference_meta.get("payload_sha256"), meta.get("payload_sha256"), args.rtol
+        )
+        # Both archives store the requested grid before any device cast.
+        if not np.array_equal(E_candidate, E_reference):
+            raise SystemExit(f"{path} was evaluated on a different grid")
         deviation = lineshape_deviation(
             E_reference, reference, candidate, candidate_E_grid_eV=E_candidate
         )
+        if not np.isfinite(deviation["yield_rel"]):
+            raise SystemExit(f"{path} has an unresolved yield")
         rows.append(
             {
                 "candidate": path,
@@ -202,7 +217,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     print(json.dumps(report, indent=2))
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(report, indent=2))
-    worst = max((abs(row.get("yield_rel", 0.0) or 0.0) for row in rows), default=0.0)
+    worst = max(abs(row["yield_rel"]) for row in rows)
     if args.rtol is not None and worst > args.rtol:
         print(f"FAIL: worst yield deviation {worst:.3g} exceeds {args.rtol:g}", file=sys.stderr)
         return 1

@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -22,9 +21,18 @@ from pyrite.devtools.validation_ledger import (
     render_status_summary,
     write_or_check,
 )
-from pyrite.validation.check_records import CHECK_LEDGER_IDS, current_revision, read_records
+from pyrite.validation.check_records import (
+    CHECK_LEDGER_IDS,
+    ValidationRecord,
+    current_revision,
+    read_record_file,
+    read_records,
+    verdict_for_exit,
+    write_records,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
+REFERENCE_MATH = "reproducible"
 # Deliberately small and non-interactive. Other checks may require a compiler,
 # independent oracle, heavyweight transport, stored golden, or GPU hardware.
 DEFAULT_CPU_CHECKS = (
@@ -62,6 +70,8 @@ CPU_RECIPES: dict[str, tuple[str, ...]] = {
 
 def validate_recipes(checks: list[str]) -> None:
     """Fail before execution/publication unless each invocation has a gate."""
+    if len(set(checks)) != len(checks):
+        raise ValueError("each CPU recipe may run only once per refresh")
     for check in checks:
         if check not in CPU_RECIPES or not CHECK_LEDGER_IDS.get(check):
             raise ValueError(f"no reviewed CPU recipe for {check}; see checks/README.md")
@@ -83,27 +93,36 @@ def selected_checks(requested: list[str], *, all_mapped: bool) -> list[str]:
     return selected
 
 
-def summarize(selected: list[str], records_dir: Path) -> list[dict[str, object]]:
-    """Refuse missing/mismatched evidence rather than treating it as success."""
-    rows: list[dict[str, object]] = []
-    all_records = read_records(records_dir)
-    for check in selected:
-        claims = CHECK_LEDGER_IDS[check]
+def summarize(exit_codes: dict[str, int], records_dir: Path, revision: str):
+    """Validate the files against the actual invocations before preview or publication."""
+    rows = []
+    validated: dict[str, tuple[ValidationRecord, ...]] = {}
+    for check, code in exit_codes.items():
         path = records_dir / f"{Path(check).stem}.jsonl"
-        if not path.is_file() and claims:
-            raise RuntimeError(f"collector did not produce {path}")
-        records = [record for record in all_records if record.check == check]
-        if {record.ledger_id for record in records} != set(claims):
-            raise RuntimeError(f"incomplete or mismatched records for {check}")
-        verdicts = {record.verdict for record in records}
-        rows.append(
-            {
-                "check": check,
-                "claims": list(claims),
-                "verdict": next(iter(verdicts)) if len(verdicts) == 1 else "fail",
-            }
-        )
-    return rows
+        verdict = verdict_for_exit(code)
+        try:
+            if code == 2:
+                # The interpreter and argparse also exit 2 on invocation errors.
+                # Reviewed producers print one of these markers on an actual skip.
+                log = records_dir.parent / f"{path.stem}.log"
+                with log.open(encoding="utf-8") as stream:
+                    if not any(line.startswith(("SKIP:", "RESULT: SKIP")) for line in stream):
+                        raise ValueError(f"exit 2 without an explicit skip for {check}")
+            records = read_record_file(path)
+            if sorted(r.ledger_id for r in records) != sorted(CHECK_LEDGER_IDS[check]) or any(
+                r.check != check or r.revision != revision or r.verdict != verdict for r in records
+            ):
+                raise ValueError(f"incomplete or mismatched records for {check}")
+        except (OSError, ValueError) as exc:
+            rows.append({"check": check, "verdict": "fail", "error": str(exc)})
+            continue
+        validated[path.name] = records
+        rows.append({"check": check, "claims": list(CHECK_LEDGER_IDS[check]), "verdict": verdict})
+    expected_files = {f"{Path(check).stem}.jsonl" for check in exit_codes}
+    for path in sorted(records_dir.glob("*.jsonl")):
+        if path.name not in expected_files:
+            rows.append({"check": path.name, "verdict": "fail", "error": "unexpected record file"})
+    return rows, validated
 
 
 def refresh(
@@ -118,7 +137,8 @@ def refresh(
     output_dir.mkdir(parents=True, exist_ok=False)
     records_dir = output_dir / "records"
     records_dir.mkdir()
-    status = 0
+    revision = current_revision()
+    exit_codes = {}
     commands: list[dict[str, object]] = []
     for check in checks:
         print(f"=== validation: {check}", flush=True)
@@ -133,7 +153,7 @@ def refresh(
             check,
             *CPU_RECIPES[check],
         ]
-        env = {**os.environ, "PYRITE_MC_BACKEND": "cpu"}
+        env = {**os.environ, "PYRITE_MC_BACKEND": "cpu", "PYRITE_MATH": REFERENCE_MATH}
         env.pop("PYRITE_TEST_BACKEND", None)
         log_file = output_dir / f"{Path(check).stem}.log"
         started = time.monotonic()
@@ -146,8 +166,9 @@ def refresh(
                 stderr=subprocess.STDOUT,
                 check=False,
             )
+        exit_codes[check] = completed.returncode
         print(f"  exit {completed.returncode} (log: {log_file})", flush=True)
-        if completed.returncode not in (0, 2, 75):
+        if verdict_for_exit(completed.returncode) == "fail":
             print(log_file.read_text(encoding="utf-8")[-4000:], file=sys.stderr)
         commands.append(
             {
@@ -158,41 +179,36 @@ def refresh(
                 "log": log_file.name,
             }
         )
-        if completed.returncode not in (0, 2, 75):
-            status = 1
-    try:
-        rows = summarize(checks, records_dir)
-    except (RuntimeError, ValueError) as exc:
-        # Preserve the manifest and whatever records were collected even when a
-        # collector crashes before producing all expected JSONL entries.
-        status = 1
-        rows = [{"check": check, "verdict": "fail", "error": str(exc)} for check in checks]
-    if any(row["verdict"] == "fail" for row in rows):
-        status = 1
+    rows, validated = summarize(exit_codes, records_dir, revision)
+    status = int(any(row["verdict"] == "fail" for row in rows))
     historical = read_records(ledger.with_name("check-records"))
-    current = read_records(records_dir)
+    current = [record for records in validated.values() for record in records]
     (output_dir / "status-summary.md").write_text(
         render_status_summary(entries, (*historical, *current)),
         encoding="utf-8",
     )
     report = {
         "schema": 1,
-        "revision": current_revision(),
+        "revision": revision,
+        "math": REFERENCE_MATH,
         "recorded_at": datetime.now(UTC).isoformat(),
         "checks": rows,
         "commands": commands,
         "result": "fail" if status else "pass_or_skip",
-        "publication": "unreviewed; artifact only" if not publish else "maintainer-published",
+        "publication": "unreviewed; artifact only",
     }
-    (output_dir / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    manifest = output_dir / "manifest.json"
+    manifest.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if publish:
         # Failed runs are never promoted into tracked evidence by automation.
         if status:
             raise RuntimeError("cannot publish a failed refresh")
         destination = ledger.with_name("check-records")
-        for path in sorted(records_dir.glob("*.jsonl")):
-            shutil.copy2(path, destination / path.name)
+        for name, records in validated.items():
+            write_records(destination / name, list(records))
         write_or_check(ledger, check=False)
+        report["publication"] = "maintainer-published"
+        manifest.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)
     return status
 

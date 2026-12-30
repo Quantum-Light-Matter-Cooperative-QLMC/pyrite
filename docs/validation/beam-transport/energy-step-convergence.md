@@ -4,6 +4,15 @@ Ledger row: [`energy-step-convergence`](../physics-validation-ledger.md). Measur
 
 ## Claim
 
+**Scope of the tables.** The measurements below predate the December
+2026 repair of `checks/energy_step_convergence_matrix.py`. The current
+diagnostic uses uncoupled transport, EEDL bremsstrahlung and frozen
+parent flights in Parts B–D. After subdivision, the new rows own their
+energies, times and electron IDs. Midpoint integration advances the
+energy and clock. Emission uses each substep's start energy. The
+row-incoherent control deliberately omits flight grouping. The historical
+escape residuals and phase estimates are specific to that earlier solver.
+
 Three separate convergence questions, measured over a low-Z/high-Z x thin/thick x 5--300 keV matrix.
 
 1. **Transport observables are insensitive to the propagation rule, with one resolved exception.** Replacing the frozen (left-endpoint) rule with the slice-C midpoint rule shifts no exit fraction, retained energy, or transit clock by more than 1.6 combined Monte Carlo standard errors at 4000 electrons across 14 cases. The single resolved difference is the mean path length of the 5 keV carbon stopping case, where the frozen rule overstates the CSDA range by 1.2%.
@@ -246,6 +255,13 @@ The operative result. Per-flight and trajectory-accumulated clock error of each 
 
 ## Part C -- physical-flight-incoherent CXR
 
+**Historical control only.** The previous one-electron call retained the
+original owner IDs, so the population mask could discard every owner
+after the first. Do not use the `cxrF` values below as a reference. The
+current reference renumbers each isolated flight to owner zero and
+divides the summed intensities by the incident population once. Exercise
+this path with `--quick --part c` or `--part c`.
+
 | case | f | rows | flights | cxrF L1 | cxrF max | cxrC L1 | cxrC max |
 |:---|---:|---:|---:|---:|---:|---:|---:|
 | C   25 keV thin | flight | 409 | 409 | 1.64e-01 | 2.72e-01 | 4.50e-01 | 5.85e-01 |
@@ -254,6 +270,11 @@ The operative result. Per-flight and trajectory-accumulated clock error of each 
 | &nbsp; | 0.500% | 474 | 409 | 5.27e-02 | 3.57e-02 | 1.31e-01 | 1.18e-01 |
 
 ## Part D -- row-splitting floor versus take-off geometry
+
+The current in-medium solver can return no radiation at the historical
+grazing angle. The `--part d` comparison reports that direction as
+unavailable only when all three spectra vanish. A dark default direction,
+a partially dark comparison or nonfinite values fail the check.
 
 | geometry | n_z | E_res eV | f=1% L1 | f=0.125% L1 |
 |:---|---:|---:|---:|---:|

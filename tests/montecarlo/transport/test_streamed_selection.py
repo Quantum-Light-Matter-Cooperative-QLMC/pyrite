@@ -16,6 +16,7 @@ from pyrite._backend import _to_cpu, xp
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import reflection_cutoff
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
+from tests.helpers.runner import interpreted_cpu
 from tests.montecarlo.runner.test_reflection_selection_spectrum import SELECTION, _transported
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
@@ -279,16 +280,32 @@ def test_streamed_band_mass_selection_matches_retained(monkeypatch):
     """With an automatic bandwidth the shells are decided on the exact band mass
     (#1326), summed over the held blocks one at a time; the record equals the
     retained route's to summation order."""
+    from pyrite.montecarlo.runner import streamed_line_grid
     from tests.montecarlo.runner.test_reflection_selection_spectrum import _automatic_scene
 
     monkeypatch.setattr(reflection_cutoff, "SELECTION_HISTORIES", 2)
     case, _ = _automatic_scene("kinematic-ceiling", 30000.0, monkeypatch)
     case = {**case, "reflection_selection": {**SELECTION, "automatic": True}}
-    transport = runner._transport_case(case, transport_core="per-electron")
+    if interpreted_cpu():
+        # The decision must cover 30 keV even when the final rescore stops at
+        # 8 keV. Keep the full grid resolution and rescore in compiled CI.
+        transport = runner._transport_case(
+            {k: v for k, v in case.items() if k != "line_grid_policy"},
+            transport_core="per-electron",
+        )
+        transport["E_grid"] = np.linspace(500.0, 8000.0, 76)
+        monkeypatch.setattr(
+            streamed_line_grid,
+            "resolve_streamed_line_grid",
+            lambda *_a, **_kw: (transport["E_grid"], None, None),
+        )
+    else:
+        transport = runner._transport_case(case, transport_core="per-electron")
     retained = runner._spectrum_case(case, transport)
     streamed = run_case_streamed(case, 1, transport_core="per-electron")
 
     record = streamed["reflection_selection"]
     assert record["reference_quadrature"] == "band-mass"
+    assert record["reference_band_eV"] == [500.0, 30000.0]
     assert record["selection_histories"]["lines"] == 2
     assert_same_selection(record, retained["reflection_selection"])

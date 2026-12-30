@@ -66,7 +66,7 @@ def test_opt_in_records_source_and_transport_fallbacks_in_campaign_lock(
     def run_sweep(cases, _results, **kwargs):
         # Exercise real preflight/case construction and completion persistence;
         # leave the expensive Monte Carlo calculation outside this CLI test.
-        assert cases
+        assert len({case["E0_keV"] for case in cases}) > 1
         assert all(case.get("bremsstrahlung_model", "eedl") == "eedl" for case in cases)
         assert all("radiative_model" not in case for case in cases)
         seen.append(kwargs["dataset_identity"])
@@ -81,6 +81,8 @@ def test_opt_in_records_source_and_transport_fallbacks_in_campaign_lock(
                 "standard",
                 "-m",
                 "hopg",
+                # Exercise a real multi-energy sweep and its lock in a small grid.
+                "--quick",
                 "--no-progress",
                 "--checkpoint-dir",
                 str(checkpoint),

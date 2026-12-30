@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -435,6 +436,13 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
 """Maintained standalone-check to detailed-ledger claim mappings."""
 
 
+def _valid_scalar(value: object) -> bool:
+    """JSON numbers are finite and distinct from the boolean literals."""
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return value is None or isinstance(value, str) or type(value) is int
+
+
 @dataclass(frozen=True)
 class ValidationRecord:
     """One measured, reproducible automated-evidence result for a ledger claim."""
@@ -488,7 +496,11 @@ class ValidationRecord:
             "check",
             "schema_revision",
         }
-        if set(value) != expected or value["schema_revision"] != SCHEMA_REVISION:
+        if (
+            set(value) != expected
+            or type(value["schema_revision"]) is not int
+            or value["schema_revision"] != SCHEMA_REVISION
+        ):
             raise ValueError("unsupported validation record schema")
         if value["verdict"] not in {"pass", "fail", "skip"}:
             raise ValueError("invalid validation record verdict")
@@ -497,11 +509,11 @@ class ValidationRecord:
             for field in ("ledger_id", "revision", "recorded_at", "check")
         ):
             raise ValueError("validation record requires non-empty identity fields")
+        recorded_at = cast(str, value["recorded_at"])
+        if datetime.fromisoformat(recorded_at).utcoffset() != timedelta(0):
+            raise ValueError("validation record requires a UTC timestamp")
         scalar_fields = ("measured_value", "reference_value", "tolerance")
-        if not all(
-            value[field] is None or isinstance(value[field], (float, int, str))
-            for field in scalar_fields
-        ):
+        if not all(_valid_scalar(value[field]) for field in scalar_fields):
             raise ValueError("validation record has invalid measured fields")
         return cls(
             ledger_id=cast(str, value["ledger_id"]),
@@ -510,7 +522,7 @@ class ValidationRecord:
             tolerance=cast(float | str | None, value["tolerance"]),
             verdict=cast(Verdict, value["verdict"]),
             revision=cast(str, value["revision"]),
-            recorded_at=cast(str, value["recorded_at"]),
+            recorded_at=recorded_at,
             check=cast(str, value["check"]),
             schema_revision=cast(int, value["schema_revision"]),
         )
@@ -521,10 +533,17 @@ def write_records(path: Path, records: list[ValidationRecord]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_suffix(path.suffix + ".tmp")
     staged.write_text(
-        "".join(json.dumps(asdict(record), sort_keys=True) + "\n" for record in records),
+        "".join(
+            json.dumps(asdict(record), sort_keys=True, allow_nan=False) + "\n" for record in records
+        ),
         encoding="utf-8",
     )
     staged.replace(path)
+
+
+def verdict_for_exit(exit_code: int) -> Verdict:
+    """Map explicit skips (2) and missing remote/cache prerequisites (75) to skip."""
+    return "pass" if exit_code == 0 else "skip" if exit_code in {2, 75} else "fail"
 
 
 def records_for_exit(check: str, exit_code: int, revision: str) -> list[ValidationRecord]:
@@ -533,10 +552,7 @@ def records_for_exit(check: str, exit_code: int, revision: str) -> list[Validati
         ledger_ids = CHECK_LEDGER_IDS[check]
     except KeyError as exc:
         raise ValueError(f"no ledger mapping registered for {check}") from exc
-    # Exit 2 is the conventional explicit skip used by standalone checks. Exit
-    # 75 (EX_TEMPFAIL) means required remote work or cached evidence is not yet
-    # available, so no claim was evaluated and a failure would be misleading.
-    verdict: Verdict = "pass" if exit_code == 0 else "skip" if exit_code in {2, 75} else "fail"
+    verdict = verdict_for_exit(exit_code)
     return [
         ValidationRecord.create(
             ledger_id=ledger_id,
@@ -584,9 +600,18 @@ def _stamped_revision(root: Path) -> str | None:
 def _revision_for(root: Path) -> str:
     """Return ``root``'s git revision, or the revision its last code sync stamped.
 
-    The git revision wins whenever there is one: a developer checkout can carry
-    a stale stamp from a sync it made earlier.
+    Only ask git at a checkout or worktree root. A pinned deployment may
+    live inside another checkout whose HEAD has no bearing on the export.
+    A real checkout can itself carry a stale sync stamp.
     """
+    if not (root / ".git").exists():
+        stamped = _stamped_revision(root)
+        if stamped is None:
+            raise RuntimeError(
+                f"cannot determine source revision: {root} is not a git checkout and "
+                f"carries no {SYNC_STAMP_NAME} stamp from pyrite remote sync"
+            )
+        return stamped
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -596,13 +621,7 @@ def _revision_for(root: Path) -> str:
             text=True,
         )
     except (OSError, subprocess.CalledProcessError) as exc:
-        stamped = _stamped_revision(root)
-        if stamped is None:
-            raise RuntimeError(
-                f"cannot determine source revision: {root} is not a git checkout and "
-                f"carries no {SYNC_STAMP_NAME} stamp from pyrite remote sync"
-            ) from exc
-        return stamped
+        raise RuntimeError(f"cannot determine git revision in {root}") from exc
     return result.stdout.strip()
 
 
@@ -616,13 +635,19 @@ def current_revision() -> str:
     return _revision_for(Path(__file__).parents[3])
 
 
+def read_record_file(path: Path) -> tuple[ValidationRecord, ...]:
+    """Read one producer's JSONL file, reporting the offending line on failure."""
+    records = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            records.append(ValidationRecord.from_json(json.loads(line)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"malformed validation record {path}:{line_number}") from exc
+    return tuple(records)
+
+
 def read_records(root: Path) -> tuple[ValidationRecord, ...]:
     """Read every JSONL check-evidence file in deterministic path order."""
-    records: list[ValidationRecord] = []
-    for path in sorted(root.glob("*.jsonl")):
-        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            try:
-                records.append(ValidationRecord.from_json(json.loads(line)))
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise ValueError(f"malformed validation record {path}:{line_number}") from exc
-    return tuple(records)
+    return tuple(
+        record for path in sorted(root.glob("*.jsonl")) for record in read_record_file(path)
+    )

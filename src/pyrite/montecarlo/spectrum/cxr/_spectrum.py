@@ -211,8 +211,9 @@ def mc_cxr_spectrum(
     physical_electrons
         Physical bunch population N (zero or >=1). With M incident samples,
         returns [G + (N-1) F (P-G)/(M-1)]/M; requires M>=2 for N>1.
-        Negative estimates refuse as insufficient sampling. None retains
-        the historical sampled-bunch blend for direct low-level callers.
+        Finite negative estimates warn and remain signed. Nonfinite
+        estimates raise an error. None retains the historical sampled-bunch
+        blend for direct low-level callers.
         Validation: coherent-physical-bunch-population
     coefficient_capture
         Optional callable (coherent route only). Called once per

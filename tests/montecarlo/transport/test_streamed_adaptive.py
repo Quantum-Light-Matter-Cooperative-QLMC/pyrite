@@ -20,6 +20,7 @@ from pyrite.montecarlo.runner import block_transport, streamed_adaptive
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
 from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
+from tests.helpers.runner import replay_thickness_ang
 from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _case
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
@@ -28,7 +29,12 @@ SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
 def _requested(spread=None, *, brem=True, **policy):
     case = {
         # Fixed families: streaming, not measured selection, is under test (#1301).
-        **_case(n_families=2, energy_bins=None, energy_spread_frac=spread),
+        **_case(
+            n_families=2,
+            energy_bins=None,
+            energy_spread_frac=spread,
+            thickness_ang=replay_thickness_ang(1e4, interpreted=1000.0),
+        ),
         # Seed 8 puts the maximum initial energy past the realized population;
         # tables span the beam's clamped-spread bound, so no replay (#1461).
         "seed": 8 if spread is not None else 1,

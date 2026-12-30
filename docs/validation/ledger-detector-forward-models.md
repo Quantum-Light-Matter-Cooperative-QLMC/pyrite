@@ -104,7 +104,7 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `detector-line-broadening`
 
-- **Claim:** EDS polar-aperture line broadening `FWHM = (2√(2ln2)/3)·(∂Ep/∂θobs)·Δθobs`
+- **Claim:** EDS polar-aperture line broadening $\mathrm{FWHM}=(2\sqrt{2\ln 2}/3)\,\lvert\partial E_p/\partial\theta_{\rm obs}\rvert\,\Delta\theta_{\rm obs}$
 - **Code:** `montecarlo/detector.py::aperture_fwhm_eV`
 - **Source:** Zhai et al. 2025 SI Eq. (14)
 - **Status:** rederived

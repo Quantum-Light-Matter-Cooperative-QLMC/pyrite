@@ -221,7 +221,13 @@ The float32 hazard the issue names is real and is avoided. On a 3 eV grid with $
 * The $t \le 4$ accuracy bound originally stated for the preamble ($6.7\times10^{-16}$ here, $7\times10^{-16}$ in the module docstring) was tight rather than conservative: a host `gcc -O2 -ffp-contract=off` build measured $7.8\times10^{-16}$ on 302 points. The bound is libm- and compiler-dependent, so both statements were relaxed to $\le 10^{-15}$, which holds with margin. No physics consequence.
 * Recovery of the node sample as the bin width shrinks is limited near 8 keV by FP64 cancellation in the edge coordinate $E - E_{\mathrm{res}}$, not by the quadrature; the limiting case holds exactly once that cancellation is removed from the test coordinates.
 
-Human sign-off remains open, as does the fixed-transport 300 keV yield and backend/precision measurement prepared in `checks/sinc_bin_integration.py`.
+Human sign-off and the full 200-history, 1 mm comparison remain open.
+The [#344 pilot](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/main/checks/README.md#candidate-comparisons-outside-the-scheduled-cpu-recipes)
+used eight 300 keV primaries in 1 µm of HOPG. On identical tracks the
+default CUDA reductions produced small negative bin means at both
+precisions (jobs 28185 and 28186). The explicit pair sums passed the
+yield and backend checks (28187). This control does not qualify the
+default reductions.
 
 ### Independent verification of the rational Si complement (#1407)
 

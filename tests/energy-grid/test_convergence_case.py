@@ -1,7 +1,7 @@
 """Case-bound refinement ladder on a tiny real transport (issue #109).
 
-Ne=3 through 1 um of HOPG at 30 keV is far from a converged spectrum; these
-tests pin plumbing contracts that do not depend on Monte Carlo statistics:
+Three 30 keV histories through HOPG are far from a converged spectrum.
+These tests pin contracts that do not depend on Monte Carlo statistics:
 one transport per ladder, production-identical spectrum reductions, grid
 independence of the transport RNG stream, and fixed-seed resume only on
 bit-identical trajectories.
@@ -21,14 +21,16 @@ from pyrite.energy_grid.convergence import (
     spectrum_observables,
 )
 from pyrite.montecarlo import runner
+from tests.helpers.runner import replay_thickness_ang
 
-TINY = dict(thickness_ang=1.0e4, n_electrons=3, seed=0)
+# Shorter interpreted tracks keep the production grid and measured
+# reflection selection for that slab. Compiled and device runs retain 1 µm.
 CONFIG = {
     "material": "hopg",
     "energy_keV": 30.0,
     "tilt_deg": 5.0,
     "tilt_azim_deg": 95.0,
-    "thickness_ang": 1.0e4,
+    "thickness_ang": replay_thickness_ang(1.0e4, interpreted=1000.0),
     "n_electrons": 3,
     "seed": 0,
 }
@@ -37,7 +39,7 @@ SPACINGS = (96.0, 48.0, 24.0)
 
 @pytest.fixture(scope="module")
 def case():
-    return cc.build_ladder_case("hopg", 30.0, 5.0, 95.0, **TINY)
+    return cc.build_ladder_case(**CONFIG)
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +52,8 @@ def test_ladder_rung_at_the_case_grid_is_the_production_spectrum(case, ladder):
 
     parts = ladder.evaluate_components(ladder.transport["E_grid"])
 
+    for component in ("lines", "characteristic", "brem"):
+        assert np.max(parts[component]) > 0, component
     assert np.array_equal(parts["lines"], np.asarray(production["spec"]))
     assert np.array_equal(parts["characteristic"], np.asarray(production["spec_characteristic"]))
     assert np.array_equal(parts["brem"], np.asarray(production["brem"]))
@@ -81,6 +85,26 @@ def test_spectrum_only_ladder_never_reruns_transport(ladder, monkeypatch):
 
     assert [sample.cxr.shape for sample in samples] == [grid.shape for grid in grids]
     assert segment_fingerprint(ladder.segments) == ladder.fingerprint
+
+
+def test_backend_replay_uses_the_measured_reflections_without_rescoring(ladder, monkeypatch):
+    from pyrite.montecarlo.runner.lattice_share import scored_reflections
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("backend replay repeated transport or reflection selection")
+
+    monkeypatch.setattr(runner, "_transport_case", forbidden)
+    monkeypatch.setattr(runner, "_spectrum_case", forbidden)
+    selection = ladder.case["reflection_selection"]
+    saved = ladder.fixed_reflection_case()
+    replay = cc.CaseLadder(saved, transport=ladder.transport)
+    assert ladder.case["reflection_selection"] is selection
+    assert replay.fingerprint == ladder.fingerprint
+    assert scored_reflections(saved, None) == scored_reflections(ladder.case, None)
+    assert saved["hkl_list"]
+    grid = np.linspace(*ladder.bandwidth_eV, 101)
+    np.testing.assert_array_equal(replay.lines(grid), ladder.lines(grid))
+    np.testing.assert_array_equal(replay.continuum(grid), ladder.continuum(grid))
 
 
 def test_continuum_is_evaluated_directly_on_each_candidate_grid(ladder, monkeypatch):

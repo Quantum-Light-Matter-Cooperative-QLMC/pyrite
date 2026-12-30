@@ -275,17 +275,18 @@ def test_files_for_suite(name: str, root: Path = ROOT) -> list[Path]:
 def online_suite_paths(name: str, shard: str, paths: list[Path], root: Path = ROOT) -> list[Path]:
     """Partition online paths while preserving primary suite ownership."""
     if shard in ONLINE_SPLIT_SHARDS:
-        owner, filename = ONLINE_SPLIT_SHARDS[shard]
-        selected = root / "tests" / filename
-        if owner != name or selected not in paths:
+        owner, filenames = ONLINE_SPLIT_SHARDS[shard]
+        selected = [root / "tests" / filename for filename in filenames]
+        if owner != name or not selected or not set(selected).issubset(paths):
             raise AgentToolingError(f"invalid online test shard {shard!r} for {name!r}")
-        return [selected]
+        return selected
     if name not in ONLINE_SHARDS.get(shard, ()) and shard != "data":
         raise AgentToolingError(f"invalid online test shard {shard!r} for {name!r}")
     excluded = {
         root / "tests" / filename
-        for owner, filename in ONLINE_SPLIT_SHARDS.values()
+        for owner, filenames in ONLINE_SPLIT_SHARDS.values()
         if owner == name
+        for filename in filenames
     }
     return [path for path in paths if path not in excluded]
 

@@ -25,17 +25,17 @@ from pyrite.montecarlo.runner.streamed_scoring import (
     streaming_refusal,
 )
 from tests.helpers import scaled_rtol
+from tests.helpers.runner import interpreted_cpu
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
 
 
-@pytest.fixture(scope="module")
-def case():
+def _case(thickness_ang):
     sweep = Sweep(
         material="hopg",
         # Fixed families: streaming, not measured selection, is under test (#1301).
         n_families=2,
-        thickness_ang=1e4,
+        thickness_ang=thickness_ang,
         beam=BeamSpec(energy_keV=30.0),
         tilt_deg=30.0,
         n_electrons=8,
@@ -46,6 +46,18 @@ def case():
     # which exercise the per-estimator electron limits.
     base.pop("line_grid_policy")
     return {**base, "Ne": 40, "Ne_brem": 52}
+
+
+@pytest.fixture(scope="module")
+def case():
+    # Keep histories longer than the 40-row rollback target.
+    return _case(1e4)
+
+
+@pytest.fixture(scope="module")
+def recovery_case(case):
+    # OOM injection depends on block boundaries and uses a relative row budget.
+    return _case(2000.0) if interpreted_cpu() else case
 
 
 @pytest.fixture(scope="module")
@@ -156,11 +168,12 @@ def test_consumed_blocks_are_released_before_the_next_block(monkeypatch):
 
 
 @pytest.mark.parametrize("phase", ["transport", "spec_characteristic", "brem_wide"])
-def test_streamed_oom_replays_only_failed_block(case, monkeypatch, phase):
+def test_streamed_oom_replays_only_failed_block(recovery_case, monkeypatch, phase):
     """A late OOM must neither re-score earlier blocks nor count failed rows."""
     from pyrite.montecarlo.runner import case_driver, pool
     from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter
 
+    case = recovery_case
     expected = run_case_streamed(case, 20, transport_core="per-electron")
     simulate, evaluate = case_driver.simulate_trajectories, EmissionAdapter.evaluate
     calls, failed = [], []
@@ -190,6 +203,8 @@ def test_streamed_oom_replays_only_failed_block(case, monkeypatch, phase):
     monkeypatch.setattr(pool, "_admit_host_segments", lambda: None)
     monkeypatch.setattr(EmissionAdapter, "evaluate", score)
     actual = run_case_streamed(case, 20, transport_core="cuda")
+    assert failed
+    assert np.any(expected["spec_characteristic"] > 0) and np.any(expected["brem_wide"] > 0)
     assert calls == (
         [(0, True), (20, True), (20, False), (40, True)]
         if phase == "transport"
@@ -338,11 +353,12 @@ def test_cuda_streamed_residency_and_replay(case, monkeypatch, oom_phase):
 
 
 @pytest.mark.parametrize("component", ["characteristic", "brem", "brem-eedl"])
-def test_escape_oom_chunks_rows_without_replaying_transport(case, monkeypatch, component):
+def test_escape_oom_chunks_rows_without_replaying_transport(recovery_case, monkeypatch, component):
     """Scoring scratch must shrink even when transport's entire block fits (#915)."""
     from pyrite.montecarlo.runner import case_driver
     from pyrite.montecarlo.spectrum import characteristic, segment_escape
 
+    case = recovery_case
     if component == "brem-eedl":
         case = {**case, "radiative_model": None, "bremsstrahlung_model": "eedl"}
     expected = run_case_streamed(case, 20, transport_core="per-electron")

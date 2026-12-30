@@ -20,11 +20,9 @@ from pyrite.montecarlo.runner.line_roulette import LineScreen
 from pyrite.montecarlo.runner.split_line_roulette import split_stream_transaction
 from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer, run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
-from tests.montecarlo.runner.test_adaptive_stopping import _case
-from tests.montecarlo.runner.test_cone_split_option import POLICY
-from tests.montecarlo.runner.test_split_line_roulette import _frozen, _policy
+from tests.montecarlo.runner.test_split_line_roulette import _frozen
 from tests.montecarlo.runner.test_split_line_roulette_adaptive import _settings
-from tests.montecarlo.runner.test_split_line_roulette_grid import BAND, _grid_policy
+from tests.montecarlo.runner.test_split_line_roulette_grid import BAND, _grid_policy, _physical_case
 from tests.montecarlo.spectrum.test_line_roulette import SUM_RTOL
 
 
@@ -138,31 +136,6 @@ def test_failed_streamed_block_rolls_back_pilot_and_audit(measured):
     assert scorer.audit == {"line_mass": 14.0}
     assert screen.threshold is not None
     assert screen.record()["primaries_at_floor"] == 1
-
-
-def _physical_case(bandwidth, floor):
-    case = {
-        **_case(n_families=2),
-        "elastic_model": "elsepa",
-        "cone_split": POLICY.to_dict(),
-        "line_roulette": _policy(floor),
-        "Ne": 32,
-        "Ne_brem": 32,
-        "mosaic_fwhm_rad": None,
-        "mosaic_mc_fwhm_rad": None,
-    }
-    for key in (
-        "mosaic_mc_sampling",
-        "mosaic_route_model",
-        "reflection_selection",
-        "line_grid_policy",
-    ):
-        case.pop(key, None)
-    if bandwidth is not None:
-        case["line_grid_policy"] = _grid_policy(bandwidth)
-        if bandwidth == "resonance-population":
-            case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.99
-    return case
 
 
 def _assert_parity(streamed, retained):

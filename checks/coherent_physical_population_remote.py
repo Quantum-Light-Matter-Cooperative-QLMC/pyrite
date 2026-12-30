@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from pyrite.validation._spectral_error import require_resolved_density
+
 
 def _atomic(path, value, *, binary=False):
     temporary = path.with_name(path.name + ".tmp")
@@ -46,15 +48,21 @@ def _stamp():
 
 
 def _require_gpu():
-    from pyrite._backend import REAL, xp
+    from pyrite._backend import BACKEND, REAL
 
-    if xp.__name__ != "cupy" or np.dtype(REAL) != np.dtype(np.float64):
+    if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float64):
         raise RuntimeError("this remote check requires CUDA float64")
 
 
 def _gpu_limits():
+    from pyrite._backend import xp
+    from pyrite.materials.crystal import HBARC_EV_ANG
     from pyrite.montecarlo import mc_cxr_spectrum
-    from pyrite.montecarlo.spectrum.coherent_population import CoherentSamplingError
+    from pyrite.montecarlo.spectrum.coherent_population import (
+        CoherentSamplingError,
+        CoherentSamplingWarning,
+        require_resolved_power,
+    )
 
     energy = np.arange(700.0, 1500.0, 2.0)
 
@@ -92,39 +100,104 @@ def _gpu_limits():
         np.testing.assert_allclose(
             spectrum(tracks(count), 12), 12 * single, rtol=1e-10, equal_nan=False
         )
-    unresolved = tracks(2)
-    unresolved["t_ang"][1] = 5.0
+    # Two identical fields differing only by arrival phase E Δ(ct)/(ℏc).
+    # The two cross terms give (12-1) cos(phase) times the single yield.
+    # Zero delay recovers the aligned limit. Validation: coherent-physical-bunch-population
+    for delay_ang in (1.0, 5.0):
+        pair = tracks(2)
+        pair["t0_ang"][1] = delay_ang
+        pair.update(initial_t0_ang=pair["t0_ang"].copy(), initial_r_ang=np.zeros((2, 3)))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", CoherentSamplingWarning)
+            signed = spectrum(pair, 12)
+        sampling = []
+        for item in caught:
+            if isinstance(item.message, CoherentSamplingWarning):
+                sampling.append(item.message.diagnostics)
+            else:
+                warnings.warn_explicit(item.message, item.category, item.filename, item.lineno)
+        expected = single * (1 + 11 * np.cos(energy * delay_ang / HBARC_EV_ANG))
+        np.testing.assert_allclose(signed, expected, rtol=1e-10, equal_nan=False)
+        if delay_ang == 1.0 and (sampling or np.any(signed <= 0)):
+            raise AssertionError("expected a resolved positive pair estimate")
+
+    # The 5 Å control is negative over the whole axis. Keep its expected
+    # warning separate from the warnings of the real smoke/ladder runs.
+    if len(sampling) != 1 or not np.all(signed < 0):
+        raise AssertionError("expected one warning and unclipped negative pair estimates")
+    diagnostic = sampling[0]
+    expected_fields = {
+        "quantity": "spectral_power",
+        "total_count": int(energy.size),
+        "negative_count": int(energy.size),
+        "nonfinite_count": 0,
+        "first_invalid_index": 0,
+        "first_invalid_energy_eV": float(energy[0]),
+        "incident_samples": 2,
+        "physical_electrons": 12,
+        "pair_weight": 11,
+    }
+    if not diagnostic or any(diagnostic.get(k) != v for k, v in expected_fields.items()):
+        raise AssertionError(f"unexpected signed pair diagnostics: {diagnostic}")
+    np.testing.assert_allclose(
+        diagnostic["minimum_finite_raw_power"], 2 * np.min(signed), rtol=1e-10
+    )
     try:
-        spectrum(unresolved, 12)
+        spectrum(tracks(1), 12)
     except CoherentSamplingError:
         pass
     else:
-        raise AssertionError("CUDA negative pair estimate was not refused")
-    return {"aligned_samples": [2, 3, 7], "physical_electrons": 12, "negative_refusal": True}
+        raise AssertionError("one incident sample cannot resolve a distinct pair")
+    try:
+        require_resolved_power(xp.asarray([1.0, np.nan, -4.0, -np.inf]))
+    except CoherentSamplingError as error:
+        invalid = error.diagnostics
+        if not invalid or (
+            invalid["negative_count"],
+            invalid["nonfinite_count"],
+            invalid["first_invalid_index"],
+            invalid["minimum_finite_raw_power"],
+        ) != (1, 2, 1, -4.0):
+            raise AssertionError(f"unexpected nonfinite diagnostics: {invalid}") from error
+    else:
+        raise AssertionError("nonfinite power was not refused")
+    return {
+        "aligned_samples": [2, 3, 7],
+        "physical_electrons": 12,
+        "negative_warning": diagnostic,
+        "single_sample_refusal": True,
+        "nonfinite_refusal": invalid,
+    }
 
 
 def _case(args):
     from pyrite.campaign.config import material_sweep
+    from pyrite.campaign.longitudinal import LongitudinalDistribution
     from pyrite.campaign.sweep import build_cases
 
     smoke = args.mode == "smoke"
     samples = 200 if smoke else 40
     sweep = material_sweep(
         "hopg",
-        catalog_profile="hopg_short" if smoke else "standard",
+        catalog_profile="standard",
+        n_families=2,
         energy_keV=60.0 if smoke else args.energy,
         thickness_ang=1e5 if smoke else 1e7,
         tilt_deg=45.0 if smoke else 5.0,
         tilt_azim_deg=135.0 if smoke else 0.0,
-        **({"transverse_fwhm_mm": 0.1} if smoke else {}),
+        crystal_width_mm=5.0,
+        crystal_height_mm=5.0,
+        transverse_fwhm_mm=0.1 if smoke else 1.0,
+        longitudinal=LongitudinalDistribution("gaussian", envelope_rms_fs=0.001) if smoke else None,
+        bunch_length_fs=None if smoke else 100.0,
         cxr_grid_policy={"windows": True, "max_points": args.max_points},
         n_electrons=samples,
         n_electrons_brem=samples,
     )
     case = dict(build_cases(sweep, samples, samples, coherent_emission=True)[0])
-    case["bunch_charge_pc"] = args.charge_pc
-    if not smoke:
-        case.update(seed=7, bunch_length_fs=100.0)
+    case.update(seed=1 if smoke else 7, bunch_charge_pc=args.charge_pc)
+    if sorted(case["hkl_list"]) != [(0, 0, index) for index in (-4, -2, 2, 4)]:
+        raise RuntimeError("expected the signed HOPG (002) and (004) families")
     return case
 
 
@@ -185,7 +258,11 @@ def _replay_transport(record_path, config, stamp):
 def run(args):
     from pyrite._backend import BACKEND, REAL, _to_cpu
     from pyrite._cxr_windows import FeatureSeed, build_window_plan
-    from pyrite.energy_grid.convergence import require_identical_segments, spectrum_observables
+    from pyrite.energy_grid.convergence import (
+        representative_spacing,
+        require_identical_segments,
+        spectrum_observables,
+    )
     from pyrite.energy_grid.convergence_case import CaseLadder
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.spectrum.coherent_population import (
@@ -224,6 +301,8 @@ def run(args):
             or source_path.with_suffix(".transport.pkl").resolve() == snapshot.resolve()
         ):
             raise RuntimeError("replay output must differ from its source record and snapshot")
+        if "transport_source" not in result and (output.exists() or snapshot.exists()):
+            raise RuntimeError("replay requires a fresh output stem or a matching replay record")
         replay = _replay_transport(source_path, config, stamp)
         if "transport_source" in result and result["transport_source"] != replay[2]:
             raise RuntimeError("replay source changed since the previous slice")
@@ -255,8 +334,9 @@ def run(args):
                     saved["config"] != config
                     or saved["digest"] != stamp["code_digest"]
                     or saved.get("tables_digest") != stamp.get("code_tables_digest")
+                    or saved.get("transport_source") != result.get("transport_source")
                 ):
-                    raise RuntimeError("transport snapshot belongs to different inputs/code")
+                    raise RuntimeError("transport snapshot belongs to different inputs/code/source")
                 case, transport = saved["case"], saved["transport"]
                 ladder = CaseLadder(case, transport=transport, coherent=True)
             elif replay is not None:
@@ -270,6 +350,7 @@ def run(args):
                         "tables_digest": stamp.get("code_tables_digest"),
                         "case": case,
                         "transport": transport,
+                        "transport_source": result["transport_source"],
                     },
                     binary=True,
                 )
@@ -314,8 +395,13 @@ def run(args):
                     for key in (
                         "crystal",
                         "hkl_list",
+                        "B_ang2",
                         "E0_keV",
                         "thickness_ang",
+                        "tilt_deg",
+                        "tilt_azim_deg",
+                        "theta_obs_rad",
+                        "dtheta_obs_rad",
                         "seed",
                         "bunch_charge_pc",
                         "bunch_length_fs",
@@ -339,19 +425,27 @@ def run(args):
             }
             persist()
             automatic = np.asarray(transport["E_grid"], dtype=float)
+            representative_spacing(automatic)
             if args.mode == "smoke":
                 t0 = time.perf_counter()
                 spectra = runner._spectrum_case(case, transport)
                 energy = np.asarray(spectra["E_grid"], dtype=float)
+                np.testing.assert_array_equal(energy, automatic)
                 for name in ("spec", "spec_coherent"):
                     density = np.asarray(_to_cpu(spectra[name]), dtype=float)
-                    if np.any(~np.isfinite(density)) or np.any(density < 0):
-                        raise AssertionError(f"invalid {name}")
-                    result[name + "_yield"] = float(np.trapezoid(density, energy))
+                    require_resolved_density(energy, density, name)
+                    total = float(np.trapezoid(density, energy))
+                    if not np.isfinite(total) or total <= 0:
+                        raise AssertionError(f"unresolved {name} yield")
+                    result[name + "_yield"] = total
                 result["spectrum_wall_s"] = time.perf_counter() - t0
             else:
                 plan = record["window_plan"]
                 rows = [row for row in record["coherent_windows"]["rows"] if row.get("points")]
+                if not rows or not any(seed["source"] == "pxr-coherent" for seed in plan["seeds"]):
+                    raise RuntimeError("ladder needs active coherent windows")
+                if not np.isfinite(args.reference_divisor) or args.reference_divisor <= 2:
+                    raise ValueError("reference must be finer than the doubled coherent resolution")
                 # Rows take the all-electron step only below their switch energy.
                 finest = min(
                     min(row["step_electron_eV"], row["step_all_eV"])
@@ -392,9 +486,16 @@ def run(args):
                                 f"reference needs {points} points above its explicit budget"
                             )
                         energy = np.linspace(automatic[0], automatic[-1], points)
+                    if name != "auto":
+                        representative_spacing(energy)
+                        np.testing.assert_array_equal(energy[[0, -1]], automatic[[0, -1]])
+                        previous = "auto" if name == "finer" else "finer"
+                        if energy.size <= result["evals"][previous]["num"]:
+                            raise RuntimeError(f"{name} ladder axis did not refine {previous}")
                     t0 = time.perf_counter()
                     print("evaluating", name, int(energy.size), "coordinates", flush=True)
                     density = ladder.lines(energy)
+                    require_resolved_density(energy, density, name)
                     observables = spectrum_observables(
                         energy, density, np.zeros_like(energy), detectors={}
                     )

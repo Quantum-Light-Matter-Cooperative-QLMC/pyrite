@@ -917,14 +917,16 @@ def test_finite_side_exit_before_reentry_records_no_vacuum_leg():
     assert out["vacuum_start_ang"].shape == (0, 3)
 
 
-def _hopg_spectrum(groove=None, thickness_ang=2.0e5):
+def _hopg_spectrum(**groove_option):
     from pyrite.montecarlo.geometry import tilted_geometry
 
     beam, n_hat = tilted_geometry(np.pi / 2, TP, np.pi)
     segs = simulate_trajectories(
         E0_keV=60.0,
-        Ne=400,
-        thickness_ang=thickness_ang,
+        # These are bitwise replay checks. The yield comparisons below
+        # keep 600 histories for their statistical error budget.
+        Ne=32,
+        thickness_ang=2.0e5,
         element="C",
         n_atoms_per_ang3=0.1136,
         seed=42,
@@ -932,7 +934,7 @@ def _hopg_spectrum(groove=None, thickness_ang=2.0e5):
         beam_dir=beam,
         tilt_polar_rad=TP,
         tilt_azim_rad=np.pi,
-        groove=groove,
+        **groove_option,
     )
     E_grid = np.linspace(500.0, 3000.0, 400)
     return mc_cxr_spectrum(
@@ -943,13 +945,15 @@ def _hopg_spectrum(groove=None, thickness_ang=2.0e5):
         n_hat=n_hat,
         B_ang2=0.0,
         composition=[("C", 0.1136)],
-        groove=groove,
+        **groove_option,
     )
 
 
 @pytest.mark.slow
 def test_spectrum_groove_none_bitwise():
-    np.testing.assert_array_equal(_hopg_spectrum(), _hopg_spectrum(groove=None))
+    flat = _hopg_spectrum()
+    assert np.all(np.isfinite(flat)) and flat.sum() > 0.0
+    np.testing.assert_array_equal(flat, _hopg_spectrum(groove=None))
 
 
 @pytest.mark.slow

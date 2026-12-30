@@ -33,15 +33,16 @@ Run (GPU; use the remote box):
 
 import argparse
 import json
-import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).parent))
-from soft_deflection_line_sensitivity import cxr_metrics, peak_windows
+if __package__:
+    from .soft_deflection_line_sensitivity import cxr_metrics, fixed_grid_transport, peak_windows
+else:
+    from soft_deflection_line_sensitivity import cxr_metrics, fixed_grid_transport, peak_windows
 
 from pyrite._backend import REAL, xp
 from pyrite.campaign.config import material_sweep
@@ -69,13 +70,10 @@ def split_segments(segs, k):
     if "E_end_keV" in segs or "t_end_ang" in segs:
         raise NotImplementedError("split ladder covers frozen (left-endpoint) rows only")
     L = xp.asarray(segs["L_ang"])
-    n = int(L.size)
     out = dict(segs)
-    for key, value in segs.items():
-        if key.startswith(("vacuum_", "initial_")) or not hasattr(value, "shape"):
-            continue
-        if value.shape[:1] == (n,):
-            out[key] = xp.repeat(xp.asarray(value), k, axis=0)
+    for key in _kernels._SEG_ARRAYS:
+        if segs.get(key) is not None:
+            out[key] = xp.repeat(xp.asarray(segs[key]), k, axis=0)
     v = xp.asarray(segs["v_hat"])
     E = xp.asarray(segs["E_keV"], dtype=L.dtype)
     gamma = 1.0 + E / M_E_KEV
@@ -83,13 +81,15 @@ def split_segments(segs, k):
     j = xp.arange(k, dtype=L.dtype)
     # Piece j spans [j L/k, (j+1) L/k] from the segment start.
     offset = (-0.5 + (j + 0.5) / k)[None, :] * L[:, None]  # (n, k)
-    r_mid = xp.asarray(segs["r_mid"])
-    out["r_mid"] = (r_mid[:, None, :] + offset[..., None] * v[:, None, :]).reshape(-1, 3)
+    for key in ("r_mid", "r_mid_f64"):
+        if key in segs:
+            r_mid = xp.asarray(segs[key])
+            out[key] = (r_mid[:, None, :] + offset[..., None] * v[:, None, :]).reshape(-1, 3)
     out["L_ang"] = xp.repeat(L / k, k)
     age = (j / k)[None, :] * (L / beta)[:, None]
-    for key in ("t_ang", "t_start_ang"):
+    for key in ("t_ang", "t_start_ang", "t_ang_f64"):
         if key in segs:
-            out[key] = (xp.asarray(segs[key], dtype=L.dtype)[:, None] + age).reshape(-1)
+            out[key] = (xp.asarray(segs[key])[:, None] + age).reshape(-1)
     return out
 
 
@@ -102,10 +102,10 @@ def split_after_clip(k):
     the clip would keep pieces the parent's clip drops.
     """
     targets = (characteristic, brem, lines_setup)
-    original = _kernels._clip_segments_to_cutoff
+    original = lines_setup._clip_segments_to_cutoff
 
-    def clip_then_split(segments, E_cut_keV, composition, layers=None):
-        return split_segments(original(segments, E_cut_keV, composition, layers), k)
+    def clip_then_split(*args, **kwargs):
+        return split_segments(original(*args, **kwargs), k)
 
     for module in targets:
         module._clip_segments_to_cutoff = clip_then_split
@@ -163,9 +163,25 @@ def transparent_lines():
 
 def _cases(model, cfg):
     sweep = material_sweep(
-        MATERIAL, energy_keV=[E0_KEV], thickness_ang=[THICKNESS_ANG], tilt_deg=[TILT_DEG]
+        MATERIAL,
+        energy_keV=[E0_KEV],
+        thickness_ang=[THICKNESS_ANG],
+        tilt_deg=[TILT_DEG],
+        n_families=4,
     )
-    return build_cases(sweep, cfg["Ne"], cfg["Ne"], elastic_model=model)[0]
+    # The control assumes collinear pieces of a frozen, continuously losing
+    # flight. Midpoint, shell and coupled-radiative events violate that premise.
+    return build_cases(
+        sweep,
+        cfg["Ne"],
+        cfg["Ne"],
+        elastic_model=model,
+        energy_model="frozen",
+        inelastic_model="continuous",
+        atomic_electron_deflection="none",
+        straggling=False,
+        radiative_model="uncoupled",
+    )[0]
 
 
 def run(cfg, models, splits, line_control=True):
@@ -179,10 +195,8 @@ def run(cfg, models, splits, line_control=True):
             case = dict(case0)
             case["seed"] = seed
             t0 = time.perf_counter()
-            tp = runner._transport_case(case)
-            if grid is None:
-                grid = tp["E_grid"]
-            tp["E_grid"] = grid
+            case, tp = fixed_grid_transport(case, grid)
+            grid = tp["E_grid"]
             base = tp["segs"]
             lengths.append(float(np.mean(base["L_ang"])))
             for k in splits:

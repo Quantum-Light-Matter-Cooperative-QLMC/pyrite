@@ -71,12 +71,12 @@ infinite-slab evaluation avoids that second estimator entirely.
   fully aligned bunches therefore have quadratic charge dependence, not cubic.
 
 A multi-electron physical bunch requires at least two incident samples, even if
-its Gaussian factor underflows on the requested axis. Negative or nonfinite final
-spectral or temporal estimates raise `CoherentSamplingError`. They are neither
-clipped nor silently resampled. Negative row contributions may cancel before the
-final check. Nonnegativity is a necessary check, **not** a statistical error bound:
-a positive estimate can still have large Monte Carlo uncertainty. Accepted outputs
-conditioned on passing this check are not themselves an unbiased ensemble.
+its Gaussian factor underflows on the requested axis. Nonfinite final
+spectral or temporal estimates raise `CoherentSamplingError`. Since #462,
+finite negative estimates emit `CoherentSamplingWarning` and retain their
+sign. Negative row contributions may cancel before this final check.
+Clipping bins or retaining only positive samples can bias an ensemble.
+A positive result can still have large Monte Carlo uncertainty.
 
 Low-level `mc_cxr_spectrum(physical_electrons=None)` retains the historical
 sampled-bunch semantics. Every production runner coherent call supplies physical
@@ -104,9 +104,8 @@ composition extension. Existing stored-input audit evidence remains scoped to
 its original operator; it does not validate this new estimator automatically.
 Temporal output scales its cross-electron difference by the same pair weight.
 
-Coherent grid cache revision is 8 (7 before #370) and includes the physical population. Dataset
-and content identities carry `physical-distinct-pairs-v3` (v2 before #365's transverse
-omission certificate, v1 before #370) only for coherent
+Coherent grid cache revision 11 includes the physical population. Dataset
+and content identities carry `physical-distinct-pairs-v4` only for coherent
 emission, preventing reuse of sampled-population spectra. Previous remote ladders
 remain evidence for their recorded operator; charge-weighted default-policy
 reference/thick runs must be repeated before production acceptance.
@@ -117,7 +116,7 @@ Status: **rederived**, following the independent review below.
 `tests/montecarlo/coherent/test_coherent_physical_population.py` checks the exact aligned
 limit at fixed charge, unequal geometric and offset phases, the exact expectation
 of iid zero-mean fields by enumerating all small samples, missed entries,
-one-electron and insufficient-sample limits, refusal of negative power, detector
+one-electron and insufficient-sample limits, signed estimates, nonfinite refusal, detector
 charge scaling, and coherent content-cache invalidation. Related window, temporal
 and identity checks cover their integration; CUDA hardware verification remains
 separate.
@@ -198,8 +197,8 @@ Nyquist step; the finer grid doubles that resolution. Uniform reference axes
 include the automatic axis's two endpoints. These comparisons concern yield,
 centroid and global FWHM, each with a relative tolerance of $10^{-3}$.
 
-The CUDA aligned-field checks pass at fixed physical population 12 with
-2, 3 and 7 samples; the negative-estimate refusal also passes. These are scoped
+The October CUDA aligned-field checks passed at fixed physical population 12 with
+2, 3 and 7 samples. The negative-estimate refusal applied before #462. These are scoped
 execution checks, not a general CUDA equivalence proof.
 
 The [30 keV record](../check-records/coherent-physical-population/charge30.json)
@@ -277,8 +276,8 @@ check. Inputs are HOPG, 60 keV, 10 µm thickness, 45° tilt, 135° azimuth,
 (fingerprint `f9d5bae2d8e6254ae1912c56ebe2bfd2`). Its 11,936,606-coordinate
 axis from 10 to 6000 eV is within the explicit 20,000,000-point budget.
 
-The final coherent-spectrum guard raises `CoherentSamplingError` for negative
-or nonfinite pair power. The exported diagnostic combines those conditions;
+At that revision the final coherent-spectrum guard raised `CoherentSamplingError`
+for negative or nonfinite pair power. The exported diagnostic combines those conditions;
 it does not record their separate counts. No accepted coherent spectrum,
 yield or FWHM is produced; the sample, charge and operator are unchanged,
 and no clipping or resampling is applied. Allocation elapsed time was
@@ -316,24 +315,34 @@ The run time is dominated by the float64 generic CuPy per-electron reduction
 attempt stalled in the flat-omission certificate's per-candidate interval
 scan, now bisected (`coherent-flat-term-omission`).
 
-### Failure diagnostics
+### Sampling diagnostics
 
 The production guard reports finite negative estimates separately from nonfinite
-values. `CoherentSamplingError.diagnostics` contains scalar counts, the minimum
+values. Both `CoherentSamplingWarning.diagnostics` and
+`CoherentSamplingError.diagnostics` contain scalar counts, the minimum
 finite **raw** power before incident normalization (or `null` if none is finite),
-and the first invalid flattened index. Spectrum failures also identify its energy
-in eV; both spectrum and temporal failures identify the incident sample count and
+and the first invalid flattened index. Spectral diagnostics include its energy
+in eV. Both spectrum and temporal diagnostics include the incident sample count and
 physical population. Negative infinity counts as nonfinite, not finite negative.
 A nonfinite failure calls for checking numerical inputs and arithmetic; finite
 negative pair power calls for sample refinement and convergence checks.
 
-The remote harness persists these values as `sampling_diagnostics` in its failed
-JSON record and clears them after a successful retry. Reductions run on the active
-backend and transfer only scalars to the host. No power is clipped, normalized,
-resampled or accepted by this diagnostic. The historical short-bunch record above
-has no separate counts; this addition does not infer its cause or certify sampling
-convergence. Synthetic CPU regressions cover mixed failures, all-nonfinite power,
-energy/population context, unchanged arrays, strict JSON persistence and retry.
+For a sampling error the remote harness persists these values as
+`sampling_diagnostics` in its failed JSON record and clears them after a
+successful retry. The guard reduces on the active backend and transfers
+only scalars. The original short-bunch record above has no separate counts.
+
+The current CUDA FP64 check compares two identical fields separated by an
+arrival delay $d=c\,\Delta t$ with $Y_1[1+11\cos(E d/(\hbar c))]$ for
+$M=2$, $N=12$. Over 700–1498 eV, $d=1$ Å gives positive power and $d=5$ Å
+gives 400 negative bins. The latter must produce exactly one warning and
+retain the signed result. Its counts are stored in `gpu_limits.negative_warning`,
+separately from run warnings. One incident sample and a separate nonfinite
+array must each raise. For the two-family HOPG reference runs, the harness
+requires finite, nonnegative spectra with positive yields before comparing
+observables. The yield integrates all signed bins, so a positive total can
+hide an unresolved part of the spectrum. Passing the per-bin check does
+not establish sampling convergence.
 
 The remote harness can replay a trusted prior record with `--transport-record`
 and a distinct `--out`. It verifies the paired transport snapshot's original
@@ -373,7 +382,7 @@ incident histories match the earlier record. Transport regenerated with the
 same segment fingerprint `f9d5bae2d8e6254ae1912c56ebe2bfd2` (39,187 segments)
 and the same 11,936,606-coordinate axis.
 
-The guard again raises `CoherentSamplingError`, now with separate counts:
+At that revision the guard again raised `CoherentSamplingError`, with separate counts:
 **4,060,352 finite negative and 0 nonfinite** of 11,936,606 spectral values
 (34%). The first invalid value is at 10.005 eV and the most negative finite raw
 power is $-1.84\times10^{-2}$. The failure is therefore statistical, not

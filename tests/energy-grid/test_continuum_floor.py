@@ -36,6 +36,7 @@ from pyrite.energy_grid.floor import (
 )
 from pyrite.materials import MediumSpec
 from pyrite.materials.attenuation import plasma_energy_eV
+from tests.helpers.case_compare import first_case, first_geometry
 from tests.helpers.energy_grid_catalog import BASE_TOML
 
 
@@ -321,14 +322,15 @@ def test_built_cases_start_inside_the_modelled_band_in_every_profile(material):
             sweep = material_sweep(material, catalog_profile=profile_name)
         except (KeyError, ValueError):
             continue  # profile does not carry this material
-        grid = build_cases(sweep)[0]["E_grid_brem"]
-        # Declared uniform bands encode as (start, stop, step); the automatic
-        # refined grid (#278) is exact nodes whose first node is the floor.
-        start = float(grid[0])
-        if len(grid) == 3 and np.ndim(grid) == 1 and not isinstance(grid, np.ndarray):
-            assert start == floored_lattice_start_eV(material, float(grid[2]))
-        assert start >= photon_continuum_floor_eV(material)
-        resolved.add(start)
+        for case in build_cases(first_geometry(sweep)):
+            grid = case["E_grid_brem"]
+            # Declared uniform bands encode as (start, stop, step). The automatic
+            # refined grid (#278) is exact nodes whose first node is the floor.
+            start = float(grid[0])
+            if len(grid) == 3 and np.ndim(grid) == 1 and not isinstance(grid, np.ndarray):
+                assert start == floored_lattice_start_eV(material, float(grid[2]))
+            assert start >= photon_continuum_floor_eV(material)
+            resolved.add(start)
 
     # One medium, one answer: the floor cannot depend on which profile asked.
     assert len(resolved) == 1
@@ -338,7 +340,7 @@ def test_a_declared_start_above_the_floor_is_a_bandwidth_choice_and_is_kept():
     """Raising the floor narrows the band on purpose; only lowering it is refused."""
     narrow = material_sweep("hopg", E_grid_brem=(5_000.0, 30_000.0, 25.0))
 
-    assert build_cases(narrow)[0]["E_grid_brem"][0] == 5_000.0
+    assert first_case(narrow)["E_grid_brem"][0] == 5_000.0
 
 
 @pytest.mark.parametrize("declared_start", [0.0, 5000.0], ids=["below-floor", "above-floor"])

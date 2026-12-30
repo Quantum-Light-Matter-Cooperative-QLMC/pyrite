@@ -46,6 +46,7 @@ from pyrite.montecarlo.spectrum import (
     CHARACTERISTIC_XRAYDB_VERSION,
 )
 from pyrite.montecarlo.spectrum.brem_bremslib import BREMSSTRAHLUNG_BREMSLIB_MODEL
+from tests.helpers.case_compare import assert_same_sweep_keys, first_case
 from tests.helpers.user_catalog import USER_CATALOG_FIXTURE
 
 
@@ -91,17 +92,15 @@ def test_case_content_key_matches_across_profiles_for_shared_cases():
     differently. The profile name never reaches the key."""
     standard = _cases_by_key("hopg", "standard")
     sub = _cases_by_key("hopg", "sub_100keV")
-    shared = set(standard) & set(sub)
-    assert shared, "standard and sub_100keV must share hopg cases"
-    for key in shared:
-        assert case_content_key(standard[key]) == case_content_key(sub[key])
+    assert sub.keys() == {key for key in standard if key[1] <= 100.0}
+    assert_same_sweep_keys((standard[key], case) for key, case in sub.items())
     # And a >100 keV case, present only in standard, is absent from sub_100keV's
     # keyspace (nothing wrong shared).
     assert any(E0 > 100.0 for _, E0 in standard) and not any(E0 > 100.0 for _, E0 in sub)
 
 
 def test_typed_case_content_key_matches_pre_case_golden(identity_pin):
-    case = build_cases(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)[0]
+    case = first_case(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)
 
     assert case_content_key(case) == case_content_key(case.to_dict())
     # Moved 2026-09-13 when hopg's B_ang2 went 0.8 -> 1.30 (Trucano & Chen
@@ -359,7 +358,7 @@ def test_channeling_demo_lowers_to_one_planar_case():
 
 
 def test_case_content_key_excludes_label_perf_and_flux_scale_fields():
-    case = next(iter(_cases_by_key("hopg", "standard").values()))
+    case = first_case(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)
     base = case_content_key(case)
     # Denylisted fields: changing any leaves the key unchanged.
     for field, value in (
@@ -555,7 +554,7 @@ def test_case_content_key_separates_stopping_models():
     """The stopping model is not a case field, so nothing in the case dict keeps
     a CAS blob computed under the retired pure Joy--Luo model from being served
     for a case that now transports differently. The key hashes the marker."""
-    case = build_cases(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)[0]
+    case = first_case(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)
     current = case_content_key(case)
     with mock.patch.object(profiles, "STOPPING_MODEL", "joy-luo-only"):
         joy_luo_era = case_content_key(case)
@@ -577,7 +576,7 @@ def test_characteristic_model_marker_orphans_previous_line_models():
 
 
 def test_case_content_key_separates_characteristic_models():
-    case = build_cases(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)[0]
+    case = first_case(material_sweep("hopg"), n_electrons=300, n_electrons_brem=150)
     current = case_content_key(case)
     with mock.patch.object(profiles, "CHARACTERISTIC_MODEL", "characteristic-disabled"):
         pre_characteristic = case_content_key(case)
@@ -609,13 +608,13 @@ def test_default_continuum_is_bremslib_when_installed_and_eedl_otherwise(monkeyp
 
 
 def test_case_content_key_separates_bremsstrahlung_models():
-    case = build_cases(
+    case = first_case(
         material_sweep("hopg"),
         n_electrons=300,
         n_electrons_brem=150,
         bremsstrahlung_model="eedl",
         radiative_model="uncoupled",
-    )[0]
+    )
     current = case_content_key(case)
     with mock.patch.object(profiles, "BREMSSTRAHLUNG_MODEL", "bethe-heitler-only"):
         bethe_heitler_era = case_content_key(case)
@@ -782,7 +781,7 @@ def test_nondefault_detector_round_trips_cases_identity_and_stem():
     custom_sweep = material_sweep("hopg", detector=detector)
     standard = dataset_identity("hopg", settings, standard_sweep)
     custom = dataset_identity("hopg", settings, custom_sweep)
-    case = build_cases(custom_sweep)[0]
+    case = first_case(custom_sweep)
     payload = custom["resolved_parameters"]["sweep"]
 
     assert custom_sweep.detector == detector
@@ -1060,10 +1059,10 @@ def test_shell_inelastic_mode_forks_identity_and_case_payload_only_when_on():
         == 3
     )
 
-    legacy_case = build_cases(
+    legacy_case = first_case(
         sweep, 4, 4, energy_model="midpoint", inelastic_model="continuous", straggling=False
-    )[0]
-    shell_case = build_cases(
+    )
+    shell_case = first_case(
         sweep,
         4,
         4,
@@ -1071,7 +1070,7 @@ def test_shell_inelastic_mode_forks_identity_and_case_payload_only_when_on():
         inelastic_model="shell-soft-hard",
         inelastic_cutoff_eV=50.0,
         straggling=False,
-    )[0]
+    )
     assert "inelastic_model" not in legacy_case
     assert shell_case["inelastic_model"] == "shell-soft-hard"
     assert shell_case["inelastic_cutoff_eV"] == 50.0
@@ -1095,15 +1094,15 @@ def test_secondary_threshold_forks_identity_and_case_payload_only_when_set():
     assert len({base["parameter_sha256"], on["parameter_sha256"], other["parameter_sha256"]}) == 3
 
     shell = {"energy_model": "midpoint", "inelastic_model": "shell-soft-hard"}
-    plain = build_cases(sweep, 4, 4, inelastic_cutoff_eV=50.0, **shell)[0]
-    secondary = build_cases(
+    plain = first_case(sweep, 4, 4, inelastic_cutoff_eV=50.0, **shell)
+    secondary = first_case(
         sweep, 4, 4, inelastic_cutoff_eV=50.0, secondary_threshold_eV=1000.0, **shell
-    )[0]
+    )
     assert "secondary_threshold_eV" not in plain
     assert secondary["secondary_threshold_eV"] == 1000.0
     assert profiles.case_content_key(secondary) != profiles.case_content_key(plain)
     with pytest.raises(ValueError, match="requires inelastic_model='shell-soft-hard'"):
-        build_cases(
+        first_case(
             sweep,
             4,
             4,
@@ -1183,13 +1182,13 @@ def test_default_elsepa_model_forks_identity_and_case_payload_from_mott():
     assert "elsepa_sampling_model" not in mott["resolved_parameters"]["transport_numerics"]
     assert mott["parameter_sha256"] != base["parameter_sha256"]
 
-    default_case = build_cases(sweep, 4, 4)[0]
-    mott_case = build_cases(sweep, 4, 4, elastic_model="mott")[0]
+    default_case = first_case(sweep, 4, 4)
+    mott_case = first_case(sweep, 4, 4, elastic_model="mott")
     assert default_case["elastic_model"] == "elsepa"
     assert mott_case["elastic_model"] == "mott"
     assert profiles.case_content_key(default_case) != profiles.case_content_key(mott_case)
     with pytest.raises(ValueError, match="elastic_model"):
-        build_cases(sweep, 4, 4, elastic_model="nope")
+        first_case(sweep, 4, 4, elastic_model="nope")
 
 
 def test_mixed_transport_forks_identity_by_parameter():
@@ -1222,13 +1221,13 @@ def test_atomic_electron_deflection_forks_identity_and_none_restores_it(identity
         "dataset/hopg/default-no-deflection-no-straggling/parameter_sha256",
         dataset_identity("hopg", off, sweep)["parameter_sha256"],
     )
-    case = build_cases(
+    case = first_case(
         sweep,
         n_electrons=300,
         n_electrons_brem=150,
         atomic_electron_deflection="none",
         straggling=False,
-    )[0]
+    )
     assert "atomic_electron_deflection" not in case
     # #1243: the measured default line bandwidth moves the case key only.
     identity_pin(
@@ -1236,16 +1235,16 @@ def test_atomic_electron_deflection_forks_identity_and_none_restores_it(identity
         case_content_key(case),
     )
     with pytest.raises(ValueError, match="atomic_electron_deflection"):
-        build_cases(sweep, 4, 4, atomic_electron_deflection="z1")
+        first_case(sweep, 4, 4, atomic_electron_deflection="z1")
 
 
 def test_mott_shell_cases_keep_elastic_only_deflection_with_a_warning():
     sweep = material_sweep("silicon")
     with pytest.warns(UserWarning, match="needs elastic_model='elsepa'"):
-        shell = build_cases(sweep, 4, 4, elastic_model="mott")[0]
-    continuous = build_cases(
+        shell = first_case(sweep, 4, 4, elastic_model="mott")
+    continuous = first_case(
         sweep, 4, 4, elastic_model="mott", inelastic_model="continuous", straggling=False
-    )[0]
+    )
     assert shell["inelastic_model"] == "shell-soft-hard"
     assert "atomic_electron_deflection" not in shell
     assert continuous["atomic_electron_deflection"] == "kawrakow"

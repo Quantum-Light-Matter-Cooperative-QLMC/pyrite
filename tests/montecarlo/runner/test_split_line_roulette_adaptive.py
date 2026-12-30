@@ -28,7 +28,7 @@ from pyrite.montecarlo.runner.line_roulette import LineScreen
 from tests.montecarlo.runner.test_adaptive_stopping import _case
 from tests.montecarlo.runner.test_cone_split_option import POLICY
 from tests.montecarlo.runner.test_split_line_roulette import _frozen, _policy
-from tests.montecarlo.runner.test_split_line_roulette_grid import BAND, _grid_policy
+from tests.montecarlo.runner.test_split_line_roulette_grid import BAND, _grid_policy, _physical_case
 from tests.montecarlo.spectrum.test_line_roulette import SUM_RTOL
 
 
@@ -196,27 +196,7 @@ def test_independent_brem_stop_uses_no_line_roulette(monkeypatch):
 @pytest.mark.parametrize("floor", [0.25, 1.0])
 def test_physical_adaptive_matches_fixed_realized_population(bandwidth, floor):
     settings = _settings(min_histories=32, max_histories=32)
-    fixed = {
-        **_case(n_families=2),
-        "elastic_model": "elsepa",
-        "cone_split": POLICY.to_dict(),
-        "line_roulette": _policy(floor),
-        "Ne": 32,
-        "Ne_brem": 32,
-        "mosaic_fwhm_rad": None,
-        "mosaic_mc_fwhm_rad": None,
-    }
-    for key in (
-        "mosaic_mc_sampling",
-        "mosaic_route_model",
-        "reflection_selection",
-        "line_grid_policy",
-    ):
-        fixed.pop(key, None)
-    if bandwidth is not None:
-        fixed["line_grid_policy"] = _grid_policy(bandwidth)
-        if bandwidth == "resonance-population":
-            fixed["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.99
+    fixed = _physical_case(bandwidth, floor)
     adaptive = {**fixed, "adaptive_precision": settings.to_dict()}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
@@ -231,6 +211,9 @@ def test_physical_adaptive_matches_fixed_realized_population(bandwidth, floor):
     assert sampling["realized_electrons"] == 32
     status = sampling["statistics"]["cxr"]
     screen = out["line_roulette"]
+    if floor < 1.0:
+        assert screen["primaries_at_floor"] > 0
+        assert screen["added_mass_variance"] > 0
     assert status["relative_se_analog"] == pytest.approx(screen["mass_rse_analog"], rel=SUM_RTOL)
     assert status["relative_se_roulette"] == pytest.approx(
         screen["mass_rse_roulette"], rel=SUM_RTOL

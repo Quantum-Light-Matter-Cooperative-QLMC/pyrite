@@ -1,21 +1,9 @@
+"""Report the LiF (200) flux relative to Feranchuk–Spence Eq. (22) and Table I.
+
+The correction factor is diagnostic. This check sets no acceptance threshold.
 """
-
-Anchor the model's absolute flux against the LiF (200) experiment quoted in
-
-Feranchuk-Spence Eq. (22) / Table I (Ref. [11]) and report the correction
-
-factor between model and paper.
-
-"""
-
-# the core modules now live in ../src; put it on the path regardless of CWD
-import os
-import sys
 
 import numpy as np
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-
 
 from pyrite.materials.crystal import (
     CRYSTALS,

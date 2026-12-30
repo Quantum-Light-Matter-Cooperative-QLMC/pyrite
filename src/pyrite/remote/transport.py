@@ -1002,15 +1002,15 @@ def _rsync_code(entries: list[tuple[str, Path]], workdir: str) -> None:
     """
     label = "Syncing code to remote box (rsync)..."
     stats = ("--stats",) if _VERBOSE else ()
-    files: list[str] = []
-    for sync_path in config.SYNC_PATHS:
-        local = config.LOCAL_ROOT / sync_path
-        if not local.exists():
-            continue
-        if not local.is_dir():
-            # ``/./`` marks where -R starts the path kept below the remote root.
-            files.append(f"{config.LOCAL_ROOT}/./{sync_path}")
-            continue
+    paths = {p: config.LOCAL_ROOT / p for p in config.SYNC_PATHS}
+    directories = {p: local for p, local in paths.items() if local.is_dir()}
+    # rsync only creates the final directory. Prepare nested mirrors before
+    # any --delete, independent of the later -R transfer of plain files.
+    parents = {config.shell_remote_path(p.rsplit("/", 1)[0]) for p in directories if "/" in p}
+    if parents:
+        mkdir = "mkdir -p -- " + " ".join(sorted(parents))
+        _run(config.ssh_argv("-n", config.transfer_host(), mkdir))
+    for sync_path, local in directories.items():
         dest = config.rsync_remote_path(config.remote_path(sync_path))
         argv = config.rsync_argv(
             *_RSYNC_FLAGS,
@@ -1023,9 +1023,9 @@ def _rsync_code(entries: list[tuple[str, Path]], workdir: str) -> None:
         )
         _run(argv, label=label)
         label = None
+    # /./ marks the path kept by -R. Never use --delete at the checkout root.
+    files = [f"{config.LOCAL_ROOT}/./{p}" for p, local in paths.items() if local.is_file()]
     if files:
-        # Plain files share one call (each call pays an ssh/rsync startup); no
-        # --delete, so the checkout root as destination is safe.
         root = config.rsync_remote_path(config.remote_dir().rstrip("/") or "/")
         _run(config.rsync_argv(*_RSYNC_FLAGS, *stats, "-R", *files, f"{root}/"), label=label)
         label = None

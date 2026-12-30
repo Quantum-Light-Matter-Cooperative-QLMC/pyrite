@@ -122,14 +122,52 @@ only; the reproducible kernel stays the untouched `njit` original.
 
 ## Tests and CI
 
-`tests/conftest.py` sets `PYRITE_MATH=reproducible` for the whole suite, so
-identity pins and physics baselines stay bitwise; `PYRITE_TEST_MATH=fast`
-overrides it on purpose. `tests/test_math_mode.py` covers resolution,
-dispatch, cache separation, compile options, identity and provenance.
-`tests/montecarlo/runner/test_math_mode_equivalence.py` compares a representative
-CXR + bremsstrahlung case and its transport tallies under both modes with
-explicit Monte Carlo tolerances; the `math-fast` CI job runs it with
-`PYRITE_TEST_MATH=fast` in the default and SVML environments.
+Use `PYRITE_MATH` for a CLI run. For pytest, `tests/conftest.py` resets
+that variable from `PYRITE_TEST_MATH`, defaulting to `reproducible`. Explicit
+run settings still win. A test handing a prebuilt case straight to the
+runner gets the case's mode, reproducible when the field is absent.
+Check the resolved identity and which scorer ran before attributing a timing
+difference to `fast`.
+
+```bash
+PYRITE_MATH=fast pixi run --locked -e runtime-cpu quickstart
+PYRITE_TEST_MATH=fast pixi run --locked test --slow tests/test_math_mode.py tests/montecarlo/runner/test_math_mode_equivalence.py
+```
+
+The `math-fast` job runs the paired physics and mode checks in the default
+environment. A separate step in `svml` repeats them with SVML. The
+`runtime-smoke` quickstart uses `fast` on pull requests and
+`reproducible` on pushes, schedules and manual dispatches. It exercises
+installation and an end-to-end calculation. Three interpreted CPU tests
+also opt in per call. They check the reduced Python guide's output structure,
+the displacement of a well-separated peak and the presence of copper Kα
+on the continuum grid. The [two beam peaks and copper line](slow-test-audit.md#measuring-fast-final-scoring)
+were stable under the respective approximations. Compiled controls, the
+beam tail check, the direct continuum comparison and device runs retain
+their original settings. The main matrices,
+pins, CPU evidence refresh and lab CPU/CUDA comparison default to `reproducible`.
+
+### Choosing a test for fast scoring
+
+The runner grants permission to approximate **unpruned final scores**.
+The following are initial eligibility checks for `cpu-gpu-final-spectrum-v5`.
+Individual rows or whole calls can still fall back for numerical safety.
+
+| Final work | Where a change can pay off |
+|---|---|
+| CPU lines | FP64, one nonnegative target, automatic node support. Coarse grids of 32–2,048 nodes need at least 512 eligible rows for guarded wings. Dense uniform grids need at least 4,096 nodes, 32 rows and enough smooth support for interpolation. |
+| CPU continuum | Covered BremsLib scoring with at least 512 energies and 16 rows. Cutoffs, sharp edges and broad peaks require additional work. |
+| CuPy lines | Ordinary positive automatic node sums. Interpolation needs at least 4,096 nodes and 512 million row–node pairs **per batch**. FP64 can also fuse direct sums from 32 nodes. FP32 needs an interpolation plan. |
+| CuPy continuum | Covered FP64, one medium, closely spaced grid of 2,048–262,144 nodes and at least 64 million row–node pairs. |
+
+Transport, stopping monitors and reflection selection cannot use these
+shortcuts. Neither can a low-level call outside the final scoring context.
+Coherent, grouped, polarized, explicit-support and bin-mean line tests
+exercise different paths. Disabling JIT also removes the benefit of Numba
+compiler flags. Keep exact replay, scheduler admission, weak-feature,
+device parity and statistical reference tests on their intended mode.
+For timings, output differences and cheaper test inputs see the
+[December test audit](slow-test-audit.md#december-2026-ci-costs).
 
 ## Default flip
 

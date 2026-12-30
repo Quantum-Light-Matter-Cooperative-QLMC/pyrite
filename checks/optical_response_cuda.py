@@ -17,13 +17,14 @@ import numpy as np
 from pyrite.energy_grid.component_support import ComponentSupport, component_grid
 from pyrite.materials.optical import gold_rakic_response
 from pyrite.montecarlo.spectrum.transition_radiation import planar_transition_radiation
+from pyrite.validation._spectral_error import reference_peak
 
 
 def main() -> None:
     """Check device response upload, optical TR parity and fail-closed support."""
     import cupy as cp
 
-    if cp.cuda.runtime.getDeviceCount() < 1:
+    if cp.cuda.runtime.is_hip or cp.cuda.runtime.getDeviceCount() < 1:
         raise RuntimeError("actual CUDA hardware is required")
     response = gold_rakic_response()
     energy = np.geomspace(*response.bands_eV[0], 513)
@@ -33,7 +34,9 @@ def main() -> None:
         raise AssertionError("optical device upload must produce complex128 CuPy data")
     # The interpolation is intentionally NumPy-side, so device upload must be
     # lossless, not merely within a loose float32 tolerance.
-    np.testing.assert_array_equal(cp.asnumpy(device), host)
+    uploaded = cp.asnumpy(device)
+    reference_peak(uploaded, host, "permittivity")
+    np.testing.assert_array_equal(uploaded, host)
     cp.cuda.get_current_stream().synchronize()
     refusals = []
     for query in ([0.01], [6.0], [np.nan]):
@@ -74,7 +77,7 @@ def main() -> None:
     # Float64 LAPACK/cuSOLVER paths round differently; the same tolerance used
     # by the established TR CUDA parity checks includes a peak-scaled floor
     # for cancelled fields. Material-response upload itself is bit-exact.
-    peak = float(np.max(np.abs(cpu_tr)))
+    peak = reference_peak(gpu_tr, cpu_tr, "planar TR")
     np.testing.assert_allclose(gpu_tr, cpu_tr, rtol=1e-10, atol=1e-12 * peak)
     properties = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
     device_name = properties["name"]

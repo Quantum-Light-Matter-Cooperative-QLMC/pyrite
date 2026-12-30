@@ -13,7 +13,9 @@ each, and comparing:
 * transport endpoints: backscattered and transmitted fractions, and mean
   path length per incident electron.
 
-The two models run different trajectories, so the differences are unpaired:
+The comparison holds four reflection families, continuous stopping and
+frozen transport fixed. The two models run different trajectories, so
+the differences are unpaired:
 ``diff`` is the mean ELSEPA-minus-Mott over seeds and ``z`` divides it by the
 combined standard error of the two means. ``|z| > 3`` flags a difference the
 Monte Carlo error does not explain. Relative differences are printed beside,
@@ -32,14 +34,15 @@ Run (GPU; use the remote box, with the ELSEPA tables installed):
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).parent))
-from soft_deflection_line_sensitivity import cxr_metrics, peak_windows
+if __package__:
+    from .soft_deflection_line_sensitivity import cxr_metrics, fixed_grid_transport, peak_windows
+else:
+    from soft_deflection_line_sensitivity import cxr_metrics, fixed_grid_transport, peak_windows
 
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
@@ -66,20 +69,27 @@ def endpoint_metrics(tp):
 
 def _run_model(material, E0, thickness, model, cfg, coherent, grid):
     sweep = material_sweep(
-        material, energy_keV=[E0], thickness_ang=[thickness], tilt_deg=[TILT_DEG]
+        material, energy_keV=[E0], thickness_ang=[thickness], tilt_deg=[TILT_DEG], n_families=4
     )
-    extra = {"coherent_emission": True} if coherent else {}
-    case0 = build_cases(sweep, cfg["Ne"], cfg["Ne"], elastic_model=model, **extra)[0]
+    case0 = build_cases(
+        sweep,
+        cfg["Ne"],
+        cfg["Ne"],
+        elastic_model=model,
+        coherent_emission=coherent,
+        energy_model="frozen",
+        inelastic_model="continuous",
+        atomic_electron_deflection="none",
+        straggling=False,
+        radiative_model="uncoupled",
+    )[0]
     runs = []
     for seed in cfg["seeds"]:
         case = dict(case0)
         case["seed"] = seed
         t0 = time.perf_counter()
-        tp = runner._transport_case(case)
-        # One energy axis for every spectrum of this geometry, both models.
-        if grid[0] is None:
-            grid[0] = tp["E_grid"]
-        tp["E_grid"] = grid[0]
+        case, tp = fixed_grid_transport(case, grid[0])
+        grid[0] = tp["E_grid"]
         out = runner._spectrum_case(case, tp)
         runs.append((out, endpoint_metrics(tp)))
         print(

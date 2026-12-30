@@ -263,10 +263,18 @@ It runs primary domains in `default` (Python 3.13) on ordinary PRs and main
 pushes, plus the existing conditional quantum job. The weekly schedule,
 manual dispatches and dependency/build-input changes expand the primary matrix
 to both supported CPU interpreters. An unavailable diff also expands it.
-The measured JIT-disabled shard groups remain unchanged; new unassigned
-primary suites join the data shard. The local composite actions under
+The JIT-disabled matrix groups small modules by suite to share setup and
+separates long-running reference tests. New unassigned primary suites
+join the data shard. The local composite actions under
 `.github/actions/` own locked setup, compatibility probes and pinned-data
 cache provisioning.
+
+The separate Ferrite workflow builds the native wheel and runs parity checks
+on Linux x86-64 for pull requests and pushes to `main`. To add macOS arm64,
+select **macos** under **Run workflow** or run
+`gh workflow run ferrite.yml --ref BRANCH -f macos=true`. Add
+`-f qualify_cxr=true` to measure the full Cu case on each selected runner.
+The [release workflow](releasing.md) selects wheel platforms separately.
 
 ### Interpreter compatibility
 

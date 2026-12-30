@@ -154,6 +154,20 @@ class CaseLadder:
             record = runner._spectrum_case(case, self.transport).get("reflection_selection")
             self.case = selected_case(case, record)
 
+    def fixed_reflection_case(self) -> dict[str, Any]:
+        """Keep the resolved reflection lists when replaying on another backend.
+
+        The selection request would trigger a second production score. Its
+        cutoff metadata also needs the original request to rebuild the list
+        for continuum scoring. Both routes can use the explicit lists instead.
+        """
+        from ..montecarlo.runner.lattice_share import SCORED_CUTOFFS_CASE_KEY
+
+        fixed = dict(self.case)
+        fixed.pop("reflection_selection", None)
+        fixed.pop(SCORED_CUTOFFS_CASE_KEY, None)
+        return fixed
+
     @property
     def bandwidth_eV(self) -> tuple[float, float]:
         """``(start, stop)`` of the case's resolved line grid."""

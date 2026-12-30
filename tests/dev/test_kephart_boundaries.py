@@ -69,3 +69,71 @@ def test_invalid_threshold_is_rejected(profile, angles, gaps, message):
 def test_unresolved_threshold_requires_larger_basis(profile):
     with pytest.raises(ValueError, match="raise H"):
         boundary_candidates(profile, 16.92e6, 4, [], [], [0.01])
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing",
+        "duplicate",
+        "revision",
+        "margin",
+        "profile",
+        "grid",
+        "ratio",
+        "nan",
+        "boolean",
+    ],
+)
+def test_production_comparison_requires_the_six_calibrated_cases(tmp_path, fault):
+    import json
+    from pathlib import Path
+
+    from checks import kephart_occupation as kephart
+
+    directory = (
+        Path(__file__).parents[2] / "docs/validation/check-records/planar_fiber_runs/dm-a-scan"
+    )
+    paths = sorted(directory.glob("run-*-a4.125.json"))
+    assert len(paths) == 4
+    if fault == "missing":
+        paths.pop()
+    elif fault == "duplicate":
+        paths.append(paths[0])
+    elif fault:
+        report = json.loads(paths[0].read_text())
+        run = report["runs"][0]
+        if fault == "revision":
+            report["revision"] = "b" * 40
+        elif fault == "margin":
+            run["boundary"] = {"kind": "fixed_margin", "parameter": 300}
+        elif fault == "profile":
+            run["boundary"]["margin_eV"] = run["margin_eV"] = 300.0
+        elif fault == "boolean":
+            run["cases"][0]["detector_ratio"]["bound"] = True
+        elif fault == "grid":
+            run["dz_ang"] = 250
+        else:
+            run["cases"][0]["detector_ratio"]["bound"] = 1.21 if fault == "ratio" else np.nan
+        paths[0] = tmp_path / "changed.json"
+        paths[0].write_text(json.dumps(report))
+    out = tmp_path / "comparison.json"
+    status = kephart.main(["--check-production", *map(str, paths), "--out", str(out)])
+    assert status == (0 if fault is None else 1)
+    result = json.loads(out.read_text())
+    assert result["passed"] == (fault is None)
+    if fault is None:
+        assert len(result["ratios"]) == 6
+        assert result["ratios"]["si100_17"] == pytest.approx(0.8082, abs=5e-5)
+
+
+def test_production_comparison_refuses_legacy_exception(tmp_path):
+    from checks import kephart_occupation as kephart
+
+    out = tmp_path / "verdict.json"
+    with pytest.raises(SystemExit, match="2"):
+        kephart.main(
+            ["--check-production", "run.json", "--outlier", "si100_54:0.40", "--out", str(out)]
+        )
+    assert not out.exists()

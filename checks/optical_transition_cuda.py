@@ -36,6 +36,7 @@ from pyrite.montecarlo.spectrum.transition_radiation_crossings import (
     BoundaryCrossings,
     history_field_sums,
 )
+from pyrite.validation._spectral_error import reference_peak
 
 RTOL, ATOL_OVER_PEAK = 1e-9, 1e-11
 
@@ -68,7 +69,7 @@ def _histories(m: int, rng) -> BoundaryCrossings:
 
 def _compare(name, gpu, cpu, out):
     gpu, cpu = np.asarray(gpu), np.asarray(cpu)
-    peak = float(np.max(np.abs(cpu)))
+    peak = reference_peak(gpu, cpu, name)
     np.testing.assert_allclose(gpu, cpu, rtol=RTOL, atol=ATOL_OVER_PEAK * peak, err_msg=name)
     out[name] = float(np.max(np.abs(gpu - cpu)) / peak)
 
@@ -77,7 +78,7 @@ def main() -> int:
     """Run the parity comparisons; return the process exit code."""
     import cupy as cp
 
-    if cp.cuda.runtime.getDeviceCount() < 1:
+    if cp.cuda.runtime.is_hip or cp.cuda.runtime.getDeviceCount() < 1:
         raise RuntimeError("actual CUDA hardware is required")
     rng = np.random.default_rng(615)
     m = 257

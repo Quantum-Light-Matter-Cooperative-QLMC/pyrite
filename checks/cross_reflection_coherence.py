@@ -5,10 +5,9 @@ mosaic orientation)`` row and squares each row separately, so distinct
 reflections add as INTENSITIES.  Writing the total field as
 ``F = sum_g F_g`` the exact intensity is
 ``|F|^2 = sum_g |F_g|^2 + sum_{g != g'} F_g F_g'^*``; the implementation keeps
-the first sum and drops the second.  This script measures what is dropped.
+the first sum and drops the second. This script bounds the omitted term.
 
-Two independent mechanisms suppress the cross term, and the script measures one
-number for each:
+The two diagnostics describe spectral overlap and spatial phase spread.
 
 - ``bound``  Cauchy--Schwarz.  ``|2 Re(F_g F_g'^*)| <= 2 sqrt(S_g S_g')`` is the
              tightest pointwise bound available from the per-reflection
@@ -20,17 +19,17 @@ number for each:
              that the diagonal ``|F_g|^2`` does not: its ``j = k`` terms are
              exactly ``|c_j|^2``.  Segment midpoints are spread over a sample
              thousands of lattice spacings deep and are uncorrelated with the
-             lattice period, so this factor random-walks to ``~1/sqrt(n_seg)``
-             while the diagonal keeps a non-cancelling floor.  The cross term is
-             therefore zero-mean over the ensemble, not merely small.
+             lattice period in the random-phase limit. This unweighted
+             factor diagnoses phase spread. It cannot establish a vanishing
+             ensemble mean for the weighted cross term.
 
 Per-reflection spectra are produced by calling the production coherent kernel
 once per reflection; the script first checks that those pieces re-sum to the
 all-reflections call, which is what makes the split a faithful decomposition of
 the shipped result rather than a separate model.
 
-Numbers from this script back
-``docs/validation/radiation-physics/cross-reflection-coherence.md``.
+See ``docs/validation/radiation-physics/cross-reflection-coherence.md``
+for the historical measurement and the current scope.
 
 Validation: cross-reflection-coherence
 
@@ -55,6 +54,9 @@ from pyrite.montecarlo import mc_cxr_spectrum
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 
 THETA_OBS_DEG = 119.0
+# The diagnostic compares these two harmonics and their Friedel mates.
+# The automatic catalog no longer supplies a fixed list at case creation.
+BASAL_HKLS = ((0, 0, 2), (0, 0, -2), (0, 0, 4), (0, 0, -4))
 
 # (label, crystal, beam keV, thickness Ang, grid lo/hi/step eV, electron scale)
 # The scale divides ``--electrons``: a thick, high-energy slab makes far more
@@ -74,7 +76,7 @@ def _n_hat(theta_obs_deg: float) -> np.ndarray:
 
 
 def _sinc_zero_width_eV(segments, denom: float) -> np.ndarray:
-    """First-zero half-width of each segment's ``sinc^2`` line profile [eV].
+    """Estimate the first-zero scale [eV] at the incident beam angle.
 
     The kernel's ``a_width = denom * t_L / (2 hbar c)`` puts the first zero of
     ``sinc(a_width (E - E_res)/pi)`` at ``a_width |E - E_res| = pi``.
@@ -94,10 +96,12 @@ def _measure(label, crystal, E0_keV, thickness_ang, grid, n_electrons, seed, chu
     """Run one configuration and return its printable rows."""
     catalog_crystal = load_material_catalog().crystal(crystal)
     composition = catalog_crystal.composition
-    hkl_list = list(catalog_crystal.hkl_list)
+    hkl_list = list(BASAL_HKLS)
     lattice = CRYSTALS[crystal]["lattice"]
     n_hat = _n_hat(THETA_OBS_DEG)
     E_grid = np.arange(*grid)
+    if E_grid.size < 2 or np.any(np.diff(E_grid) <= 0):
+        raise ValueError(f"{label}: need an increasing integration grid")
 
     segments = simulate_trajectories(
         E0_keV,
@@ -106,7 +110,11 @@ def _measure(label, crystal, E0_keV, thickness_ang, grid, n_electrons, seed, chu
         composition=composition,
         seed=seed,
         energy_model="midpoint",
+        radiative_model="uncoupled",
     )
+    lengths = np.asarray(segments["L_ang"])
+    if not lengths.size or not np.all(np.isfinite(lengths) & (lengths > 0)):
+        raise ValueError(f"{label}: invalid coherent flight lengths")
     kwargs = dict(
         crystal=crystal,
         B_ang2=catalog_crystal.B_ang2,
@@ -119,12 +127,26 @@ def _measure(label, crystal, E0_keV, thickness_ang, grid, n_electrons, seed, chu
         hkl: mc_cxr_spectrum(segments, E_grid, hkl_list=[hkl], coherent=True, **kwargs)
         for hkl in hkl_list
     }
-    resummed = sum(per_hkl.values())
+    for spectrum in (total, *per_hkl.values()):
+        if (
+            spectrum.shape != E_grid.shape
+            or not np.isfinite(spectrum).all()
+            or np.any(spectrum < 0)
+        ):
+            raise ValueError(f"{label}: invalid coherent intensity")
+    if not all(np.any(per_hkl[hkl] > 0) for hkl in BASAL_HKLS[::2]):
+        raise ValueError(f"{label}: need emission from both forward basal harmonics")
     peak = float(total.max())
+    if peak <= 0:
+        raise ValueError(f"{label}: dark all-reflections spectrum")
+    resummed = sum(per_hkl.values())
     additivity = float(np.max(np.abs(total - resummed))) / peak
+    # Batched and individual reductions can associate sums differently.
+    if additivity > max(1e-10, 500 * np.finfo(total.dtype).eps):
+        raise ValueError(f"{label}: inconsistent per-reflection sum ({additivity:g} of peak)")
 
     radiating = [hkl for hkl in hkl_list if per_hkl[hkl].max() > 0.0]
-    bound = np.zeros_like(E_grid)
+    bound = np.zeros_like(total)
     pairs = []
     for hkl, hkl2 in itertools.combinations(radiating, 2):
         bound += 2.0 * np.sqrt(per_hkl[hkl] * per_hkl[hkl2])

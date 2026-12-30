@@ -176,18 +176,29 @@ def test_spectral_brem_policy_is_independent():
 def test_joint_history_spectral_monitor_integrates_actual_lines(monkeypatch):
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from tests.helpers.runner import replay_thickness_ang
     from tests.montecarlo.runner.test_fiber_adaptive_1503 import _case, _precision
 
     monkeypatch.setattr(cxr_grid, "_cached_policy_grid", lambda key: None)
     monkeypatch.setattr(cxr_grid, "store_coordinates", lambda key, record: None)
     bands = ((500.0, 1000.0), (1000.0, 1500.0))
-    case = _case(_precision(spectral_bands_eV=bands), history=True, joint=True, auto_grid=True)
+    # Keep both live bands on the automatic grid, with independent brem stopping.
+    case = _case(
+        _precision(spectral_bands_eV=bands),
+        history=True,
+        joint=True,
+        auto_grid=True,
+        thickness_ang=replay_thickness_ang(5000.0, interpreted=500.0),
+    )
     result = run_case_streamed(case, 7, transport_core="per-electron")
     stats = result["adaptive_sampling"]
+    assert stats["stop_reason"] == "converged"
+    assert stats["realized_electrons_brem"] < stats["realized_electrons"]
     for i, band in enumerate(bands):
         status = stats["statistics"][f"cxr_band_{i:02d}"]
         assert status["band_eV"] == list(band)
         assert status["mean"] > 0.0
         assert status["n_electrons"] == stats["realized_electrons"]
-    assert "cxr_band_00" in stats["statistics"]
-    assert "brem" in stats["statistics"]
+    brem = stats["statistics"]["brem"]
+    assert brem["mean"] > 0.0
+    assert brem["n_electrons"] == stats["realized_electrons_brem"]

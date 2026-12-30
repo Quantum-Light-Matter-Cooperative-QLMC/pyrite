@@ -46,4 +46,5 @@ PYTHONPATH="$wheel_site" PYRITE_MC_BACKEND=cpu PYRITE_FP64=1 \
   taskset -c 4 timeout 60s pixi run --locked python .github/qualification/ferrite_formation.py
 ```
 
-The Ferrite CI matrix runs the focused parity cases against the installed wheel on Linux x86-64 and macOS arm64. Hosted results follow publication.
+The Ferrite workflow runs the installed-wheel parity cases on Linux x86-64.
+Select `macos=true` on manual dispatch to add macOS arm64.

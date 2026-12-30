@@ -627,13 +627,14 @@ propagator and transfer/acceptance model.
 The transported handoff is covered by synthetic field/phase/kinematics,
 history-index, wrong-face, incidence-acceptance, aperture and source-law tests.
 `tests/montecarlo/spectrum/test_optical_finite_case.py` additionally lowers a public
-`Scene` to a real `Case` and transports 12 primaries at 30 keV (seed 11),
-selecting the first eight for optical scoring. The normally incident
-`PointSpot`/`PointBunch` launch gives identical entrance states: the realized
-field is eight times the single-charge field and the collected spectrum is
-64 times the single-charge intensity. The test follows finite-plane collection
+`Scene` to a real `Case` at 30 keV (seed 11). The CPU test scores the first
+three of five transported primaries. The GPU test scores the first eight of
+twelve. The normally incident `PointSpot`/`PointBunch` launch gives identical
+entrance states, so the field scales with the scored population and the
+collected spectrum with its square (9 or 64 times the single-charge
+intensity, respectively). The test follows finite-plane collection
 through a synthetic 25 % absorptance and pulse gain to joules/pulse, volts and
-average watts; it also checks refusal of an excessive formation-length bound
+average watts. It also checks refusal of an excessive formation-length bound
 using the real post-entry straight runs. No crossings or transport are mocked.
 Run this transport acceptance check explicitly:
 

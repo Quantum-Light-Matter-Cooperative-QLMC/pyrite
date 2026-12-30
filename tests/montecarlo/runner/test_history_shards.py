@@ -23,20 +23,11 @@ from pyrite.montecarlo.runner.history_shards import (
     transport_history_shard,
 )
 from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
+from tests.helpers.runner import serial_shard_reference, spread_replay_case
 
 
 def _case():
-    # Default shell + coupled radiative modes, spot, spread and bunch: both
-    # population-wide host steps run; brem is a prefix of the transport.
-    sweep = Sweep(
-        material="hopg",
-        thickness_ang=1e4,
-        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
-        tilt_deg=30.0,
-        n_electrons=13,
-        n_electrons_brem=7,
-    )
-    return build_cases(sweep)[0]
+    return spread_replay_case(13, 7)
 
 
 def _assert_identical(got, ref, path=""):
@@ -56,13 +47,8 @@ def _assert_identical(got, ref, path=""):
 
 
 @pytest.fixture(scope="module")
-def case_and_reference():
-    case = bind_realization(_case(), TransportRealization())
-    ref = runner.run_case(case, transport_core="per-electron")
-    for key in _UNTIMED_OUTPUT_KEYS:
-        ref.pop(key, None)
-    segs = runner._transport_case(case, transport_core="per-electron")["segs"]
-    return case, ref, segs
+def case_and_reference(tmp_path_factory):
+    return serial_shard_reference(_case(), tmp_path_factory, include_segments=True)
 
 
 @pytest.mark.parametrize(("shard_electrons", "block_electrons"), [(5, None), (4, 3), (13, 6)])

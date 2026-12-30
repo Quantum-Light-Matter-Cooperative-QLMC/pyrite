@@ -777,9 +777,9 @@ def test_schedule_environment_does_not_change_case_identity():
     script = textwrap.dedent("""
         from pyrite.campaign.config import material_sweep
         from pyrite.campaign.profiles import case_content_key
-        from pyrite.campaign.sweep import build_cases
         from pyrite.montecarlo.transport.batching import DEFAULT_PER_ELECTRON_TRANSPORT_CONFIG
-        case = build_cases(material_sweep("silicon"), 4, 4)[0]
+        from tests.helpers.case_compare import first_case
+        case = first_case(material_sweep("silicon"), 4, 4)
         print(DEFAULT_PER_ELECTRON_TRANSPORT_CONFIG.schedule, case_content_key(case))
     """)
     keys = []

@@ -57,9 +57,8 @@ and falls only first order in ``f``.  Under the midpoint rule it is 1e-3 to
 0.2 rad at one row per flight.  The step control that matters for coherent CXR
 is therefore the propagation rule, not the substep count.
 
-Numbers from this script back
-``docs/validation/beam-transport/energy-step-convergence.md`` and set the
-accepted tolerances for slices F--H.
+The historical measurements and their scope are in
+``docs/validation/beam-transport/energy-step-convergence.md``.
 
 Validation: energy-step-convergence
 
@@ -75,7 +74,7 @@ import numpy as np
 
 from pyrite.materials.crystal import CRYSTALS, HBARC_EV_ANG, reciprocal_g_vector
 from pyrite.montecarlo.spectrum import mc_brem_spectrum, mc_cxr_spectrum
-from pyrite.montecarlo.spectrum.cxr import _observation_direction
+from pyrite.montecarlo.spectrum.cxr import _SEG_ARRAYS, _observation_direction
 from pyrite.montecarlo.spectrum.diagnostics import (
     _flight_E_end_keV,
     _host,
@@ -124,18 +123,13 @@ CASES_B = [
 CASE_C = ("C   25 keV thin", CARBON, 25.0, 2.0e3)
 NE_C = 60
 
-# Ladder rungs: None is the current production rule (one row per flight).
+# Ladder rungs: None uses one row per physical flight.
 LADDER = [None, 2.0e-2, 1.0e-2, 5.0e-3]
 LADDER_REFERENCE = 1.25e-3
 
 BREM_GRID = np.linspace(1.0e3, 3.0e4, 501)
-# hopg (0,0,2) at the kernel's DEFAULT 119 deg take-off, not the near-grazing
-# ``n_hat=(1,0,0.01)`` of tests/montecarlo/coherent/test_coherent_emission.py.  At
-# n_z = 0.01 the Beer--Lambert escape path is 100x the depth, so a flight's own
-# escape factor swings by ~2x between its endpoints and merely SPLITTING rows
-# (at frozen energy, where the coherent sum is an exact identity) moves the
-# spectrum ~30%.  That geometry cannot resolve an energy-step effect; it is
-# reported separately by ``--part d``.
+# HOPG (002) at the default 119 degree take-off. Part D also probes
+# the historical grazing direction, which can give a dark window.
 CXR_THETA_OBS_RAD = np.deg2rad(119.0)
 CXR_KWARGS = {
     "crystal": "hopg",
@@ -284,7 +278,7 @@ def _transport_summary(segments, composition, E0_keV):
 
 
 def _subdivide(segments, composition, max_frac_loss, refine="both", rule="frozen"):
-    """Split each physical flight into substeps of <= f fractional energy loss.
+    """Split each flight using its initial stopping rate and target loss fraction.
 
     ``rule`` selects the integrator applied along the substep chain: ``"frozen"``
     is the left-endpoint rule and ``"midpoint"`` mirrors the lockstep core's
@@ -295,7 +289,8 @@ def _subdivide(segments, composition, max_frac_loss, refine="both", rule="frozen
     substep's midpoint and length follow from the parent's without any
     transport state.  Only the energy and clock sampling refines, which is the
     quadrature error under test.  ``max_frac_loss=None`` returns one row per
-    flight, i.e. the current production input.
+    flight. The historical ladder evaluates emission at each substep's
+    start energy. The midpoint rule controls propagation and the clock.
 
     Three refinement channels, so a coherent-field change can be attributed:
 
@@ -308,9 +303,7 @@ def _subdivide(segments, composition, max_frac_loss, refine="both", rule="frozen
       coherent sum of substeps is algebraically identical to the parent row
       (the Dirichlet-kernel sum ``sum_k e^{2iP s_k}`` times the substep
       ``sinc`` rebuilds the parent ``t_L sinc(P t_L / pi)``), so any residual
-      here is the kernel's own per-row approximations -- chiefly the single
-      escape factor taken at the row midpoint -- and is the FLOOR below which
-      no energy-step number in the same column is meaningful.
+      here measures numerical and row-dependent effects at fixed energy.
 
     Each substep's time is set so the kernel's own midpoint convention
     (``t_abs = t_ang + L/(2 beta) + t0``) lands on the intended midpoint,
@@ -368,29 +361,10 @@ def _subdivide(segments, composition, max_frac_loss, refine="both", rule="frozen
     elif refine != "both":
         raise ValueError(f"unknown refine mode {refine!r}")
 
-    out = {
-        key: value
-        for key, value in segments.items()
-        # Per-row arrays are rebuilt below; the end-state and alias fields are
-        # dropped rather than left at the parent length, because every consumer
-        # loops the owning registry with a presence guard and a stale array of
-        # the wrong length silently desynchronizes under any row mask.
-        if key
-        not in (
-            "r_mid",
-            "v_hat",
-            "L_ang",
-            "E_keV",
-            "E_start_keV",
-            "E_end_keV",
-            "t_ang",
-            "t_start_ang",
-            "t_end_ang",
-            "t0_ang",
-            "elec_id",
-            "layer",
-        )
-    }
+    # Parent representative energies and end states are invalid after a
+    # split. The row-incoherent control must also omit flight grouping.
+    out = {key: value for key, value in segments.items() if key not in _SEG_ARRAYS}
+    ids = _host(segments["elec_id"]).astype(np.int64, copy=False)[parent]
     out.update(
         {
             "r_mid": sub_r_mid,
@@ -401,7 +375,8 @@ def _subdivide(segments, composition, max_frac_loss, refine="both", rule="frozen
             "t_ang": sub_t,
             "t_start_ang": sub_t,
             "t0_ang": _host(segments["t0_ang"]).astype(float, copy=False)[parent],
-            "elec_id": _host(segments["elec_id"]).astype(np.int64, copy=False)[parent],
+            "elec_id": ids,
+            "electron_id": ids,
             "layer": _host(segments["layer"]).astype(np.int64, copy=False)[parent],
         }
     )
@@ -419,7 +394,9 @@ def _radiation_reductions(rows, composition, cxr_grid, only=None):
     values = {}
     with np.errstate(all="ignore"):
         if "brem" in wanted:
-            values["brem"] = mc_brem_spectrum(rows, BREM_GRID, composition=composition)
+            values["brem"] = mc_brem_spectrum(
+                rows, BREM_GRID, composition=composition, cross_section_model="eedl"
+            )
         if cxr_grid is not None and "cxr_coh" in wanted:
             values["cxr_coh"] = mc_cxr_spectrum(
                 rows, cxr_grid, composition=composition, coherent=True, **CXR_KWARGS
@@ -428,33 +405,36 @@ def _radiation_reductions(rows, composition, cxr_grid, only=None):
             values["cxr_incoh"] = mc_cxr_spectrum(
                 rows, cxr_grid, composition=composition, **CXR_KWARGS
             )
+    for name, spectrum in values.items():
+        if not np.all(np.isfinite(spectrum)) or spectrum.sum() <= 0:
+            raise ValueError(f"{name} ladder needs a finite spectrum with positive yield")
     return values
 
 
 def _flight_incoherent_cxr(rows, parent, composition, cxr_grid, Ne):
     """Coherent within a physical flight, incoherent across flights.
 
-    The production kernel has no per-flight grouping, so this sums one kernel
-    call per flight.  Each call is normalized by its own ``Ne``, so the single
-    flight's field is rescaled back to an absolute yield before the incoherent
-    sum and the true per-electron normalization is applied once at the end.
+    This reference scores one flight at a time, independently of production
+    grouping. Renumber its owner to zero so the one-electron prefix includes
+    it. Normalize the accumulated intensity by the original population once.
     """
+    if not parent.size or Ne <= 0:
+        raise ValueError("physical-flight comparison requires a nonempty population")
     total = np.zeros(cxr_grid.size)
-    for flight in np.unique(parent):
-        mask = parent == flight
+    # _subdivide emits contiguous pieces of each parent in row order.
+    starts = np.flatnonzero(np.diff(parent, prepend=-1))
+    for start, stop in zip(starts, np.r_[starts[1:], parent.size], strict=True):
         one = {
-            key: (
-                value[mask]
-                if isinstance(value, np.ndarray) and value.shape[:1] == parent.shape
-                else value
-            )
-            for key, value in rows.items()
+            key: value[start:stop] if key in _SEG_ARRAYS else value for key, value in rows.items()
         }
         one["Ne"] = 1
+        one["elec_id"] = one["electron_id"] = np.zeros(stop - start, dtype=np.int64)
         with np.errstate(all="ignore"):
             total += mc_cxr_spectrum(
                 one, cxr_grid, composition=composition, coherent=True, **CXR_KWARGS
             )
+    if not np.isfinite(total).all() or total.sum() <= 0:
+        raise ValueError("physical-flight comparison needs a finite positive yield")
     return total / Ne
 
 
@@ -521,6 +501,22 @@ def _row(cols, widths):
     return " ".join(f"{cols[key]:>{w}}" for key, w in widths)
 
 
+def _transport(E0, Ne, thickness, comp, *, energy_model="frozen", collect_diagnostics=False):
+    """Hold the transport model fixed for the emission ladders and phase control."""
+    return simulate_trajectories(
+        E0_keV=E0,
+        Ne=Ne,
+        thickness_ang=thickness,
+        composition=comp,
+        E_cut_keV=E_CUT_KEV,
+        seed=SEED,
+        transport_core="lockstep",
+        radiative_model="uncoupled",
+        energy_model=energy_model,
+        collect_diagnostics=collect_diagnostics,
+    )
+
+
 def part_a(Ne):
     print("=" * 118)
     print(f"Part A -- transport observables, frozen vs midpoint (Ne={Ne}, seed={SEED})")
@@ -531,16 +527,8 @@ def part_a(Ne):
     for name, comp, E0, thickness in CASES_A:
         summaries = {}
         for model in ("frozen", "midpoint"):
-            segments = simulate_trajectories(
-                E0_keV=E0,
-                Ne=Ne,
-                thickness_ang=thickness,
-                composition=comp,
-                E_cut_keV=E_CUT_KEV,
-                seed=SEED,
-                transport_core="lockstep",
-                energy_model=model,
-                collect_diagnostics=True,
+            segments = _transport(
+                E0, Ne, thickness, comp, energy_model=model, collect_diagnostics=True
             )
             summary = _transport_summary(segments, comp, E0)
             diag = segments["transport_diagnostics"]
@@ -583,9 +571,8 @@ def part_b(Ne):
         f"hopg (0,0,2) |g| = {g002_mag:.4f} 1/Ang at {np.rad2deg(CXR_THETA_OBS_RAD):.0f} deg;"
         f" reference rung f={LADDER_REFERENCE:.3%}, midpoint rule"
     )
-    print("f='flight' is the current production rule (one emission row per physical flight).")
-    print("Substeps are integrated with the MIDPOINT rule, so the reference is not itself")
-    print("mis-phased and the ladder measures the emission quadrature rather than the clock.")
+    print("f='flight' uses one emission row per physical flight.")
+    print("Propagation uses midpoint substeps. Emission uses the energy at each substep start.")
     print("brem   = mc_brem_spectrum (incoherent, phase-free)")
     print("cxrC   = coherent CXR, midpoint substeps -- the real convergence question")
     print("cxrCfz = the SAME ladder integrated with the frozen rule, against the same")
@@ -597,15 +584,7 @@ def part_b(Ne):
     print("=" * 130)
     print(" ".join(f"{key:>{w}}" for key, w in _B_WIDTHS))
     for name, comp, E0, thickness in CASES_B:
-        segments = simulate_trajectories(
-            E0_keV=E0,
-            Ne=Ne,
-            thickness_ang=thickness,
-            composition=comp,
-            E_cut_keV=E_CUT_KEV,
-            seed=SEED,
-            transport_core="lockstep",
-        )
+        segments = _transport(E0, Ne, thickness, comp)
         cxr_grid = _cxr_grid(E0, g002) if comp is CARBON else None
         ref_rows, _, ref_capped = _subdivide(segments, comp, LADDER_REFERENCE, rule="midpoint")
         reference = _radiation_reductions(ref_rows, comp, cxr_grid)
@@ -685,15 +664,7 @@ def part_b_phase(Ne):
     print("=" * 132)
     print(" ".join(f"{key:>{w}}" for key, w in _P_WIDTHS))
     for name, comp, E0, thickness in CASES_B:
-        segments = simulate_trajectories(
-            E0_keV=E0,
-            Ne=Ne,
-            thickness_ang=thickness,
-            composition=comp,
-            E_cut_keV=E_CUT_KEV,
-            seed=SEED,
-            transport_core="lockstep",
-        )
+        segments = _transport(E0, Ne, thickness, comp)
         elec_id = _host(segments["elec_id"]).astype(np.int64, copy=False)
         t_ang = _host(segments["t_ang"]).astype(float, copy=False)
         omega = _cxr_resonance_eV(E0, g002) / HBARC_EV_ANG
@@ -731,21 +702,12 @@ def part_c(Ne):
     print("=" * 118)
     print(f"Part C -- physical-flight-incoherent CXR ladder (Ne={Ne}, seed={SEED})")
     print("cxrF = coherent WITHIN each physical flight, incoherent across flights: one")
-    print("       coherent kernel call per flight, so a single small case only.  This is")
-    print("       the reduction slice G owes the kernels.")
+    print("       coherent kernel call per flight, so a single small case only.")
     print("cxrC = the production global-coherent reduction on the SAME rows, for contrast.")
     print(f"Midpoint substeps; reference rung f={LADDER_REFERENCE:.3%}.")
     print("=" * 118)
     print(" ".join(f"{key:>{w}}" for key, w in _C_WIDTHS))
-    segments = simulate_trajectories(
-        E0_keV=E0,
-        Ne=Ne,
-        thickness_ang=thickness,
-        composition=comp,
-        E_cut_keV=E_CUT_KEV,
-        seed=SEED,
-        transport_core="lockstep",
-    )
+    segments = _transport(E0, Ne, thickness, comp)
     ref_rows, ref_parent, _ = _subdivide(segments, comp, LADDER_REFERENCE, rule="midpoint")
     reference = _flight_incoherent_cxr(ref_rows, ref_parent, comp, cxr_grid, Ne)
     global_reference = _radiation_reductions(ref_rows, comp, cxr_grid, only=("cxr_coh",))["cxr_coh"]
@@ -767,35 +729,16 @@ def part_c(Ne):
 
 
 def part_d(Ne):
-    """Row-splitting floor versus take-off angle -- an escape-factor result.
-
-    Splitting a flight into substeps at FROZEN energy and clock is an exact
-    algebraic identity for the coherent sum, so whatever the spectrum does is
-    the kernel's own per-row approximation.  The dominant one is the single
-    Beer--Lambert escape factor evaluated at the row midpoint: at a take-off
-    angle with small ``n_z`` the escape path is the depth divided by ``n_z``,
-    so it varies enormously across one flight and the flight-level row is a
-    poor quadrature of it.  This is independent of ``energy_model`` and of the
-    slice-E step control; it bounds what any energy-step ladder can resolve in
-    the same geometry.
-    """
+    """Measure the splitting residual at fixed energy and clock in two directions."""
     name, comp, E0, thickness = CASE_C
     g002, _ = reciprocal_g_vector((0, 0, 2), CRYSTALS["hopg"]["lattice"])
     print()
     print("=" * 130)
     print(f"Part D -- pure row-splitting residual vs take-off geometry (Ne={Ne}, seed={SEED})")
     print(f"{name}; frozen energy AND clock, so the exact coherent answer is unchanged.")
-    print("Any nonzero entry is the per-row escape-factor approximation, not an energy step.")
+    print("The historical grazing direction can fall outside the in-medium solver's support.")
     print("=" * 130)
-    segments = simulate_trajectories(
-        E0_keV=E0,
-        Ne=Ne,
-        thickness_ang=thickness,
-        composition=comp,
-        E_cut_keV=E_CUT_KEV,
-        seed=SEED,
-        transport_core="lockstep",
-    )
+    segments = _transport(E0, Ne, thickness, comp)
     header = ("geometry", 26), ("n_z", 9), ("E_res eV", 10), ("f=1% L1", 10), ("f=0.125% L1", 12)
     print(" ".join(f"{key:>{w}}" for key, w in header))
     for label, n_hat in (
@@ -820,6 +763,14 @@ def part_d(Ne):
                 )
                 for f in (1.0e-2, LADDER_REFERENCE)
             ]
+        spectra = (base, *split)
+        if not all(np.isfinite(s).all() for s in spectra):
+            raise ValueError(f"{label}: nonfinite row-splitting control")
+        if n_hat is not None and not any(np.any(s) for s in spectra):
+            print(f"{label} unavailable on this grid (all three spectra are zero)")
+            continue
+        if any(s.sum() <= 0 for s in spectra):
+            raise ValueError(f"{label}: inconsistent or empty row-splitting control")
         cols = {
             "geometry": label,
             "n_z": f"{unit[2]:+.3f}",

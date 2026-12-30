@@ -34,7 +34,8 @@ from pyrite.montecarlo.runner.transport_options import split_transport_kwargs
 from pyrite.montecarlo.transport.cone_split import ConeSplit, history_sums
 from tests.helpers import IS_FLOAT32, host_backend_only, real_eps, scaled_rtol, to_host
 from tests.helpers.chunks import set_chunk_floor
-from tests.montecarlo.runner.test_adaptive_stopping import _case
+from tests.helpers.runner import interpreted_cpu
+from tests.montecarlo.runner.test_adaptive_stopping import _REPLAY_BINS, _case
 
 # 30 keV: a wide cone (1/gamma0 ~ 0.94 rad) and a high target weight make copies
 # frequent in a few dozen histories; the low-gain warning is expected here.
@@ -59,19 +60,34 @@ def _pin_fp64_brem(monkeypatch):
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
 
 
-def _base(*, energy_bins=None):
-    return {**_case(n_families=2, energy_bins=energy_bins), "elastic_model": "elsepa"}
+def _base(*, energy_bins=None, thickness_ang=1e4):
+    case = _case(n_families=2, energy_bins=energy_bins, thickness_ang=thickness_ang)
+    return {**case, "elastic_model": "elsepa"}
 
 
-def _split(policy=POLICY, *, energy_bins=None):
-    return {**_base(energy_bins=energy_bins), "cone_split": policy.to_dict()}
+def _split(policy=POLICY, **options):
+    return {**_base(**options), "cone_split": policy.to_dict()}
+
+
+def _replay_split():
+    """Compare copied spectra on a fixed grid in the interpreted pass."""
+    if not interpreted_cpu():
+        return _split()
+    # Include the carbon characteristic peak below the usual 500 eV replay floor.
+    return _split(energy_bins=replace(_REPLAY_BINS, cxr=np.arange(50.0, 8000.0, 25.0)))
 
 
 def _fourier_split(n):
     from pyrite.detectors import EnergyBins
 
     bins = EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))
-    return {**_split(energy_bins=bins), "Ne": n, "Ne_brem": n, "line_quadrature": "bin-mean"}
+    # As in _weighted_replay, keep three copy weights across the streamed blocks.
+    # The adaptive batch means still use the full automatic continuum grid.
+    if interpreted_cpu():
+        case = {**_split(energy_bins=bins, thickness_ang=5000.0), "seed": 4}
+    else:
+        case = _split(energy_bins=bins)
+    return {**case, "Ne": n, "Ne_brem": n, "line_quadrature": "bin-mean"}
 
 
 def _settings(n):
@@ -332,12 +348,13 @@ def test_pool_workers_run_split_cases_on_the_per_electron_core(monkeypatch):
 
 
 def test_brem_repair_replays_the_split_copies():
-    case = {**_split(), "Ne": 24, "Ne_brem": 24}
+    case = {**_replay_split(), "Ne": 24, "Ne_brem": 24}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         live = runner.run_case(case)
         repaired = runner._brem_for_case(case, live["E_grid_brem"])
     assert live["cone_split"]["copies"] > 0
+    assert np.any(live["brem_wide"] > 0)
     np.testing.assert_allclose(repaired, live["brem_wide"], rtol=_fold_rtol(1e-12))
 
 
@@ -385,7 +402,7 @@ def test_policy_accepts_numpy_scalars_as_python_numbers():
 
 def test_split_spectrum_adds_weighted_copies():
     n = 24
-    case = {**_split(), "Ne": n, "Ne_brem": n}
+    case = {**_replay_split(), "Ne": n, "Ne_brem": n}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         transport = runner._transport_case(case)
@@ -696,7 +713,8 @@ def test_continuum_folds_copies_exactly_once(monkeypatch, blocks):
 
 def test_retained_block_join_keeps_every_split_record(monkeypatch):
     """Chunks of 8 join to the one-chunk record and spectrum (#361 with splitting)."""
-    case = _split()
+    # Keep every transported row. Only the final spectrum needs a smaller grid.
+    case = _replay_split()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         runs = []
@@ -718,13 +736,14 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
     from pyrite.config import Numerics, VarianceReduction
 
     n = 24
-    case = {**_split(), "Ne": n, "Ne_brem": n}
+    case = {**_replay_split(), "Ne": n, "Ne_brem": n}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         transport = runner._transport_case(case)
         out = runner._spectrum_case(case, transport)
     record = out["cone_split"]
     weights = transport["segs"]["cone_split"]["weight"]
+    assert weights.size > 0
     assert record["model"] == CONE_SPLIT_MODEL and record["primaries"] == n
     assert (
         record["copies"] == weights.size == sum(s["copies"] for s in record["copy_weight_strata"])
@@ -747,7 +766,6 @@ def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     from pyrite.montecarlo.spectrum.cxr._bin_queue import SharedLineSink
     from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
 
-    case = {**_split(), "Ne": 24, "Ne_brem": 24}
     weighted_bindings = []
     if shared:
         if not numpy_backend():
@@ -761,17 +779,27 @@ def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
             return bind(sink, state, queues)
 
         monkeypatch.setattr(SharedLineSink, "bind", record_bind)
+    else:
+        case = {**_replay_split(), "Ne": 24, "Ne_brem": 24}
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
-        retained = runner._spectrum_case(case, runner._transport_case(case))
+        transport = runner._transport_case(case)
+        retained = runner._spectrum_case(case, transport)
         if shared:
             case = {**case, "_shared_strata_lines": True}
         streamed = run_case_streamed(case, 8, transport_core="per-electron")
     if shared:
         assert weighted_bindings
-        assert float(np.max(retained["spec"])) > 0
+    if interpreted_cpu():
+        copies = transport["segs"]["cone_split"]
+        np.testing.assert_array_equal(np.unique(copies["parent"] // 8), [0, 1, 2])
+        if shared:
+            assert np.unique(copies["weight"]).size > 1
+        characteristic = retained["spec_characteristic"]
+        assert 0 < np.argmax(characteristic) < characteristic.size - 1
     for key in ("spec", "brem_wide", "spec_characteristic"):
+        assert float(np.max(retained[key])) > 0
         # Each Fourier flush chooses its image period from the lines it holds.
         tolerance = FOURIER_RESIDUAL_TOL if shared and key == "spec" else _fold_rtol(1e-10)
         atol = tolerance * float(np.max(np.abs(retained[key])))
@@ -781,11 +809,15 @@ def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     assert streamed["cone_split"] == retained["cone_split"]
 
 
-def _sampled_mosaic_split(n):
+def _sampled_mosaic_split(n, *, thickness_ang=1e4):
     from pyrite.detectors import EnergyBins
 
     return {
-        **_case(n_families=2, energy_bins=EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))),
+        **_case(
+            n_families=2,
+            energy_bins=EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0)),
+            thickness_ang=thickness_ang,
+        ),
         "elastic_model": "elsepa",
         "cone_split": POLICY.to_dict(),
         "Ne": n,
@@ -800,12 +832,12 @@ def _sampled_mosaic_split(n):
 ORIENTATION_ROUTES = ("mc", "mc-sampled", "quadrature", "fiber-mc", "roll", "roll-mc", "joint")
 
 
-def _orientation_split(n, mode):
+def _orientation_split(n, mode, *, thickness_ang=1e4):
     from pyrite.config import FiberAverage
     from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
 
     assert mode in ORIENTATION_ROUTES
-    case = _sampled_mosaic_split(n)
+    case = _sampled_mosaic_split(n, thickness_ang=thickness_ang)
     if mode not in ("joint", "mc-sampled"):
         case.pop("mosaic_mc_sampling")
     if mode in ("roll", "quadrature"):
@@ -819,13 +851,26 @@ def _orientation_split(n, mode):
     return {**case, "cxr_fiber": domain.case_record(), "cxr_fiber_batch_size": 8}
 
 
+def _weighted_replay(n, mode="mc-sampled", *, seed=None):
+    # Retain distinct weights even in the shortest interpreted replay.
+    # At 5000 Å seed 4 includes weights 1/16, 1/4 and 1/2 by parent 5,
+    # plus copies past the first block. The explicit seeds test a brem freeze.
+    short = interpreted_cpu()
+    case = _orientation_split(n, mode, thickness_ang=5000.0 if short else 1e4)
+    if seed is not None:
+        case["seed"] = seed
+    elif short:
+        case["seed"] = 4
+    return case
+
+
 def test_weighted_copy_lines_score_once_and_preserve_audits(monkeypatch):
     """The selector, edge audit and parent samples see the same weights as the spectrum."""
     from pyrite.montecarlo.runner.emission_adapters import EmissionBatch, select_emission
     from pyrite.montecarlo.runner.reflection_cutoff import _band_evaluator, axis_band_eV
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
-    case = _sampled_mosaic_split(96)
+    case = _weighted_replay(96)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         tp = runner._transport_case(case, transport_core="per-electron")
@@ -874,7 +919,7 @@ def test_weighted_copy_trial_keeps_fiber_and_roulette_strata(monkeypatch, mode, 
     """The #1638 trial must leave #1535's own copy and draw accounting intact."""
     from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
 
-    case = _orientation_split(16, mode)
+    case = _weighted_replay(16, mode)
     if roulette:
         case["line_roulette"] = LineRoulette(
             floor=0.5, pilot_histories=2, model=SPLIT_ROULETTE_MODEL
@@ -906,7 +951,7 @@ def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking(weighted):
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 
-    case = _sampled_mosaic_split(48 if weighted else 24)
+    case = _weighted_replay(48 if weighted else 24)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         transport = runner._transport_case(case, transport_core="per-electron")
@@ -919,6 +964,8 @@ def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking(weighted):
 
     split = transport["segs"]["cone_split"]
     assert np.any(split["parent"] >= 8)
+    if weighted:
+        assert len(np.unique(split["weight"])) > 1
     assert streamed["cone_split"] == retained["cone_split"]
     peak = float(np.max(retained["spec"]))
     assert peak > 0
@@ -950,7 +997,7 @@ def test_weighted_mosaic_stream_matches_retained_adaptive_prefix(
         max_variance_of_variance=1.0,
         stability_checks=0,
     )
-    case = {**_sampled_mosaic_split(64), "seed": seed, "adaptive_precision": settings.to_dict()}
+    case = {**_weighted_replay(64, seed=seed), "adaptive_precision": settings.to_dict()}
     score = runner._cxr_for_segments
     weighted_rows = []
 
@@ -1069,7 +1116,7 @@ def test_shared_strata_preserve_adaptive_uncertainty(weighted):
         max_variance_of_variance=1.0,
         stability_checks=0,
     )
-    case = _sampled_mosaic_split(maximum) if weighted else _fourier_split(maximum)
+    case = _weighted_replay(maximum) if weighted else _fourier_split(maximum)
     case["adaptive_precision"] = settings.to_dict()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
@@ -1085,8 +1132,8 @@ def test_shared_strata_preserve_adaptive_uncertainty(weighted):
     assert shared["cone_split"] == reference["cone_split"]
     ref_sampling = without_wall_clock(reference["adaptive_sampling"])
     sampling = without_wall_clock(shared["adaptive_sampling"])
+    assert sampling["realized_electrons"] == minimum
     if weighted:
-        assert sampling["realized_electrons"] == minimum
         assert len(shared["cone_split"]["copy_weight_strata"]) > 1
     ref_batches, batches = ref_sampling.pop("batch_means"), sampling.pop("batch_means")
     assert sampling == ref_sampling
@@ -1123,7 +1170,7 @@ def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means(monk
         max_variance_of_variance=1.0,
         stability_checks=0,
     )
-    case = {**_split(), "E_cut_lines_keV": 29.0, "E_cut_brem_keV": 1.0}
+    case = {**_replay_split(), "E_cut_lines_keV": 29.0, "E_cut_brem_keV": 1.0}
     requested = {
         **case,
         "Ne": settings.max_histories,
@@ -1157,6 +1204,7 @@ def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means(monk
         energies = np.asarray(output[axis])
         mask = (energies >= 1000) & (energies <= 10000)
         expected = output[key][mask]
+        assert expected.size and expected.max() > 0
         # Strata rescaling per batch reassociates the copy sums.
         tolerance = _REASSOCIATION_EPS * max(np.finfo(expected.dtype).eps, real_eps())
         np.testing.assert_allclose(
@@ -1171,7 +1219,7 @@ def test_split_record_survives_checkpoint_and_resume_shards(tmp_path, route):
     from pyrite.results.store import store_result
 
     n = 24
-    case = {**_split(), "Ne": n, "Ne_brem": n}
+    case = {**_replay_split(), "Ne": n, "Ne_brem": n}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         out = runner._spectrum_case(case, runner._transport_case(case))

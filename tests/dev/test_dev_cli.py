@@ -387,11 +387,16 @@ def test_numba_online_shards_run_every_primary_suite_once(dev_module) -> None:
     assert job["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.online_matrix) }}"
     from pyrite.devtools.test_suites import online_suite_paths, test_files_for_suite
 
+    rows = ci_matrices()["online"]["include"]
+    assert len({row["shard"] for row in rows}) == len(rows)
+    for row in rows:
+        suites = row["suites"].split()
+        assert suites and set(suites) <= set(dev_module.PRIMARY_TEST_SUITE_NAMES)
     for suite in dev_module.PRIMARY_TEST_SUITE_NAMES:
         owned = test_files_for_suite(suite)
         online = [
             path
-            for row in ci_matrices()["online"]["include"]
+            for row in rows
             if suite in row["suites"].split()
             for path in online_suite_paths(suite, row["shard"], owned)
         ]
@@ -410,15 +415,23 @@ def test_numba_online_shards_run_every_primary_suite_once(dev_module) -> None:
 
 
 @pytest.mark.parametrize(
-    ("shard", "module"),
+    ("shard", "modules"),
     [
-        ("runner-adaptive-cutoffs", "test_adaptive_cutoffs_cache.py"),
-        ("runner-cone-split", "test_cone_split_option.py"),
-        ("runner-cone-recovery", "test_cone_split_recovery.py"),
+        ("runner-cone-split", ("test_cone_split_option.py",)),
+        (
+            "runner-replay",
+            (
+                "test_adaptive_cutoffs_cache.py",
+                "test_cone_split_recovery.py",
+                "test_fiber_adaptive_1503.py",
+                "test_reflection_selection_spectrum.py",
+                "test_shard_scoring.py",
+            ),
+        ),
     ],
 )
-def test_test_suite_passes_only_the_selected_online_module_to_pytest(
-    dev_module, monkeypatch, shard, module
+def test_test_suite_passes_only_the_selected_online_modules_to_pytest(
+    dev_module, monkeypatch, shard, modules
 ) -> None:
     calls = []
     monkeypatch.setenv("PYRITE_ONLINE_TEST_SHARD", shard)
@@ -427,7 +440,18 @@ def test_test_suite_passes_only_the_selected_online_module_to_pytest(
 
     dev_module.main(["test-suite", "transport-runner"])
 
-    assert calls == [("-m", "pytest", f"tests/montecarlo/runner/{module}")]
+    expected = [f"tests/montecarlo/runner/{module}" for module in modules]
+    assert calls == [("-m", "pytest", *expected)]
+
+
+def test_grouped_shard_rejects_partial_and_wrong_suite_selections(dev_module) -> None:
+    from pyrite.devtools.test_suites import online_suite_paths, test_files_for_suite
+
+    owned = test_files_for_suite("transport-runner")
+    partial = [path for path in owned if path.name != "test_shard_scoring.py"]
+    for suite, paths in (("transport-runner", partial), ("transport", owned)):
+        with pytest.raises(dev_module.AgentToolingError, match="invalid online test shard"):
+            online_suite_paths(suite, "runner-replay", paths)
 
 
 @pytest.mark.parametrize(

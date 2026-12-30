@@ -19,17 +19,18 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.streamed_line_grid import WINDOWED_POLICY_REFUSAL, _drain
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
 from pyrite.paths import cache_dir
+from tests.helpers.runner import replay_thickness_ang
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
 _DEVICE_FP32 = getattr(xp, "__name__", "") == "cupy" and np.dtype(REAL) == np.float32
 
 
-def _case(policy=None):
+def _case(policy=None, *, thickness_ang=1e4):
     sweep = Sweep(
         material="hopg",
         # Fixed families: grid streaming, not measured selection, is under test (#1301).
         n_families=2,
-        thickness_ang=1e4,
+        thickness_ang=thickness_ang,
         beam=BeamSpec(energy_keV=30.0),
         tilt_deg=30.0,
         n_electrons=8,
@@ -117,15 +118,22 @@ def policy_case(request):
     case = _case()
     if request.param == "resonance-local":
         case = _case(_measured_policy(case))
-    return case
+
+    # Delay the calculation until pytest has isolated the test's cache.
+    # Only streamed scoring depends on block size.
+    @cache
+    def joined():
+        return _joined(case)
+
+    return case, joined
 
 
 @pytest.mark.parametrize("block", [5, 24, 1000])
 def test_streamed_policy_grid_matches_the_joined_path(policy_case, block):
+    case, joined = policy_case
+    reference = joined()
     _clear_grid_cache()
-    reference = _joined(policy_case)
-    _clear_grid_cache()
-    streamed = run_case_streamed(policy_case, block, transport_core="per-electron")
+    streamed = run_case_streamed(case, block, transport_core="per-electron")
     assert streamed["_streamed_line_grid_pass"]["transported"]
     assert streamed["_streamed_line_grid_pass"]["evidence_bytes"] > 0
     _assert_matches(streamed, reference)
@@ -205,7 +213,11 @@ def oversampled_reference():
         per_call = {"quadrature": quadrature, "bandwidth": bandwidth}
         if max_points is not None:
             per_call["max_points"] = max_points
-        case = _oversampled(_case(), stop_eV, **per_call)
+        # The 25 keV stress band must exceed 150k uniform points even for
+        # node sampling. At 4000 Å it fits, bypassing local refinement.
+        depth = 5000.0 if max_points is not None else 2500.0
+        slab = _case(thickness_ang=replay_thickness_ang(1e4, interpreted=depth))
+        case = _oversampled(slab, stop_eV, **per_call)
         _clear_grid_cache()
         return case, _joined(case)
 

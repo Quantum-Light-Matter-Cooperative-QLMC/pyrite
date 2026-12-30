@@ -34,14 +34,21 @@ from pyrite.montecarlo.trajectories import (
     read_trajectory_artifact,
     write_trajectory_artifact,
 )
+from tests.helpers.runner import interpreted_cpu, replay_reduction, replay_thickness_ang
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
 
 
-def _case(lines, brem, mosaic=False, *, joint=False):
+def _case(lines, brem, mosaic=False, *, joint=False, thickness_ang=5000.0):
     scene = Scene(
         Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
-        Slab("hopg", 5000.0, tilt_deg=15.0, mosaic=mosaic or joint, footprint=Footprint(5.0, 5.0)),
+        Slab(
+            "hopg",
+            thickness_ang,
+            tilt_deg=15.0,
+            mosaic=mosaic or joint,
+            footprint=Footprint(5.0, 5.0),
+        ),
         Detector(),
     )
     numerics = Numerics(
@@ -101,8 +108,10 @@ def test_history_live_streams_with_unequal_populations(lines, brem, joint):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("mode", ["perfect", "quadrature", "joint"])
+@replay_reduction()
 def test_history_artifact_replay_and_case_identity(tmp_path, mode):
     case = _case(6, 8, mosaic=mode == "quadrature", joint=mode == "joint")
+    line_tol = 1e-10 if interpreted_cpu() else FOURIER_RESIDUAL_TOL
     tp = runner._transport_case(case, transport_core="per-electron")
     retained = runner._spectrum_case(case, tp)
     inputs = {key: value for key, value in tp.items() if key != "segs"}
@@ -112,10 +121,10 @@ def test_history_artifact_replay_and_case_identity(tmp_path, mode):
     artifact = read_trajectory_artifact(path)
     assert artifact.case["cxr_fiber"] == case["cxr_fiber"]
     assert artifact.case["seed"] == case["seed"]
-    _parity(retained, runner.spectrum_from_artifact(artifact), line_tol=FOURIER_RESIDUAL_TOL)
+    _parity(retained, runner.spectrum_from_artifact(artifact), line_tol=line_tol)
     for max_rows in (1, 11):
         replay = runner.stream_spectrum_from_artifact(path, max_segments=max_rows)
-        _parity(retained, replay, line_tol=FOURIER_RESIDUAL_TOL)
+        _parity(retained, replay, line_tol=line_tol)
     different = dict(case, seed=case["seed"] + 1)
     with pytest.raises(TrajectoryArtifactError, match="different case"):
         runner.stream_spectrum_from_artifact(path, case=different)
@@ -231,7 +240,13 @@ def test_history_auto_grid_retained_streamed(joint, monkeypatch):
     monkeypatch.setattr(cxr_grid, "store_coordinates", lambda _key, _record: None)
     scene = Scene(
         Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
-        Slab("hopg", 5000.0, tilt_deg=15.0, mosaic=joint, footprint=Footprint(5.0, 5.0)),
+        Slab(
+            "hopg",
+            replay_thickness_ang(5000.0, interpreted=500.0),
+            tilt_deg=15.0,
+            mosaic=joint,
+            footprint=Footprint(5.0, 5.0),
+        ),
         Detector(),
     )
     numerics = Numerics(

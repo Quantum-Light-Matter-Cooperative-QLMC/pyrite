@@ -21,6 +21,7 @@ from pyrite.montecarlo.transport.atomic_electrons import (
 )
 from pyrite.montecarlo.transport.layer_tables import build_layer_tables
 from pyrite.montecarlo.transport.scattering import pack_elsepa_tables
+from tests.helpers.runner import interpreted_cpu
 
 _MC2_EV = 510998.95
 _SI_N = 0.04994
@@ -211,10 +212,10 @@ def test_unknown_model_is_rejected():
         )
 
 
-def _run(**kwargs):
+def _run(*, histories=3000, **kwargs):
     return simulate_trajectories(
         30.0,
-        3000,
+        histories,
         2.0e5,
         composition=_SI,
         E_cut_keV=5.0,
@@ -225,22 +226,35 @@ def _run(**kwargs):
     )
 
 
-def test_opt_out_is_the_default_transport_bit_for_bit():
-    default = _run()
-    off = _run(atomic_electron_deflection=None)
+@pytest.fixture(scope="module")
+def default_tracks():
+    # Both CPU comparisons are paired, not estimates over a population.
+    # Retain the full run for compiled transport and the separate CUDA test.
+    histories = 128 if interpreted_cpu() else 3000
+    return histories, _run(histories=histories)
+
+
+def test_opt_out_is_the_default_transport_bit_for_bit(default_tracks):
+    histories, default = default_tracks
+    off = _run(histories=histories, atomic_electron_deflection=None)
     for key in ("L_ang", "E_keV", "v_hat", "electron_id"):
         np.testing.assert_array_equal(default[key], off[key])
 
 
-def test_correction_shortens_the_elastic_mean_free_path():
+def test_correction_shortens_the_elastic_mean_free_path(default_tracks):
     """Rate x 15/14 at an unchanged angular law: first flights shrink by 14/15.
 
     Same seed, same optical-depth draw per first flight, so the ratio is exact.
     """
-    off = _run()
-    on = _run(atomic_electron_deflection="kawrakow")
+    histories, off = default_tracks
+    on = _run(histories=histories, atomic_electron_deflection="kawrakow")
     first_off = np.flatnonzero(np.r_[True, np.diff(off["electron_id"]) != 0])
     first_on = np.flatnonzero(np.r_[True, np.diff(on["electron_id"]) != 0])
+    assert len(first_off) == len(first_on) == histories
+    np.testing.assert_array_equal(on["electron_id"][first_on], off["electron_id"][first_off])
+    np.testing.assert_allclose(
+        on["L_ang"][first_on], off["L_ang"][first_off] * (14.0 / 15.0), rtol=1e-9, atol=0
+    )
     ratio = on["L_ang"][first_on].mean() / off["L_ang"][first_off].mean()
     assert ratio == pytest.approx(14.0 / 15.0, rel=1e-9)
 

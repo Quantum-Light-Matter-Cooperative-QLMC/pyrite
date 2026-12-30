@@ -1,6 +1,8 @@
 """Regression checks for CI coverage and release ordering."""
 
 import ast
+import json
+import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -12,6 +14,46 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 def _workflow(name):
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def test_ferrite_macos_requires_manual_opt_in():
+    workflow = _workflow("ferrite.yml")
+    # PyYAML also reads an unquoted 'on' as True.
+    events = workflow.get("on") or workflow[True]
+    assert {"pull_request", "push"} <= events.keys()
+    inputs = events["workflow_dispatch"]["inputs"]
+    assert inputs["macos"]["type"] == "boolean"
+    assert inputs["macos"]["default"] is False
+    assert inputs["qualify_cxr"]["default"] is False
+
+    native = workflow["jobs"]["native"]
+    assert native["runs-on"] == "${{ matrix.os }}"
+    matrix = native["strategy"]["matrix"]
+    assert set(matrix) == {"include"}
+    # Check both choices before scheduling, so a skipped step cannot queue a Mac.
+    expression = " ".join(matrix["include"].split())
+    assert "github.event_name == 'workflow_dispatch' && inputs.macos &&" in expression
+    optional, automatic = [json.loads(value) for value in re.findall(r"'(\[.*?\])'", expression)]
+    linux = {"os": "ubuntu-latest", "arch": "x86_64", "environment": "default"}
+    assert automatic == [linux]
+    assert optional == [linux, {"os": "macos-15", "arch": "arm64", "environment": "py314"}]
+
+
+def test_fast_quickstart_is_scoped_to_the_pr_smoke_step():
+    ci = _workflow("ci.yml")
+    smoke = ci["jobs"]["runtime-smoke"]
+    command = "pixi run --locked -e runtime-cpu quickstart"
+    (step,) = [s for s in smoke["steps"] if s.get("run") == command]
+    assert step["env"]["PYRITE_MATH"] == (
+        "${{ github.event_name == 'pull_request' && 'fast' || 'reproducible' }}"
+    )
+    for scope in (ci, smoke, *smoke["steps"]):
+        if scope is not step:
+            assert "PYRITE_MATH" not in scope.get("env", {})
+    for name in ("focused", "quantum", "numba-online"):
+        job = ci["jobs"][name]
+        for scope in (ci, job, *job["steps"]):
+            assert scope.get("env", {}).get("PYRITE_TEST_MATH", "reproducible") == "reproducible"
 
 
 def test_quantum_filter_covers_direct_imports_and_build_inputs():

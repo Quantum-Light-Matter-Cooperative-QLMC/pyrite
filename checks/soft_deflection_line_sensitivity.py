@@ -1,7 +1,8 @@
 """Line-spectrum sensitivity to the omitted soft inelastic angular deflection.
 
 ``checks/soft_inelastic_deflection.py`` sizes the soft inelastic transport
-rate ``1/lambda_in,1^(s)`` the shell mode leaves out. This check asks whether
+rate ``1/lambda_in,1^(s)``. This check turns off the Kawrakow correction
+in the baseline so the emulated diffusion enters once. It asks whether
 that rate moves the PXR/CBS lines. It transports a Si catalog case once per
 seed with ``inelastic_model="shell-soft-hard"`` (``W_c = 50`` eV), then
 evaluates the line spectrum on the same segments with three direction sets:
@@ -37,15 +38,16 @@ Run (GPU; use the remote box):
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 
 import numpy as np
 from scipy.signal import find_peaks
 
-sys.path.insert(0, str(Path(__file__).parent))
-from soft_inelastic_deflection import inelastic_transport_rates
+if __package__:
+    from .soft_inelastic_deflection import inelastic_transport_rates
+else:
+    from soft_inelastic_deflection import inelastic_transport_rates
 
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
@@ -153,21 +155,42 @@ def peak_windows(E, spec, max_peaks=6):
     return windows
 
 
+def fixed_grid_transport(case, grid):
+    """Use the first transport's resolved axis for all members of a comparison.
+
+    A bandwidth retry at scoring time can otherwise replace an axis even
+    when every caller passes the same transport grid. The reported yields
+    are restricted to this common window.
+    """
+    tp = runner._transport_case(case)
+    if grid is None:
+        grid = tp["E_grid"]
+    fixed = dict(case)
+    fixed.pop("line_grid_policy", None)
+    fixed["E_grid"] = fixed["E_grid_line"] = grid
+    tp["E_grid"] = grid
+    tp.pop("diagnostic_grid", None)
+    return fixed, tp
+
+
 def run(cfg, coherent):
     report = []
     for E0, thickness in CASES:
         sweep = material_sweep(
-            MATERIAL, energy_keV=[E0], thickness_ang=[thickness], tilt_deg=[TILT_DEG]
+            MATERIAL, energy_keV=[E0], thickness_ang=[thickness], tilt_deg=[TILT_DEG], n_families=4
         )
-        extra = {"coherent_emission": True} if coherent else {}
         base_case = build_cases(
             sweep,
             cfg["Ne"],
             cfg["Ne"],
             energy_model="midpoint",
+            elastic_model="mott",
+            coherent_emission=coherent,
             inelastic_model="shell-soft-hard",
             inelastic_cutoff_eV=CUTOFF_EV,
-            **extra,
+            atomic_electron_deflection="none",
+            straggling=False,
+            radiative_model="uncoupled",
         )[0]
         per_seed = []
         grid = None
@@ -175,12 +198,8 @@ def run(cfg, coherent):
             case = dict(base_case)
             case["seed"] = seed
             t0 = time.perf_counter()
-            tp = runner._transport_case(case)
-            # The line grid is resolved from each transport; pin the first
-            # seed's grid so every spectrum shares one energy axis.
-            if grid is None:
-                grid = tp["E_grid"]
-            tp["E_grid"] = grid
+            case, tp = fixed_grid_transport(case, grid)
+            grid = tp["E_grid"]
             segs = tp["segs"]
             soft_rate = _soft_rate_interpolant(float(np.min(segs["E_keV"])), E0)
             rng = np.random.default_rng(1000 + seed)

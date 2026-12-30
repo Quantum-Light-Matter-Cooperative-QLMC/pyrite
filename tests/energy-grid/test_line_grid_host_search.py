@@ -232,19 +232,24 @@ def test_ten_million_line_sizing_smoke():
         rng.lognormal(0.0, 2.0, n).astype(np.float32),
         rng.lognormal(3.0, 1.0, n).astype(np.float32),
     )
-    resonance_population_stop_eV([population], ceiling_eV=1.0e5, truncation_limit=1e-2)
+    compiled = os.environ.get("NUMBA_DISABLE_JIT") != "1"
+    if compiled:
+        # Only the compiled timing gate needs a warm search.
+        resonance_population_stop_eV([population], ceiling_eV=1.0e5, truncation_limit=1e-2)
     started = time.perf_counter()
-    stop, _ = resonance_population_stop_eV([population], ceiling_eV=2.5e5, truncation_limit=1e-2)
+    stop, summary = resonance_population_stop_eV(
+        [population], ceiling_eV=2.5e5, truncation_limit=1e-2
+    )
     samples = [population.width_eV.astype(float), population.weight.astype(float)]
     step, aliased, count = sinc_spacing_from_samples(samples, aliased_weight_limit=0.01)
     elapsed = time.perf_counter() - started
     # ~2 s on a desktop CPU; pre-#1270 the stop search alone took ~13 s.
     assert stop < 2.5e5
+    assert summary["n_lines"] == n
+    assert 0.0 <= summary["proxy_truncated_fraction"] <= 0.01
     assert count == n and np.isfinite(step) and step > 0.0
     assert 0.0 <= aliased <= 0.01
-    # This budget measures the compiled kernel. The weekly Python-body run
-    # still exercises all ten million lines and the same numerical assertions.
-    if os.environ.get("NUMBA_DISABLE_JIT") != "1":
+    if compiled:
         assert elapsed < 20.0
 
 

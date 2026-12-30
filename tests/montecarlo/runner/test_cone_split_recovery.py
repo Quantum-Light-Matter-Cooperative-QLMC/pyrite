@@ -14,7 +14,16 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 from tests.helpers import host_backend_only
 from tests.helpers.chunks import set_chunk_floor
+from tests.helpers.runner import interpreted_cpu
 from tests.montecarlo.runner.test_cone_split_option import ORIENTATION_ROUTES, _orientation_split
+
+
+def _recovery_case(n, mode):
+    if interpreted_cpu():
+        # Shorter tracks with real copies in each block. Seed 2 splits
+        # parents 5, 14, 19 and 20, straddling the interruption at 8.
+        return {**_orientation_split(n, mode, thickness_ang=2500.0), "seed": 2}
+    return _orientation_split(n, mode)
 
 
 def _assert_same_streamed_split(actual, reference):
@@ -42,7 +51,7 @@ def test_orientation_split_resumes_a_committed_streamed_prefix(
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 
     adaptive = phase_to_interrupt != "scoring"
-    case = _orientation_split(24 if adaptive else 16, mode)
+    case = _recovery_case(24 if adaptive else 16, mode)
     monkeypatch.delenv("PYRITE_STREAM_CHECKPOINT_DIR", raising=False)
     if adaptive:
         case["line_grid_policy"] = resolve_cxr_grid_policy(
@@ -111,7 +120,7 @@ def test_orientation_split_retries_a_nonzero_streamed_block(monkeypatch, roulett
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.transport import TransportStepLimitError
 
-    case = _orientation_split(24, mode)
+    case = _recovery_case(24, mode)
     if roulette:
         from pyrite._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
 

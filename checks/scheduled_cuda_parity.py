@@ -29,6 +29,7 @@ import numpy as np
 # Seed, beam energy (keV), transverse spread (angstrom), longitudinal scale.
 CASES = ((344, 30.0, 2000.0, 1.0), (345, 60.0, 3500.0, 1.4), (346, 100.0, 4800.0, 2.0))
 CHANNELS = ("line", "brem", "characteristic", "coherent")
+REFERENCE_MATH = "reproducible"
 # Same histories => no Monte Carlo sampling discrepancy between backends.
 # FP32 phase summation is less stable; #298 reported an approximately 1.9%
 # difference. These provisional peak-relative limits intentionally cover it.
@@ -154,6 +155,7 @@ def run(output_dir: Path) -> int:
         "schema": 1,
         "issue": 344,
         "revision": current_revision(),
+        "math": REFERENCE_MATH,
         "recorded_at": datetime.now(UTC).isoformat(),
         "cases": [],
     }
@@ -171,6 +173,7 @@ def run(output_dir: Path) -> int:
             output = output_dir / f"case{index}-{backend}.npz"
             env = dict(os.environ)
             env["PYRITE_MC_BACKEND"] = "cpu" if backend == "cpu" else "cuda"
+            env["PYRITE_MATH"] = REFERENCE_MATH
             env.pop("PYRITE_TEST_BACKEND", None)
             env.pop("NUMBA_DISABLE_JIT", None)
             env.pop("PYRITE_FP64", None)
