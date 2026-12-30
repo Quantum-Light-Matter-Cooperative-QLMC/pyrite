@@ -12,9 +12,12 @@ collects isolated JSONL records, and writes a preview summary + manifest for rev
 The `scheduled_cuda_parity.py` probe compares line, bremsstrahlung, characteristic,
 and coherent spectra on three identical seeded segment records, across CPU FP64,
 CUDA FP64 and CUDA FP32. Run it via `scheduled_cuda_parity.sbatch` on the lab box.
-The `schedule_cuda_parity.sh` cron entry point guards recurring lab-host
-submissions and records their job IDs. The orchestration and parity probes have
-no independent ledger-claim mapping.
+Use `schedule_cuda_parity.sh --main` on the lab host to fetch and pin the
+current main revision. Without arguments, the wrapper tests its own checkout.
+It skips duplicate jobs and records the tested revision and job ID. See
+[lab-host CUDA parity](../docs/validation/methodology.md#lab-host-cuda-parity)
+for deployment, scheduling and report review. The orchestration and parity
+probes have no independent ledger-claim mapping.
 Use the collector to preserve normal output and write dated JSONL evidence:
 
 ```bash
@@ -394,7 +397,7 @@ the same catalog, precision and GPU.
 | `planar_zone_row_cbs_1055.sbatch` | Remote CPU SLURM wrapper for the Si/diamond incidence matrix in `planar_zone_row_cbs.py` (#1055). |
 | `quantum_decoherence_budget.py` | Research (#501): cell-averaged transverse decoherence rate `Γ(Δx)` of the #504 jump operators for Si(110), diamond(110), MoS₂(001) and HOPG(001) at 30 keV–30 MeV (MoS₂ and HOPG TDS only, printed as bounds; their electronic rates are unsupported, #541/#536; the HOPG row assumes 300 K, #540), against CR and PXR/CBS formation lengths; reports hBN and WSe₂ (001) as not computable and fails if a cell's data appear or vanish. Gates `Γ(0) = 0`, TDS saturation and `1/v²` scaling. About 20 s. |
 | `channeling_modulated_emission.py` | Research prototype (#501): channeling-modulated local incoherent emission factor `F(z)` and depth-averaged yield `Y(L)` for aligned/tilted plane waves and d-periodic shaped combs in Si(110) at 0.3/3/17 MeV, from the density solver. Gates the plane-wave and converter limits. About 1.5 min on CPU. |
-| `detector_solid_angle_check.py` | Solid-angle integration and analytic aperture-width comparison; the integrated-spectrum route is not separately ledgered. |
+| `detector_solid_angle_check.py` | Separate square-chip quadrature, centroid and half-height checks, Zhai Eq. (14) aperture width and the Eagle XO acceptance and response operator. |
 | `zhai_hbn_energy_trend.py` | Remote-only S5b h-BN sensitivity diagnostic: Friedel pairing, escape, basal reflections, Debye–Waller factors, bin quadrature, and detector response stages. Reports model factors; approximate paper peaks are not regression targets. |
 | `elsepa_line_sensitivity.py` | PXR/CBS line, bremsstrahlung, characteristic and endpoint response of Si, HOPG and MoS2 cases to the default ELSEPA elastic model against the previous Mott model, unpaired over seeds (GPU; remote only). |
 | `elsepa_interpolation_moments.py` | Deterministic first/second-moment bounds for candidate energy-node mixtures over every pinned electron/positron ELSEPA table and production solid crossover (#895). Requires installed release tables; missing or mismatched manifests fail closed. Reports bounds without an adoption verdict. |
@@ -458,7 +461,7 @@ the same catalog, precision and GPU.
 | `sinc_bin_integration.py` | Bin-mean line quadrature on one transport: yield against an exact node reference, and CPU/CuPy/fused-CUDA agreement (remote only at 300 keV). |
 | `substep_invariance.py` | Measures emitted-radiation invariance under numerical transport substepping. |
 | `fp32_speed_of_light/` | Timing-only FP32 and mixed-precision rewrites of the exact CUDA transport kernel's generated source, run through the #821 benchmark harness on the lab GPU (#831). `run.sbatch` runs the variants, `analyze.py` gives speedups and the observable deviation preview. Not a production option; no physics-validation claim. Results: "Mixed precision" in `docs/repo-design/compute/gpu-transport-rawkernel.md`. |
-| `transport_core_goldens.py` | Verifies bit-for-bit CPU transport-core golden outputs. |
+| `transport_core_goldens.py` | Checks the original five CPU transport paths against pre-collapse Mott goldens. |
 | `xraylib_cascade_oracle.py` | Pinned xraylib Kissel full-cascade comparison of EADL vacancy propagation and K/L/M line cross sections for Si, Cu and Au from shared photoionization primaries; gates vacancy enhancement and K-alpha/Au L3 lines (#91). |
 | `relaxation_references.py` | K/L/M photons per vacancy in Si, Cu and Au, independent Auger and M-shell comparisons, and measured metal L ratios. See [sources and reproduction](../docs/validation/radiation-physics/characteristic-radiation.md#cascade-and-measured-line-comparisons) for the input directory and optional `--bote-salvat` control (#196). |
 | `feranchuk_analysis.ipynb`, `feranchuk_analysis.md` | Legacy paired notebook retained for historical Feranchuk analysis; it emits no records. Keep output-free. |
@@ -691,7 +694,7 @@ particular, multi-mode scripts must run their comparison/check mode, not just
 capture or reduction. No row here promotes a physics claim.
 
 The default CPU schedule includes `brem_angular_comparison.py` and
-`transition_radiation_omission.py` (blocked by #1064 and #1065), plus
+`transition_radiation_omission.py` (resolved in #1064 and #1065), plus
 `longitudinal_coherence_regimes.py` (local smoke passed, covering two claims),
 `shell_ionization_comparison.py` (remote gate passed in 51.69 s), and the
 optional `dans_diffraction_oracle.py` / `xraylib_cascade_oracle.py` gates
@@ -702,9 +705,10 @@ channeling handoff gate in 9.25 s and the mosaic gate in 12.95 s. The
 shell-secondary transport gate runs its full five-seed ensemble (18 min 26 s);
 `--quick` is a smoke mode whose 40/12-electron ensembles cannot meet the 1%
 threshold-convergence gate, so it is not a recipe.
-`detector_solid_angle_check.py` exits nonzero only on its `n_side = 1`
-identity; its wide- and small-chip broadening sections are report-only, so it
-has no recipe until a reviewed threshold gates `detector-line-broadening`.
+The [face-integration examples](../docs/physics/detectors/detector-solid-angle.md#behavior)
+use a single track ensemble. The independent numerical bounds on its shifts
+and widths qualify a fixed-track regression. Physical calibration still
+requires independent line data, so this comparison remains manual.
 The source table comparison and quantum decoherence budget are explicit-only
 recipes; both pass since #1068 and #1071 (job 10927 below). CUDA
 parity has its separate lab cron. Remaining ensembles require explicit remote
@@ -715,10 +719,14 @@ The original three defaults, both oracle gates and channeling-emission gate
 use no arguments; the shell
 comparison and explicit-only source comparison use `--download` to obtain their
 pinned references. Manifest command rows record exact arguments and elapsed
-wall seconds.
+wall seconds. The refresh checks each JSONL file against the selected
+producer, its claim list, the source revision and the process exit.
+Missing, duplicate, unexpected or malformed records fail the refresh.
+The manifest preserves errors and timings, and the preview includes only
+validated files alongside historical records. A failed refresh cannot publish.
 The ledger index and all listed parts must be present before producers run;
-remote sync omits documentation, so stage those tracked inputs and historical
-`docs/validation/check-records/` separately in a dedicated profiling checkout.
+remote sync includes the tracked ledger and historical records under
+`docs/validation/` alongside the check scripts and test fixtures.
 Missing index/parts are rejected before execution rather than losing timing
 metadata after an expensive probe.
 `--all-mapped` is refused while any mapped entry lacks a reviewed recipe;
@@ -801,7 +809,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `geant4_performance/audit_primary_pairing.py` | Local CPU/I/O only; no transport | Bench JSON/NPZ records, including reruns at a second block/launch layout and a second nominal seed | Pairing admissibility for audited cells only; no convergence verdict |
 | `geant4_performance/amend_convergence_design.py` | Local CPU/I/O only; `--check` reads committed JSON | Committed v1 design (must reproduce) | Design integrity only; no transport, submission or headline |
 | `adaptive_tail_1254.py` | Bounded CPU replay; no transport, workload scales with capture size | #1252 `.values.npz` and adjacent JSON metadata | Finite-reference RSE ratio >= 0.5 and 30 MeV stop ratio <= 10; capture exhaustion is inconclusive beyond the saved prefix |
-| `abtem_channeling_oracle.py` | Optional CPU oracle; unmeasured | abTEM environment; explicit run and compare modes and captured artifacts | Gate (explicit mode where applicable) |
+| `abtem_channeling_oracle.py` | Remote abTEM oracle | Si capture and comparison below | Gate only with explicit `compare --tolerance` and complete inputs |
 | `axial_depth_calibration.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
 | `axial_fiber_andersen.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
 | `axial_fiber_angular_map.py` | Remote CPU ensemble; unmeasured | Explicit run/merge/compare recipe and retained arm/fate inputs; Andersen comparison needs paper fixture | Diagnostic |
@@ -910,7 +918,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `inelastic_cutoff_flights_1208.py` | Remote GPU; one transport plus two scoring passes per arm and seed (minutes at 8192 histories) | Pinned catalog/tables | Diagnostic, not an accuracy gate |
 | `density_propagate_benchmark.py` | CPU solver; ~10 s for the default bands at 4 BLAS threads; `--backend cuda` needs a CUDA host (#1125) | Packaged physics/catalog data; CuPy for `--backend cuda` | Measurement record (no gate) |
 | `transition_radiation_cpu_benchmark.py` | Local CPU; 4,096 histories × 1, 8, or 32 crossings, 192 pairs; a few minutes for the NumPy arm | Bilayer test fixture and a fixed RNG seed | Measurement record (no gate) |
-| `detector_solid_angle_check.py` | Remote CPU transport; 6.90 s (one sample) | Pinned tables/catalog | Gate only on the `n_side = 1` identity; broadening is report-only |
+| `detector_solid_angle_check.py` | Remote CPU, 37.39 / 11.94 / 10.78 s with separate chip quadrature (job 26220) | Pinned tables/catalog and Eagle XO QE table | Integration, centroid, half-height span, analytic aperture width and CCD response gates below |
 | `elsepa_line_sensitivity.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `elsepa_interpolation_moments.py` | Remote CPU; 29.3 s in the 2026-11-02 audit | Both pinned ELSEPA releases installed; one process, no transport | Diagnostic |
 | `elsepa_grid_convergence_1426.py` | Local CPU; 15 s, one process, no transport | Installed production Si/W ELSEPA tables; #1041 raw evidence archive (`~/dev/pyrite-benches/issue-1041.tar.gz`, `SHA256SUMS.all`) | Diagnostic |
@@ -922,7 +930,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `feranchuk_vs_zhai_check.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `andersen1983_interband.py` | Local CPU; about 2 min | Packaged physics data plus Andersen's transcribed Ni vibration amplitudes (temporary thermal table) | Diagnostic |
 | `w_transport_tails` | Remote CPU transport and capped offline reduction | Frozen W geometry, Geant4 11.4.2 and released PyRITE transport tables | Diagnostic |
-| `kephart_occupation.py` | Remote CPU solver; unmeasured | Two steps: run mode always exits 0; `--refit` over stored run JSONs gates on `--tolerance` and documented outliers | Gate (`--refit` only) |
+| `kephart_occupation.py` | Remote CPU solver, 3–9.5 h per production group (array 15397) | Six cases and the detector observable below | Forward solve is diagnostic. `--check-production` gates the six calibrated cases. `--refit` gates legacy data only. |
 | `planar_line_anchors.py` | Remote CPU solver; ~1-10 min per case on a loaded laptop | Packaged physics/catalog data; transcribed sources in `tests/data/channeling/` | Diagnostic |
 | `kinematic_validity_check.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `line_setup_support_286.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Diagnostic |
@@ -937,7 +945,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `optical_transition_cuda.py` | CUDA allocation; input/ladder-dependent | NVIDIA environment; some probes need captured trajectories or explicit CLI modes | Gate (explicit mode where applicable) |
 | `quantum_decoherence_budget.py` | Remote CPU; 1.51 s (one sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
 | `radiation_error_estimator_calibration.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
-| `recoil_in_crystal_527.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate |
+| `recoil_in_crystal_527.py` | CPU, 21.78 / 5.83 / 2.14 s (job 25722) | `tests/data/recoil/huang-2023-table-s4.json` and catalog | Gate on the measured defect and ≤0.6 eV per correction and in sum for all 13 rows at both detector azimuths. See below. |
 | `sb85_eta_small_kappa_fit.py` | CPU analytic/table; unmeasured | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Diagnostic |
 | `segment_escape_split_ladder.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `shell_ionization_comparison.py` | Remote CPU table; 51.69 s (one warm sample) | Packaged physics/catalog data; source and shell comparisons additionally need pinned reference/released tables | Gate (explicit mode where applicable) |
@@ -950,7 +958,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `transition_radiation_omission.py` | Remote CPU transport, 52.15 s (job 28089) | Pinned tables/catalog and case inputs | Gate |
 | `xray_cherenkov_588.py` | Local CPU, 92 s and 340 MiB peak RSS with `--refine` | Fig. 11 digitization and pinned CXRO/EPDL97 tables (`--download` once) | Diagnostic only, no calibration gate |
 | `xray_cherenkov_knulst.py` | Local CPU, 15 s and 196 MiB peak RSS with `--download --refine` | Article Figs. 2b and 4, thesis Fig. 4.6, hash-pinned DABAX Henke and CXRO Si (`--download` once), native Chantler factors | Research diagnostic only, no absolute calibration gate |
-| `transport_core_goldens.py` | Remote CPU capture/check; unmeasured | Existing reviewed golden directory; capture is not a validation verdict | Gate (explicit mode where applicable) |
+| `transport_core_goldens.py` | Remote CPU, 20.65 s capture and 2.39 s warm check (job 26601) | Reviewed pre-collapse goldens and the matching user-supplied carbon SRD 64 table | Exact comparison in `check` only. The historical set fails on current code. |
 | `transverse_recoil_527.py` | Remote CPU transport/solver; unmeasured | Pinned tables/catalog and case inputs; convergence grids/ensembles may be expensive | Diagnostic |
 | `shi_2024_matrix_elements_1103.py` | CPU analytic/table; ~10 s | Packaged physics/catalog data and `tests/data/recoil/shi-2024-fig2.json` | Gate (exit 1 on attribution or classical-limit failure) |
 | `quantum_cb_elements_1134.py` | CPU analytic/table; ~20 s | Packaged physics/catalog data and `tests/data/recoil/huang-2023-table-s4.json` | Gate (exit 1 on closed-form, classical-limit or size failure) |
@@ -963,6 +971,171 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `relaxation_references.py` | Local CPU, 1.8 s and 265 MiB peak RSS (one sample with both ionization models) | Pinned external PenRed and POLEN files, installed EEDL and EADL, optional Bote–Salvat | Report only, no agreement gate |
 | `plotly_browser_bench_622.py` | Local; about 10 min for the default matrix in two browsers | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; a GPU for representative WebGL | Measurement record (no gate) |
 | `plotly_map_pilot_622.py` | Local; about 4 min per browser at 25 x 25 (marimo app + headless Firefox/Chrome) | `browser` dependency group (`selenium`), `geckodriver` and Chrome/Chromium on PATH; no catalog tables | UI gate record; per-step pass/fail, no physics verdict |
+
+### Candidate comparisons outside the scheduled CPU recipes
+
+- **Detector response.** Run `PYRITE_MC_BACKEND=cpu pixi run --as-is -e py314 python checks/detector_solid_angle_check.py`.
+  Use the same 300 seed-7 tracks at 25 keV with uncoupled radiative scoring
+  for all HOPG scores. Check the central ray and both 5×5 spectra (20 mm
+  at 30 mm and 14 mm at 400 mm) on the 1 eV grid from 700 to 1199 eV.
+  The reference reconstructs the chip midpoints and normalizes their
+  [projected-area weights](../docs/validation/detectors/planar-face-solid-angle.md)
+  to the specified solid angle. It shares the tracks and single-ray
+  scorer with the integrated spectrum.
+
+  Each bin must agree within δ = 1e-9 times the reference peak. A bin
+  more than 1.5δ from half maximum cannot cross it, since the bin can
+  move by δ and the threshold by δ/2. The outermost definite and possible
+  half-height bins bound the intrinsic span. For reference centroid C,
+  trapezoid weights w and reference area A, the centroid error is bounded
+  by `δ Σ w |E − C| / (A − δ Σ w)`. Add the two centroid error bounds
+  for a shift relative to the central ray. These bounds test integration
+  and reporting. Physical shift and width calibration still requires
+  independent line data for both apertures. The
+  [Zhai Figure 3b fixture](../docs/validation/literature-ref/external-bremsstrahlung-comparison.md)
+  contains a detector-broadened spectrum at 0.066 sr. It cannot supply
+  the intrinsic central, wide and small profiles needed for that comparison.
+  The four experimental workbooks in the
+  [DR-NTU deposit, v1.1](https://doi.org/10.21979/N9/WZAMZ0) vary beam
+  energy (Figures 1c–d) or sample thickness (Figures 3a–b). Neither the
+  measurements nor the theory tables give profiles for both chips.
+  [Zhai SI](https://media.springernature.com/original/springer-static/esm/art%3A10.1038%2Fs41467-025-66063-6/MediaObjects/41467_2025_66063_MOESM1_ESM.pdf)
+  reports a 16.6° aperture and 9.5°/40° sample orientation for the 1 mm
+  HOPG measurement. This diagnostic uses zero tilt with 36.87° and 2.005°
+  apertures. The scalar EDS width cannot recover the missing angular intensities.
+
+  [The synthetic operator test](../tests/checks/test_detector_solid_angle_check.py)
+  isolates geometry with equal-area Gaussian rays of standard deviation 5 eV.
+  For each face midpoint `(x, y)` at distance `D`, let `r² = D² + x² + y²`,
+  `z = (D cos θ − x sin θ) / r`, `θ = 119°` and weight `w = D / r³`.
+  The ray center in eV is `p = 1000 (1 − 0.3 cos θ) / (1 − 0.3 z)`.
+  The weighted mean of `p` gives the center. Adding 25 eV² to the weighted
+  variance of `p` gives the total variance. The nearest grid edge is more
+  than 18 standard deviations from any center. Sampling at 1 eV and FP64
+  rounding leave ample margin for the 1e-9 eV moment check. Direct evaluation
+  of the mixture at integer energies gives outer spans of 10, 129 and 12 eV
+  with 1, 5 and 1 intervals, respectively. This tests angular integration
+  independently of the single-ray physics. It cannot qualify the HOPG recipe.
+  The [independent full-support calculation](../docs/validation/detectors/detector-line-broadening.md#fixed-track-detector-regression)
+  starts from the same 300 histories and material tables. It evaluates the
+  transition currents and every sinc² kernel directly. Job 28087 matched
+  all 50 full-support rays by direction to within 4.0e-13 of peak. Including
+  the automatic tail allowance gives a 0.01 eV gate on each signed shift
+  from +2.401699270 eV (wide) and +0.060666574 eV (small). Require the
+  spans and interval counts below exactly. Transport accuracy, angular
+  convergence and physical calibration each need separate evidence.
+
+  Job 26220 at `f6bd9809fb8d` produced three identical reports and a
+  matching snapshot run. The wide and small chips shifted the centroid
+  by +2.401699 and +0.060666 eV relative to the central ray. Replaying
+  the 50 saved single-ray spectra gave numerical error bounds of
+  2.47e-6 and 3.32e-6 eV on these shifts. The outer half-height spans
+  were unambiguous at 7 eV (central), 140 eV (wide) and 11 eV (small).
+  The central, wide and small profiles have 2, 6 and 1 intervals at or
+  above half maximum. The wide profile extends
+  from 888 to 1028 eV overall. The interval containing the peak runs
+  from 891 to 950 eV. The 140 eV span includes the gaps. The analytic
+  111.904 eV aperture term alone cannot bound this span. These values
+  describe this seed and grid only.
+
+  Compare the analytic widths with [Zhai Eq. (14)](../docs/validation/detectors/detector-line-broadening.md)
+  at both spans and check the zero-span and zero-speed limits. Compare
+  [Eagle XO](../docs/validation/detectors/detector-eaglexo.md) geometry and
+  unit spectral-angular input through both coatings against the 27.6 mm
+  square at 400 mm and the packaged QE ordinates. The deterministic
+  comparisons use 1e-12 relative tolerance for floating-point roundoff.
+  This does not verify digitization against the manufacturer’s datasheet.
+- **Huang recoil.** Run `pixi run --as-is -e py314 python checks/recoil_in_crystal_527.py`
+  with the [Table S4 fixture and correction budget](../docs/validation/radiation-physics/line-recoil-in-crystal.md).
+  At the pinned detector azimuth of 0°, the mean measured defect must agree
+  with the straight exact root within two combined standard uncertainties
+  and exclude zero by more than ten. For each row at 0° and 180°, bound the
+  absolute change in `2 E2 − E4` from the mean inner potential, photon
+  refraction and entrance bend, and their summed change, by 0.6 eV.
+  The single-azimuth Bloch shift remains illustrative. Job 25722 on
+  `6c714245c6c5` produced three identical reports in fresh CPU processes
+  (peak 240,268 KiB per process). The largest individual and summed changes
+  were 0.584004 and 0.581385 eV at 14.5 keV in graphite, azimuth 180°.
+- **Si frozen phonons.** Use the [Si oracle budget](../docs/validation/channeling/cr-density-matrix-split-operator-abtem.md)
+  of 0.004 absolute for bands 0–3. Job 25535 on `0cb4164c2436` took
+  165–170 minutes per configuration on the lab CPU partition. Save each
+  configuration separately so a timeout costs at most one capture. Set
+  `PYRITE_SOURCE_REVISION` to the pinned deployment SHA for both steps.
+  Run `pixi run --as-is -e py314 python checks/abtem_channeling_oracle.py run --independent-atom --axis-index 11 --sampling 0.0125 --seed 504 --configs "$i" "$((i+1))" --out "cfg-$i.npz"`
+  for each index 0–15 with the remaining Si(110) defaults, then
+  `pixi run --as-is -e py314 python checks/abtem_channeling_oracle.py compare cfg-{0..15}.npz --require-configs 16 --bands 4 --dz 25 --tolerance 0.004 --out si.json`
+  in Bash. Check the report for the pinned geometry, four separate bands
+  and depths through 10,000 Å. The strict mode requires each index once,
+  matching revisions and finite populations on the full configured grid.
+  Require `bonding_charge: false` for this recipe. The flag selects
+  independent atoms for both the Bloch projection and the solver, matching
+  abTEM's Lobato potential. Earlier captures without indices or an explicit
+  potential are diagnostic only. Repeat the capture because stored
+  populations cannot be projected onto a different basis.
+  Check for `precision: float64` in each capture. The earlier float32
+  runs drift differently on CPU and GPU. Job 26055 at `c1e473247a36`
+  used `--device gpu` with the default float64 precision. The maximum
+  absolute differences were 0.00248 for configurations 0–7 and 0.00283
+  for 0–15. See
+  [reruns and precision](../docs/validation/channeling/cr-density-matrix-split-operator-abtem.md#reruns-and-precision).
+  The full GPU job took 2 h 42 min (601–608 s per capture on the RTX 5080).
+  This remains a manual comparison. The `nvidia` environment lacks abTEM,
+  so GPU runs need a pinned overlay.
+- **Kephart occupation lengths.** The [channeling ledger](../docs/validation/ledger-channeling.md)
+  distinguishes the 300 eV replay from the current 4.125 ψ_c cutoff. Job
+  22262 on `51a94de61` took 8.35, 4.00 and 4.01 s for the four stored files
+  with `--refit` and `--tolerance 0.20`. Si(100) at 54.5 MeV gave 1.351 times
+  the reference. The historical 40% exception applies only to that replay.
+  For the current cutoff run `checks/kephart_occupation.py --margins --critical-angle-multiples 4.125 --orders 64 --cells 32 --dz 15.625 --out current.json`
+  on the lab CPU partition. Require exactly one result for each of the six
+  cases and a finite `detector_ratio.bound` within 20% of unity in every case.
+  The forward command writes results even when that comparison fails.
+  Set `PYRITE_SOURCE_REVISION` to the full pinned SHA before the solve,
+  then run `pixi run --as-is -e py314 python checks/kephart_occupation.py --check-production current.json --out verdict.json`.
+  Separate group files can be supplied together. The comparison records
+  the source and replay revisions separately. To reproduce the archived
+  array 15397 verdict, substitute
+  `docs/validation/check-records/planar_fiber_runs/dm-a-scan/run-*-a4.125.json`
+  for `current.json`. This tests the stored calibration only.
+- **CPU transport goldens.** The [original capture notes](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/commit/baee7308f129638ed5352851a0087ae22612b2ba)
+  identify `.golden66/` from pre-collapse revision `74f3bf39`. Verify the
+  build, CPU and provenance of the input directory. Use the same
+  [carbon SRD 64 table](../docs/physics/beam-transport/elastic-scattering.md#installing-the-mott-tables)
+  as the capture via `mott.tables_dir` or `PYRITE_MOTT_TABLES_DIR`.
+  The seed-66 matrix uses 300 electrons at 30 keV, Mott scattering and
+  uncoupled radiative scoring. The current default, ELSEPA, bypasses the
+  energy lookup table even when enabled. It cannot test the two LUT kernels.
+  Run
+  `pixi run --as-is -e py314 python checks/transport_core_goldens.py check --dir DIR`
+  on a working copy. The command writes timings there. Require all 20
+  combinations of five kernels, two energy models and straggling on/off,
+  with the same array and counter keys. Compare array shapes, dtypes
+  and element bytes in logical order, including signed zeros and NaN
+  payloads. Compare counter types and values after JSON conversion.
+  Neither `capture` nor `bench` supplies a comparison verdict.
+
+  Queen job 26286 rebuilt the inputs from `74f3bf39f144` in 8.53 s.
+  The original untracked files were unavailable. The post-collapse
+  `0dfe63222104` capture took 10.94 s and its warm check took 3.03 s.
+  All 20 array archives and all 20 counter files matched byte for byte.
+  An independent comparison confirmed 480 arrays and 140 counters.
+  The later `a69a3199ef8d` run used ELSEPA and failed all 20 comparisons.
+  Each of the eight LUT requests duplicated its direct counterpart.
+
+  Job 26601 repeated the comparison with Mott pinned at `cc6a9a3ea532`.
+  Both jobs used the same Ryzen 9 9950X3D, one Numba thread, Python 3.14.11,
+  NumPy 2.5.5 and Numba 0.68.1. Each LUT request now produced distinct
+  arrays. Only the two frozen, direct per-electron cases matched exactly.
+  The two direct per-electron midpoint cases added
+  [`event_kind`](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/commit/3699a36d1fcd5382ce52d8586faa9c2a9ead68ab)
+  with all shared fields unchanged. The four per-electron LUT cases
+  differed on shared arrays after the
+  [log-energy grid change](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/commit/ef2cb65f0e3e5116c24cc31c5cc0294311f7b720).
+  In all 12 lockstep cases the electron IDs first differed at row 257,
+  consistent with the [256-electron block size](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/commit/03915f5cdfd4334b0414285027d13c225d25f14b).
+  Keep the historical comparison outside the scheduled recipes. A
+  current regression check needs an independently reviewed reference
+  with matching model, grid, random streams and row layout.
 
 ### First bounded table-recipe measurements
 
@@ -985,8 +1158,8 @@ packaged EEDL data. The remote manifest, exact arguments, logs, records and
 ledger preview remain under `evidence/validation-344-profile/10901/` in the
 dedicated profiling checkout; they were not promoted into tracked claim
 records. Job 10900 evaluated both gates but could not render its preview
-because remote sync omits ledger documentation. Stage the tracked ledger
-inputs before remote refresh; the driver now checks that prerequisite before
+because that checkout lacked the ledger documentation. Current sync includes
+the tracked inputs. The driver checks that prerequisite before
 starting a producer.
 
 ### Optional oracle recipe measurements

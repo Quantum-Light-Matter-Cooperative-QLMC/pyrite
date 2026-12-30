@@ -6,8 +6,9 @@ counter under ``--dir``. ``check`` reruns the same matrix and compares against
 the stored goldens with exact (bit-for-bit) equality -- these runs are
 deterministic on a given CPU/build, so any drift is a real change, not noise.
 
-Goldens must be captured from the pre-collapse code; ``--dir`` data is a local
-working artifact and is not committed.
+Use a working copy of the pre-collapse goldens. All modes require the same
+carbon SRD 64 table as the capture, supplied via ``mott.tables_dir`` or
+``PYRITE_MOTT_TABLES_DIR``. Keep the table and the goldens outside Git.
 
 Usage:
     pixi run python checks/transport_core_goldens.py capture --dir DIR
@@ -39,8 +40,7 @@ GROOVE = blazed_groove_spec(
     tilt_azim_rad=np.pi,
 )
 
-# One entry per CPU kernel under test. Grooved only exists as a lockstep core;
-# the LUT is only built for ungrooved runs.
+# The #66 matrix uses lockstep for grooves and both flat cores with and without a LUT.
 KERNELS = {
     "lockstep": dict(transport_core="lockstep", lut=False),
     "lockstep_lut": dict(transport_core="lockstep", lut=True),
@@ -62,6 +62,9 @@ def _run(kernel, energy_model, straggling, ne=NE):
         composition=CARBON,
         E_cut_keV=5.0,
         seed=SEED,
+        # Match 74f3bf39. The current ELSEPA default bypasses both LUT paths.
+        elastic_model="mott",
+        radiative_model="uncoupled",
         transport_core=spec["transport_core"],
         transport_lut_config=TransportLUTConfig(enabled=spec["lut"]),
         energy_model=energy_model,
@@ -97,7 +100,9 @@ def _split(result):
             continue
         if isinstance(value, np.ndarray):
             arrays[key] = value
-        elif isinstance(value, (int, float, np.integer, np.floating)):
+        elif isinstance(value, (np.integer, np.floating)):
+            scalars[key] = value.item()
+        elif isinstance(value, (int, float)):
             scalars[key] = value
     return arrays, scalars
 
@@ -131,23 +136,38 @@ def bench(out_dir):
     (out_dir / "timings_bench.json").write_text(json.dumps(timings, indent=2))
 
 
+def _same_bits(actual, expected):
+    """Compare element representations, independent of strides and memory order."""
+    return (
+        actual.shape == expected.shape
+        and actual.dtype == expected.dtype
+        and np.array_equal(
+            np.ascontiguousarray(actual).view(np.uint8),
+            np.ascontiguousarray(expected).view(np.uint8),
+        )
+    )
+
+
 def check(golden_dir):
     failures = []
     timings = {}
     for name, result, elapsed in _iter_runs():
         timings[name] = elapsed
         arrays, scalars = _split(result)
-        golden = np.load(golden_dir / f"{name}.npz")
+        with np.load(golden_dir / f"{name}.npz", allow_pickle=False) as golden:
+            keys = set(golden.files)
+            if keys != arrays.keys():
+                failures.append(f"{name}: array keys {sorted(arrays)} != {sorted(keys)}")
+            for key in sorted(keys & arrays.keys()):
+                if not _same_bits(arrays[key], golden[key]):
+                    failures.append(f"{name}: array {key} differs")
         golden_scalars = json.loads((golden_dir / f"{name}.json").read_text())
-        if set(golden.files) != set(arrays):
-            failures.append(f"{name}: array keys {sorted(arrays)} != {sorted(golden.files)}")
-            continue
-        for key in golden.files:
-            if not np.array_equal(arrays[key], golden[key], equal_nan=True):
-                failures.append(f"{name}: array {key} differs")
-        for key, value in golden_scalars.items():
-            if scalars.get(key) != value:
-                failures.append(f"{name}: scalar {key} {scalars.get(key)!r} != {value!r}")
+        if scalars.keys() != golden_scalars.keys():
+            failures.append(f"{name}: scalar keys {sorted(scalars)} != {sorted(golden_scalars)}")
+        for key in sorted(scalars.keys() & golden_scalars.keys()):
+            actual, expected = scalars[key], golden_scalars[key]
+            if type(actual) is not type(expected) or actual != expected:
+                failures.append(f"{name}: scalar {key} {actual!r} != {expected!r}")
         print(f"checked {name} in {elapsed:.2f}s")
     (golden_dir / "timings_check.json").write_text(json.dumps(timings, indent=2))
     if failures:

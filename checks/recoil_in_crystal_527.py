@@ -8,8 +8,8 @@ defect ``2 E2 - E4``: the classical root is linear in ``g``, so it is exactly
 zero for every tilt and is unchanged by a linear EDS gain error; a calibration
 offset ``a`` enters it as ``+a``.
 
-It then sizes the in-medium corrections the vacuum root omits, at the Fig. 1c
-(graphite, 11.7 keV, 130 deg) and Fig. 2e (hBN, 14.0 keV, 119 deg) geometries:
+It then sizes the in-medium corrections the vacuum root omits, for all 13 Table S4
+rows at both detector-azimuth conventions (0 and 180 degrees):
 
 - electron mean inner potential ``U0`` (``cr-mean-inner-potential``): both
   states gain ``-U0`` of kinetic energy, so the root is evaluated at ``T - U0``;
@@ -40,7 +40,7 @@ Exit 0 when the mean measured-minus-predicted defect lies within twice its
 combined statistical and calibration uncertainty, the classical value lies
 more than ten such uncertainties away, and the mean-inner-potential,
 exit-face photon refraction and entrance-refraction changes of the defect are
-each below 1 eV.
+each at most 0.6 eV in magnitude, individually and in sum.
 
 Validation: line-recoil-in-crystal
 """
@@ -166,6 +166,29 @@ def graphite_bloch(kinetic_eV, theta_til, phi_til, theta_obs, c_ang=6.71, a_ang=
     return out, largest
 
 
+def medium_defect_budget(data):
+    """Largest absolute individual or summed change of 2E2 - E4 [eV]."""
+    keys = {"graphite": "hopg", "hBN": "hbn"}
+    rows = data["rows"]
+    if len({(name, t) for name, t, *_ in rows}) != 13 or len(rows) != 13:
+        raise ValueError("expected all 13 distinct Huang Table S4 geometries")
+    changes = []
+    print("\nin-medium defect changes (eV): set, T (keV), detector azimuth, U0, photon, entry, sum")
+    for name, t, _, _, th, ph in rows:
+        info = data["sets"][name]
+        key = keys[info["material"]]
+        for azimuth in (0, 180):
+            # Rotate the lab about the beam to keep the detector in the +x half-plane.
+            corr = medium_corrections(
+                key, info["c_ang"], t * 1e3, th, ph - azimuth, info["theta_obs_deg"]
+            )
+            defects = [2 * corr[2][i] - corr[4][i] for i in (2, 4, 5)]
+            defects.append(sum(defects))
+            changes.append(defects)
+            print(f"{name:7s} {t:5.1f} {azimuth:3d}", *(f"{x:+.6f}" for x in defects))
+    return float(np.max(np.abs(changes)))
+
+
 def main() -> int:
     data = json.loads(DATA.read_text())
     rows = table_comparison(data)
@@ -191,21 +214,7 @@ def main() -> int:
         f"classical excluded at {meas.mean() / sigma:.0f} sigma"
     )
 
-    worst = 0.0
-    print("\nin-medium corrections (eV)")
-    for key, c_ang, t, th, ph, obs in (
-        ("hopg", 6.71, 11.7e3, 12.45, 0.4, 130.0),
-        ("hbn", 6.62, 14.0e3, 12.15, 78.8, 119.0),
-    ):
-        corr = medium_corrections(key, c_ang, t, th, ph, obs)
-        for m, (e0, u0, e_mip, delta, e_phot, e_bend) in corr.items():
-            print(
-                f"{key} m={m}: line {e0:7.1f}; U0 {u0:+.2f} -> {e_mip:+.3f}; "
-                f"delta {delta:.2e} -> {e_phot:+.3f}; entry bend -> {e_bend:+.3f}"
-            )
-        for index in (2, 4, 5):
-            defect = 2 * corr[2][index] - corr[4][index]
-            worst = max(worst, abs(defect))
+    worst = medium_defect_budget(data)
     bloch, largest = graphite_bloch(11.7e3, 12.45, 0.4, 130.0)
     defect = 2 * bloch[2] - bloch[4]
     print(
@@ -214,7 +223,7 @@ def main() -> int:
     )
     print(f"largest gated in-medium change of 2E2-E4: {worst:.3f} eV")
 
-    ok = abs(resid.mean()) <= 2 * sigma and meas.mean() > 10 * sigma and worst < 1.0
+    ok = abs(resid.mean()) <= 2 * sigma and meas.mean() > 10 * sigma and worst <= 0.6
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

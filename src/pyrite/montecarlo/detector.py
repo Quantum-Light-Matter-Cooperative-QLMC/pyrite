@@ -23,12 +23,12 @@ def eds_fwhm_eV(E_eV):
 def aperture_fwhm_eV(E_eV, beta, theta_obs_rad, dtheta_obs_rad):
     """Line broadening from the detector polar-angle span, Zhai et al. 2025 SI Eq. (14):
 
-        FWHM_dtheta_obs = (2*sqrt(2*ln2) / 3) * (dEp/dtheta_obs) * dtheta_obs
+        FWHM_dtheta_obs = (2*sqrt(2*ln2) / 3) * abs(dEp/dtheta_obs) * dtheta_obs
 
     dtheta_obs_rad is the FULL polar span (Delta theta_obs = 16.6 deg for the EDS
     aperture used here), and the Gaussian-equivalent width is Zhai's chosen
-    stand-in for the (non-Gaussian) uniform angular span. dEp/dtheta_obs (SI Eq.
-    (14), second line) reduces, for this beam-axis geometry, to
+    stand-in for the (non-Gaussian) uniform angular span. The magnitude of
+    dEp/dtheta_obs (SI Eq. (14), second line) reduces for this beam-axis geometry to
     E*beta*sin(theta_obs)/(1 - beta*cos(theta_obs)) -- the `dE_dth` term below.
     The prefactor 2*sqrt(2*ln2)/3 ~= 0.785 is adopted as reported by Zhai; a
     naive variance match to a uniform span of full width dtheta_obs would instead
