@@ -1,12 +1,15 @@
 """Replay the sealed #2087 CUDA cone screen from complete incident families.
 
-Run on the parent of 25757_0 through 25757_2. A valid negative admission
-is a measurement. Missing or inconsistent evidence aborts the replay.
+Use the parent of the three Slurm task directories for 25757 (tier A)
+or 28076 (tier B). A valid rejection is a measurement. Missing or
+inconsistent evidence aborts the replay.
 """
 
 import argparse
+import csv
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from scipy.stats import t
@@ -14,12 +17,6 @@ from scipy.stats import t
 from pyrite._util.hashing import canonical_json_digest, file_sha256
 from pyrite.perf._reliable_replicates import _statistic
 
-INPUTS = "07f40493a7587ef4c8a34e2354046602c29b37594b41aa3f8e92bed3c7d626b5"
-RESULTS = (
-    "7905aefd4ed589f6f37d89e4ae1669c7282533e004a01650e66c6923e79234b7",
-    "cd16f39e6915b83ef1d5c8930fea12b653dd46a7b486536b94afde290aef990f",
-    "8e255823839aa7921aa55f3e0157f014926f4563651f8c4b7c2bb8a71382d951",
-)
 REVISION = "5c5d6c4feadb408c16c96638a0594d6b2355404d"
 GRID = "093aec06a8944961457d0b848b10e5684f4c8eb4d246b02d9fd3968b785642c5"
 PROVENANCE = {
@@ -33,11 +30,57 @@ SEEDS = (20872001, 30872001, 40872001)
 LOOKS = (262144, 524288)
 EDGES = np.array([5e6, 10e6, 15e6, 20e6])
 BANDS = ("5–20 MeV", "5–10 MeV", "10–15 MeV", "15–20 MeV")
-CAP_S = 2600
-# Keep all four planned looks in the multiplicity budget even though the
-# timing smoke left room only for the first two.
+# Each screen retains the original four-look multiplicity budget.
 ALPHA = 0.01 / (len(BANDS) * 4)
 TARGET = dict(min_realizations=2, max_centered_variance_share=0.35)
+
+
+class Screen(NamedTuple):
+    """Frozen acquisition design and receipts in Slurm array order."""
+
+    tier: str
+    job: int
+    seeds: tuple[int, int, int]
+    looks: tuple[int, int]
+    block: int
+    cap_s: int
+    inputs: str
+    results: tuple[str, str, str]
+    # A separate Slurm receipt and allocation budget in GPU-seconds when frozen.
+    allocation: tuple[str, int] | None = None
+
+
+TIER_A = Screen(
+    tier="A",
+    job=25757,
+    seeds=SEEDS,
+    looks=LOOKS,
+    block=512,
+    cap_s=2600,
+    inputs="07f40493a7587ef4c8a34e2354046602c29b37594b41aa3f8e92bed3c7d626b5",
+    results=(
+        "7905aefd4ed589f6f37d89e4ae1669c7282533e004a01650e66c6923e79234b7",
+        "cd16f39e6915b83ef1d5c8930fea12b653dd46a7b486536b94afde290aef990f",
+        "8e255823839aa7921aa55f3e0157f014926f4563651f8c4b7c2bb8a71382d951",
+    ),
+)
+
+
+TIER_B = Screen(
+    tier="B",
+    job=28076,
+    seeds=(20873001, 30873001, 40873001),
+    looks=(786432, 1048576),
+    block=1024,
+    cap_s=4050,
+    inputs="89f817576f00ea3f6b449dacf5ec45ef51a1f9bb9342c695d087ea9d629bf741",
+    results=(
+        "6b4c14a8b08f48021540bc471ed7310b95821fed84d7488e653167828f9bd255",
+        "e5ef6928ff7cd7708c75601a3e2caf83f9cd421b098601290decc175b9eee8bf",
+        "d44a0a768b23f898ec27e6f8bbc17f4e80e4905d8f88a2366d8b8562f9712e82",
+    ),
+    allocation=("d3d2a4be390fcccfcc8e9ad82a2e64e8790e0ae66d2c5f118d70eee5d5bd53fc", 3 * 70 * 60),
+)
 
 
 def _check_digest(path, expected):
@@ -132,7 +175,7 @@ def assess(values, *, allowance, debit, analog=None, alpha=ALPHA):
     return row
 
 
-def _check_attempt(directory, report, seed):
+def _check_attempt(directory, report, seed, screen):
     if (directory / "exits.tsv").read_text().split() != [str(seed), "0"]:
         raise ValueError("missing or unsuccessful scorer exit")
     if "RTX 5080" not in (directory / "device.csv").read_text():
@@ -149,8 +192,8 @@ def _check_attempt(directory, report, seed):
         units="photons/sr/original root",
         grid_sha256=GRID,
         bin_edges_eV=EDGES.tolist(),
-        block=512,
-        roots=LOOKS[-1],
+        block=screen.block,
+        roots=screen.looks[-1],
     )
     if (
         any(report[key] != value for key, value in expected.items())
@@ -158,7 +201,7 @@ def _check_attempt(directory, report, seed):
         or report["counts"]["primary_rows"] <= 0
     ):
         raise ValueError("unexpected transport, score or stream identity")
-    if tuple(row["roots"] for row in report["looks"]) != LOOKS:
+    if tuple(row["roots"] for row in report["looks"]) != screen.looks:
         raise ValueError("incomplete or reordered looks")
     times = [
         0,
@@ -193,10 +236,10 @@ def _compare_audit(row, archived):
         raise ValueError("whole-family replay differs from the archived decision")
 
 
-def _replay(directory, seed, inputs, results):
+def _replay(directory, seed, inputs, results, screen):
     run = directory / "run"
     report = json.loads((run / "report.json").read_text())
-    _check_attempt(directory, report, seed)
+    _check_attempt(directory, report, seed, screen)
     calibration = json.loads((directory / "calibration-22294.json").read_text())
     scales = calibration["scales"]
     if tuple(row["observable"] for row in scales) != BANDS:
@@ -232,46 +275,76 @@ def _replay(directory, seed, inputs, results):
             _compare_audit(row, audit["looks"][str(n)]["observables"][name])
             rows[name] = row
         looks[n] = rows
-    passed = elapsed <= CAP_S and all(
+    passed = elapsed <= screen.cap_s and all(
         not row["failed"] for rows in looks.values() for row in rows.values()
     )
     if (
-        audit["tier_passed"] != {"A": passed}
+        audit["tier_passed"] != {screen.tier: passed}
         or audit["seed"] != seed
         or audit["elapsed_through_write_s"] != elapsed
         or audit["counts"] != report["counts"]
     ):
-        raise ValueError("inconsistent tier A decision")
+        raise ValueError(f"inconsistent tier {screen.tier} decision")
     return dict(
         seed=seed,
         root_scores_sha256=report["root_scores_sha256"],
         passed=passed,
         through_write_s=elapsed,
-        within_budget=elapsed <= CAP_S,
+        within_budget=elapsed <= screen.cap_s,
         counts=report["counts"],
         looks=looks,
     )
 
 
-def audit_screen(root):
+def _allocated_hours(path, job, attempts, allocation):
+    """Count the whole single-GPU allocation, including setup and post-write audit."""
+    digest, limit_s = allocation
+    _check_digest(path, digest)
+    rows = csv.DictReader(path.read_text().splitlines(), delimiter="|")
+    total_s = 0
+    for index, (row, attempt) in enumerate(zip(rows, attempts, strict=True)):
+        elapsed = int(row["ElapsedRaw"])
+        if (
+            row["JobID"] != f"{job}_{index}"
+            or row["State"] != "COMPLETED"
+            or row["ExitCode"] != "0:0"
+            or "gres/gpu=1" not in row["AllocTRES"].split(",")
+            or elapsed + 1 < attempt["through_write_s"]  # Slurm reports whole seconds.
+        ):
+            raise ValueError("unexpected Slurm allocation or incomplete task")
+        total_s += elapsed
+    if total_s > limit_s:
+        raise ValueError("allocation including overhead exceeds the frozen GPU budget")
+    return total_s / 3600
+
+
+def audit_screen(root, screen=TIER_A):
     """Require all three attempts, including any that failed the first look."""
     attempts = []
-    for index, seed in enumerate(SEEDS):
-        directory = root / f"25757_{index}"
-        inputs = _check_manifest(directory / "SHA256SUMS", INPUTS)
-        results = _check_manifest(directory / "RESULT-SHA256", RESULTS[index])
-        attempts.append(_replay(directory, seed, inputs, results))
-    return dict(
+    for index, seed in enumerate(screen.seeds):
+        directory = root / f"{screen.job}_{index}"
+        inputs = _check_manifest(directory / "SHA256SUMS", screen.inputs)
+        results = _check_manifest(directory / "RESULT-SHA256", screen.results[index])
+        attempts.append(_replay(directory, seed, inputs, results, screen))
+    report = dict(
         revision=REVISION,
-        input_manifest_sha256=INPUTS,
-        result_manifest_sha256=RESULTS,
+        input_manifest_sha256=screen.inputs,
+        result_manifest_sha256=screen.results,
         admitted=all(row["passed"] for row in attempts),
         recurring_gpu_hours=sum(row["through_write_s"] for row in attempts) / 3600,
         attempts=attempts,
     )
+    if screen.allocation is not None:
+        report["allocated_gpu_hours"] = _allocated_hours(
+            root / "sacct.txt", screen.job, attempts, screen.allocation
+        )
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    print(json.dumps(audit_screen(parser.parse_args().archive), indent=2, allow_nan=False))
+    screens = {s.tier: s for s in (TIER_A, TIER_B)}
+    parser.add_argument("--tier", choices=screens, default="A", help="Sealed screen (default A)")
+    args = parser.parse_args()
+    print(json.dumps(audit_screen(args.archive, screens[args.tier]), indent=2, allow_nan=False))

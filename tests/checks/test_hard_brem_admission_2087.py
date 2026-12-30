@@ -88,30 +88,100 @@ def test_missing_or_corrupt_attempt_cannot_be_admitted(tmp_path):
         audit_screen(tmp_path)
 
 
-def test_one_failed_attempt_vetoes_admission_but_cannot_hide_later_damage(tmp_path, monkeypatch):
+def test_allocations_include_overhead_and_every_gpu_task(tmp_path):
+    receipt = tmp_path / "sacct.txt"
+    header = "JobID|State|ElapsedRaw|ExitCode|AllocTRES\n"
+    rows = "".join(f"9_{i}|COMPLETED|4800|0:0|cpu=4,gres/gpu=1\n" for i in range(3))
+    receipt.write_text(header + rows)
+    attempts = [dict(through_write_s=4500)] * 3
+    digest = file_sha256(receipt)
+    assert screen._allocated_hours(receipt, 9, attempts, (digest, 14400)) == 4
+    with pytest.raises(ValueError, match="overhead"):
+        screen._allocated_hours(receipt, 9, attempts, (digest, 14399))
+    for original, invalid in [
+        ("9_2", "9_1"),
+        ("4800", "4400"),
+        ("COMPLETED", "TIMEOUT"),
+        ("gpu=1", "gpu=10"),
+    ]:
+        receipt.write_text(header + rows.replace(original, invalid))
+        with pytest.raises(ValueError, match="Slurm"):
+            screen._allocated_hours(receipt, 9, attempts, (file_sha256(receipt), 14400))
+    with pytest.raises(ValueError, match="digest"):
+        screen._allocated_hours(receipt, 9, attempts, (digest, 14400))
+
+
+@pytest.mark.parametrize("design", [screen.TIER_A, screen.TIER_B], ids=["A", "B"])
+def test_receipt_requires_the_frozen_seed_block_and_both_ordered_looks(tmp_path, design):
+    seed = design.seeds[0]
+    (tmp_path / "exits.tsv").write_text(f"{seed}\t0\n")
+    (tmp_path / "device.csv").write_text("NVIDIA GeForce RTX 5080")
+    (tmp_path / "provenance.txt").write_text("\n".join(screen.PROVENANCE))
+    for name in ("screen.sbatch", "launcher.sbatch"):
+        (tmp_path / name).write_text("sealed")
+    looks = [dict(roots=n, acquisition_seconds=i + 1) for i, n in enumerate(design.looks)]
+    report = dict(
+        arm="cone",
+        backend="cuda",
+        real_dtype="float64",
+        seed=seed,
+        revision=screen.REVISION,
+        units="photons/sr/original root",
+        grid_sha256=screen.GRID,
+        bin_edges_eV=EDGES.tolist(),
+        block=design.block,
+        roots=design.looks[-1],
+        counts=dict(copies=12, primary_rows=34),
+        looks=looks,
+        process_through_write_s=3,
+    )
+    screen._check_attempt(tmp_path, report, seed, design)
+    for change in (dict(seed=design.seeds[1]), dict(block=2 * design.block)):
+        with pytest.raises(ValueError, match="identity"):
+            screen._check_attempt(tmp_path, report | change, seed, design)
+    for wrong in (looks[1:], looks[::-1]):
+        with pytest.raises(ValueError, match="looks"):
+            screen._check_attempt(tmp_path, report | dict(looks=wrong), seed, design)
+
+
+@pytest.mark.parametrize("design", [screen.TIER_A, screen.TIER_B], ids=["A", "B"])
+def test_one_failed_attempt_vetoes_admission_but_cannot_hide_later_damage(
+    tmp_path, monkeypatch, design
+):
     results = []
-    for i, seed in enumerate(screen.SEEDS):
-        directory = tmp_path / f"25757_{i}"
+    for i, seed in enumerate(design.seeds):
+        directory = tmp_path / f"{design.job}_{i}"
         directory.mkdir()
         (directory / "design").write_text("frozen")
         (directory / "score").write_text(str(seed))
         for name, entry in (("SHA256SUMS", "design"), ("RESULT-SHA256", "score")):
             (directory / name).write_text(f"{file_sha256(directory / entry)}  {entry}\n")
         results.append(file_sha256(directory / "RESULT-SHA256"))
-    monkeypatch.setattr(screen, "INPUTS", file_sha256(directory / "SHA256SUMS"))
-    monkeypatch.setattr(screen, "RESULTS", results)
+    synthetic = design._replace(
+        inputs=file_sha256(directory / "SHA256SUMS"), results=tuple(results)
+    )
+    if design.allocation is not None:
+        receipt = tmp_path / "sacct.txt"
+        receipt.write_text(
+            "JobID|State|ElapsedRaw|ExitCode|AllocTRES\n"
+            + "".join(f"{design.job}_{i}|COMPLETED|2406|0:0|gres/gpu=1\n" for i in range(3))
+        )
+        synthetic = synthetic._replace(allocation=(file_sha256(receipt), design.allocation[1]))
     failed = set()
 
-    def replay(path, seed, inputs, outputs):
+    def replay(path, seed, inputs, outputs, frozen):
+        assert frozen == synthetic
         assert (path / "score").read_text() == str(seed)
         return dict(passed=seed not in failed, through_write_s=2400)
 
     monkeypatch.setattr(screen, "_replay", replay)
-    assert audit_screen(tmp_path)["admitted"] is True
-    failed.add(screen.SEEDS[0])
-    report = audit_screen(tmp_path)
+    assert audit_screen(tmp_path, synthetic)["admitted"] is True
+    failed.add(design.seeds[0])
+    report = audit_screen(tmp_path, synthetic)
     assert report["admitted"] is False
     assert report["recurring_gpu_hours"] == 2
+    if design.allocation is not None:
+        assert report["allocated_gpu_hours"] == 7218 / 3600
     (directory / "score").write_text("altered")
     with pytest.raises(ValueError, match="score"):
-        audit_screen(tmp_path)
+        audit_screen(tmp_path, synthetic)
