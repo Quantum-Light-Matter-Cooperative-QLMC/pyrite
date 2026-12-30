@@ -9,15 +9,16 @@ precedence. This page covers the behavior of those settings together.
 
 ## Calculation numerics and presets
 
-`pyrite profile numerics show PROFILE` reports sampling, reflection/mosaic sampling and
-transport integration; `pyrite profile physics show PROFILE` reports interaction models
+`pyrite profile numerics show PROFILE` reports sampling, reflection/mosaic sampling,
+transport integration and [math mode](../repo-design/profile-settings.md#math-mode).
+`pyrite profile physics show PROFILE` reports interaction models
 and cutoffs. Each reports explicit and effective values and their sources.
 `set` writes profile fields; `reset` removes explicit fields; `--dry-run`
 previews without writing. Per-run overrides win over explicit profile values,
 then named presets, then built-in workload/model defaults.
 
 Named physics presets hold emission, model selectors and physical cutoffs.
-Numerics presets hold scalar trial counts, integration, reflection/mosaic
+Numerics presets hold scalar history counts, integration, math mode, reflection/mosaic
 quadrature and optional adaptive-sampling and cxr-grid policies. Bundled presets are
 read-only. Clone one and attach it to an editable profile:
 

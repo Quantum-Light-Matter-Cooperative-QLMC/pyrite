@@ -152,6 +152,7 @@ Its `precision` field (`"fp64"`, `"mixed"`, or `None` for
 `PYRITE_MC_TRANSPORT_PRECISION`, then the `mixed` default; #838) selects the exact CUDA kernel's
 arithmetic. It changes trajectories at rounding scale, is recorded in run
 provenance as `transport_precision`, and stays out of case identity.
+
 `KernelTuning.math` (`"fast"`, `"reproducible"`, or `None` for `PYRITE_MATH`, then the
 `numerics.math` config key, then `reproducible`; #1468) selects the floating-point math mode.
 Use `KernelTuning(math="fast")` to opt into approximate arithmetic for
@@ -160,8 +161,25 @@ and eligible CUDA and ROCm [line](../../repo-design/compute/gpu-algorithms.md#fa
 and [FP64 continuum](../../repo-design/compute/gpu-algorithms.md#fast-continuum-scoring) spectra.
 This retains the requested energy axes. Check weak lines and narrow features against
 `math="reproducible"` before relying on them. Fast mode and its kernel generation
-enter case identity. Run provenance records the mode as `math`. See
+enter case identity. Read the mode used by a run from
+`result.provenance["math"]["mode"]`. See
 [Floating-point math mode](../../repo-design/compute/math-mode.md).
+
+Pass the following configuration as `numerics=` to `pyrite.simulate`.
+
+```python
+from pyrite import Numerics
+from pyrite.config import KernelTuning
+
+numerics = Numerics(execution=KernelTuning(math="fast"))
+```
+
+To share a [math setting](../../repo-design/profile-settings.md#math-mode)
+with a profile, create a preset with `pyrite numerics create accelerated --math fast`
+and attach it with `pyrite profile set PROFILE --numerics accelerated`.
+`pyrite.config.load_numerics("accelerated")` returns a `Numerics` with
+`execution.math == "fast"`. A profile override affects only that profile.
+
 `KernelTuning.cxr_threads` and `KernelTuning.cxr_energies_per_block`
 (experimental) select the CUDA CXR line-reduction launch: threads per block
 and energy nodes per block. They regroup the float sum only and never enter

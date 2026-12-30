@@ -48,6 +48,8 @@ def _field_rows(kind, preset, values):
     resolution = resolve_numerics(
         named=named, named_sources=dict.fromkeys(named, f"preset {preset}")
     )
+    if not physics:
+        resolution = resolution.with_local_math()
     rows = [
         row
         for group in resolution.groups()

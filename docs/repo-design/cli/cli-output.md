@@ -24,8 +24,8 @@ Where an effective setting came from, highest precedence first:
 | `profile` | set on the profile |
 | `preset:NAME` | inherited from the attached named preset |
 | `option` | given on the command line (`pyrite config`) |
-| `env:VAR` | environment variable (`pyrite config`) |
-| `config` | persistent config store (`pyrite config`) |
+| `env:VAR` | environment variable (`pyrite config` and unpinned math mode) |
+| `config` | persistent config store (`pyrite config` and unpinned math mode) |
 | `default` | built-in value; nothing selected it |
 
 ## Object origin

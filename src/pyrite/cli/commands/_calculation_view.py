@@ -1,7 +1,7 @@
 """Grouped SETTING / VALUE / SOURCE views of Numerics and Physics fields.
 
 ``pyrite profile numerics show`` and ``pyrite profile physics show`` are
-disjoint: Numerics owns sampling, reflections/mosaic, integration and the
+disjoint: Numerics owns sampling, reflections/mosaic, integration, math and the
 channeling grid; Physics owns emission, models, cutoffs and the channeling
 model (the API partition ``pyrite._numerics.PHYSICS_KEYS``). Named presets
 render through the same groups.
@@ -10,7 +10,13 @@ render through the same groups.
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from pyrite._numerics import CHANNELING_KEYS, CONVERGENCE_KEYS, PHYSICS_KEYS, SAMPLING_KEYS
+from pyrite._numerics import (
+    CHANNELING_KEYS,
+    CONVERGENCE_KEYS,
+    EXECUTION_KEYS,
+    PHYSICS_KEYS,
+    SAMPLING_KEYS,
+)
 from pyrite._precision import Precision
 from pyrite.campaign.profile_precision import policy_view
 from pyrite.console.tables import emit_settings, value_source
@@ -21,6 +27,7 @@ _NUMERICS_GROUPS = (
     ("Sampling", (*SAMPLING_KEYS, "precision")),
     ("Reflections and mosaic", CONVERGENCE_KEYS),
     ("CXR grid", ("cxr_grid_policy",)),
+    ("Execution", EXECUTION_KEYS),
     ("Channeling grid", tuple(key for key in CHANNELING_KEYS if key not in PHYSICS_KEYS)),
 )
 _PHYSICS_GROUPS = (

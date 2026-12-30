@@ -370,19 +370,21 @@ def show_command(name, json_output):
     Trial counts defer to the
     precision policy in adaptive mode.
     Use --output json for the stable automation payload."""
+    from pyrite.campaign import profile_numerics
+
     try:
         _text, document = _catalog_io.catalog_text()
         payload = _profile_payload(document, name)
         mosaic = _profile_mosaic_payload(document, name)
         if mosaic:
             payload["mosaic"] = mosaic
-        if not json_output:
-            from pyrite.campaign import profile_numerics
-
+        target = _existing_profile(document, name)
+        resolution = profile_numerics.profile_resolution(document, target).with_local_math()
+        if json_output:
+            payload["math"] = resolution.field("math")
+        else:
             from . import _profile_show
 
-            target = _existing_profile(document, name)
-            resolution = profile_numerics.profile_resolution(document, target)
             grid_rows = _profile_show.energy_grid_rows(document, target)
     except (OSError, ValueError, ParseError) as exc:
         if json_output:
