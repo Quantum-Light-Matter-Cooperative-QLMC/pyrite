@@ -35,6 +35,7 @@ import itertools
 import json
 import os
 import platform
+import re
 import subprocess
 import time
 from dataclasses import dataclass, replace
@@ -46,8 +47,10 @@ from scipy.optimize import curve_fit
 from pyrite.materials.channeling import planar_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import (
+    DECHANNELING_CRITICAL_ANGLE_MULTIPLE,
     DECHANNELING_MARGIN_EV,
     DensityMatrixSolver,
+    dechanneling_margin_eV,
     decoherence_rate,
     electronic_kernel,
     longitudinal_kinematics,
@@ -468,6 +471,64 @@ def refit(paths, out, tolerance, outliers):
     return 1 if failed else 0
 
 
+def _production_ratios(paths):
+    """Read the calibrated CPU grid from one forward solve or separate group reports."""
+    revisions = set()
+    ratios = {}
+    for path in paths:
+        report = json.loads(path.read_text())
+        if report["check"] != "kephart_occupation" or report["temperature_K"] != TEMPERATURE_K:
+            raise ValueError(f"{path}: expected Kephart forward data at {TEMPERATURE_K} K")
+        revisions.add(report["revision"])
+        for run in report["runs"]:
+            boundary = run["boundary"]
+            grid = (run["max_order"], run["n_cells"], run["dz_ang"], run["backend"])
+            if (
+                grid != (64, 32, 15.625, "cpu")
+                or boundary["kind"] != "critical_angle"
+                or boundary["parameter"] != DECHANNELING_CRITICAL_ANGLE_MULTIPLE
+                or boundary["margin_eV"] != run["margin_eV"]
+            ):
+                raise ValueError(f"{path}: expected the calibrated CPU grid and critical-angle cut")
+            for row in run["cases"]:
+                key = row["case"]
+                ratio = row["detector_ratio"]["bound"]
+                if key in ratios or type(ratio) not in (int, float) or not np.isfinite(ratio):
+                    raise ValueError(f"{path}: duplicate case or invalid detector ratio for {key}")
+                case = CASES[key]
+                profile = planar_profile("silicon", case.hkl, TEMPERATURE_K)
+                if not np.isclose(run["margin_eV"], dechanneling_margin_eV(profile), rtol=1e-12):
+                    raise ValueError(f"{path}: wrong margin for {key}")
+                ratios[key] = ratio
+    if len(revisions) != 1:
+        raise ValueError("expected a single known source revision")
+    revision = revisions.pop()
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("expected a single known source revision")
+    if ratios.keys() != CASES.keys():
+        raise ValueError("expected all six Kephart cases exactly once")
+    return revision, ratios
+
+
+def check_production(paths, out):
+    """Apply the six-case bound-weighted detector gate without legacy outlier allowances."""
+    result = {
+        "check": "kephart_occupation production",
+        "revision": _revision(),
+        "tolerance": TOLERANCE,
+    }
+    try:
+        revision, ratios = _production_ratios(paths)
+    except (KeyError, TypeError, ValueError) as error:
+        result.update(passed=False, error=str(error))
+    else:
+        passed = all(1 - TOLERANCE <= ratio <= 1 + TOLERANCE for ratio in ratios.values())
+        result.update(source_revision=revision, ratios=ratios, passed=passed)
+    out.write_text(json.dumps(result, indent=1))
+    print(json.dumps(result))
+    return 0 if result["passed"] else 1
+
+
 def _revision() -> str:
     """Git revision, or ``PYRITE_SOURCE_REVISION`` in a synced checkout without ``.git``."""
     if revision := os.environ.get("PYRITE_SOURCE_REVISION"):
@@ -503,7 +564,14 @@ def main(argv=None) -> int:
     parser.add_argument("--orders", nargs="+", type=int, default=[24])
     parser.add_argument("--cells", nargs="+", type=int, default=[16])
     parser.add_argument("--dz", nargs="+", type=float, default=[250.0])
-    parser.add_argument(
+    replay = parser.add_mutually_exclusive_group()
+    replay.add_argument(
+        "--check-production",
+        nargs="+",
+        type=Path,
+        help="check all six detector ratios from calibrated CPU forward reports against ±20%",
+    )
+    replay.add_argument(
         "--refit",
         nargs="+",
         type=Path,
@@ -522,6 +590,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.check_production:
+        if args.outlier or args.tolerance != TOLERANCE:
+            parser.error("the production comparison uses ±20% for every case")
+        return check_production(args.check_production, args.out)
     if args.refit:
         outliers = {item.split(":")[0]: float(item.split(":")[1]) for item in args.outlier}
         return refit(args.refit, args.out, args.tolerance, outliers)
