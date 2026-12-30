@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite filter`
 
+```{index} ! pyrite filter
+```
+
 ```text
 Usage: pyrite filter [OPTIONS] COMMAND [ARGS]...
 
@@ -31,6 +34,9 @@ Commands:
 
 ## `pyrite filter attach`
 
+```{index} ! pyrite filter attach
+```
+
 ```text
 Usage: pyrite filter attach [OPTIONS] PROFILE NAME
 
@@ -44,6 +50,9 @@ Options:
 ```
 
 ## `pyrite filter create`
+
+```{index} ! pyrite filter create
+```
 
 ```text
 Usage: pyrite filter create [OPTIONS] NAME
@@ -67,6 +76,9 @@ Options:
 
 ## `pyrite filter create-sequence`
 
+```{index} ! pyrite filter create-sequence
+```
+
 ```text
 Usage: pyrite filter create-sequence [OPTIONS] NAME MEMBERS...
 
@@ -83,6 +95,9 @@ Options:
 
 ## `pyrite filter delete`
 
+```{index} ! pyrite filter delete
+```
+
 ```text
 Usage: pyrite filter delete [OPTIONS] NAME
 
@@ -95,6 +110,9 @@ Options:
 ```
 
 ## `pyrite filter detach`
+
+```{index} ! pyrite filter detach
+```
 
 ```text
 Usage: pyrite filter detach [OPTIONS] PROFILE IDENTIFIER
@@ -111,6 +129,9 @@ Options:
 
 ## `pyrite filter list`
 
+```{index} ! pyrite filter list
+```
+
 ```text
 Usage: pyrite filter list [OPTIONS]
 
@@ -121,6 +142,9 @@ Options:
 ```
 
 ## `pyrite filter rename`
+
+```{index} ! pyrite filter rename
+```
 
 ```text
 Usage: pyrite filter rename [OPTIONS] OLD NEW
@@ -133,6 +157,9 @@ Options:
 ```
 
 ## `pyrite filter set`
+
+```{index} ! pyrite filter set
+```
 
 ```text
 Usage: pyrite filter set [OPTIONS] NAME
@@ -155,6 +182,9 @@ Options:
 
 ## `pyrite filter show`
 
+```{index} ! pyrite filter show
+```
+
 ```text
 Usage: pyrite filter show [OPTIONS] NAME
 
@@ -165,6 +195,9 @@ Options:
 ```
 
 ## `pyrite filter validate`
+
+```{index} ! pyrite filter validate
+```
 
 ```text
 Usage: pyrite filter validate [OPTIONS] NAME

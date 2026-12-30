@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite tui`
 
+```{index} ! pyrite tui
+```
+
 ```text
 Usage: pyrite tui [OPTIONS] [PROFILE]
 

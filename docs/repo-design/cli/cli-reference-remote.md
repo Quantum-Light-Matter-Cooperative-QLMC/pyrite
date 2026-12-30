@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite remote`
 
+```{index} ! pyrite remote
+```
+
 ```text
 Usage: pyrite remote [OPTIONS] COMMAND [ARGS]...
 
@@ -41,6 +44,9 @@ Commands:
 
 ## `pyrite remote gc`
 
+```{index} ! pyrite remote gc
+```
+
 ```text
 Usage: pyrite remote gc [OPTIONS]
 
@@ -61,6 +67,9 @@ Options:
 
 ## `pyrite remote gc-data`
 
+```{index} ! pyrite remote gc-data
+```
+
 ```text
 Usage: pyrite remote gc-data [OPTIONS]
 
@@ -74,6 +83,9 @@ Options:
 ```
 
 ## `pyrite remote performance`
+
+```{index} ! pyrite remote performance
+```
 
 ```text
 Usage: pyrite remote performance [OPTIONS] COMMAND [ARGS]...
@@ -91,6 +103,9 @@ Commands:
 
 ## `pyrite remote performance list`
 
+```{index} ! pyrite remote performance list
+```
+
 ```text
 Usage: pyrite remote performance list [OPTIONS]
 
@@ -102,6 +117,9 @@ Options:
 ```
 
 ## `pyrite remote performance pull`
+
+```{index} ! pyrite remote performance pull
+```
 
 ```text
 Usage: pyrite remote performance pull [OPTIONS] PERFORMANCE_PROFILE
@@ -121,6 +139,9 @@ Options:
 
 ## `pyrite remote performance rm`
 
+```{index} ! pyrite remote performance rm
+```
+
 ```text
 Usage: pyrite remote performance rm [OPTIONS] [PROFILE]...
 
@@ -135,6 +156,9 @@ Options:
 ```
 
 ## `pyrite remote prune-jobs`
+
+```{index} ! pyrite remote prune-jobs
+```
 
 ```text
 Usage: pyrite remote prune-jobs [OPTIONS]
@@ -152,6 +176,9 @@ Options:
 ```
 
 ## `pyrite remote pull`
+
+```{index} ! pyrite remote pull
+```
 
 ```text
 Usage: pyrite remote pull [OPTIONS] [PROFILE|STEM|MATERIAL@PROFILE]...
@@ -194,6 +221,9 @@ Options:
 
 ## `pyrite remote rm`
 
+```{index} ! pyrite remote rm
+```
+
 ```text
 Usage: pyrite remote rm [OPTIONS] [MATERIAL]...
 
@@ -210,6 +240,9 @@ Options:
 
 ## `pyrite remote sync`
 
+```{index} ! pyrite remote sync
+```
+
 ```text
 Usage: pyrite remote sync [OPTIONS]
 
@@ -224,6 +257,9 @@ Options:
 ```
 
 ## `pyrite remote trajectories`
+
+```{index} ! pyrite remote trajectories
+```
 
 ```text
 Usage: pyrite remote trajectories [OPTIONS] COMMAND [ARGS]...
@@ -245,6 +281,9 @@ Commands:
 ```
 
 ## `pyrite remote trajectories export`
+
+```{index} ! pyrite remote trajectories export
+```
 
 ```text
 Usage: pyrite remote trajectories export [OPTIONS] [STEM]
@@ -268,6 +307,9 @@ Options:
 
 ## `pyrite remote trajectories info`
 
+```{index} ! pyrite remote trajectories info
+```
+
 ```text
 Usage: pyrite remote trajectories info [OPTIONS] [STEM]
 
@@ -282,6 +324,9 @@ Options:
 
 ## `pyrite remote trajectories ls`
 
+```{index} ! pyrite remote trajectories ls
+```
+
 ```text
 Usage: pyrite remote trajectories ls [OPTIONS] [STEM]
 
@@ -295,6 +340,9 @@ Options:
 ```
 
 ## `pyrite remote trajectories pull`
+
+```{index} ! pyrite remote trajectories pull
+```
 
 ```text
 Usage: pyrite remote trajectories pull [OPTIONS] [STEM]
@@ -314,6 +362,9 @@ Options:
 
 ## `pyrite remote trajectories score`
 
+```{index} ! pyrite remote trajectories score
+```
+
 ```text
 Usage: pyrite remote trajectories score [OPTIONS] [STEM]
 
@@ -330,6 +381,9 @@ Options:
 ```
 
 ## `pyrite remote job`
+
+```{index} ! pyrite remote job
+```
 
 ```text
 Usage: pyrite remote job [OPTIONS] COMMAND [ARGS]...
@@ -350,6 +404,9 @@ Commands:
 
 ## `pyrite remote job attach`
 
+```{index} ! pyrite remote job attach
+```
+
 ```text
 Usage: pyrite remote job attach [OPTIONS] [JOBID]
 
@@ -368,6 +425,9 @@ Options:
 
 ## `pyrite remote job list`
 
+```{index} ! pyrite remote job list
+```
+
 ```text
 Usage: pyrite remote job list [OPTIONS]
 
@@ -384,6 +444,9 @@ Options:
 
 ## `pyrite remote job logs`
 
+```{index} ! pyrite remote job logs
+```
+
 ```text
 Usage: pyrite remote job logs [OPTIONS] [JOBID]
 
@@ -396,6 +459,9 @@ Options:
 ```
 
 ## `pyrite remote job stack`
+
+```{index} ! pyrite remote job stack
+```
 
 ```text
 Usage: pyrite remote job stack [OPTIONS] [JOBID]
@@ -413,6 +479,9 @@ Options:
 
 ## `pyrite remote job status`
 
+```{index} ! pyrite remote job status
+```
+
 ```text
 Usage: pyrite remote job status [OPTIONS] [JOBID]
 
@@ -429,6 +498,9 @@ Options:
 
 ## `pyrite remote job stop`
 
+```{index} ! pyrite remote job stop
+```
+
 ```text
 Usage: pyrite remote job stop [OPTIONS] [JOBID]
 
@@ -443,6 +515,9 @@ Options:
 ```
 
 ## `pyrite remote target`
+
+```{index} ! pyrite remote target
+```
 
 ```text
 Usage: pyrite remote target [OPTIONS] COMMAND [ARGS]...
@@ -462,6 +537,9 @@ Commands:
 ```
 
 ## `pyrite remote target add`
+
+```{index} ! pyrite remote target add
+```
 
 ```text
 Usage: pyrite remote target add [OPTIONS] NAME
@@ -512,6 +590,9 @@ Options:
 
 ## `pyrite remote target edit`
 
+```{index} ! pyrite remote target edit
+```
+
 ```text
 Usage: pyrite remote target edit [OPTIONS] NAME
 
@@ -561,6 +642,9 @@ Options:
 
 ## `pyrite remote target list`
 
+```{index} ! pyrite remote target list
+```
+
 ```text
 Usage: pyrite remote target list [OPTIONS]
 
@@ -574,6 +658,9 @@ Options:
 
 ## `pyrite remote target remove`
 
+```{index} ! pyrite remote target remove
+```
+
 ```text
 Usage: pyrite remote target remove [OPTIONS] NAME
 
@@ -585,6 +672,9 @@ Options:
 ```
 
 ## `pyrite remote target show`
+
+```{index} ! pyrite remote target show
+```
 
 ```text
 Usage: pyrite remote target show [OPTIONS] NAME
@@ -598,6 +688,9 @@ Options:
 ```
 
 ## `pyrite remote target use`
+
+```{index} ! pyrite remote target use
+```
 
 ```text
 Usage: pyrite remote target use [OPTIONS] NAME

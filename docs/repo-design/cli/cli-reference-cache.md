@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite cache`
 
+```{index} ! pyrite cache
+```
+
 ```text
 Usage: pyrite cache [OPTIONS] COMMAND [ARGS]...
 
@@ -38,6 +41,9 @@ Commands:
 
 ## `pyrite cache clear`
 
+```{index} ! pyrite cache clear
+```
+
 ```text
 Usage: pyrite cache clear [OPTIONS]
 
@@ -55,6 +61,9 @@ Options:
 ```
 
 ## `pyrite cache status`
+
+```{index} ! pyrite cache status
+```
 
 ```text
 Usage: pyrite cache status [OPTIONS]
@@ -77,6 +86,9 @@ Options:
 ```
 
 ## `pyrite cache warm`
+
+```{index} ! pyrite cache warm
+```
 
 ```text
 Usage: pyrite cache warm [OPTIONS]

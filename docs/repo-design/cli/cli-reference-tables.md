@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite tables`
 
+```{index} ! pyrite tables
+```
+
 ```text
 Usage: pyrite tables [OPTIONS] COMMAND [ARGS]...
 
@@ -46,6 +49,9 @@ Commands:
 ```
 
 ## `pyrite tables fetch`
+
+```{index} ! pyrite tables fetch
+```
 
 ```text
 Usage: pyrite tables fetch [OPTIONS] [eedl|eadl|epdl|epdl-differential|sbethe|sbethe-
@@ -112,6 +118,9 @@ Options:
 
 ## `pyrite tables generate`
 
+```{index} ! pyrite tables generate
+```
+
 ```text
 Usage: pyrite tables generate [OPTIONS]
 
@@ -166,6 +175,9 @@ Options:
 
 ## `pyrite tables list`
 
+```{index} ! pyrite tables list
+```
+
 ```text
 Usage: pyrite tables list [OPTIONS]
 
@@ -180,6 +192,9 @@ Options:
 ```
 
 ## `pyrite tables migrate`
+
+```{index} ! pyrite tables migrate
+```
 
 ```text
 Usage: pyrite tables migrate [OPTIONS]
@@ -198,6 +213,9 @@ Options:
 
 ## `pyrite tables path`
 
+```{index} ! pyrite tables path
+```
+
 ```text
 Usage: pyrite tables path [OPTIONS]
 
@@ -213,6 +231,9 @@ Options:
 ```
 
 ## `pyrite tables show`
+
+```{index} ! pyrite tables show
+```
 
 ```text
 Usage: pyrite tables show [OPTIONS] KEY
@@ -230,6 +251,9 @@ Options:
 
 ## `pyrite tables sources`
 
+```{index} ! pyrite tables sources
+```
+
 ```text
 Usage: pyrite tables sources [OPTIONS] COMMAND [ARGS]...
 
@@ -244,6 +268,9 @@ Commands:
 ```
 
 ## `pyrite tables sources list`
+
+```{index} ! pyrite tables sources list
+```
 
 ```text
 Usage: pyrite tables sources list [OPTIONS]
@@ -262,6 +289,9 @@ Options:
 
 ## `pyrite tables sources set`
 
+```{index} ! pyrite tables sources set
+```
+
 ```text
 Usage: pyrite tables sources set [OPTIONS] CODE PATH
 
@@ -275,6 +305,9 @@ Options:
 ```
 
 ## `pyrite tables verify`
+
+```{index} ! pyrite tables verify
+```
 
 ```text
 Usage: pyrite tables verify [OPTIONS]

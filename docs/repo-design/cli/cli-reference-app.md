@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite app`
 
+```{index} ! pyrite app
+```
+
 ```text
 Usage: pyrite app [OPTIONS] COMMAND [ARGS]...
 
@@ -31,6 +34,9 @@ Commands:
 
 ## `pyrite app configuration`
 
+```{index} ! pyrite app configuration
+```
+
 ```text
 Usage: pyrite app configuration [OPTIONS] COMMAND [ARGS]...
 
@@ -44,6 +50,9 @@ Commands:
 ```
 
 ## `pyrite app configuration launch`
+
+```{index} ! pyrite app configuration launch
+```
 
 ```text
 Usage: pyrite app configuration launch [OPTIONS]
@@ -68,6 +77,9 @@ Options:
 
 ## `pyrite app analysis`
 
+```{index} ! pyrite app analysis
+```
+
 ```text
 Usage: pyrite app analysis [OPTIONS] COMMAND [ARGS]...
 
@@ -86,6 +98,9 @@ Commands:
 
 ## `pyrite app analysis export`
 
+```{index} ! pyrite app analysis export
+```
+
 ```text
 Usage: pyrite app analysis export [OPTIONS] [STEM]
 
@@ -98,6 +113,9 @@ Options:
 ```
 
 ## `pyrite app analysis launch`
+
+```{index} ! pyrite app analysis launch
+```
 
 ```text
 Usage: pyrite app analysis launch [OPTIONS] [MATERIAL]
@@ -120,6 +138,9 @@ Options:
 
 ## `pyrite app pixels`
 
+```{index} ! pyrite app pixels
+```
+
 ```text
 Usage: pyrite app pixels [OPTIONS] COMMAND [ARGS]...
 
@@ -139,6 +160,9 @@ Commands:
 
 ## `pyrite app pixels export`
 
+```{index} ! pyrite app pixels export
+```
+
 ```text
 Usage: pyrite app pixels export [OPTIONS] [MATERIAL]
 
@@ -153,6 +177,9 @@ Options:
 ```
 
 ## `pyrite app pixels launch`
+
+```{index} ! pyrite app pixels launch
+```
 
 ```text
 Usage: pyrite app pixels launch [OPTIONS] [MATERIAL]
@@ -179,6 +206,9 @@ Options:
 
 ## `pyrite app compare`
 
+```{index} ! pyrite app compare
+```
+
 ```text
 Usage: pyrite app compare [OPTIONS] COMMAND [ARGS]...
 
@@ -198,6 +228,9 @@ Commands:
 
 ## `pyrite app compare export`
 
+```{index} ! pyrite app compare export
+```
+
 ```text
 Usage: pyrite app compare export [OPTIONS] [MATERIAL]
 
@@ -213,6 +246,9 @@ Options:
 ```
 
 ## `pyrite app compare launch`
+
+```{index} ! pyrite app compare launch
+```
 
 ```text
 Usage: pyrite app compare launch [OPTIONS] [MATERIAL]
@@ -239,6 +275,9 @@ Options:
 
 ## `pyrite app channeling`
 
+```{index} ! pyrite app channeling
+```
+
 ```text
 Usage: pyrite app channeling [OPTIONS] COMMAND [ARGS]...
 
@@ -256,6 +295,9 @@ Commands:
 
 ## `pyrite app channeling export`
 
+```{index} ! pyrite app channeling export
+```
+
 ```text
 Usage: pyrite app channeling export [OPTIONS]
 
@@ -269,6 +311,9 @@ Options:
 ```
 
 ## `pyrite app channeling launch`
+
+```{index} ! pyrite app channeling launch
+```
 
 ```text
 Usage: pyrite app channeling launch [OPTIONS]
@@ -293,6 +338,9 @@ Options:
 
 ## `pyrite app angular-heatmap`
 
+```{index} ! pyrite app angular-heatmap
+```
+
 ```text
 Usage: pyrite app angular-heatmap [OPTIONS] COMMAND [ARGS]...
 
@@ -310,6 +358,9 @@ Commands:
 
 ## `pyrite app angular-heatmap export`
 
+```{index} ! pyrite app angular-heatmap export
+```
+
 ```text
 Usage: pyrite app angular-heatmap export [OPTIONS]
 
@@ -323,6 +374,9 @@ Options:
 ```
 
 ## `pyrite app angular-heatmap launch`
+
+```{index} ! pyrite app angular-heatmap launch
+```
 
 ```text
 Usage: pyrite app angular-heatmap launch [OPTIONS]
@@ -347,6 +401,9 @@ Options:
 
 ## `pyrite app transition-radiation`
 
+```{index} ! pyrite app transition-radiation
+```
+
 ```text
 Usage: pyrite app transition-radiation [OPTIONS] COMMAND [ARGS]...
 
@@ -364,6 +421,9 @@ Commands:
 
 ## `pyrite app transition-radiation export`
 
+```{index} ! pyrite app transition-radiation export
+```
+
 ```text
 Usage: pyrite app transition-radiation export [OPTIONS]
 
@@ -378,6 +438,9 @@ Options:
 ```
 
 ## `pyrite app transition-radiation launch`
+
+```{index} ! pyrite app transition-radiation launch
+```
 
 ```text
 Usage: pyrite app transition-radiation launch [OPTIONS]
@@ -402,6 +465,9 @@ Options:
 
 ## `pyrite app optical-diagnostics`
 
+```{index} ! pyrite app optical-diagnostics
+```
+
 ```text
 Usage: pyrite app optical-diagnostics [OPTIONS] COMMAND [ARGS]...
 
@@ -419,6 +485,9 @@ Commands:
 
 ## `pyrite app optical-diagnostics export`
 
+```{index} ! pyrite app optical-diagnostics export
+```
+
 ```text
 Usage: pyrite app optical-diagnostics export [OPTIONS]
 
@@ -433,6 +502,9 @@ Options:
 ```
 
 ## `pyrite app optical-diagnostics launch`
+
+```{index} ! pyrite app optical-diagnostics launch
+```
 
 ```text
 Usage: pyrite app optical-diagnostics launch [OPTIONS]
@@ -457,6 +529,9 @@ Options:
 
 ## `pyrite app viewer`
 
+```{index} ! pyrite app viewer
+```
+
 ```text
 Usage: pyrite app viewer [OPTIONS] COMMAND [ARGS]...
 
@@ -477,6 +552,9 @@ Commands:
 
 ## `pyrite app viewer export`
 
+```{index} ! pyrite app viewer export
+```
+
 ```text
 Usage: pyrite app viewer export [OPTIONS] [MATERIAL]
 
@@ -488,6 +566,9 @@ Options:
 ```
 
 ## `pyrite app viewer launch`
+
+```{index} ! pyrite app viewer launch
+```
 
 ```text
 Usage: pyrite app viewer launch [OPTIONS] [MATERIAL]
@@ -512,6 +593,9 @@ Options:
 
 ## `pyrite app validation`
 
+```{index} ! pyrite app validation
+```
+
 ```text
 Usage: pyrite app validation [OPTIONS] COMMAND [ARGS]...
 
@@ -527,6 +611,9 @@ Commands:
 ```
 
 ## `pyrite app validation export`
+
+```{index} ! pyrite app validation export
+```
 
 ```text
 Usage: pyrite app validation export [OPTIONS]
@@ -544,6 +631,9 @@ Options:
 
 ## `pyrite app validation launch`
 
+```{index} ! pyrite app validation launch
+```
+
 ```text
 Usage: pyrite app validation launch [OPTIONS]
 
@@ -558,6 +648,9 @@ Options:
 ```
 
 ## `pyrite app validation reproduce`
+
+```{index} ! pyrite app validation reproduce
+```
 
 ```text
 Usage: pyrite app validation reproduce [OPTIONS]

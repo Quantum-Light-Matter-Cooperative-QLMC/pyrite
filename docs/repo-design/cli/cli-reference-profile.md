@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite profile`
 
+```{index} ! pyrite profile
+```
+
 ```text
 Usage: pyrite profile [OPTIONS] COMMAND [ARGS]...
 
@@ -77,6 +80,9 @@ Commands:
 
 ## `pyrite profile add`
 
+```{index} ! pyrite profile add
+```
+
 ```text
 Usage: pyrite profile add [OPTIONS] NAME
 
@@ -118,6 +124,9 @@ Options:
 ```
 
 ## `pyrite profile create`
+
+```{index} ! pyrite profile create
+```
 
 ```text
 Usage: pyrite profile create [OPTIONS] NAME
@@ -179,6 +188,9 @@ Options:
 
 ## `pyrite profile delete`
 
+```{index} ! pyrite profile delete
+```
+
 ```text
 Usage: pyrite profile delete [OPTIONS] NAME
 
@@ -196,6 +208,9 @@ Options:
 ```
 
 ## `pyrite profile detector`
+
+```{index} ! pyrite profile detector
+```
 
 ```text
 Usage: pyrite profile detector [OPTIONS] COMMAND [ARGS]...
@@ -232,6 +247,9 @@ Commands:
 
 ## `pyrite profile detector add`
 
+```{index} ! pyrite profile detector add
+```
+
 ```text
 Usage: pyrite profile detector add [OPTIONS] PROFILE_NAME IDENTIFIER
 
@@ -250,6 +268,9 @@ Options:
 
 ## `pyrite profile detector list`
 
+```{index} ! pyrite profile detector list
+```
+
 ```text
 Usage: pyrite profile detector list [OPTIONS] PROFILE_NAME
 
@@ -262,6 +283,9 @@ Options:
 ```
 
 ## `pyrite profile detector migrate`
+
+```{index} ! pyrite profile detector migrate
+```
 
 ```text
 Usage: pyrite profile detector migrate [OPTIONS] PROFILE_NAME
@@ -280,6 +304,9 @@ Options:
 
 ## `pyrite profile detector reset`
 
+```{index} ! pyrite profile detector reset
+```
+
 ```text
 Usage: pyrite profile detector reset [OPTIONS] PROFILE_NAME IDENTIFIER
                                      {scorer|response|acquisition}...
@@ -294,6 +321,9 @@ Options:
 
 ## `pyrite profile detector rm`
 
+```{index} ! pyrite profile detector rm
+```
+
 ```text
 Usage: pyrite profile detector rm [OPTIONS] PROFILE_NAME IDENTIFIER
 
@@ -306,6 +336,9 @@ Options:
 ```
 
 ## `pyrite profile detector set`
+
+```{index} ! pyrite profile detector set
+```
 
 ```text
 Usage: pyrite profile detector set [OPTIONS] PROFILE_NAME IDENTIFIER
@@ -378,6 +411,9 @@ Options:
 
 ## `pyrite profile detector show`
 
+```{index} ! pyrite profile detector show
+```
+
 ```text
 Usage: pyrite profile detector show [OPTIONS] PROFILE_NAME IDENTIFIER
 
@@ -390,6 +426,9 @@ Options:
 ```
 
 ## `pyrite profile filter`
+
+```{index} ! pyrite profile filter
+```
 
 ```text
 Usage: pyrite profile filter [OPTIONS] COMMAND [ARGS]...
@@ -414,6 +453,9 @@ Commands:
 
 ## `pyrite profile filter add`
 
+```{index} ! pyrite profile filter add
+```
+
 ```text
 Usage: pyrite profile filter add [OPTIONS] PROFILE_NAME
 
@@ -435,6 +477,9 @@ Options:
 
 ## `pyrite profile filter list`
 
+```{index} ! pyrite profile filter list
+```
+
 ```text
 Usage: pyrite profile filter list [OPTIONS] PROFILE_NAME
 
@@ -448,6 +493,9 @@ Options:
 
 ## `pyrite profile filter rm`
 
+```{index} ! pyrite profile filter rm
+```
+
 ```text
 Usage: pyrite profile filter rm [OPTIONS] PROFILE_NAME IDENTIFIER
 
@@ -459,6 +507,9 @@ Options:
 ```
 
 ## `pyrite profile filter set`
+
+```{index} ! pyrite profile filter set
+```
 
 ```text
 Usage: pyrite profile filter set [OPTIONS] PROFILE_NAME IDENTIFIER
@@ -481,6 +532,9 @@ Options:
 
 ## `pyrite profile filter show`
 
+```{index} ! pyrite profile filter show
+```
+
 ```text
 Usage: pyrite profile filter show [OPTIONS] PROFILE_NAME IDENTIFIER
 
@@ -493,6 +547,9 @@ Options:
 ```
 
 ## `pyrite profile list`
+
+```{index} ! pyrite profile list
+```
 
 ```text
 Usage: pyrite profile list [OPTIONS]
@@ -507,6 +564,9 @@ Options:
 
 ## `pyrite profile ranges`
 
+```{index} ! pyrite profile ranges
+```
+
 ```text
 Usage: pyrite profile ranges [OPTIONS] COMMAND [ARGS]...
 
@@ -520,6 +580,9 @@ Commands:
 ```
 
 ## `pyrite profile ranges show`
+
+```{index} ! pyrite profile ranges show
+```
 
 ```text
 Usage: pyrite profile ranges show [OPTIONS] PROFILE MATERIAL
@@ -539,6 +602,9 @@ Options:
 ```
 
 ## `pyrite profile remove`
+
+```{index} ! pyrite profile remove
+```
 
 ```text
 Usage: pyrite profile remove [OPTIONS] NAME
@@ -586,6 +652,9 @@ Options:
 
 ## `pyrite profile rename`
 
+```{index} ! pyrite profile rename
+```
+
 ```text
 Usage: pyrite profile rename [OPTIONS] NAME NEW_NAME
 
@@ -601,6 +670,9 @@ Options:
 ```
 
 ## `pyrite profile set`
+
+```{index} ! pyrite profile set
+```
 
 ```text
 Usage: pyrite profile set [OPTIONS] NAME
@@ -676,6 +748,9 @@ Options:
 
 ## `pyrite profile show`
 
+```{index} ! pyrite profile show
+```
+
 ```text
 Usage: pyrite profile show [OPTIONS] NAME
 
@@ -694,6 +769,9 @@ Options:
 ```
 
 ## `pyrite profile numerics`
+
+```{index} ! pyrite profile numerics
+```
 
 ```text
 Usage: pyrite profile numerics [OPTIONS] COMMAND [ARGS]...
@@ -723,6 +801,9 @@ Commands:
 
 ## `pyrite profile numerics reset`
 
+```{index} ! pyrite profile numerics reset
+```
+
 ```text
 Usage: pyrite profile numerics reset [OPTIONS] PROFILE [FIELDS]...
 
@@ -739,6 +820,9 @@ Options:
 ```
 
 ## `pyrite profile numerics set`
+
+```{index} ! pyrite profile numerics set
+```
 
 ```text
 Usage: pyrite profile numerics set [OPTIONS] PROFILE
@@ -824,6 +908,9 @@ Full-fiber options (profile [cxr_fiber] table; experimental):
 
 ## `pyrite profile numerics show`
 
+```{index} ! pyrite profile numerics show
+```
+
 ```text
 Usage: pyrite profile numerics show [OPTIONS] PROFILE
 
@@ -840,6 +927,9 @@ Options:
 
 ## `pyrite profile numerics validate`
 
+```{index} ! pyrite profile numerics validate
+```
+
 ```text
 Usage: pyrite profile numerics validate [OPTIONS] PROFILE
 
@@ -850,6 +940,9 @@ Options:
 ```
 
 ## `pyrite profile numerics adaptive-sampling`
+
+```{index} ! pyrite profile numerics adaptive-sampling
+```
 
 ```text
 Usage: pyrite profile numerics adaptive-sampling [OPTIONS] COMMAND [ARGS]...
@@ -895,6 +988,9 @@ Commands:
 
 ## `pyrite profile numerics adaptive-sampling disable`
 
+```{index} ! pyrite profile numerics adaptive-sampling disable
+```
+
 ```text
 Usage: pyrite profile numerics adaptive-sampling disable [OPTIONS] NAME
 
@@ -914,6 +1010,9 @@ Options:
 ```
 
 ## `pyrite profile numerics adaptive-sampling enable`
+
+```{index} ! pyrite profile numerics adaptive-sampling enable
+```
 
 ```text
 Usage: pyrite profile numerics adaptive-sampling enable [OPTIONS] NAME
@@ -975,6 +1074,9 @@ Options:
 
 ## `pyrite profile numerics adaptive-sampling reset`
 
+```{index} ! pyrite profile numerics adaptive-sampling reset
+```
+
 ```text
 Usage: pyrite profile numerics adaptive-sampling reset [OPTIONS] NAME [target-rse|brem-
                                                        target-rse|brem-min-
@@ -1001,6 +1103,9 @@ Options:
 ```
 
 ## `pyrite profile numerics adaptive-sampling set`
+
+```{index} ! pyrite profile numerics adaptive-sampling set
+```
 
 ```text
 Usage: pyrite profile numerics adaptive-sampling set [OPTIONS] NAME
@@ -1060,6 +1165,9 @@ Options:
 
 ## `pyrite profile numerics adaptive-sampling show`
 
+```{index} ! pyrite profile numerics adaptive-sampling show
+```
+
 ```text
 Usage: pyrite profile numerics adaptive-sampling show [OPTIONS] NAME
 
@@ -1072,6 +1180,9 @@ Options:
 ```
 
 ## `pyrite profile numerics cxr-grid`
+
+```{index} ! pyrite profile numerics cxr-grid
+```
 
 ```text
 Usage: pyrite profile numerics cxr-grid [OPTIONS] COMMAND [ARGS]...
@@ -1138,6 +1249,9 @@ Commands:
 
 ## `pyrite profile numerics cxr-grid reset`
 
+```{index} ! pyrite profile numerics cxr-grid reset
+```
+
 ```text
 Usage: pyrite profile numerics cxr-grid reset [OPTIONS] NAME
                                               [bandwidth|resolution|quadrature]...
@@ -1154,6 +1268,9 @@ Options:
 ```
 
 ## `pyrite profile numerics cxr-grid set`
+
+```{index} ! pyrite profile numerics cxr-grid set
+```
 
 ```text
 Usage: pyrite profile numerics cxr-grid set [OPTIONS] NAME
@@ -1180,6 +1297,9 @@ Options:
 
 ## `pyrite profile numerics cxr-grid show`
 
+```{index} ! pyrite profile numerics cxr-grid show
+```
+
 ```text
 Usage: pyrite profile numerics cxr-grid show [OPTIONS] NAME
 
@@ -1194,6 +1314,9 @@ Options:
 ```
 
 ## `pyrite profile numerics cone-split`
+
+```{index} ! pyrite profile numerics cone-split
+```
 
 ```text
 Usage: pyrite profile numerics cone-split [OPTIONS] COMMAND [ARGS]...
@@ -1238,6 +1361,9 @@ Commands:
 
 ## `pyrite profile numerics cone-split disable`
 
+```{index} ! pyrite profile numerics cone-split disable
+```
+
 ```text
 Usage: pyrite profile numerics cone-split disable [OPTIONS] PROFILE
 
@@ -1250,6 +1376,9 @@ Options:
 ```
 
 ## `pyrite profile numerics cone-split enable`
+
+```{index} ! pyrite profile numerics cone-split enable
+```
 
 ```text
 Usage: pyrite profile numerics cone-split enable [OPTIONS] PROFILE
@@ -1279,6 +1408,9 @@ Options:
 
 ## `pyrite profile numerics cone-split reset`
 
+```{index} ! pyrite profile numerics cone-split reset
+```
+
 ```text
 Usage: pyrite profile numerics cone-split reset [OPTIONS] PROFILE [FIELDS]...
 
@@ -1291,6 +1423,9 @@ Options:
 ```
 
 ## `pyrite profile numerics cone-split set`
+
+```{index} ! pyrite profile numerics cone-split set
+```
 
 ```text
 Usage: pyrite profile numerics cone-split set [OPTIONS] PROFILE
@@ -1318,6 +1453,9 @@ Options:
 
 ## `pyrite profile numerics cone-split show`
 
+```{index} ! pyrite profile numerics cone-split show
+```
+
 ```text
 Usage: pyrite profile numerics cone-split show [OPTIONS] PROFILE
 
@@ -1330,6 +1468,9 @@ Options:
 ```
 
 ## `pyrite profile numerics absorption-pruning`
+
+```{index} ! pyrite profile numerics absorption-pruning
+```
 
 ```text
 Usage: pyrite profile numerics absorption-pruning [OPTIONS] COMMAND [ARGS]...
@@ -1374,6 +1515,9 @@ Commands:
 
 ## `pyrite profile numerics absorption-pruning disable`
 
+```{index} ! pyrite profile numerics absorption-pruning disable
+```
+
 ```text
 Usage: pyrite profile numerics absorption-pruning disable [OPTIONS] PROFILE
 
@@ -1386,6 +1530,9 @@ Options:
 ```
 
 ## `pyrite profile numerics absorption-pruning enable`
+
+```{index} ! pyrite profile numerics absorption-pruning enable
+```
 
 ```text
 Usage: pyrite profile numerics absorption-pruning enable [OPTIONS] PROFILE
@@ -1409,6 +1556,9 @@ Options:
 
 ## `pyrite profile numerics absorption-pruning reset`
 
+```{index} ! pyrite profile numerics absorption-pruning reset
+```
+
 ```text
 Usage: pyrite profile numerics absorption-pruning reset [OPTIONS] PROFILE [FIELDS]...
 
@@ -1421,6 +1571,9 @@ Options:
 ```
 
 ## `pyrite profile numerics absorption-pruning set`
+
+```{index} ! pyrite profile numerics absorption-pruning set
+```
 
 ```text
 Usage: pyrite profile numerics absorption-pruning set [OPTIONS] PROFILE
@@ -1442,6 +1595,9 @@ Options:
 
 ## `pyrite profile numerics absorption-pruning show`
 
+```{index} ! pyrite profile numerics absorption-pruning show
+```
+
 ```text
 Usage: pyrite profile numerics absorption-pruning show [OPTIONS] PROFILE
 
@@ -1454,6 +1610,9 @@ Options:
 ```
 
 ## `pyrite profile physics`
+
+```{index} ! pyrite profile physics
+```
 
 ```text
 Usage: pyrite profile physics [OPTIONS] COMMAND [ARGS]...
@@ -1477,6 +1636,9 @@ Commands:
 
 ## `pyrite profile physics reset`
 
+```{index} ! pyrite profile physics reset
+```
+
 ```text
 Usage: pyrite profile physics reset [OPTIONS] PROFILE [FIELDS]...
 
@@ -1489,6 +1651,9 @@ Options:
 ```
 
 ## `pyrite profile physics set`
+
+```{index} ! pyrite profile physics set
+```
 
 ```text
 Usage: pyrite profile physics set [OPTIONS] PROFILE
@@ -1611,6 +1776,9 @@ Channeling options (profile [channeling] table):
 
 ## `pyrite profile physics show`
 
+```{index} ! pyrite profile physics show
+```
+
 ```text
 Usage: pyrite profile physics show [OPTIONS] PROFILE
 
@@ -1626,6 +1794,9 @@ Options:
 ```
 
 ## `pyrite profile physics validate`
+
+```{index} ! pyrite profile physics validate
+```
 
 ```text
 Usage: pyrite profile physics validate [OPTIONS] PROFILE

@@ -8,6 +8,9 @@ Version: `0.43.0`
 
 ## `pyrite beam`
 
+```{index} ! pyrite beam
+```
+
 ```text
 Usage: pyrite beam [OPTIONS] COMMAND [ARGS]...
 
@@ -45,6 +48,9 @@ Commands:
 ```
 
 ## `pyrite beam create`
+
+```{index} ! pyrite beam create
+```
 
 ```text
 Usage: pyrite beam create [OPTIONS] NAME
@@ -103,6 +109,9 @@ Options:
 
 ## `pyrite beam delete`
 
+```{index} ! pyrite beam delete
+```
+
 ```text
 Usage: pyrite beam delete [OPTIONS] NAME
 
@@ -121,6 +130,9 @@ Options:
 
 ## `pyrite beam gdf`
 
+```{index} ! pyrite beam gdf
+```
+
 ```text
 Usage: pyrite beam gdf [OPTIONS] COMMAND [ARGS]...
 
@@ -135,6 +147,9 @@ Commands:
 ```
 
 ## `pyrite beam gdf inspect`
+
+```{index} ! pyrite beam gdf inspect
+```
 
 ```text
 Usage: pyrite beam gdf inspect [OPTIONS] PATH
@@ -158,6 +173,9 @@ Options:
 
 ## `pyrite beam gdf times`
 
+```{index} ! pyrite beam gdf times
+```
+
 ```text
 Usage: pyrite beam gdf times [OPTIONS] PATH
 
@@ -168,6 +186,9 @@ Options:
 ```
 
 ## `pyrite beam list`
+
+```{index} ! pyrite beam list
+```
 
 ```text
 Usage: pyrite beam list [OPTIONS]
@@ -181,6 +202,9 @@ Options:
 ```
 
 ## `pyrite beam rename`
+
+```{index} ! pyrite beam rename
+```
 
 ```text
 Usage: pyrite beam rename [OPTIONS] NAME NEW_NAME
@@ -196,6 +220,9 @@ Options:
 ```
 
 ## `pyrite beam set`
+
+```{index} ! pyrite beam set
+```
 
 ```text
 Usage: pyrite beam set [OPTIONS] NAME
@@ -251,6 +278,9 @@ Options:
 ```
 
 ## `pyrite beam show`
+
+```{index} ! pyrite beam show
+```
 
 ```text
 Usage: pyrite beam show [OPTIONS] NAME
