@@ -493,6 +493,824 @@ B12 is archived as a qualified guarded scorer trial on the tested fixture.
 Production adoption is deferred given the estimated gain below 0.21% for
 warm selection plus correction and the statistics-limited adaptive fixture.
 
+## Final scoring with absorption pruning and photon-block reuse (#1939)
+
+**Keep pruning opt-in.** For 1 MeV electrons incident on 1 mm of W,
+the fastest candidate keeps the scalar monitor unpruned and scores the
+final continuum once. With segments on the GPU, [two configurations](#request-times-with-a-fixed-layout)
+saved 15–17% per total-band request and 27–31% per L-band request.
+A full-spectrum monitor already returns the spectrum. Paying for a
+[second score](#which-part-of-the-request-can-pruning-replace) lost on
+both devices. No measured L-band request reached the target precision.
+These timings cannot establish a gain in time to reliable precision.
+Keep [reproducible math](#does-fast-math-help-on-the-tungsten-grid)
+for this study. Neither GPU could use the fast continuum interpolator.
+
+### Four-way screen
+
+[Engineering screen #1939](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939)
+used main `ab690dd84` and the pinned harness `0479afd32d3d`. Jobs 22271
+(RTX 5080) and 22272 (Radeon 8060S) stored one seed-11 trajectory per
+fixture and device, then ran eight balanced, warmed repetitions of each arm
+on that trajectory. The scored outputs included all final components. A used
+production `auto`, B added public pruning at `1e-8`, C enabled scoped
+continuum setup reuse, and D enabled both. Each arm retained its production
+photon-block policy. An additional unpruned `fp64` score had separate timing
+and dispatch records.
+
+The columns report median paired ratios of warm whole-score wall time,
+before the certificate pass. Values above 1 favor the candidate. The last
+column for each device adds the separately measured certificate wall time
+to the median D time on admitted continuum calls and divides the median A
+time by that sum. A dash denotes continuum refusal.
+
+| Fixture | RTX A/B | A/C | A/D | A/(D + cert.) | Radeon A/B | A/C | A/D | A/(D + cert.) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| W 1 MeV, 2 primaries | 0.400 | 1.037 | 0.782 | 0.280 | 0.600 | 0.998 | 1.348 | 0.361 |
+| W 1 MeV, 128 primaries | 1.970 | 1.000 | 2.479 | 0.688 | 1.524 | 1.000 | 2.407 | 0.635 |
+| W 100 keV, 2 primaries | 0.311 | 0.999 | 0.561 | 0.206 | 0.354 | 1.016 | 0.794 | 0.248 |
+| W 100 keV, 128 primaries | 1.009 | 0.996 | 1.433 | 0.509 | 1.220 | 1.000 | 1.794 | 0.603 |
+| MoSe₂, 2 primaries | 0.299 | 1.002 | 0.635 | 0.209 | 0.381 | 1.011 | 1.096 | 0.279 |
+| MoSe₂, 32 primaries | 1.052 | 0.995 | 1.693 | 0.501 | 1.376 | 1.001 | 2.457 | 0.598 |
+| MoS₂/Si, 2 primaries | 0.244 | 1.004 | 0.525 | 0.171 | 0.246 | 1.006 | 0.709 | 0.184 |
+| MoS₂/Si, 32 primaries | 0.621 | 1.008 | 1.073 | 0.365 | 0.810 | 0.999 | 1.539 | 0.468 |
+| Thin HOPG, 2 primaries | 1.007 | 0.969 | 1.018 | — | 1.008 | 1.013 | 1.000 | — |
+| Thin HOPG, 4,096 primaries | 0.421 | 0.964 | 0.650 | 0.300 | 0.586 | 1.008 | 0.907 | 0.460 |
+| Thin h-BN, 2 primaries | 1.006 | 1.005 | 1.059 | — | 0.993 | 1.002 | 1.002 | — |
+| Thin h-BN, 1,024 primaries | 0.333 | 0.993 | 0.611 | 0.244 | 0.445 | 1.012 | 0.957 | 0.313 |
+
+A/C and B/D matched bitwise, including the grid and selection digests.
+Route, pruning and warning records matched within those pairs. C had zero
+hits throughout this matrix. D reused clipping, row preparation, geometry
+and coverage only on calls that pruning blocked. Small HOPG and h-BN
+refused continuum pruning at the admission cell floor. The larger thin
+controls were admitted and regressed. The 128-primary W 1 MeV case
+discarded 62% of attempted piece-node pairs on each device. In the D
+attribution replay, screening and compaction used about 1.1% of continuum
+wall on RTX and 1.2% on Radeon. Coverage staging dropped from 44 to 6 ms
+on RTX and from 101 to 13 ms on Radeon when reuse was added to pruning.
+The raw records distinguish setup and phase timing, launches, explicit
+instrumentation fences, host peak RSS and device allocator snapshots.
+
+The depth-weighted [#1570 certificate](../../validation/radiation-physics/absorption-pruning-escape-bound.md)
+covered all measured all-FP64 continuum omissions within the stated
+rounding slack. The certified bound and production A-to-D errors passed
+their node allowances. The largest A-to-D relative difference above the
+spectral floor was `1.47e-7`, and the largest integrated absolute difference
+relative to A's yield was `5.12e-10`. Support matched on all continuum
+fixtures. These comparisons hold for the matched histories and axes.
+They measure omission separately from transport sampling, axis quadrature,
+reflection truncation, Fourier reduction and model uncertainty.
+
+The optional two-primary MoSe₂ line request reached the 420 s fixture
+cap on each device. The follow-up h-BN line controls in jobs 22273 and
+22274 kept all 276 line pairs, with bitwise line spectra across arms.
+Whole-score A/B ratios were 1.012 and 0.997, and A/D ratios were 0.990
+and 0.995, for RTX and Radeon respectively. The line route remains
+unresolved on absorbing fixtures. The thin control establishes admission
+and replay behavior at zero omissions.
+
+B is rejected as a general performance route in this screen. C is
+unsupported on the unblocked production continuum workloads measured
+here. D is a bounded follow-up for large absorbing fixtures if a compatible,
+cheaper certificate can be demonstrated. The exact pass cost 1.05–4.02
+times the corresponding production score on admitted calls. The best
+combined ratio after pricing that pass was 0.688. The thick-W attribution
+puts certification cost ahead of external compaction, fused early exit or
+a new tile bound for this route. Exact kinematic
+skipping remains a separate #1888 B8 question. No route advanced to
+complete-request precision or cone-splitting qualification.
+
+The archive under `~/runs/1939/0479afd32d3d/` on the lab cluster holds
+the frozen trajectories, output arrays, ordered pairs, deployed source and
+catalog/table hashes, runtime records, and profile and warning logs.
+All four archives passed checksum verification. The continuum archive
+manifest SHA-256 digests are
+`11d74250c1ac48b8978e51de53cec1827a8015de902c81cf6d3f84a6c731acd5`
+and `6f8fbc6b471a6ed83e8227f682d0c27af43e290c604aa4864cdb7c774753a828`.
+The raw reports' revision field resolved the enclosing lab checkout.
+The deployment stamp, source hashes, and imported module path identify
+the pinned payload. The harness now bounds Git discovery at the deployment.
+
+### Device certificate on frozen tungsten histories
+
+The device pass in `checks/absorption_pruning_certificate_1939.py` accumulates
+an [omission bound](../../validation/radiation-physics/absorption-pruning-escape-bound.md)
+during final continuum scoring. The comparison below charges capture and
+readback. It excludes transport and the independent unpruned monitor.
+
+The original 16 × 16 cells at a transmission threshold of `1e-8` exceeded
+the node budget at six of 3,814 nodes on both devices for 128 primaries.
+At 8 × 8 the historical fixture passed, but two new CUDA tuning realizations
+failed. One still exceeded the budget with exact depths. Lowering the
+threshold to `1e-9` retained more contributions and passed both tuning
+realizations with 8 × 8 cells. The node allowance stayed fixed.
+
+Jobs 23852 and 23853 replayed the original seed-11 trajectories at 1 MeV
+through 1 mm of W with this stricter setting. Each row reports eight paired
+rounds. The ratio divides analog time by certified score time. Overhead
+divides the incremental certificate cost by analog time. Both columns give
+paired medians.
+
+| Device | Primaries | Ratio | Overhead | Certified score wins |
+|---|---:|---:|---:|---:|
+| RTX 5080 | 128 | 2.578 | 2.96% | 8/8 |
+| Radeon 8060S | 128 | 2.360 | 6.22% | 8/8 |
+| RTX 5080 | 2 | 0.506 | 56.73% | 0/8 |
+| Radeon 8060S | 2 | 1.119 | 25.22% | 8/8 |
+
+All four cases passed containment, numerical allowances and bitwise
+retained-score parity. Both small cases exceeded the 25% overhead gate.
+The lab archive `~/runs/1939/6431ba302264/` holds the matched inputs'
+digests, outputs and timings.
+
+### Does the tighter threshold transfer to other targets?
+
+The other ten seed-11 controls first ran at `1e-8` on `64c08089db59`.
+Jobs 26130 (RTX 5080) and 26129 (Radeon 8060S) replayed those inputs
+at `1e-9`, with 8 × 8 cells and the standard 512-node blocks. Neither
+device used the slices fitted to 1 MeV W. **Keep the larger 100 keV W
+and MoSe₂ cases as candidates on both devices.** The MoS₂/Si stack
+passed only on Radeon. Reject this route for the small and thin cases.
+
+Each row compares the final continuum on one frozen transport.
+The five scores are auto (A), full FP64 (F), pruned FP64 with setup
+reuse (N), N plus the certificate (P), and P with reuse of certificate
+inputs (C). A warmup in that order precedes eight rounds, the first
+four cyclic orders each followed by its reverse. The clock includes
+setup, synchronization and certificate readback. The independent
+depth-weighted sum and the numerical audit are outside the clock.
+
+A is the median auto time in ms. The next columns give paired medians
+of $1-t_C/t_A$ (saving), $(t_C-t_N)/t_A$ (cost) and $1-t_C/t_P$
+(cache alone, with wins against P). Passing requires at least 5%
+saving, seven wins against A and at most 25% cost. Every positive
+saving won all eight pairs against A and passed the cost gate. Every
+negative saving lost all eight. Refused cases produced no certificate.
+
+| Target, primaries | RTX A | Saving | Cost | Cache | Radeon A | Saving | Cost | Cache |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| W 100 keV, 2 | 10.6 | −208.36% | 8.19% | 2.22% (4/8) | 12.2 | −62.73% | 28.89% | 6.54% (8/8) |
+| W 100 keV, 128 | 119.8 | 16.24% | 10.07% | 5.81% (4/8) | 201.2 | 31.19% | 4.84% | 2.07% (8/8) |
+| MoSe₂, 2 | 25.3 | −110.53% | 50.69% | 25.41% (6/8) | 34.6 | −16.23% | 29.53% | 5.23% (8/8) |
+| MoSe₂, 32 | 186.7 | 25.78% | 13.23% | 1.83% (4/8) | 309.0 | 44.40% | 9.62% | 3.50% (8/8) |
+| MoS₂/Si, 2 | 39.5 | −195.16% | 58.13% | 7.08% (5/8) | 37.0 | −66.13% | 26.89% | 7.09% (8/8) |
+| MoS₂/Si, 32 | 192.4 | −11.33% | 14.44% | 9.91% (7/8) | 304.9 | 23.96% | 8.12% | 3.64% (8/8) |
+| HOPG, 2 | — | refused | — | — | — | refused | — | — |
+| HOPG, 4,096 | 34.5 | −101.61% | 14.87% | 19.71% (8/8) | 55.1 | −66.67% | 9.41% | 1.12% (8/8) |
+| h-BN, 2 | — | refused | — | — | — | refused | — | — |
+| h-BN, 1,024 | 30.3 | −121.74% | 30.93% | 12.84% (6/8) | 46.1 | −43.14% | 21.90% | 3.36% (8/8) |
+
+N, P and C returned bitwise identical retained scores on admitted inputs.
+The larger stack dropped 56.16% of piece–photon pairs on both devices
+yet the time savings differed in sign. W and MoSe₂ dropped 54.64% and
+65.52% at their larger sizes. The two larger thin targets dropped only
+15.54% and 27.84%. The fraction dropped alone cannot select a fast route.
+
+Every admitted input passed the independent depth check and the
+integrated, edge-window and upper-quintile allowances. The certificate
+consumed at most 3.64% of the node allowance. Differences against auto
+consumed at most 13.76% of the separate empirical allowance. Refused calls returned
+the unpruned FP64 spectrum. This screen does not extend the single-layer
+W reduction proof to other materials or to layered scoring. The QLMC
+archives are in `~/runs/1939/aacb9aacbd39/controls/` and retain the
+earlier 23844/23845 input records.
+
+### Which part of the request can pruning replace?
+
+The distinction is whether a monitor has already scored every photon
+node. On the 1 MeV, 1 mm W fixture, providing that full spectrum and then
+computing a second, certified one increased elapsed time in every measured
+pair. With a fixed history count and **one** final score, pruning reduced
+elapsed time in every pair. The two comparisons used the same eight
+128-primary tuning populations, including both extremes of the W L window.
+Each had a separate warmup. The times below include setup, transport,
+scoring, writing and checked readback of six bands. Each percentage is
+the median of the paired changes from the corresponding production `auto`
+baseline. Positive values indicate more time.
+
+| Device | Full plus certified | Single certified | Single-score medians in seconds (auto / unpruned FP64 / certified FP64) |
+|---|---:|---:|---:|
+| RTX 5080 | +17.76% | −15.74% | 4.113 / 4.509 / 3.451 |
+| Radeon 8060S | +22.82% | −16.81% | 5.603 / 6.215 / 4.633 |
+
+QLMC jobs 24105 and 24106 recorded the two-score route. Jobs 24109 and
+24108 recorded the single-score route with the stricter threshold and
+8 × 8 cells. For each device, the separate term audits (24247 and 24264)
+checked 30,512 unpruned FP64 nodes against the
+[conditional reduction interval](../../validation/radiation-physics/absorption-pruning-escape-bound.md#device-resident-audit-certificate-1939).
+The largest radius used 27.09% of the allowed error. The comparison with
+`auto` used observed differences, reaching 9.11% of its node gate. The
+scripts and outputs are under `~/runs/1939/1df97ed5a3d3/` on QLMC.
+{source}`checks/absorption_pruning_intervals_1939.py` replays the
+`single` and `terms` archives with `--single-fp64` and `--terms`.
+These calibration samples cannot establish coverage or a stopping-time gain.
+
+### Adaptive requests with a scalar monitor
+
+A per-primary BremsLib band integral leaves the final spectrum to be
+scored. The experiment holds the production `auto` monitor fixed and
+changes only the final score. The independent FP64 control checks the
+certificate outside the candidate clock. The candidate pays for the
+conditional interval and any refused certificate triggers an unpruned
+FP64 score on the same prefix, charged in full.
+
+The seed-11 calibration used 2,311,487 segments, split into 2,311,600
+affine escape pieces. After the original screen, 2,612,355,602
+piece–photon pairs remained inside the incident-energy support. The
+eleven-block trial reduced that count by 15.0%, while staging 29.9% more
+rows over the sweep. Simply using 256-node blocks reduced the count by
+8.1% and increased row staging by 60.4%. The sweep cache can also retain
+original piece inputs and element-specific brackets. Each block recomputes
+its own attenuation minimum, mask, histogram and bound.
+
+To reproduce the eleven slices, use QLMC CPU jobs 26084 and 26085 under
+`~/runs/1939/b9c57c904229/census/`. The first extracts the grid, attenuation,
+incident energies and minimum path lengths from the frozen histories. The
+second prices candidate slices of $w\le512$ nodes. Slice boundaries fall
+on multiples of 16, except for the end of the grid at 3,814. If the screen
+keeps $R$ pieces and $U$ pairs from those pieces satisfy $E_\gamma\le T$,
+where $T$ is incident kinetic energy, the trial cost is
+$U+0.07(wR-U)+12R$. These weights penalize out-of-support cells and row
+staging. They are heuristic, in units of one in-support pair. Dynamic
+programming minimizes the sum over eleven contiguous slices. The exclusive
+ends are 512, 1024, 1536, 2048, 2336, 2480, 2608, 2752, 2864, 3312 and 3814.
+
+To check the fit without running transport, set `runs` to a local copy
+of the QLMC archive root `~/runs/1939/` and run
+
+```bash
+pixi run --locked python -m checks.absorption_pruning_layout_1939 \
+  "$runs/b9c57c904229/census/cpu-26084/population.npz" \
+  "$runs/a8d54bf55d57/adaptive/cuda-26092" \
+  "$runs/a8d54bf55d57/adaptive/rocm-26093"
+```
+
+The CPU check sorts the minimum path lengths once. For each distinct
+attenuation minimum, it finds the last retained piece using the same
+rounded depth comparison as the scorer. As the minimum decreases,
+newly retained pieces enter a histogram of incident-energy limits.
+Prefix sums then give $U$ for each of 7,152 allowed slices. Integer
+costs in hundredths of a work unit reproduce the eleven cuts. All
+684 slice counts matched the GPU records across both devices,
+including warmups. The check breaks equal-cost ties by the earliest
+cut. Only the unused nine-slice fit differed from the original search.
+Rounding had separated two layouts with identical work by one unit
+in the last place.
+
+Job 26091 priced two further cuts on the same population. On the fitted
+layout, removing pieces unable to emit even the first photon in their
+slice would reduce staged rows from 10,305,025 to 9,349,960. It leaves
+the in-support count unchanged and saves 1.65% in the work model.
+Taking the minimum attenuation only over photons each piece can emit
+removes 0.041% of in-support pairs and saves a further 0.069% in that
+model. With the original slices the corresponding figures are 0.102%
+and 0.132%. Neither justifies a per-piece search here.
+
+Even testing every photon separately at the same transmission threshold
+would leave 1,982,449,554 in-support pairs, 10.71% fewer than the eleven
+slices. The offline check reproduced the counts with the scorer's rounded
+depth comparison, grouping pieces by their last eligible node. These
+estimates exclude the extra tests and predict no particular wall time.
+
+{source}`checks/absorption_pruning_requests_1939.py` tests both changes
+separately and together on the frozen input. In the layout archive,
+`P` already reuses the scorer setup. `C` also caches certificate inputs,
+`L` changes only the slice ends and `B` combines those changes. All
+four use FP64 with a `1e-9` transmission threshold and 8 × 8 cells.
+After warming up auto, unpruned FP64, P, C, L and B in that order,
+the worker ran PCBL, CLPB, LBCP and BPLC twice.
+An alternative must pass the numerical checks, save at least 5% in
+paired median score time and win at least seven of eight pairs against
+the eight-block certified scorer. Each device freezes its fastest
+qualifying choice before any adaptive runs. The calibration clock
+excludes transport and file I/O.
+
+The adaptive runs use independent ordinary IID streams for the total
+(100 eV–1 MeV) and L (8.21–12.21 keV) windows, with unit weight per
+original primary. The three arms in a triplet share the same stream.
+`A` uses production `auto`, `F` uses unpruned FP64 and `P` uses the
+variant selected on that device.
+Both requests target 5% relative standard error with 128–512 primaries
+and the default decision schedule. The monitor checks one band at a
+time. Its stop rule uses effective sample size, largest history share
+and stability, and bypasses the variance-of-variance guard. Reaching
+this stop does not qualify joint coverage of the six output bands.
+
+In the original runs a GPU transport chunk could fill the cap before
+an early stop triggered a second transport of the realized prefix.
+The timer included both passes, the unchanged scalar monitor, final
+scoring, checked output and six band integrals. The workers hashed
+the transport arrays for verification outside this clock.
+{source}`checks/absorption_pruning_adaptive_1939.py` replays each stop from
+the unpruned per-primary scores and checks arm identity and output.
+All eight measured triplets per window count, including requests that
+exhaust the history budget without meeting the monitor target.
+The same 5% and seven-win timing gate now compares the chosen route
+with production `auto`.
+
+#### What the cache and the eleven slices saved
+
+Both devices chose the combined layout on the 128-primary calibration
+input. The timing gate applied only to the first two rows below. The
+remaining rows come from a separate replay of the initial adaptive
+prefixes, with no further tuning. Each cell gives the median saving
+in eight paired final scores against the eight-block certified scorer.
+Wins count faster scores. The times include setup, scoring,
+certificate readback, the live numerical gate and any fallback.
+Transport, file I/O and offline audits are separate.
+
+| Device and input | Certificate cache only | Eleven slices only | Both | Wins for both |
+|---|---:|---:|---:|---:|
+| RTX 5080, calibration | 1.05% | 2.27% | 6.16% | 7/8 |
+| Radeon 8060S, calibration | 4.76% | 1.18% | 7.93% | 8/8 |
+| RTX 5080, total | 3.11% | 4.79% | 8.49% | 6/8 |
+| RTX 5080, L | 2.42% | 4.02% | 7.42% | 8/8 |
+| Radeon 8060S, total | 5.00% | 1.17% | 8.41% | 8/8 |
+| Radeon 8060S, L | 4.88% | 1.31% | 8.11% | 7/8 |
+
+The one-time CPU jobs took 219 s to extract the population and 6 s
+to price the layouts. Slurm elapsed times include environment setup.
+The six GPU warmup scores took 33.47 s on RTX and 41.54 s on Radeon.
+Including the 32 measured scores, calibration took 61.04 s and
+92.08 s respectively.
+
+In the RTX total replay, the combined layout lost one pair by 86.91%.
+Its aggregate cost was 27.10 s against 26.01 s despite the positive
+paired median. All variants passed the numerical checks. Caching
+preserved spectral bits within each layout.
+On the calibration input, repeated atomic sums varied by less than
+$10^{-15}$ of the peak certificate.
+
+#### Request times with a fixed layout
+
+**Two configurations passed on both offset groups.** Keep the
+single certified final score as an opt-in candidate with segments
+on the GPU, using automatic resources on Radeon or `throughput`
+on RTX. Radeon saved 14.85–15.65% on total and 26.90–27.17% on L,
+winning all 32 pairs. RTX saved 15.90–16.71% on total and 30.75–31.01%
+on L, winning 31 pairs. With default resources on RTX, one warmup
+failed. Neither RTX host window passed initially. Only total passed
+the RTX host repeat.
+
+All runs used seed 19396301. The first group used offsets 0–8 for
+total and 10–18 for L. The second used 30–38 and 40–48. Both kept
+the layout frozen. Jobs from 26118 onward used revised outward
+rounding. Only the first offset per window was a warmup. All eight
+remaining triplets count. Each group had to meet the gate independently.
+
+Radeon's Slurm limit fell to 6,000 MiB before the host repeat. In
+26119 the first auto warmup streamed instead of retaining segments.
+Replaying it in 26120 required 2.94 GB of additional
+host allocation with 2.41 GB available. The runner switched to
+streaming, which cannot supply the retained input for this comparison.
+Disabling the pinned pool, changing the host allocator threshold and
+collecting garbage each left this refusal in place (26121–26123).
+Switching to GPU segments after the host trials in 26120 and 26121
+also led to streaming. A fresh process using GPU segments first in
+26123 retained both warmups. No timed pairs came from these diagnostics.
+
+All runs with GPU segments requested `keep_segments_on_device=True`
+for **all three arms**. With default resources, the workers attempted
+the 30/40 offset group first, then the 0/10 group. The RTX
+`throughput` trials ran in the reverse order.
+Host admission checks still applied. The worker verified the CuPy
+segment-length array after each request and copied arrays for hashing
+outside the timer. These runs do not establish zero-copy execution.
+
+The offset column identifies the warmup. A/F/P gives median request
+times in seconds. Savings and wins compare certified P with auto A.
+Paired savings are the median of $1-t_P/t_A$. Aggregate savings are
+$1-\sum t_P/\sum t_A$ over the same eight pairs. The last column
+uses paired savings for the final score alone.
+
+| Device and job | Segments | Offset | Window | A / F / P (s) | Paired | Wins | Aggregate | Final |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| RTX 26092 | Host | 0 | total | 80.879 / 78.436 / 77.747 | 4.91% | 6/8 | 4.44% | 44.66% |
+| RTX 26092 | Host | 10 | L | 54.978 / 59.490 / 60.203 | 2.48% | 6/8 | −2.80% | 45.37% |
+| RTX 26118 | Host | 30 | total | 47.114 / 47.483 / 37.952 | 13.51% | 7/8 | 15.37% | 45.27% |
+| RTX 26118 | Host | 40 | L | 59.193 / 61.181 / 57.771 | 8.54% | 6/8 | 4.16% | 45.81% |
+| RTX 26125 | GPU | 30 | total | 16.619 / 17.929 / 13.880 | 16.43% | 8/8 | 16.14% | 47.45% |
+| RTX 26125 | GPU | 40 | L | 9.718 / 11.193 / 6.705 | 30.96% | 8/8 | 30.72% | 47.72% |
+| RTX 26139 | GPU, throughput | 0 | total | 16.250 / 17.470 / 13.593 | 16.71% | 8/8 | 16.43% | 48.60% |
+| RTX 26139 | GPU, throughput | 10 | L | 9.649 / 11.131 / 6.648 | 30.75% | 8/8 | 30.80% | 47.87% |
+| RTX 26140 | GPU, throughput | 30 | total | 16.714 / 17.994 / 13.919 | 15.90% | 7/8 | 13.52% | 47.93% |
+| RTX 26140 | GPU, throughput | 40 | L | 9.757 / 11.203 / 6.676 | 31.01% | 8/8 | 30.98% | 48.27% |
+| Radeon 26093 | Host | 0 | total | 27.838 / 30.185 / 23.921 | 12.99% | 8/8 | 13.21% | 41.40% |
+| Radeon 26093 | Host | 10 | L | 18.141 / 20.481 / 13.614 | 24.26% | 8/8 | 24.14% | 41.19% |
+| Radeon 26127 | GPU | 0 | total | 25.896 / 27.900 / 22.040 | 15.65% | 8/8 | 15.12% | 41.12% |
+| Radeon 26127 | GPU | 10 | L | 16.271 / 18.570 / 11.754 | 27.17% | 8/8 | 27.31% | 40.82% |
+| Radeon 26124 | GPU | 30 | total | 26.815 / 29.018 / 22.727 | 14.85% | 8/8 | 14.91% | 41.07% |
+| Radeon 26124 | GPU | 40 | L | 16.314 / 18.788 / 11.877 | 26.90% | 8/8 | 27.19% | 41.24% |
+
+The warmup used AFP. The measured order was APF, PFA, FAP, PAF,
+AFP, FPA, APF, PFA. A preceded P four times and followed it four
+times. For the two configurations that passed both groups, we
+also split each window by that order. The smallest median saving
+among these four-pair subsets was 14.13% for total and 26.48% for L.
+Leaving out one pair at a time gave minima of 14.69% and 26.46%.
+These checks describe sensitivity to order and individual pairs.
+Only the eight-pair comparison determined the decision.
+
+The RTX final score saved 44.66–45.81% on the host runs. That saving
+did not reliably reduce the request time. For L at offset 15, for
+example, transport and monitoring took 31.07 s for A and 63.45 s for P.
+On the second set of inputs, the host worker accumulated 1,135 s of
+system CPU time in 1,243 s of wall time before final scoring over all
+24 measured L requests. With GPU segments, the corresponding totals
+were 6 s and 82 s. These jobs ran separately. Their difference cannot
+isolate a memory-transfer cost.
+
+On RTX with GPU segments and automatic resources, 26125 passed both
+windows. Job 26126 failed the other group's warmup before any
+measured pair. All three arms had the same 8,547,647 segments. F
+and P matched on the characteristic spectrum. A differed at 3,180
+nodes by at most $2.23\times 10^{-16}$ of peak. We retained the
+exact equality check.
+Across 54 comparisons between RTX jobs 26118 and 26125 (including
+warmups), 42 changed from one electron block to two. Only these 42
+changed the characteristic spectrum and the continuum.
+
+Job 26150 replayed the characteristic calculation alone. It stopped
+before saving the two-block output because a live policy held tuples
+where the archive held JSON arrays. Its saved one-block output and
+sampling record matched the original A after excluding clock fields.
+The checker now compares canonical JSON and still rejects a changed
+band edge.
+
+Job 27507 held the same 451 primaries fixed and varied only the
+electron block count for characteristic scoring. One block reproduced
+A bitwise. Two blocks with 4,271,217 and 4,276,430 segments reproduced
+F and P bitwise, including the same 3,180 differences from A.
+Changing the block count alone sufficed to reproduce the discrepancy.
+Job 26126 did not record the characteristic partitions directly.
+The cause of the original allocation decisions remains unknown.
+We still exclude the failed warmup from all timings.
+
+A separate RTX test used `PYRITE_MC_RESOURCE_POLICY=throughput`
+for all three arms with GPU segments. Jobs 26139 and 26140 cleared
+overrides for pool fraction, sharing and release frequency. They
+recorded an 85% device budget fraction and a release interval of 16
+cases. The `balanced` defaults on this device are 70% and 8 cases.
+The earlier workers requested automatic resources without recording
+those resolved values. The policies also differ in their host limits
+and transport budgets. The comparison cannot isolate a single setting.
+
+Each window passed independently in both groups, with 31 wins in 32 pairs.
+The loss occurred at total offset 31. P took 18.48 s against 17.93 s
+for A. Final scoring took 7.14 s against 6.38 s.
+
+Compare 26139 to 26092 and 26140 to 26125 at the same offsets,
+including warmups. The final score went from two electron blocks to
+one in 12 and 42 of the 54 arm executions, respectively. Only these
+executions changed the continuum and characteristic output bits.
+The unpruned monitor went from one block to two at offsets 4, 31, 43
+and 47. Of the 512 original scores, 187 changed at offset 4 and 198
+at offset 31. The other two vectors matched. The largest relative
+change was below $4.51\times10^{-10}$ and relative standard errors
+moved by less than $4.2\times10^{-13}$ in absolute terms. The stops
+were unchanged. Within each new triplet all arms still agreed exactly
+on the monitor and characteristic spectrum.
+
+#### Numerical and sampling checks
+
+Within every completed comparison, all three arms matched on stream,
+transport digest, weights, unpruned primary scores, stopping checks
+and warnings. The two offset groups contain **32 distinct measured
+requests per device**. Repeating a placement or resource test adds
+timing data on those same inputs. The characteristic band is a
+diagnostic. Only the continuum band determines the stop.
+
+| Monitor | Offsets | Retained | Transported | Met scalar stop | Hit cap without passing |
+|---|---|---:|---:|---:|---:|
+| Total | 1–8 | 3,620 | 7,204 | 7 | 1 |
+| Total | 31–38 | 3,710 | 7,806 | 8 | 0 |
+| L | 11–18 | 4,096 | 4,096 | 0 | 8 |
+| L | 41–48 | 4,096 | 4,096 | 0 | 8 |
+
+Counts are per arm and device. At each early stop the runner
+transported the retained prefix a second time. The single total request that
+missed the target ended at 5.10% relative standard error.
+All 16 L requests per device exhausted 512 histories. Each cap miss
+issued a `CxrYieldStatisticsWarning`. L-band relative standard
+errors were 9.11–34.94% and effective sample sizes were 8.1–97.7.
+Every measured variance-of-variance estimate exceeded 0.01, including
+the total requests that stopped with this guard bypassed.
+
+The unpruned monitor records all 512 scores even at an early stop.
+A separate, post-run check used those full vectors at a common budget.
+For each group, divide the sample variance of the eight means by the
+average of their estimated variances, each $s^2/512$. Each stream
+enters once. Results agree to the displayed digits across the tested
+devices and policies.
+
+| Monitor | Offsets | Variance ratio | Range after omitting one stream | Largest single-primary share of centered sum of squares |
+|---|---|---:|---:|---:|
+| Total | 1–8 | 2.167 | 1.330–2.591 | 18.36% |
+| Total | 31–38 | 0.886 | 0.425–1.033 | 19.99% |
+| L | 11–18 | 0.942 | 0.771–1.060 | 94.85% |
+| L | 41–48 | 0.656 | 0.227–0.788 | 93.46% |
+
+The range shows sensitivity to each stream. It has no confidence
+level. In the first L group, one primary accounted for 94.85% of a
+request’s centered sum of squares despite the ratio being close to
+one. Calibration uncertainty remains unresolved. These data cannot
+qualify the stopped estimator or a joint six-band decision.
+
+#### All six unpruned bands at 512 primaries
+
+**None of the 32 engineering streams met a simultaneous width target
+on either device.** This retrospective check uses the complete FP64
+columns, including every primary beyond a scalar stop. It keeps the
+four groups of eight offsets separate. The devices replayed the same
+streams, so together they still provide 32 samples of the estimator.
+
+For a single look at 512 primaries, divide the two-sided Student
+half-width $t_{511,1-0.01/12}\,s/\sqrt{512}$ by 5% of the corresponding
+band scale from job 23870. The Bonferroni allocation uses six bands.
+Even before charging numerical error, all 192 widths per device
+exceeded their allowances. The table also counts failures of the
+guarded variance-of-variance limit (0.25) and the single-primary
+share limit (0.35). The last column gives the range of the four
+variance ratios defined above. Both devices agree to the digits shown.
+
+| Band | Half-width / allowance | VOV failures | Share failures | Variance ratio |
+|---|---:|---:|---:|---:|
+| Total | 2.30–3.45 | 0 | 0 | 0.190–2.167 |
+| Soft | 3.72–25.30 | 20 | 22 | 0.564–1.770 |
+| L | 3.30–27.45 | 18 | 21 | 0.656–1.440 |
+| K | 3.71–6.41 | 0 | 2 | 0.104–1.919 |
+| Hard | 2.33–3.38 | 0 | 0 | 0.201–2.194 |
+| Tail | 3.37–5.61 | 0 | 0 | 0.351–3.675 |
+
+One primary accounted for as much as 95.08% of the soft band's
+centered sum of squares. Omitting one stream at a time gave variance
+ratios from 0.065 to 4.306. With eight means per group, calibration
+remains unresolved. This check uses the scales only as tolerances.
+It has no independent reference mean, excludes the planned sequential
+looks and provides no estimate of coverage.
+
+#### Spectral error on the measured prefixes
+
+In each complete run the [conditional FP64 interval](../../validation/radiation-physics/absorption-pruning-escape-bound.md#device-resident-audit-certificate-1939)
+contained F at all 61,024 measured nodes and 96 band integrals.
+At node $i$ the live radius allowance is
+$10^{-6}\max(P_i,10^{-9}\max P)$. The largest radius used less
+than 6.61% of its allowance. No measured request required fallback.
+The separate empirical gate on $|P_i-A_i|$ allows
+$10^{-6}\max(P_i,10^{-9}\max A)+10^{-12}\max A$. The largest
+difference used less than 9.20% of that allowance.
+
+The table gives the largest absolute difference in a continuum
+band integral divided by the corresponding A or F integral across
+the eight complete runs. The last column counts A integrals outside
+the FP64 interval in each run. The counts agreed across runs.
+Production `auto` uses a different precision path. The conditional
+interval cannot certify that path.
+
+| Band | Energy (keV) | Relative to A | Relative to F | A outside interval |
+|---|---|---:|---:|---:|
+| Total | 0.1–1,000 | $6.58\times 10^{-9}$ | $4.86\times 10^{-12}$ | 16/16 |
+| Soft | 0.1–10 | $4.41\times 10^{-11}$ | $4.41\times 10^{-11}$ | 0/16 |
+| L | 8.21–12.21 | $2.66\times 10^{-10}$ | $2.66\times 10^{-10}$ | 0/16 |
+| K | 67.53–71.53 | $1.40\times 10^{-8}$ | $2.17\times 10^{-16}$ | 16/16 |
+| Hard | 100–800 | $6.59\times 10^{-9}$ | 0 | 16/16 |
+| Tail | 800–1,000 | $8.37\times 10^{-9}$ | 0 | 16/16 |
+
+The direct omission audit used the calibration input, then the first
+request and the request with the largest relative radius in each
+initial window. It matched 13 retained fields and shared constants to
+the uncompressed kernel inputs. Setting just the retained track factors
+to zero isolated the dropped score. Its largest ratio to the certificate
+was below 0.75294. The four adaptive replays per device included two
+RTX cases split across electron batches. Independent host masks matched
+all 6,303 track tiles on RTX and 6,292 on Radeon.
+
+The initial check rounded the upper endpoint outward once
+after evaluating it. Exact comparison of the stored binary64 inputs
+found 2,711 RTX and 2,675 Radeon upper endpoints slightly below the
+padded formula. The largest shortfall was under half a unit in the
+last place. All still covered the formula for the 778-operation limit.
+Using outward rounding at each operation and exact comparisons
+in the dropped-row check preserved every decision. After these runs,
+the general certificate reader also began rejecting duplicate or
+reversed nodes within a block. The timed finalist already checked each
+slice against the exact ordered grid.
+
+#### Primary covariance and the effect of shortening a tile
+
+The five complete jobs with segments on the GPU supplied 80 measured
+triplets from 32 distinct streams. Both devices had identical case
+keys, streams, weights and stopping prefixes. Their transport digests
+differed on every stream, so we checked each device separately.
+For all six continuum bands we replayed the unpruned `auto` and
+FP64 reductions with the original stream, weight and stopping prefix.
+Each row sums a primary and all its descendants. Primaries with zero
+yield still count. The nominal covariance of the mean divides the
+centered sum of products by $n(n-1)$ for $n$ retained primaries.
+It describes these fixed histories. Stopping and reusing the same
+streams preclude treating it as independent coverage evidence.
+
+| Device and repeat | Six bands | Mask check | All 512 before taking prefix |
+|---|---:|---:|---:|
+| RTX 26125 | 26137 | 26143 | — |
+| RTX 26139 | 26238 | — | 26238 |
+| RTX 26140 | 27637 | — | 27637 |
+| Radeon 26127 | 26135 | 26216 | 26572 |
+| Radeon 26124 | 26134 | 26142 | 26577 |
+
+Replaying the original electron partitions reproduced the monitor
+exactly. A separate `auto` reduction on **only** the retained prefix
+changed 8 of 15,522 active scores on Radeon and 4 of 7,806 on RTX
+with default resources. The largest relative change was below
+$4.97\times10^{-11}$. The shorter final tile admitted additional
+photon nodes to the lower-precision attenuation path. For each
+affected prefix, the paired audit verified the retained inputs,
+tile widths and order. Intersecting the new flags with those of the
+original tile recovered every per-piece score digest and primary sum.
+FP64 scores already matched. No stopping decision used a rescore.
+
+The extra Radeon jobs evaluated all six columns on the original
+512 histories, then took each recorded prefix. Every active score
+matched the monitor and every retained FP64 value matched the direct
+rescore. Changing the order on `auto` changed 12 of 93,132 entries
+across eight primaries. Eight were in total and four in K. The largest
+relative difference was below $1.98\times10^{-10}$. The largest absolute
+change in an entry of the nominal covariance, divided by the product
+of the corresponding FP64 standard errors, was below
+$1.34\times10^{-12}$.
+
+For RTX `throughput` we used the original A monitor's electron
+block counts for all six bands and both precisions on the full
+512 histories. The check refuses a recorded count if the current
+memory budget requires more blocks. Job 26915 completed offsets 31
+and 32, then refused 33. With 9,903,857 segments at 1,024 bytes each,
+it lacked 21.3 MiB for a single block.
+
+Job 27637 started a fresh process for each prefix with the same
+resource policy. Its arrays matched both completed offsets bitwise.
+Across 26238 and 27637 the active column matched every monitor score.
+For all 32 requests the FP64 prefix also matched a separate
+retained-only reduction bitwise.
+
+For the second RTX group, all 46,836 retained FP64 entries matched
+between jobs 26137 and 27637. In `auto`, 526 total-band
+entries and one K entry differed. This includes offsets 43 and 47,
+where the active L monitor itself matched. The largest relative
+change was below $7.55\times10^{-10}$. The largest covariance change,
+scaled as on Radeon, was below $2.77\times10^{-11}$. Both the
+population used in the reduction and the resource policy changed,
+so this comparison cannot attribute the differences to either
+factor alone.
+
+{source}`checks/absorption_pruning_families_1939.py` computes the
+unpruned moments using exact rational arithmetic. Integer sums and
+cross products reproduced every reported binary64 mean and
+covariance. The differences between these means and the band
+integrals of the final spectra, divided by the corresponding
+means, were below $6.08\times10^{-11}$ for A and
+$1.5\times10^{-15}$ for F.
+
+The [omission limits](../../validation/radiation-physics/absorption-pruning-escape-bound.md#what-omission-can-change-in-a-fixed-set-of-primary-histories)
+bound how far omission alone can move a nominal standard error or
+covariance entry on these histories. For scale, use
+$s_j=\sqrt{V(F)_{jj}}$ from the unpruned FP64 scores. Across all
+prefixes $C_j/s_j$ was below $1.23\times 10^{-7}$ and $R_{jk}/(s_j s_k)$
+below $2.45\times 10^{-6}$. These are conditional limits on unrounded terms.
+For comparison, the observed
+$|V(A)_{jk}-V(F)_{jk}|/(s_j s_k)$ was below $2.44\times10^{-8}$.
+The final pruned score does not return per-primary yields, so its
+covariance was not measured directly.
+
+#### Reproduction and limits
+
+The request workers used Python 3.13.18, CuPy 14.3.0, NumPy 2.5.5
+and Numba 0.68.1. Package listings in `runtime.txt` matched within
+each device after excluding the editable checkout. `pinned.env` and
+`source.sha256` identify the deployed code. All timings refer to
+those deployments. The later CPU checks replay their records.
+
+QLMC archived the initial runs in `~/runs/1939/a8d54bf55d57/`.
+Directories `adaptive/` (26092, 26093), `terms/` (26097, 26098)
+and `attribution/` (26100, 26101) contain the requests, direct omission
+checks and layout replays. Under `~/runs/1939/aacb9aacbd39/`, `repeat/` holds the
+repeats and admission diagnostics (26118–26127, 26139, 26140).
+`blocking/` and `blocking-check/` hold 26150 and 27507.
+Match each repeat to the original device. With `runs` as above, omit
+`--repeat` for the original requests or add it to check a repeat
+without executing its archived worker.
+
+```bash
+original="$runs/a8d54bf55d57/adaptive/rocm-26093"
+next="$runs/aacb9aacbd39"
+repeat="$next/repeat/rocm-26124"
+pixi run --locked python -m checks.absorption_pruning_adaptive_1939 \
+  "$original" --repeat "$repeat"
+pixi run --locked python -m checks.absorption_pruning_families_1939 \
+  "$original" "$repeat" "$next/families/rocm-26134" \
+  --masks "$next/masks/rocm-26142"
+```
+
+The Radeon example uses the retained-only reductions and
+their separate mask checks. For RTX `throughput`, pass `aligned/cuda-26238`
+or `isolated/cuda-27637` as the last directory and omit `--masks`.
+For the [fixed-budget check](#all-six-unpruned-bands-at-512-primaries),
+pair RTX repeats 26139 and 26140 with those two directories respectively.
+Pair Radeon 26127 with `uncut/rocm-26572` and 26124 with `uncut/rocm-26577`.
+For example, with the same shell variables as above, run
+
+```bash
+pixi run --locked python -m checks.absorption_pruning_families_1939 \
+  "$original" "$repeat" "$next/uncut/rocm-26577" \
+  --fixed-budget-scales "$runs/1df97ed5a3d3/analysis-24106-d4fabff81/scales.json"
+```
+
+The verified CPU readback and reports are in
+`$next/analysis-f8cc80d97e48/`. The SHA-256 of its `SHA256SUMS` is
+`21d8477d30f19e662cbbf8de4ef03a886873a9511d65d789f857b1a3740663bc`.
+The included `README.md` and `job-paths.tsv` map the 36 input
+archives into `scratch/1939/`. From the repository root at
+`f8cc80d97e48`, run
+`pixi run --locked python -m scratch.1939.readback`. This includes
+the failed warmup, material controls, fixed-budget ratios, integer
+covariance checks and placement comparisons.
+
+The original request workers peaked at 7.13 GiB host RSS on RTX and
+3.92 GiB on Radeon. The RTX host repeat reached 9.60 GiB. With
+segments on the GPU, peak host RSS was 1.53 GiB on RTX and 1.68 GiB on Radeon.
+The largest sampled post-request device pools were 11.35 GiB on
+RTX and 16.73 GiB on Radeon.
+The Radeon request workers reported one leaked `SharedSignalPool`
+signal on teardown. The family replays reported one or two and the
+separate streaming probes up to 43. These warnings remain in the archives.
+
+These comparisons measure the cost of one scalar-monitor request.
+Joint coverage, fixed-budget variance calibration and time to reliable
+precision remain unresolved. We reject the second score for full-spectrum
+monitors. The certificate excludes cone splitting. No production
+default changed.
+
+### Does fast math help on the tungsten grid?
+
+**Use `math="reproducible"` for these measurements.** Switching to
+`math="fast"` changed paired median final-score time by at most 0.54%.
+The [fast CuPy continuum scorer](gpu-algorithms.md#fast-continuum-scoring)
+can interpolate an unpruned final spectrum with `auto` fusion. The
+scalar monitor, explicit FP64 control and certified pruned score
+keep their usual calculations. Each mode has a distinct
+[case identity](math-mode.md#identity-and-provenance).
+
+The 3,814-node axis spans energies with very different spacings.
+The largest step is 12,447.68 times the smallest, well above the
+1.1 limit. The same check excludes all ten [control inputs](#does-the-tighter-threshold-transfer-to-other-targets).
+Their ratios span 977.21 (HOPG) to 25,899.09 (MoS₂/Si). The stack
+also has multiple absorbers.
+
+Relaxing the spacing check alone would still leave **2,796 nodes**
+adjacent to electron cutoffs. The planner requires fewer than 1,907
+direct nodes. To see what drives the cost, append `--fast-grid` to
+the [layout replay](#adaptive-requests-with-a-scalar-monitor).
+On both archived W spectra the regular and opacity samples raised
+the initial count to 2,946. Applying the refinement rule to the
+archived auto values selected 865 more. Those 3,811 nodes account
+for 7,984,509,102 of 7,991,442,376 supported pairs (99.91%).
+This is a work count conditional on the archived values. The live
+planner declined interpolation and evaluated the full grid.
+
+#### Frozen scores
+
+QLMC jobs 28054 and 28055 reused the seed-11 W transport with
+128 primaries. The archive root is `~/runs/1939/1e29f402122f/fast/`.
+Each job contains the driver `frozen.py` (SHA-256 prefix
+`a9e5c065b0d0`), ordered scores, input hashes and launch records.
+A is production `auto`, F is unpruned FP64 and B
+uses the eleven fitted slices with both caches and the live
+certificate. Each route and mode warmed separately. Eight paired
+rounds balanced which mode ran first. The timing gate required
+at least 5% median saving and seven wins out of eight. The table
+shows median wall seconds and the median of the paired savings
+$1-t_{\mathrm{fast}}/t_{\mathrm{reproducible}}$.
+
+| Device | Route | Reproducible (s) | Fast (s) | Saving | Fast wins |
+|---|---|---:|---:|---:|---:|
+| RTX 5080 | A | 1.501 | 1.506 | −0.17% | 2/8 |
+| RTX 5080 | F | 1.848 | 1.849 | 0.09% | 5/8 |
+| RTX 5080 | B | 0.841 | 0.844 | −0.12% | 4/8 |
+| Radeon 8060S | A | 2.541 | 2.544 | −0.20% | 3/8 |
+| Radeon 8060S | F | 3.111 | 3.107 | 0.01% | 4/8 |
+| Radeon 8060S | B | 1.520 | 1.528 | −0.53% | 2/8 |
+
+In reproducible mode, B saved 44.16% on RTX and 40.15% on Radeon
+against A, winning all eight pairs on each device. These times
+exclude transport and file I/O. Each route's spectra matched bitwise
+across modes and against jobs 26092 and 26093 on the same device.
+The separate atomic omission sums varied by less than
+$7.36\times10^{-16}$ of their peak. All conditional intervals
+contained F, including the six bands. The maximum radius consumed
+4.45% of its allowance and the largest observed gap from A used
+8.54% of its gate. Neither mode required fallback. Radeon reported
+one leaked `SharedSignalPool` signal on exit.
+
 ## Earlier continuum screens (#1888)
 
 | Arm | Measured disposition |
@@ -501,7 +1319,7 @@ warm selection plus correction and the statistics-limited adaptive fixture.
 | B5, cheaper deep escape evaluation | Rejected. The large-depth cutoff measured 0.990–1.011× on CUDA and 0.979–0.998× on ROCm. The small-depth polynomial measured 0.950× on CUDA and 1.025× on ROCm on thick W. Both passed the numerical gates. [B5 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1913). |
 | B6, width-two photon grouping | Rejected. The carried bracket hint recovered about 1% within the two-photon route. The hinted route scored at 0.998× on CUDA and 0.993× on ROCm against production, with exact support and bitwise same-route replay. [B6 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1914). |
 | B7, prefix-sum band integration | Deferred. The production band score has row-dependent escape and may have row-dependent dielectric suppression. The angle-integrated source also uses row-specific quadrature nodes. [B7 source audit](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1888). |
-| B11, generic photon-block reuse | Unsupported on the measured production calls. They were unblocked and returned zero cache hits. The combined pruning and reuse arm stays conditional on a cheaper compatible certificate. Ordered reflection reuse shipped separately. [B11 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939). |
+| B11, generic photon-block reuse | The unblocked production calls had zero cache hits. Pruning introduced blocks that could share setup. The [device certificate](#device-certificate-on-frozen-tungsten-histories) priced this combination on thick W. Ordered reflection reuse shipped separately. [B11 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939). |
 
 ## Mixed dielectric and compound preparation (#1888)
 
