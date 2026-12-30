@@ -7,8 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      macos:
+        description: Also run native wheel and parity checks on macOS arm64
+        type: boolean
+        default: false
       qualify_cxr:
-        description: Measure and compare the full Cu 30 keV case on both runners
+        description: Measure and compare the full Cu 30 keV case on each selected runner
         type: boolean
         default: false
 
@@ -27,13 +31,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            arch: x86_64
-            environment: default
-          - os: macos-15
-            arch: arm64
-            environment: py314
+        # Select runners before queueing. Waiting for a Mac can outlast the job timeout.
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos &&
+            '[{"os":"ubuntu-latest","arch":"x86_64","environment":"default"},
+              {"os":"macos-15","arch":"arm64","environment":"py314"}]' ||
+            '[{"os":"ubuntu-latest","arch":"x86_64","environment":"default"}]') }}
     defaults:
       run:
         shell: bash

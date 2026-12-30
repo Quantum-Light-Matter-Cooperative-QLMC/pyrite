@@ -73,6 +73,7 @@ how solver selection and version enter checkpoint identity and provenance,
 and which checkpoints can be resumed or reused across solvers. This slice
 uses no production selector or identity marker.
 
-The existing Ferrite workflow runs locked Rust tests and requires the
-installed extension for the differential cases on Linux x86-64 and
-macOS arm64. Its no-wheel step exercises the current production fixture.
+The Ferrite workflow runs locked Rust tests and requires the installed
+extension for the differential cases on Linux x86-64. A manual dispatch
+with `macos=true` adds macOS arm64. The no-wheel step exercises the
+current production fixture on each selected platform.

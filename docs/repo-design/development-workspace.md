@@ -268,6 +268,13 @@ primary suites join the data shard. The local composite actions under
 `.github/actions/` own locked setup, compatibility probes and pinned-data
 cache provisioning.
 
+The separate Ferrite workflow builds the native wheel and runs parity checks
+on Linux x86-64 for pull requests and pushes to `main`. To add macOS arm64,
+select **macos** under **Run workflow** or run
+`gh workflow run ferrite.yml --ref BRANCH -f macos=true`. Add
+`-f qualify_cxr=true` to measure the full Cu case on each selected runner.
+The [release workflow](releasing.md) selects wheel platforms separately.
+
 ### Interpreter compatibility
 
 `python-compat` and `kernel-smoke` overlap the primary domains. Their exact
