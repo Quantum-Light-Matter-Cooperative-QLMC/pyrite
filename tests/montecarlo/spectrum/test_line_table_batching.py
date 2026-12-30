@@ -11,7 +11,7 @@ Validation: line-reflection-coupling-tables
 import numpy as np
 import pytest
 
-from pyrite._backend import BackendResourceError
+from pyrite._backend import BackendResourceError, _to_cpu
 from pyrite.montecarlo import mc_cxr_spectrum
 from pyrite.montecarlo.spectrum.cxr import _kernels, _line_tables, _setup
 
@@ -51,12 +51,9 @@ def test_batched_tables_equal_single_call(monkeypatch):
     got = _kernels._reflection_tables(CRYSTAL, HKLS, grid, 0.48, True)
     for a, b in zip(got, want, strict=True):
         assert a.dtype == b.dtype and a.shape == (len(HKLS), grid.size)
-        np.testing.assert_array_equal(a, b)
+        np.testing.assert_array_equal(_to_cpu(a), _to_cpu(b))
 
 
-@pytest.mark.skipif(
-    _line_tables.xp is not np, reason="only the NumPy gather accepts strided tables"
-)
 @pytest.mark.parametrize("one_batch", [True, False])
 def test_static_potential_uses_one_value_per_reflection(monkeypatch, one_batch):
     # Include one energy outside the anomalous dispersion table.
@@ -71,14 +68,37 @@ def test_static_potential_uses_one_value_per_reflection(monkeypatch, one_batch):
     compact = _kernels._reflection_tables("gaas", HKLS, grid, 0.48, True)
     for i, (actual, expected) in enumerate(zip(compact, dense, strict=True)):
         assert expected.flags.c_contiguous
-        np.testing.assert_array_equal(actual, expected, strict=True)
-        np.testing.assert_array_equal(np.signbit(actual), np.signbit(expected))
+        a, b = _to_cpu(actual), _to_cpu(expected)
+        np.testing.assert_array_equal(a, b, strict=True)
+        np.testing.assert_array_equal(np.signbit(a), np.signbit(b))
         if i >= 2:
             assert actual.strides == (actual.itemsize, 0)
-            assert not actual.flags.writeable
+            if _line_tables.xp is np:
+                assert not actual.flags.writeable
             assert actual.base.nbytes == len(HKLS) * actual.itemsize
         else:
             assert actual.flags.c_contiguous
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_coherent_prologue_packs_only_static_columns(n):
+    from pyrite.montecarlo.spectrum.cxr import _batched
+
+    xp = _batched.xp
+    values = xp.arange(n, dtype=xp.float32)[:, None]
+    re = xp.broadcast_to(values, (n, 51))
+    im = xp.broadcast_to(-values, re.shape)
+    packed = _batched._prologue_potentials(re, im)
+    for table, column in zip(packed, (re, im), strict=True):
+        assert table.shape == (n,) and table.flags.c_contiguous
+        assert _to_cpu(table).tobytes() == _to_cpu(column[:, 0]).tobytes()
+
+    # A varying component requires both raw pointers to use the full stride.
+    varying = im + xp.arange(51, dtype=xp.float32)
+    dense = _batched._prologue_potentials(re, varying)
+    for table, source in zip(dense, (re, varying), strict=True):
+        assert table.shape == (n * 51,) and table.flags.c_contiguous
+        assert _to_cpu(table).tobytes() == _to_cpu(source).tobytes()
 
 
 def test_batched_spectrum_equals_unbatched(monkeypatch):
@@ -97,14 +117,18 @@ def test_batched_spectrum_equals_unbatched(monkeypatch):
     np.testing.assert_array_equal(batched, unbatched)
 
 
-def test_line_table_bytes_counts_outputs_and_one_batch():
+def test_line_table_bytes_counts_outputs_and_one_batch(monkeypatch):
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
     n_tab = 69_331
     batch = _line_tables.TABLE_BATCH_BYTES // (6 * 8 * n_tab)
     assert _line_tables.line_table_bytes(5408, n_tab, 4) == (
-        4 * 5408 * n_tab * 4 + 6 * 8 * batch * n_tab
+        2 * 5408 * (n_tab + 1) * 4 + 6 * 8 * batch * n_tab
     )
     # A list smaller than one batch charges only its own rows.
-    assert _line_tables.line_table_bytes(2, 100, 8) == 4 * 2 * 100 * 8 + 6 * 8 * 2 * 100
+    assert _line_tables.line_table_bytes(2, 100, 8) == 2 * 2 * 101 * 8 + 6 * 8 * 2 * 100
+    packed = 4 * 2 * 100 * 8 + 6 * 8 * 2 * 100
+    monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
+    assert _line_tables.line_table_bytes(2, 100, 8) == packed
 
 
 def test_admission_refuses_tables_over_device_budget(monkeypatch):
@@ -119,6 +143,20 @@ def test_admission_refuses_tables_over_device_budget(monkeypatch):
     _setup._admit_line_tables(5408, 69_331)  # host runs are not device-admitted
 
 
+def test_quickstart_fits_small_card_only_with_broadcast_potentials(monkeypatch):
+    """The FP32 quickstart fits the measured T400 budget with compact U."""
+    from pyrite.montecarlo.runner import _RESOURCE_POLICY
+
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
+    monkeypatch.setattr(_setup, "REAL", np.float32)
+    monkeypatch.setattr(_RESOURCE_POLICY, "gpu", True)
+    monkeypatch.setattr(_RESOURCE_POLICY, "device_budget_bytes", 702_152_704)
+    _setup._admit_line_tables(8192, 6358)
+    monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
+    with pytest.raises(BackendResourceError, match="8192 reflections"):
+        _setup._admit_line_tables(8192, 6358)
+
+
 @pytest.mark.parametrize(("crystal", "henke"), [("silicon", True), ("mos2", True), ("gaas", False)])
 def test_coupling_table_rows_match_single_reflection_calls(crystal, henke):
     """Whole-table fill (#1200): every row is bit-identical to its own one-row call.
@@ -131,6 +169,10 @@ def test_coupling_table_rows_match_single_reflection_calls(crystal, henke):
     hkls = [(1, 1, 1), (-1, -1, -1), (2, 2, 0), (0, 0, 4), (3, 1, 1), (4, 4, 4), (1, 0, 3)]
     energy = np.geomspace(800.0, 30000.0, 97)
     batch = emission_coupling_tables(crystal, hkls, energy, 0.45, henke)
+    compact = emission_coupling_tables(crystal, hkls, energy, 0.45, henke, static_columns=True)
+    for i, (cols, dense) in enumerate(zip(compact, batch, strict=True)):
+        assert cols.shape == (len(hkls), energy.size if i < 2 else 1)
+        assert np.broadcast_to(cols, dense.shape).tobytes() == dense.tobytes()
     for i, hkl in enumerate(hkls):
         single = emission_coupling_tables(crystal, [hkl], energy, 0.45, henke)
         for whole, row in zip(batch, single, strict=True):

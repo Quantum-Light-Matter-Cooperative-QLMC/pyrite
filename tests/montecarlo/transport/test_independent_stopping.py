@@ -44,39 +44,56 @@ def _policy(**kw):
 
 
 @pytest.mark.parametrize(
+    "core,backend", [("per-electron", "cpu"), ("cuda", "cuda"), ("cuda", "rocm")]
+)
+@pytest.mark.parametrize(
     "changes, expected",
     [
         ({}, 267),  # brem can freeze before the line population stops
         ({"brem_max_histories": 225}, 225),
         ({"min_effective_histories": 290}, 294),
-        ({"pilot_histories": 300}, 1024),
+        ({"pilot_histories": 300}, None),
     ],
 )
-def test_retained_first_chunk_uses_only_possible_decisions(monkeypatch, changes, expected):
-    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cpu"))
+def test_retained_first_chunk_uses_only_possible_decisions(
+    monkeypatch, core, backend, changes, expected
+):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name=backend))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float64 if backend == "cpu" else np.float32)
     defaults = dict(
         min_histories=100,
-        max_histories=2000,
+        max_histories=20_000,
         brem_min_histories=200,
         brem_max_histories=1500,
         stability_checks=3,
     )
     settings = _policy(**(defaults | changes))
-    plan = AdaptiveChunkPlan.for_case("per-electron", {}, settings, block_limit=None, retained=True)
+    case = dict(composition=[("C", 0.11)], bremsstrahlung_model="bremslib")
+    plan = AdaptiveChunkPlan.for_case(core, case, settings, block_limit=None, retained=True)
     limit = settings.max_histories
-    stop = plan.next_stop(0, settings.min_histories, limit)
-    assert stop == expected
+    full = plan.next_stop(0, settings.min_histories, limit)
+    stop = plan.device_stop(0, full, None)
+    assert stop == (min(plan.floor, limit) if expected is None else expected)
     plan.observe(0, stop, {})
     # Neither later blocks nor a fresh pass over a realized energy range
     # should reuse the speculative first limit.
     assert plan.next_stop(stop, stop + 1, limit) == min(stop + plan.floor, limit)
-    assert plan.next_stop(0, settings.min_histories, limit) == plan.floor
+    assert plan.next_stop(0, settings.min_histories, limit) == min(plan.floor, limit)
 
 
+@pytest.mark.parametrize(
+    "core,backend", [("per-electron", "cpu"), ("cuda", "cuda"), ("cuda", "rocm")]
+)
 @pytest.mark.parametrize("converges", [True, False])
-def test_first_block_avoids_replay_without_changing_the_shared_stop(monkeypatch, converges):
-    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name="cpu"))
-    settings = Precision(target_rse=0.1, min_histories=100, max_histories=512)
+def test_first_block_avoids_replay_without_changing_the_shared_stop(
+    monkeypatch, core, backend, converges
+):
+    monkeypatch.setattr(stream_sizing, "BACKEND", SimpleNamespace(name=backend))
+    monkeypatch.setattr(stream_sizing, "REAL", np.float64 if backend == "cpu" else np.float32)
+    observable = "cxr" if core == "per-electron" else "brem"
+    settings = Precision(
+        target_rse=0.1, min_histories=100, max_histories=512, observables=(observable,)
+    )
     values = np.full(settings.max_histories, float(converges))
 
     def run(plan):
@@ -93,20 +110,131 @@ def test_first_block_avoids_replay_without_changing_the_shared_stop(monkeypatch,
                 "vacuum_elec_id": np.empty(0, dtype=int),
             }
 
-        monitor = StoppingMonitor(settings, lambda a, b, _: {"cxr": values[a:b]})
+        monitor = StoppingMonitor(settings, lambda a, b, _: {observable: values[a:b]})
         result = transport_monitored_blocks(
             simulate, plan, monitor, settings.max_histories, seed=366, bunch={}
         )
         np.testing.assert_array_equal(result["electron_id"], np.arange(result["Ne"]))
         return spans, without_wall_clock(monitor.record())
 
-    old, reference = run(AdaptiveChunkPlan.for_core("per-electron"))
+    old, reference = run(AdaptiveChunkPlan.for_core(core))
+    case = dict(composition=[("C", 0.11)], bremsstrahlung_model="bremslib")
     new, record = run(
-        AdaptiveChunkPlan.for_case("per-electron", {}, settings, block_limit=None, retained=True)
+        AdaptiveChunkPlan.for_case(core, case, settings, block_limit=None, retained=True)
     )
     assert record == reference
     assert old == ([(0, 512), (0, 134)] if converges else [(0, 512)])
-    assert new == ([(0, 134)] if converges else [(0, 134), (134, 512)])
+    retry = (0, 512) if core == "cuda" else (134, 512)
+    assert new == ([(0, 134)] if converges else [(0, 134), retry])
+
+
+@pytest.mark.parametrize("dense,converges", [(False, False), (True, False), (True, True)])
+def test_gpu_restart_preserves_the_full_line_reduction_on_a_miss(dense, converges):
+    settings = _policy(min_histories=100, max_histories=500, target_rse=0.001)
+    rows = 800 if dense else 1
+
+    def run(shorten):
+        launches = []
+
+        def simulate(start, stop):
+            launches.append((start, stop))
+            n = stop - start
+            return dict(
+                Ne=n,
+                electron_id=np.repeat(np.arange(n), rows),
+                initial_r_ang=np.zeros((n, 3)),
+                initial_E_keV=np.ones(n),
+                vacuum_elec_id=np.empty(0, dtype=int),
+            )
+
+        def measure(start, stop, _):
+            # Deliberately sensitive to regrouping, like a history that
+            # straddles two different reduction units on the next launch.
+            lines = np.ones(stop - start) if converges else np.arange(stop - start) % 47
+            return dict(cxr=lines, brem=np.ones(stop - start))
+
+        plan = AdaptiveChunkPlan(300)
+        if shorten:
+            plan.device_first = 40
+            plan.after_brem = 160
+        monitor = IndependentStoppingMonitor(settings, measure)
+        result = transport_monitored_blocks(simulate, plan, monitor, 500, seed=11, bunch={})
+        np.testing.assert_array_equal(
+            result["electron_id"], np.repeat(np.arange(result["Ne"]), rows)
+        )
+        return launches, without_wall_clock(monitor.record())
+
+    original, baseline = run(False)
+    launches, record = run(True)
+    assert record == baseline
+    assert launches[0] == (0, 40)
+    assert ((40, 160) in launches) == dense
+    if converges:
+        assert (40, 340) not in launches
+    else:
+        assert launches[1 + int(dense) :] == original[2:]
+
+
+@pytest.mark.parametrize("tiles", [[], [False], [True, True], [True]])
+@pytest.mark.parametrize("freezes", [True, False])
+def test_fp64_prefix_measurement_commits_only_a_verified_freeze(monkeypatch, tiles, freezes):
+    from contextlib import nullcontext
+
+    from pyrite.montecarlo.runner import block_transport
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
+
+    monkeypatch.setattr(fused, "observe_band_prefix", lambda _: nullcontext(tiles))
+    monkeypatch.setattr(fused, "_ROW_TILE", 1024)
+    monkeypatch.setattr(block_transport, "_primary_prefix", lambda block, n, **kw: dict(Ne=n))
+    monkeypatch.setattr(
+        block_transport, "BACKEND", SimpleNamespace(name="cpu", is_array=lambda a: True)
+    )
+    settings = _policy(min_histories=60, max_histories=4096, brem_max_histories=3000)
+
+    def run(first):
+        starts, measurements = [], []
+
+        def simulate(start, stop):
+            if start == 0:
+                starts.append(stop)
+            n = stop - start
+            return dict(
+                Ne=n,
+                electron_id=np.arange(n),
+                initial_r_ang=np.zeros((n, 3)),
+                initial_E_keV=np.ones(n),
+                vacuum_elec_id=np.empty(0, dtype=int),
+            )
+
+        def measure(start, stop, block):
+            assert block["Ne"] == stop - start
+            if start == 0:
+                measurements.append(stop)
+            return dict(cxr=np.ones(stop - start), brem=np.full(stop - start, float(freezes)))
+
+        plan = AdaptiveChunkPlan.for_core("cuda")
+        plan.probe_freeze = first
+        monitor = IndependentStoppingMonitor(settings, measure)
+        result = transport_monitored_blocks(
+            simulate,
+            plan,
+            monitor,
+            settings.max_histories,
+            seed=11,
+            bunch={},
+            deferred_photons=True,
+        )
+        np.testing.assert_array_equal(result["electron_id"], np.arange(result["Ne"]))
+        assert plan.probe_freeze is None
+        return starts, measurements, without_wall_clock(monitor.record())
+
+    full, baseline, expected = run(None)
+    launched, measured, actual = run(40)
+    assert actual == expected
+    assert launched == full
+    assert baseline == [4096, 4096]
+    assert measured[:2] == [1024, 1024]  # CXR and the independent continuum
+    assert measured[2:] == ([] if freezes and tiles == [True] else baseline)
 
 
 def test_brem_freezes_and_line_is_rechecked_until_brem_finishes():

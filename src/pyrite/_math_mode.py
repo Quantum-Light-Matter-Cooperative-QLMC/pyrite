@@ -8,8 +8,8 @@
     it is pinned. Identity pins, physics baselines and validation evidence use it.
 ``"fast"``
     Adopted kernels may use fast-math flags, approximate transcendentals
-    and FMA contraction. Eligible final CPU spectra may interpolate smooth
-    intervals and average unresolved wings. Results can vary across hosts,
+    and FMA contraction. Eligible final spectra may interpolate smooth
+    intervals. CPU scoring may also average unresolved wings. Results can vary across hosts,
     instruction sets, GPU models or library versions. Monte Carlo outputs
     must stay statistically equivalent to ``"reproducible"``.
 
@@ -43,10 +43,10 @@ MATH_MODES: tuple[MathMode, ...] = ("fast", "reproducible")
 #: ``fast`` kernel and the #1468 validation passes (the default flip).
 DEFAULT_MATH_MODE: MathMode = "reproducible"
 #: Generation of the kernels ``fast`` swaps in. Includes the node-window
-#: reducer and the final CPU line and continuum approximations. Joins the
+#: reducer and final CPU and CuPy spectrum approximations. Joins the
 #: dataset identity and content key of ``fast`` cases only. Bump whenever a
 #: ``fast`` variant's output changes.
-MATH_FAST_MODEL = "cpu-final-spectrum-v2"
+MATH_FAST_MODEL = "cpu-gpu-final-spectrum-v5"
 #: Environment override, below an explicit value and above the config store.
 MATH_ENV = "PYRITE_MATH"
 #: ``pyrite config`` key.

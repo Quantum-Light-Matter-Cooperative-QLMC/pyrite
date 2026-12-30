@@ -185,6 +185,8 @@ def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
     With ``n_electrons`` in the audit, ``electron`` (each line's emitting
     electron id) also sums the line mass per electron into ``electron_mass``,
     the sample the runner's line-yield standard error is taken over (#201).
+    Only the stopping monitor requests ``_electron_only``. Other ``mass_only``
+    callers still require totals and tails even when they skip the spectrum.
 
     With ``extension_stops_eV`` in the audit, the upper bound is also summed at
     each of those candidate stops into ``mass_above_extension`` (#1243).
@@ -234,6 +236,8 @@ def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
         if per_electron.size != int(n_electrons):
             raise ValueError(f"line electron id outside the {n_electrons} line electrons")
         audit["electron_mass"] = audit.get("electron_mass", 0.0) + per_electron
+    if audit.get("_electron_only"):
+        return
     above, below, extra = _edge_tail_sums(
         E_r, a_width, mass, audit["start_eV"], audit["stop_eV"], audit.get("extension_stops_eV")
     )
@@ -1084,7 +1088,9 @@ def _reflection_tables(crystal, hkl_list, E_tab, B_ang2, use_henke):
     Validation: line-reflection-coupling-tables, line-energy-dispersion
     """
     return fill_tables_in_batches(
-        lambda batch: emission_coupling_tables(crystal, batch, E_tab, B_ang2, use_henke, xp=xp),
+        lambda batch, compact: emission_coupling_tables(
+            crystal, batch, E_tab, B_ang2, use_henke, xp=xp, static_columns=compact
+        ),
         hkl_list,
         int(np.size(E_tab)),
     )

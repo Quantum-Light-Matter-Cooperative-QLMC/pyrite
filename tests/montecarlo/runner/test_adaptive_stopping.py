@@ -1039,6 +1039,7 @@ def test_measure_skips_the_grid_reduction_with_identical_line_masses(monkeypatch
         )
     skipped = case_measure(case, settings)(0, 40, tp["segs"])["cxr"]
     assert seen and all(a["mass_only"] for a in seen)
+    assert all("electron_mass" in a and "line_mass" not in a for a in seen)
     for module in (_batched, _per_hkl_reduce):
         monkeypatch.setattr(
             module, "_audit_skips_reduction", lambda a: a is not None and "collect" in a

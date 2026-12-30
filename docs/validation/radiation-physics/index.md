@@ -43,8 +43,10 @@ photon-reflection-isolation
 photon-isolated-joint-field
 strain-quasi-static-ensemble
 cxr-fiber-line-grid
+gpu-line-interpolation
 node-support-window-tail
 bremslib-angular-model
+gpu-continuum-interpolation
 bremslib-coupled-expected-spectrum
 bremslib-radiative-event-spectrum
 bremslib-radiative-partition

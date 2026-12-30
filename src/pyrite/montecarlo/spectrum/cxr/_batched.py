@@ -17,7 +17,7 @@ from ...._native_cpu import load_cxr_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from ...progress_spans import share, steps
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
-from . import _fused, _pair_mask, _policy
+from . import _fast_device, _fused, _pair_mask, _policy
 from ._attribution import record_cxr_attribution
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
 from ._batched_finalize import _pack_coherent_rows
@@ -110,6 +110,7 @@ class _BatchedTables:
     L_esc_full: Any
     # Exact per-layer mu tables of a layered or grooved incoherent request.
     escape_mu: Any = None
+    fast_plan: _fast_device.Plan | None = None
 
 
 @dataclass
@@ -154,10 +155,13 @@ class _CxrBatch:
     the batched route's incoherent step be its own function.
     """
 
-    def __init__(self, spec, E_grid, bin_edges=None, bin_inv_width=None, node_tail=None):
+    def __init__(
+        self, spec, E_grid, bin_edges=None, bin_inv_width=None, node_tail=None, *, fast_plan=None
+    ):
         self.spec = spec
         self.E_grid = E_grid
         self.node_tail = node_tail
+        self.fast_plan = fast_plan
         # Set only under bin-mean quadrature, which swaps the node-sampling
         # kernel for its closed-form bin-mean counterpart.
         self.bin_edges = bin_edges
@@ -222,14 +226,10 @@ class _CxrBatch:
                 fourier_axis=self.fourier_axis,
             )
         else:
-            run_reduction_kernel(
-                E_r_batch,
-                aw_batch,
-                w_batch,
-                self.E_grid,
-                out=self.spec,
-                config=replace(DEFAULT_SPECTRUM_KERNEL_CONFIG, **spectrum_launch_overrides()),
-            )
+            config = replace(DEFAULT_SPECTRUM_KERNEL_CONFIG, **spectrum_launch_overrides())
+            args = E_r_batch, aw_batch, w_batch, self.E_grid
+            if not _fast_device.try_accumulate(self.fast_plan, *args, self.spec, config=config):
+                run_reduction_kernel(*args, out=self.spec, config=config)
 
         _nsys_pop()
 
@@ -438,6 +438,7 @@ def _batched_tables(st):
         wm_rows=wm_rows,
         L_esc_full=L_esc_full,
         escape_mu=escape_mu_tables(req, st.abs_comp),
+        fast_plan=_fast_device.plan_for(st, xp),
     )
 
 
@@ -787,6 +788,27 @@ def _line_amplitudes(st, bt, blk, with_components):
     return _incoherent_amplitudes(st, bt, blk, with_components, _polarization_terms)
 
 
+def _reduce_dense_lines(st, plan, centres, slopes, targets):
+    """Score unwindowed rows. Share one matrix across all requested components."""
+    grid = st.E_grid
+    if plan is not None and len(targets) == 1:
+        weights, target = targets[0]
+        if _fast_device.try_accumulate(plan, centres, slopes, weights, grid, target):
+            return
+    chunk = st.request.chunk
+    for start in range(0, centres.size, chunk):
+        rows = slice(start, start + chunk)
+        if st.bin_edges is not None:  # Validation: sinc-bin-integration
+            shape = sincsq_bin_lineshape(
+                slopes[rows], centres[rows], st.bin_edges, st.bin_inv_width
+            )
+        else:
+            shape = _sincsq_lineshape(slopes[rows, None], grid[None, :], centres[rows, None])
+        for weights, target in targets:
+            target += weights[rows] @ shape
+        del shape  # Release this chunk before allocating the next line-shape matrix.
+
+
 def _batched_incoherent_block(st, bt, blk, cxr_batch):
     """Steps 5, 6 and 7: ``|A|^2`` over both polarizations, the fused
     Beer-Lambert prefactor, and the surviving lines' contribution to the
@@ -807,7 +829,6 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     if rows is not None and rows.size == 0:
         return
     req = st.request
-    chunk = req.chunk
     components = req.components
     E_grid = st.E_grid
     spec = st.spec
@@ -841,7 +862,9 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
         w_f,
         {"T_abs": T_abs, "A2": A2, "A2_pxr": A2_pxr, "A2_cbs": A2_cbs},
     )
-    electron = None if audit is None else st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
+    electron = None
+    if audit is not None and audit.get("n_electrons") is not None:
+        electron = st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
     keep = cxr_batched_keep(st, blk, T_abs, gm_idx, bt.N_g, xp=xp)
     if cxr_batch is not None:
         _queue_unit_lines(
@@ -885,16 +908,15 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
             [tgt for _, tgt in targets],
         )
     else:
-        for j0 in range(0, E_r_f.size, chunk):
-            sl2 = slice(j0, min(j0 + chunk, E_r_f.size))
-            if st.bin_edges is not None:  # Validation: sinc-bin-integration
-                S = sincsq_bin_lineshape(aw_f[sl2], E_r_f[sl2], st.bin_edges, st.bin_inv_width)
-            else:
-                S = _sincsq_lineshape(aw_f[sl2][:, None], E_grid[None, :], E_r_f[sl2][:, None])
-            for w, tgt in targets:
-                tgt += w[sl2] @ S
-            del S  # Release this chunk before allocating the next line-shape matrix.
+        _reduce_dense_lines(st, bt.fast_plan, E_r_f, aw_f, targets)
     _nsys_pop()
+
+
+def _prologue_potentials(real, imag):
+    """Pack only the physical rows, including single-reflection broadcasts."""
+    if real.strides[-1] == imag.strides[-1] == 0:
+        real, imag = real[:, 0], imag[:, 0]
+    return xp.ascontiguousarray(real).reshape(-1), xp.ascontiguousarray(imag).reshape(-1)
 
 
 def _accumulate_batched(st):
@@ -1013,8 +1035,7 @@ def _accumulate_batched(st):
         _coh_g_dot_ep = xp.ascontiguousarray(G_DOT_EP, dtype=REAL)
         _coh_chi_re = CHI_RE.reshape(-1)
         _coh_chi_im = CHI_IM.reshape(-1)
-        _coh_u_re = U_RE.reshape(-1)
-        _coh_u_im = U_IM.reshape(-1)
+        _coh_u_re, _coh_u_im = _prologue_potentials(U_RE, U_IM)
         # The in-medium prologue builds the sinc half-width per (segment, g)
         # from the in-medium denominator, so it cannot be hoisted per segment
         # the way a vacuum k = omega kernel would (``aw_seg`` stays unset).
@@ -1161,7 +1182,7 @@ def _accumulate_batched(st):
     coh_blocks = []
     coh_counts = []
     cxr_batch = (
-        _CxrBatch(spec, E_grid, st.bin_edges, st.bin_inv_width, st.row_tail)
+        _CxrBatch(spec, E_grid, st.bin_edges, st.bin_inv_width, st.row_tail, fast_plan=bt.fast_plan)
         if _use_jit_cxr_reduction
         else None
     )

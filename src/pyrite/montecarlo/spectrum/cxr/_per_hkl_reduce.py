@@ -56,23 +56,27 @@ def commit_reflection_lines(st, lines):
 
     _nsys_push("pyrite.lines.accum")
     targets, E_r, a_width, weight, idx, T_abs = lines
-    electron = st.seg_elec_id[idx]
+    audit = st.request.truncation_audit
     copy_weights = st.segments.get("_cxr_copy_weights")
+    electron = None
+    if copy_weights is not None or (audit is not None and audit.get("n_electrons") is not None):
+        electron = st.seg_elec_id[idx]
     if copy_weights is not None:
         # The runner rescales the copy-normalized sum by n_c / N.
         weight = weight * copy_weights[electron]
         targets = [(weight, st.spec)]
     good = xp.isfinite(weight) & (weight > 0)
-    _accumulate_edge_truncation(
-        st.request.truncation_audit,
-        E_r[good],
-        a_width[good],
-        weight[good],
-        electron[good],
-    )
-    if _audit_skips_reduction(st.request.truncation_audit):
-        _nsys_pop()
-        return
+    if audit is not None:
+        _accumulate_edge_truncation(
+            audit,
+            E_r[good],
+            a_width[good],
+            weight[good],
+            None if electron is None else electron[good],
+        )
+        if _audit_skips_reduction(audit):
+            _nsys_pop()
+            return
     if st.temporal_buf is not None:
         # Each line's inverse transform is a box of duration 2 hbar c a_width
         # carrying its whole sinc^2 mass. Validation: temporal-intensity-profile

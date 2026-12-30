@@ -11,7 +11,7 @@ import math
 import cupy as cp
 
 from ...materials.crystal import HBAR2_2M_EV_ANG2
-from ._axial_cuda_rng import ElectronRNG
+from ._axial_cuda_rng import ElectronRNG, random_each
 from .axial_mcwf import _PROPOSALS, MAX_REJECTION_TRIALS
 from .axial_mcwf import _SHELL_EDGES as _HOST_SHELL_EDGES
 
@@ -26,31 +26,53 @@ def electron_rng(seed, electron):
 
 _CATEGORICAL = cp.RawKernel(
     r"""extern "C" __global__ void categorical(
-  const double* w, const double* u, int n, long long* result) {
+  const double* w, const double* u, int n, int count, long long* result) {
+  int row=blockIdx.x*blockDim.x+threadIdx.x;
+  if(row>=count) return;
   double total=0.0;
   for(int i=0; i<n; ++i) total+=w[i];
-  if(!(total>0.0)) { result[0]=-1; return; }
-  double target=u[0]*total, cumulative=0.0;
+  if(!(total>0.0)) { result[row]=-1; return; }
+  double target=u[row]*total, cumulative=0.0;
   for(int i=0; i<n; ++i) {
     cumulative+=w[i];
-    if(cumulative>target) {result[0]=i; return;}
+    if(cumulative>target) {result[row]=i; return;}
   }
-  result[0]=n-1;
+  result[row]=n-1;
 }""",
     "categorical",
 )
 
 
-def _choose(rng, weights):
+def _categorical(weights, uniforms):
+    """One ordered categorical sum per draw, all sharing the same weights."""
     import numpy as np
 
     weights = cp.ascontiguousarray(weights, dtype=cp.float64)
-    result = cp.empty((), dtype=cp.int64)
-    _CATEGORICAL((1,), (1,), (weights, rng.random(), np.int32(weights.size), result))
-    chosen = int(result)
+    result = cp.empty(uniforms.shape, dtype=cp.int64)
+    n = uniforms.size
+    if not n:
+        return result
+    _CATEGORICAL(
+        ((n + 127) // 128,),
+        (min(n, 128),),
+        (weights, uniforms, np.int32(weights.size), np.int32(n), result),
+    )
+    return result
+
+
+def _choose(rng, weights):
+    chosen = int(_categorical(weights, rng.random()))
     if chosen < 0:
         raise ValueError("no positive weight to sample")
     return chosen
+
+
+def choose_each(rngs, weights):
+    """Sample entry components without fetching an index per electron."""
+    indices = _categorical(weights, random_each(rngs))
+    if bool(cp.any(indices < 0)):
+        raise ValueError("no positive weight to sample")
+    return indices
 
 
 _ACCEPT = cp.RawKernel(

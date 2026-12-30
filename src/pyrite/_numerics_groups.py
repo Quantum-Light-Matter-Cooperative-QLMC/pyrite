@@ -243,9 +243,10 @@ class KernelTuning:
     unwritable one before transport.
     ``math`` (#1468) selects the numerical mode. ``"reproducible"`` preserves
     bitwise parity where pinned. ``"fast"`` permits FMA contraction and
-    approximate transcendentals. Eligible final CPU spectra can also use
-    interpolation and cycle-averaged line wings. Relative changes can be
-    larger in weak bins. Use ``"reproducible"`` for sensitive features.
+    approximate transcendentals. Eligible final CPU and CuPy spectra can
+    use interpolation. CPU scoring can also average line wings.
+    Relative changes can be larger in weak bins. Use ``"reproducible"`` for
+    sensitive features.
     ``None`` defers to ``PYRITE_MATH``, then the ``numerics.math`` config key,
     then ``"reproducible"``. Fast mode and its kernel generation enter case
     identity, so switching recomputes. See ``docs/repo-design/compute/math-mode.md``.

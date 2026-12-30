@@ -595,3 +595,73 @@ def test_gpu_phase_instrumentation_is_bitwise_inert(monkeypatch, band, cupy_disp
     finally:
         monkeypatch.delenv(gp.PHASES_ENV, raising=False)
         gp.refresh_from_environment()
+
+
+def test_gpu_final_continuum_brackets_match_both_sides_of_knots(cupy_dispatch):
+    from pyrite.montecarlo.spectrum._brem_fast_grid import _device_plan, sample_indices
+
+    cp = cupy_dispatch
+    grid = np.linspace(1000.0, 30000.0, 32769)
+    mu = np.ones_like(grid)
+    central = grid[::31] / 1000.0
+    kinetic = np.resize(
+        np.r_[central, np.nextafter(central, np.inf), np.nextafter(central, 0.0), 0.1, 55.0],
+        (1 << 18) + 7,
+    )
+    tips = np.searchsorted(grid, kinetic * 1000.0, side="right")
+    expected = np.unique(np.r_[sample_indices(grid, mu[None]), tips, tips - 1])
+    plan = _device_plan(cp, cp.asarray(kinetic), (cp.asarray(grid), cp.asarray(mu), ()))
+    np.testing.assert_array_equal(plan[1], expected[(expected >= 0) & (expected < grid.size)])
+
+
+@pytest.mark.slow
+def test_gpu_final_continuum_samples_covered_spectrum_only(cupy_dispatch, monkeypatch):
+    """The sampled calls use the same covered table, escape and tip as production."""
+    from pyrite._math_mode import math_mode_scope
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
+    from pyrite.montecarlo.spectrum import _fast_scoring
+
+    cp = cupy_dispatch
+    monkeypatch.setattr(_fast_scoring, "xp", cp)
+    monkeypatch.setattr(_fast_scoring, "REAL", np.float64)
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "auto")
+    staged = {"C": _staged_table(cp, np.random.default_rng(73))}
+    kinetic = cp.repeat(cp.asarray([36.0, 50.0, 74.0, 90.0]), 4096)
+    path = cp.full((kinetic.size, 1), 100.0)
+    rows = kinetic, cp.full_like(kinetic, 300.0), cp.zeros_like(kinetic), path, path
+    grid = cp.arange(1000.0, 100001.0, 20.0)
+    photons = grid, cp.where(grid < 46800.0, 1e-5, 5e-5), ()
+    sizes = []
+    score = fused._score
+
+    def counted(*args):
+        sizes.append(args[4][0].size)
+        return score(*args)
+
+    monkeypatch.setattr(fused, "_score", counted)
+    with math_mode_scope("fast"):
+        ref = _call(cp, rows, photons, staged, plasma=28.0)
+        assert sizes == [grid.size]
+        sizes.clear()
+        with _fast_scoring.final_score("continuum"):
+            trial = _call(cp, rows, photons, staged, plasma=28.0)
+    assert len(sizes) == 2 and sum(sizes) < grid.size
+    ref, trial, grid = map(cp.asnumpy, (ref, trial, grid))
+    np.testing.assert_array_equal(ref > 0, trial > 0)
+    assert np.argmax(ref) == np.argmax(trial)
+    np.testing.assert_array_equal(trial[grid >= 90000], ref[grid >= 90000])
+    np.testing.assert_allclose(trial, ref, rtol=1e-4, atol=0)
+    assert np.max(np.abs(trial - ref)) < 1e-6 * ref.max()
+    assert np.sum(np.abs(trial - ref)) < 1e-6 * ref.sum()
+
+
+def test_only_complete_band_tiles_can_certify_a_shorter_launch(monkeypatch):
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
+
+    monkeypatch.setattr(fused, "_ROW_TILE", 4)
+    complete = fused._complete_tiles
+    assert not complete(np.array([0, 1, 2]), 2, np)
+    assert complete(np.array([0, 0, 1, 1]), 2, np)
+    assert complete(np.array([0, 0, 1, 1, 2, 3]), 2, np)
+    assert not complete(np.array([0, 0, 1, 1, 1, 2]), 2, np)
+    assert not complete(np.array([0, 0, 1, 1, 2, 0]), 2, np)

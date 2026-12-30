@@ -16,6 +16,63 @@ from pyrite.montecarlo.channeling.metrics import AxialMetricsObservable
 from pyrite.montecarlo.channeling.realspace import RealSpaceGrid
 
 
+@pytest.mark.parametrize("method", ["scalar", "prepare_batch", "sum_batch"])
+def test_observation_reuses_survivors_and_preserves_callback_tilts(method):
+    tilts = np.arange(6.0).reshape(3, 2)
+    gathers = []
+
+    def gather(live):
+        gathers.append(live.copy())
+        return np.flatnonzero(live)
+
+    cp = SimpleNamespace(
+        flatnonzero=gather,
+        fft=np.fft,
+        abs=np.abs,
+        sum=np.sum,
+        sqrt=np.sqrt,
+        ndarray=np.ndarray,
+        asnumpy=np.asarray,
+    )
+    batch = SimpleNamespace(
+        live=np.ones(3, bool),
+        live_count=3,
+        area=1.0,
+        device_tilts=tilts.copy(),
+        lagged=np.ones((3, 2, 2), complex),
+        half=np.ones((3, 2, 2), complex),
+    )
+
+    def advance(target, *_):
+        if target == 1:
+            batch.live[1] = False
+        elif target == 3:
+            batch.live[:] = False
+        batch.live_count = int(batch.live.sum())
+        batch.jumps = {"sink": 3 - batch.live_count}
+
+    def record(states, carriers, total=None):
+        assert len(states) == len(carriers)
+        value = carriers.sum(axis=0)
+        carriers[:] = -1  # A batch callback gets its own copy.
+        return value if total is None else total + value
+
+    def scalar(state, tilt):
+        return tilt.copy()
+
+    batch.advance = advance
+    observable = scalar if method == "scalar" else SimpleNamespace(**{method: record})
+    sums = [np.ones(2) for _ in range(5)]
+    alive = np.zeros(5)
+    history = {"sink": np.zeros(5)}
+    _axial_cuda.record_batch(cp, batch, range(5), 1, None, observable, sums, alive, history, {}, [])
+    np.testing.assert_array_equal(gathers, [[True, False, True]])
+    np.testing.assert_array_equal(alive, [3, 2, 2, 0, 0])
+    np.testing.assert_array_equal(history["sink"], 3 - alive)
+    np.testing.assert_array_equal(batch.device_tilts, tilts)
+    np.testing.assert_array_equal(sums, [[7, 10], [5, 7], [5, 7], [1, 1], [1, 1]])
+
+
 def _case():
     grid = RealSpaceGrid((5.0, 4.0), (4, 4))
     rng = np.random.default_rng(653)

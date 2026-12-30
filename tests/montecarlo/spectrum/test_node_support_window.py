@@ -10,6 +10,7 @@ mass-L1 1e-2). Validation: node-support-window-tail
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -380,6 +381,27 @@ def test_automatic_policy_keeps_unsupported_routes_on_reference(extra):
     )
     _refuse_node_support_cutoff(request)
     assert _node_tail(request, E) is None
+
+
+def test_device_tail_allocated_only_for_a_consumer(monkeypatch):
+    from pyrite.montecarlo.spectrum.cxr import _node_window_cuda, _setup
+
+    grid = np.arange(500.0, 1500.0)
+    request = _setup.SpectrumRequest(
+        segments={}, E_grid_eV=grid, crystal="hopg", hkl_list=[], node_support_cutoff="auto"
+    )
+    monkeypatch.setattr(_setup, "xp", SimpleNamespace(__name__="cupy"))
+    monkeypatch.setattr(_setup, "REAL", np.float32)
+    monkeypatch.setattr(_node_window_cuda, "DeviceNodeTail", NodeTail)
+    assert _setup._node_tail(request, grid, grouped=False) is None
+    flight = _setup._node_tail(request, grid, grouped=True)
+    assert flight is not None and _setup._row_tail(flight) is None
+    explicit = _setup.SpectrumRequest(
+        segments={}, E_grid_eV=grid, crystal="hopg", hkl_list=[], node_support_cutoff=100.0
+    )
+    assert _setup._row_tail(_setup._node_tail(explicit, grid)) is not None
+    monkeypatch.setattr(_setup, "REAL", np.float64)
+    assert _setup._node_tail(explicit, grid, grouped=True) is None
 
 
 @pytest.mark.parametrize(

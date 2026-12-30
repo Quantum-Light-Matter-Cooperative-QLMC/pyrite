@@ -20,8 +20,9 @@ Adaptive monitors, band weights, line-grid certification and reflection
 selection retain their arithmetic. In particular, if one pass both chooses
 the reflections and supplies the final spectrum, it keeps its original
 result. The existing FMA reducer remains available elsewhere in fast mode.
-The fast identity marker is now `cpu-final-spectrum-v2`. A checkpoint made
-with the earlier fast scorer has a different key.
+The first implementation of these CPU shortcuts used `cpu-final-spectrum-v2`.
+The [CuPy scoring change](gpu-algorithms.md) advances the shared fast
+identity marker. Checkpoints made with earlier fast scorers have different keys.
 
 ### Incoherent line sums
 
@@ -345,9 +346,9 @@ ROCm (job 16056).
   the largest change is 1.7e-16 of the peak.
 - The `reproducible` photon-case arrays are bit-identical to the
   pre-adoption run (job 16044), so adoption left `reproducible` unchanged.
-- Channeling and the GPU path do not call the CPU node-window reducer, and no
-  GPU kernel has a `fast` variant yet (#1463). Their outputs are identical in
-  both modes, which confirms the mode switch changes nothing else.
+- At the time of this measurement the GPU kernels had no `fast` variant.
+  Channeling and GPU scoring bypassed the CPU node-window reducer and
+  produced identical results in both modes.
 - GPU photon-case did not run. The harness refuses a case whose two warm
   repeats differ, and on ROCm photon-case's repeats differ in both modes. That
   is run-to-run nondeterminism on that device, not a math-mode effect.

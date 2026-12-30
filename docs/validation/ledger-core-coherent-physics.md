@@ -1217,6 +1217,17 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
   - **2026-11-14 anchored** by the task owner against Faigel 2016 phases ([write-up](radiation-physics/diffracted-characteristic-radiation.md#anchor)). Their Fig. 4 dark-below/bright-above sign for Φ ≈ 0 lines is reproduced by a probe for four surface orientations.
   - Human sign-off in #277.
 
+## `gpu-line-interpolation`
+
+- **Claim:** The fast final CuPy node scorer approximates the positive sum of finite-time line intensities at the original photon energies. It interpolates the sum of smooth lines in each energy interval and directly samples narrower lines. No spectral support is removed.
+- **Code:** `montecarlo/spectrum/cxr/_fast_device.py::try_accumulate` and `montecarlo/spectrum/cxr/_fast_device_kernels.py`
+- **Source:** Feranchuk (2000), finite interaction length in [finite-time-lineshape](radiation-physics/finite-time-lineshape.md). The energy-coordinate line profile is $[\sin y/y]^2$ for $y=a(E-E_r)$.
+- **Assumptions:** Incoherent positive line weights, fixed slope in radians per eV, increasing photon energies in eV, automatic node support and an unpruned final intensity. A zero slope contributes the line weight at every energy.
+- **Status:** rederived
+- **Checks:** Compare directly with the closed-form sum, including grid edges, resolved and unresolved lines, zero phase and the limit of small phase span.
+- **Anchor:** `tests/montecarlo/spectrum/test_fast_device_lines.py`
+- **Notes:** [Independent derivation](radiation-physics/gpu-line-interpolation.md). The interpolation error bound for ideal roots is separate from rounding, reduction and sine evaluation.
+
 ## `node-support-window-tail`
 
 - **Claim:** support-windowed incoherent node scoring adds a cycle-averaged endpoint-cluster expansion through inverse fourth power, with exact near-window corrections. Affine dispersion uses the effective slope, pole and residue exactly; general dispersion uses a frozen-denominator surrogate fenced by `rho <= 1/x_c < 1`. Cluster membership bounds full-band phase drift against one representative; the multipole ratio is at most 0.1. An aggregate weak-field envelope (including higher moments and remainder) and an all-dispersion-interval beat-gap fence control window widening. These are absolute field/envelope statements, not a universal relative spectral-error guarantee; numerical margins require qualification.

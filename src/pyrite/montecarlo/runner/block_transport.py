@@ -36,7 +36,7 @@ from typing import Any
 
 import numpy as np
 
-from ..._backend import BACKEND
+from ..._backend import BACKEND, CUPY_BACKENDS
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..transport.beam_entry import bunch_front_delay_ang, face_arrival_delay_ang
 from ..transport.beam_prefetch import BeamEntryPrefetch
@@ -58,6 +58,13 @@ _ADDITIVE_COUNTS = (
 )
 #: Fields holding a block-local electron index, shifted to the global one.
 _ELECTRON_INDEX_FIELDS = ("electron_id", "elec_id", "vacuum_elec_id")
+_PRIMARY_FIELDS = (
+    "initial_r_ang",
+    "initial_v_hat",
+    "initial_E_keV",
+    "initial_t0_ang",
+    "straggle_dE_keV",
+)
 #: Bunch keyword arguments withheld from blocks and applied after the join.
 BUNCH_KWARGS = ("bunch_length_fs", "long_shape", "long_offsets_fs", "longitudinal_distribution")
 
@@ -470,6 +477,137 @@ def transport_electron_blocks(
     )
 
 
+def _primary_prefix(block, count, *, copy=True):
+    """Recover an exact prefix from contiguous, complete midpoint histories.
+
+    A replay also supplies the exit counts. Derive them only if *every*
+    primary has a contiguous run ending in a recognized terminal event and
+    the totals agree with the transport tallies. A miss or a zero-row
+    electron invalidates this shortcut. Validation: adaptive-sample-size-stopping
+    """
+    from ..transport.events import SegmentEvent
+
+    n = int(block["Ne"])
+    ids = block["electron_id"]
+    kinds = block.get("event_kind")
+    if (
+        not 0 < count < n
+        or kinds is None
+        or ids.size < n
+        or kinds.shape != ids.shape
+        or block.get("n_missed") != 0
+        or block.get("n_step_limited") != 0
+        or block.get("n_stopped") != block.get("n_cutoff_stopped")
+        or "transport_diagnostics" in block
+    ):
+        return None
+    xp = _xp_of(ids)
+    ends = xp.flatnonzero(ids[1:] != ids[:-1])
+    if ends.size != n - 1:
+        return None
+    ends = xp.concatenate((ends, xp.asarray([ids.size - 1])))
+    # One small download, independent of the number of segment rows.
+    last, primaries, events = BACKEND.to_cpu(xp.stack((ends, ids[ends], kinds[ends])))
+    if not np.array_equal(primaries, np.arange(n)):
+        return None
+    result = dict(block, Ne=count)
+    exits = (
+        (SegmentEvent.EXIT_TOP, "n_backscattered"),
+        (SegmentEvent.EXIT_BOTTOM, "n_transmitted"),
+        (SegmentEvent.EXIT_SIDE, "n_side_exited"),
+        (SegmentEvent.CUTOFF, "n_cutoff_stopped"),
+    )
+    for code, field in exits:
+        matches = events == code
+        if np.count_nonzero(matches) != block.get(field):
+            return None
+        result[field] = int(np.count_nonzero(matches[:count]))
+    if sum(block[k] for _, k in exits) != n:
+        return None
+    result["n_stopped"] = result["n_cutoff_stopped"]
+    return _prefix_columns(block, result, int(last[count - 1]) + 1, copy=copy)
+
+
+def _prefix_columns(block, result, rows, *, copy):
+    """Keep aliases. Only a transient monitor input may view the full allocation."""
+    from ..spectrum.cxr._kernels import _SEG_ARRAYS
+
+    segment_fields = (*_SEG_ARRAYS, "hard_radiative_k_eV", "hard_radiative_Z")
+    total_rows = len(block["electron_id"])
+    copied = {}
+    for key, value in block.items():
+        if not _is_array(value) or not len(value):
+            continue
+        if key in _PRIMARY_FIELDS and len(value) == block["Ne"]:
+            size = result["Ne"]
+        elif key in segment_fields and len(value) == total_rows:
+            size = rows
+        else:
+            # E.g. vacuum flights or a new, separately indexed column.
+            return None
+        if id(value) not in copied:
+            copied[id(value)] = value[:size].copy() if copy else value[:size]
+        result[key] = copied[id(value)]
+    return result
+
+
+def _retained_device_prefix(block, count, deferred, consume):
+    """Try trimming a retained device block. Replay on memory pressure."""
+    if (
+        not deferred
+        or consume is not None
+        or BACKEND.name not in CUPY_BACKENDS
+        or not BACKEND.is_array(block.get("electron_id"))
+    ):
+        return None
+    try:
+        return _primary_prefix(block, count)
+    except Exception as error:
+        from . import _is_gpu_oom
+        from .oom import _drop_traceback_locals
+
+        if not _is_gpu_oom(error):
+            raise
+        _drop_traceback_locals(error)
+        return None
+
+
+def _probe_first_freeze(block, monitor, first):
+    """Measure just the first complete FP64 band tile when it can decide.
+
+    The coupled slab uses the same covered table over the entire transport
+    range. Extending a fused band call preserves its row and cell thresholds
+    but can change the depth mask of its last tile. Verify the actual rows
+    before letting either monitor decide. If the prefix fails to qualify or
+    does not freeze, on_block(0, ...) resets both monitors for the full call.
+    Validation: adaptive-sample-size-stopping
+    """
+    from ..spectrum._brem_fp64_fused import _ROW_TILE, observe_band_prefix
+
+    ids = block.get("electron_id")
+    if not BACKEND.is_array(ids) or ids.size < 2 * _ROW_TILE:
+        return None
+    # Include the whole history containing the tile's last row. The band
+    # scorer checks the actual emitting pieces, including any subdivisions.
+    count = int(ids[_ROW_TILE - 1]) + 1
+    if count <= first:
+        return None
+    sample = _primary_prefix(block, count, copy=False)
+    if sample is None:
+        return None
+    # The last history can straddle two tiles. Let all earlier, verified
+    # histories participate, including decisions after the first estimate.
+    safe = count - 1
+    with observe_band_prefix(safe) as checks:
+        monitor.on_block(0, count, sample)
+    if checks != [True]:
+        return None
+    stopped = monitor.should_stop(safe)
+    if monitor.brem_count is None:
+        return None
+    return stopped, monitor.brem_count
+
+
 def transport_monitored_blocks(
     simulate_block: Callable[[int, int], dict[str, Any]],
     plan,
@@ -484,14 +622,17 @@ def transport_monitored_blocks(
     recovery=None,
     stream_route: bool = False,
     cap_brem_prefix: bool = False,
+    deferred_photons: bool = False,
 ) -> dict[str, Any]:
     """Transport ``[0, n)`` in chunks under a stopping monitor; return the fixed-``n`` join.
 
     ``plan`` (:class:`.stream_sizing.AdaptiveChunkPlan`) sizes each chunk from
     the monitor's next decision point. After each chunk the monitor visits
     its decision points; when it stops at ``d`` inside the chunk, or freezes
-    the brem prefix there (``cut_at``), the chunk is discarded and ``[start,
-    d)`` transported again. Streams are counter-addressed, so that prefix is
+    the brem prefix there (``cut_at``), keep only ``[start, d)``. A plain
+    retained GPU block with deferred photon completion can supply its own
+    prefix and exit counts. Otherwise discard it and transport the prefix
+    again. Streams are counter-addressed, so that prefix is
     the same electrons the chunk held, and the join over the kept chunks is
     the fixed-``n`` result bit for bit, whatever the chunk sizes.
 
@@ -530,6 +671,50 @@ def transport_monitored_blocks(
             admit_host=lambda: admission.check(blocks, start, force=True, phase="download"),
         )
 
+    def measure(start, stop, block, first):
+        if first is not None and deferred_photons and consume is None and not recheck:
+            trial = _probe_first_freeze(block, monitor, first)
+            if trial is not None:
+                return trial
+        monitor.on_block(start, stop, block)
+        stopped = monitor.should_stop(stop, limit if recheck else None)
+        return stopped, monitor.realized if stopped else monitor.cut_at
+
+    def launch(start, stop):
+        """Commit a shorter launch only at a real stop or independent freeze.
+
+        Cutting a continuing block in two changes which electrons straddle
+        CXR reduction units. On a miss measure the ordinary block from its
+        original start. At zero the monitors reset themselves. Just after
+        a freeze only the line monitor can advance.
+        """
+        trial = plan.device_stop(start, stop, getattr(monitor, "brem_count", None))
+        if trial < stop and not recheck and consume is None:
+            saved = monitor.cxr.fork() if start else None
+            block = simulate(start, trial)
+            stopped, cut = measure(start, trial, block, None)
+            if stopped or (not start and getattr(monitor, "brem_count", None) is not None):
+                return block, trial, stopped, cut
+            if saved is not None:
+                monitor.cxr = saved
+            del block
+        block = simulate(start, stop)
+        first = plan.probe_freeze if start == 0 else None
+        stopped, cut = measure(start, stop, block, first)
+        return block, stop, stopped, cut
+
+    def measured_block(start, stop):
+        """Observe the launch, then commit only its realized prefix."""
+        block, stop, stopped, cut = launch(start, stop)
+        plan.observe(start, stop, block, cut=cut)
+        if cut is not None and cut < stop:
+            monitor.truncate(cut)
+            block = _retained_device_prefix(block, cut - start, deferred_photons, consume)
+            if block is None:
+                block = simulate(start, cut)
+            stop = cut
+        return _globalize(block, start), stop, stopped
+
     counts: dict[str, Any] = dict.fromkeys(_ADDITIVE_COUNTS, 0)
     cursor = CheckpointCursor(counts, plan, monitor, enabled=consume is not None)
     start = cursor.start
@@ -542,17 +727,7 @@ def transport_monitored_blocks(
         )
         if consume is None:
             admission.check(blocks, start)
-        block = simulate(start, stop)
-        plan.observe(start, stop, block)
-        monitor.on_block(start, stop, block)
-        stopped = monitor.should_stop(stop, limit if recheck else None)
-        cut = monitor.realized if stopped else monitor.cut_at
-        if cut is not None and cut < stop:
-            monitor.truncate(cut)
-            del block
-            block = simulate(start, cut)
-            stop = cut
-        block = _globalize(block, start)
+        block, stop, stopped = measured_block(start, stop)
         if consume is not None:
             consume(block)
             for key in counts:
@@ -679,6 +854,22 @@ def transport_case_blocks(
         )
 
 
+def _defer_block_photons(case, monitor, consume):
+    """Avoid sampling directions that would be discarded before the join."""
+    if case.get("pair_production_model") is not None or case.get("positron_transport"):
+        return False
+    if consume is not None:
+        # Streamed estimators never read completed photon directions (#864).
+        return True
+    # Plain retained blocks replace both vector fields in final row order.
+    # Descendants and split copies may instead carry their own event records.
+    return (
+        case.get("secondary_threshold_eV") is None
+        and case.get("cone_split") is None
+        and (monitor is None or getattr(monitor, "defer_photon_completion", False))
+    )
+
+
 def _transport_case_blocks(
     keep,
     *,
@@ -752,13 +943,12 @@ def _transport_case_blocks(
         return (cutoff_floor(E_cut_by_electrons, n), max_energy_of(n))
 
     energy_range = energy_range_of(n_electrons)
+    defer_photons = _defer_block_photons(case, monitor, consume)
 
     def simulate_block(start, stop, keep=keep):
         block_kw: dict[str, Any] = {"_electron_start": start, "_energy_range_keV": energy_range}
         block_kw |= no_bunch
-        if consume is not None and case.get("pair_production_model") is None:
-            # Streamed estimators never read completed photon directions (#864);
-            # pair conversion inside a cascade does.
+        if defer_photons:
             block_kw["_complete_hard_photons"] = False
         if budgets:
             block_kw["max_secondary_tracks"] = budgets[-1].remaining
@@ -840,6 +1030,7 @@ def _transport_case_blocks(
                 recovery=None if cascade else recovery,
                 stream_route=stream_route,
                 cap_brem_prefix=cap_brem_prefix,
+                deferred_photons=defer_photons,
             )
 
     result = monitored(n_electrons)

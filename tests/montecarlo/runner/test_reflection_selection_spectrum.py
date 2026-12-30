@@ -347,6 +347,33 @@ def test_call_size_follows_tabulation_length_not_device():
     assert selection_reflections_per_call(wide) <= selection_reflections_per_call(band)
 
 
+@pytest.mark.parametrize(("crystal", "rows"), [("hopg", 160), ("hbn", 158)])
+def test_axis_selection_admits_only_reachable_orders(monkeypatch, crystal, rows):
+    """A full call cannot contain more orders than the entire primitive axis."""
+    from dataclasses import replace
+
+    from pyrite._backend import REAL, BackendResourceError
+    from pyrite.montecarlo.runner import reflection_cutoff
+    from pyrite.montecarlo.spectrum.cxr import _setup
+    from pyrite.montecarlo.spectrum.cxr._line_tables import line_table_bytes
+
+    n_tab = 6358
+    monkeypatch.setattr(_setup, "line_table_points", lambda *_: n_tab)
+    grid = np.asarray([500.0, 5000.0])
+    case = dict(crystal=crystal, composition={})
+    sizes = reflection_cutoff.selection_call_sizes
+    need = line_table_bytes(rows, n_tab, np.dtype(REAL).itemsize)
+    policy = replace(runner._RESOURCE_POLICY, gpu=True, device_budget_bytes=need)
+    monkeypatch.setattr(runner, "_RESOURCE_POLICY", policy)
+    assert sizes(case, grid) == {None: 8192}  # keep the original reduction order
+    for full in (dict(case, crystal="silicon"), dict(case, cxr_fiber={})):
+        with pytest.raises(BackendResourceError, match="8192 reflections"):
+            sizes(full, grid)
+    monkeypatch.setattr(runner, "_RESOURCE_POLICY", replace(policy, device_budget_bytes=need - 1))
+    with pytest.raises(BackendResourceError, match=rf"{rows} reflections"):
+        sizes(case, grid)
+
+
 def test_selection_records_call_size_and_refuses_before_scoring(monkeypatch):
     from dataclasses import replace
 

@@ -386,13 +386,31 @@ def test_shared_material_rates_keep_device_packing_and_vacuum_offsets(rates):
 
     a, b = [("C", 0.1)], [("Si", 0.05), ("C", 0.025)]
     energies = np.array([1740.0, 8048.0])
-    table, mu, indices, offsets = _material_rates([a, [], a, b, []], energies)
+    table, mu, indices, offsets, rows = _material_rates([a, [], a, b, []], energies)
+    assert rows.size == 0
     columns = [nav._coefficients(comp, energies) for comp in (a, [], b)]
     np.testing.assert_array_equal(table, np.concatenate(columns, axis=1))
     np.testing.assert_array_equal(mu, np.stack([r.sum(axis=1) for r in columns], axis=1))
     np.testing.assert_array_equal(indices, [0, 1, 0, 2, 1])
     np.testing.assert_array_equal(offsets, [0, 5, 5, 15])
     assert indices.dtype == offsets.dtype == np.int32
+
+
+def test_device_line_rates_keep_exact_energy_and_composition_indices():
+    from pyrite.montecarlo.transport._photon_cuda_kernel import _material_rates
+
+    a = [("Si", 0.05), ("C", 0.025)]
+    compositions = [a, [], list(reversed(a)), a, [("Si", 0.1), ("C", 0.025)]]
+    energies = np.tile([8048.0, 1840.0, np.nextafter(1840.0, np.inf), 1740.0], 64)
+    table, mu, indices, offsets, rows = _material_rates(compositions, energies)
+    assert rows.dtype == np.int64 and rows.flags.c_contiguous
+    assert table.shape == (4, 30) and mu.shape == (4, 4)
+    np.testing.assert_array_equal(np.unique(energies)[rows], energies)
+    rates, totals, materials = nav._distinct_material_rates(compositions, energies)
+    np.testing.assert_array_equal(table[rows], np.concatenate(rates, axis=1))
+    np.testing.assert_array_equal(mu[rows], totals)
+    np.testing.assert_array_equal(indices, materials)
+    np.testing.assert_array_equal(offsets, [0, 10, 10, 20, 30])
 
 
 def test_interleaved_visits_use_stable_region_rates(rates):

@@ -14,12 +14,14 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._gpu_phases import phase
+from . import _brem_fast_grid, _fast_scoring
 from ._brem_rocm_aot import ARTIFACT_ENV, SINGLE_LAYER_FLAG, precompiled_kernel
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
 _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
+_PREFIX: ContextVar[tuple[int, list[bool]] | None] = ContextVar("brem_fp64_prefix", default=None)
 _ROW_TILE = 65536
 #: Production compound mode (#1891); per-element scoring stays the trial default.
 _PRODUCTION_COMPOUND = "shared_each"
@@ -105,6 +107,28 @@ def fp64_fused_observe():
 def _resolve_device_counts(stats):
     # P0 depth admission counts on the device (#1634); resolve them once.
     stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
+
+
+@contextmanager
+def observe_band_prefix(histories):
+    """Check that a longer launch cannot change the prefix's tile arithmetic.
+
+    A check starts false for every attempted call. Only the production
+    band scorer can approve it, after coverage, dispatch and row selection.
+    """
+    checks = []
+    token = _PREFIX.set((histories, checks))
+    try:
+        yield checks
+    finally:
+        _PREFIX.reset(token)
+
+
+def _complete_tiles(ids, histories, xp):
+    # Shallow-depth admission depends on every row in a tile. No electron
+    # used in the stopping decision may have a piece in the partial tile.
+    complete = ids.size // _ROW_TILE * _ROW_TILE
+    return complete > 0 and bool(xp.all(ids[complete:] >= histories))
 
 
 def _fused_mode():
@@ -1005,6 +1029,23 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
     return None
 
 
+def _spectrum(xp, comp, staged, covers, rows, photons, options, stats, batch):
+    """Share selection work, or sample an eligible final spectrum in fast mode."""
+
+    def evaluate(nodes):
+        return _score(xp, comp, staged, rows, nodes, options, stats, None)
+
+    if batch is not None:
+        paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
+        if paired is not None:
+            return paired
+    elif _fast_scoring.enabled("continuum") and _TRIAL.get() is None and _fused_mode() == "auto":
+        values = _brem_fast_grid.try_device_spectrum(xp, rows[0], photons, evaluate)
+        if values is not None:
+            return values
+    return evaluate(photons)
+
+
 def try_fp64_spectrum(
     comp,
     staged,
@@ -1023,6 +1064,9 @@ def try_fp64_spectrum(
     ``dispatch_rows`` is the unpruned row count of this call (default: the
     supplied rows); dispatch thresholds use it, never the pruned count.
     """
+    probe = _PREFIX.get()
+    if probe is not None:
+        probe[1].append(False)
     batch = active_share_batch()
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
@@ -1057,24 +1101,22 @@ def try_fp64_spectrum(
         if batch is not None:
             batch.disallow()
         return None
-    if batch is not None and q is None:
-        with phase("brems.fused_score"):
-            paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
-        if paired is not None:
-            return paired
-    elif batch is not None:
-        # The band route returns one value per row, never a shell pair.
-        batch.disallow()
     # Compiler/launch errors propagate; caller owns retries.
     with phase("brems.fused_score"):
+        if q is None:
+            return _spectrum(xp, comp, staged, covers, rows, photons, options, stats, batch)
+        if batch is not None:
+            # The band route returns one value per row, never a shell pair.
+            batch.disallow()
         values = _score(xp, comp, staged, rows, photons, options, stats, q)
-    if q is None:
-        return values
     from ._ordered_bincount import ordered_bincount
 
     # Keep one ordered sum over all rows, independent of tile boundaries.
     # Unlike the spectrum, primary values are not divided by population size.
     assert row_ids is not None
     with phase("brems.ordered_accumulate"):
-        totals = ordered_bincount(row_ids(), values, minlength=int(options[4]))
+        ids = row_ids()
+        if probe is not None and production:
+            probe[1][-1] = _complete_tiles(ids, probe[0], xp)
+        totals = ordered_bincount(ids, values, minlength=int(options[4]))
     return totals.astype(band_dtype) / (4.0 * np.pi)

@@ -11,22 +11,13 @@ per-electron scalars:
   policies spell this observable ``"line"`` for identity stability);
 * ``"brem"`` -- the per-electron bremsstrahlung integral over the same band.
 
-Neither depends on the line grid, which is resolved only once transport has
-stopped, from every realized electron, before the single spectrum reduction.
-The rule is checked at geometric decision points ``d_{j+1} = ceil(d_j (1 +
-decision_growth))`` from ``min_electrons`` to ``max_electrons``; the values of
-each segment between points are folded into the moments at once, so decisions
-do not depend on the chunks. The stop is the first point ``n`` at which, for
-every monitored observable, the relative standard error of the mean is at most
-``target_rse`` and the heavy-tail guards hold (largest single-electron share,
-effective sample size, CXR variance sampling, stability of the running mean
-over the last decision points); at ``max_electrons`` the case completes
-flagged ``statistics_limited``. The shared stop monitors CXR only; a brem
-request stops the brem prefix independently (:mod:`.independent`, #1398).
-A stop inside a chunk keeps the prefix by
-transporting it again, so the realized case is the fixed-N case at the
-realized count, bit for bit: the stop changes how many electrons run, never
-how they run.
+The line grid is resolved from the realized electrons after stopping.
+At geometric decision points ``d_{j+1} = ceil(d_j (1 + decision_growth))``,
+the rule checks ``target_rse``, largest history share, effective sample size,
+variance sampling and mean stability. Reaching the maximum without passing
+sets ``statistics_limited``. An independent brem prefix can freeze before
+CXR stops (:mod:`.independent`, #1398). The driver reuses or replays the
+realized prefix to recover the fixed-count transport bit for bit.
 
 Estimator, rule, guards and their limiting cases are derived in
 ``docs/validation/beam-transport/adaptive-sample-size-stopping.md``; the user
@@ -39,8 +30,9 @@ import math
 import time
 import warnings
 from collections.abc import Callable, Iterator, Mapping
+from copy import copy, deepcopy
 from fractions import Fraction
-from itertools import chain
+from itertools import chain, tee
 from typing import Any
 
 import numpy as np
@@ -321,19 +313,12 @@ STABILITY_DRIFT = 0.9
 class StoppingMonitor:
     """The stopping rule at policy decision points, fed by transport chunks.
 
-    ``on_block(start, stop, block)`` measures one transport chunk and buffers
-    its per-electron values; chunks are contiguous from zero, and a chunk at
-    ``start == 0`` resets the state, so a restarted transport (an OOM retry)
-    is measured once. ``should_stop(n)`` then visits every decision point
-    ``d <= n`` not yet visited: it folds the values ``[d_prev, d)`` into the
-    moments as one segment and applies the rule at ``d``. A stop sets
-    ``realized = d``, which may lie inside the last chunk; the driver keeps
-    only the prefix ``[0, d)``.
-
-    Folding one decision segment at a time makes the moments, and so every
-    decision, a function of the per-electron values and the policy alone:
-    the same seed and settings give the same realized count under any chunk
-    sizes.
+    ``on_block(start, stop, block)`` buffers per-electron values from
+    contiguous chunks. A restart at zero resets the state. A speculative
+    restart after a brem freeze can use :meth:`fork` to undo a missed stop.
+    ``should_stop(n)`` visits each new decision point ``d <= n``, folding
+    ``[d_prev, d)`` as one segment. Only the values and policy determine
+    these moments. A stop sets ``realized = d`` and keeps ``[0, d)``.
 
     With a ``clock`` (seconds, e.g. :func:`time.perf_counter`) each measured
     chunk end is stamped with the wall time since construction, and a
@@ -632,16 +617,29 @@ class StoppingMonitor:
         """The next unvisited decision point, or ``None`` after the maximum."""
         return self._next
 
-    def checkpoint_state(self):
-        """Durable decision state, excluding live measurement and clock closures."""
-        remaining = list(self._points)
-        self._points = iter(remaining)
-        state = {
+    def _decision_state(self):
+        return {
             key: value
             for key, value in vars(self).items()
             if key not in {"measure", "clock", "_origin", "_points", "settings"}
         }
-        return dict(state=state, remaining=remaining)
+
+    def fork(self):
+        """Keep a short speculative measurement reversible, including pending values.
+
+        Share the original clock and measurement closures. A tiny decision
+        growth can imply millions of future points, so stream those lazily.
+        """
+        other = copy(self)
+        other.__dict__.update(deepcopy(self._decision_state()))
+        self._points, other._points = tee(self._points)
+        return other
+
+    def checkpoint_state(self):
+        """Durable decision state, excluding live measurement and clock closures."""
+        remaining = list(self._points)
+        self._points = iter(remaining)
+        return dict(state=self._decision_state(), remaining=remaining)
 
     def restore_checkpoint(self, payload):
         """Continue the same decision sequence; downtime does not enter the FOM."""
@@ -828,13 +826,14 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     def measure_rows(n, block, *, primary_offset=0):
         values = {}
         if "cxr" in settings.observables:
-            # Only ``electron_mass`` is read: skip the grid reduction, which was
-            # ~85% of the measure on the GPU (#1286); the line masses are unchanged.
+            # Keep the axis for the resonance mask. The monitor reads only
+            # per-history masses, including any configured spectral bands.
             audit: dict[str, Any] = {
                 "start_eV": start_eV,
                 "stop_eV": stop_eV,
                 "n_electrons": n,
                 "mass_only": True,
+                "_electron_only": True,
             }
             if history_roll or sampled_split:
                 audit["_orientation_primary_offset"] = primary_offset
@@ -998,6 +997,9 @@ def transport_case_adaptive(
     from .host_admission import StreamedAdaptiveRoute, streamed_route_enabled
 
     monitor.stream_route = block_consumer is None and streamed_route_enabled(case)
+    # The built-in estimators use electron rows and photon energies only.
+    # Custom block monitors may inspect the completed directions.
+    monitor.defer_photon_completion = True
     try:
         transport = runner._transport_case(
             loop_case,

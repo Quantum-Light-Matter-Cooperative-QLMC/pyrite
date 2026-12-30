@@ -43,6 +43,7 @@ density-matrix-benchmarks
 reflection-selection-benchmarks
 cpu-sine-vectorization
 cpu-fast-math
+gpu-algorithms
 ```
 
 The {source}`checks/cpu_algorithms/STANDARD.md` audit covers CPU work saved in
@@ -50,6 +51,10 @@ adaptive transport, band scoring, crystal tables, photon flights and planar
 channeling. The [fast CPU scoring guide](cpu-fast-math.md#final-cpu-spectra)
 covers the additional approximations enabled by `math="fast"`. See
 {source}`checks/cpu_algorithms/FAST.md` for paired timings and weak-bin errors.
+
+The [GPU audit](gpu-algorithms.md) explains work skipped in both math
+modes and how CuPy scores dense final spectra under `math="fast"`.
+See {source}`checks/gpu_algorithms/README.md` for paired CUDA and ROCm runs.
 
 Earlier optimization rounds and paired phase-retention measurements remain in
 [Design and measurement history](../history.md).

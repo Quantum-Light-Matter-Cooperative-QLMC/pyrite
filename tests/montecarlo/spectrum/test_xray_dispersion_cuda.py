@@ -469,6 +469,26 @@ def _run_prologue(d, *, delta_tab=None):
     return [cp.asnumpy(a) for a in out]
 
 
+@pytest.mark.parametrize("medium", [False, True])
+def test_prologue_one_potential_per_reflection_matches_packed_rows(medium):
+    d = _prologue_inputs()
+    d.update(
+        u_re=np.array([[1.8e-5], [-1.2e-5]], np.float32),
+        u_im=np.array([[-0.0], [1e-6]], np.float32),
+    )
+    delta = d["delta_tab"] if medium else None
+    packed = dict(d)
+    for key in ("u_re", "u_im"):
+        packed[key] = np.repeat(d[key], d["E_tab"].size, axis=1)
+    want = _run_prologue(packed, delta_tab=delta)
+    got = _run_prologue(d, delta_tab=delta)
+    assert np.all(want[0] > 0) and np.any(want[4])
+    for a, b in zip(got, want, strict=True):
+        assert a.tobytes() == b.tobytes()
+    with pytest.raises(ValueError, match="both U tables"):
+        _run_prologue(dict(d, u_im=packed["u_im"]), delta_tab=delta)
+
+
 def _in_medium_root_reference(d, delta_tab):
     """``omega = v.g / (1 - Re n(omega) v.n_hat)`` by the kernel's 3-pass fixed
     point, in float64, with the same clamped linear interpolation on E_tab."""

@@ -29,6 +29,7 @@ import numpy as np
 from ..._numerics import CXR_REFLECTION_SELECTION_MODEL
 from ...materials.crystal import (
     CRYSTALS,
+    _axis_orders,
     _reflection_families,
     dominant_reflections,
     reciprocal_g_vector,
@@ -527,8 +528,7 @@ def prune_case_reflections(
 def selection_call_sizes(case: dict, grid: np.ndarray) -> dict:
     """Reflections per line call for each radiator, admitted before any scoring.
 
-    Each radiator's line tables hold four rows of its tabulation length per
-    reflection, and that length follows the axis span: about 1.4e4 points on
+    Each radiator's line tabulation length follows the axis span: about 1.4e4 points on
     a 0.5--10 keV band, 3.6e5 on a 50 eV--300 keV automatic axis. The count
     per call is :func:`~pyrite.montecarlo.spectrum.cxr._line_tables.selection_reflections_per_call`
     of that length, which depends on the case and axis alone. A device whose
@@ -554,7 +554,15 @@ def selection_call_sizes(case: dict, grid: np.ndarray) -> dict:
     for layer, radiator, composition in radiators:
         n_tab = line_table_points(radiator["crystal"], composition, grid)
         sizes[layer] = selection_reflections_per_call(n_tab)
-        _admit_line_tables(sizes[layer], n_tab)
+        # A restricted domain contains at most both signs of each nonzero
+        # order, even before extinction. Charge only reachable rows. Keep
+        # chunk sizes, selected-set records and per-call checks unchanged.
+        rows = sizes[layer]
+        if case.get("cxr_fiber") is None:
+            restricted = _axis_orders(CRYSTALS[radiator["crystal"]], F0_RANGE_INVANG)
+            if restricted is not None:
+                rows = min(rows, 2 * restricted[1])
+        _admit_line_tables(rows, n_tab)
     return sizes
 
 

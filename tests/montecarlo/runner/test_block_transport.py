@@ -12,6 +12,7 @@ because the claim is equality of addresses, not closeness of distributions.
 """
 
 from dataclasses import asdict
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
 from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.groove import blazed_groove_spec, entry_points
+from pyrite.montecarlo.runner import block_transport
 from pyrite.montecarlo.runner.block_transport import (
     electron_blocks,
     transport_electron_blocks,
@@ -223,6 +225,109 @@ def _assert_identical(got, ref):
             assert got[key] == value, key
 
 
+def test_prefix_counts_and_rows_equal_a_new_transport_at_the_same_offset():
+    upper = upper_beam_energy_keV(_BASE["E0_keV"], _BASE["energy_spread_frac"])
+
+    def simulate(n):
+        return simulate_trajectories(
+            Ne=n, _electron_start=11, _energy_range_keV=(5.0, upper), **_BASE
+        )
+
+    block = simulate(20)
+    prefix = block_transport._primary_prefix(block, 7)
+    assert prefix is not None
+    _assert_identical(prefix, simulate(7))
+    assert prefix["electron_id"] is prefix["elec_id"]
+    assert prefix["E_keV"] is prefix["E_start_keV"]
+    assert not np.shares_memory(prefix["L_ang"], block["L_ang"])
+    assert not np.shares_memory(prefix["initial_v_hat"], block["initial_v_hat"])
+
+
+@pytest.fixture
+def terminal_block():
+    from pyrite.montecarlo.transport.events import SegmentEvent as Event
+
+    return dict(
+        Ne=4,
+        electron_id=np.array([0, 0, 1, 2, 2, 3]),
+        event_kind=np.array(
+            [
+                Event.ELASTIC,
+                Event.EXIT_TOP,
+                Event.CUTOFF,
+                Event.HARD_RADIATIVE,
+                Event.EXIT_SIDE,
+                Event.EXIT_BOTTOM,
+            ],
+            dtype=np.int8,
+        ),
+        initial_E_keV=np.full(4, 30.0),
+        hard_radiative_k_eV=np.array([0, 0, 0, 1500, 0, 0]),
+        hard_radiative_Z=np.array([0, 0, 0, 6, 0, 0]),
+        n_backscattered=1,
+        n_transmitted=1,
+        n_side_exited=1,
+        n_cutoff_stopped=1,
+        n_stopped=1,
+        n_missed=0,
+        n_step_limited=0,
+    )
+
+
+def test_prefix_keeps_only_whole_histories_including_radiative_rows(terminal_block):
+    got = block_transport._primary_prefix(terminal_block, 3)
+    probe = block_transport._primary_prefix(terminal_block, 3, copy=False)
+    for key in ("initial_E_keV", "electron_id", "hard_radiative_k_eV"):
+        np.testing.assert_array_equal(probe[key], got[key])
+        assert np.shares_memory(probe[key], terminal_block[key])
+        assert not np.shares_memory(got[key], terminal_block[key])
+    assert got["Ne"] == 3 and got["n_transmitted"] == 0
+    assert got["n_backscattered"] == got["n_side_exited"] == got["n_stopped"] == 1
+    np.testing.assert_array_equal(got["hard_radiative_k_eV"], [0, 0, 0, 1500, 0])
+    np.testing.assert_array_equal(got["hard_radiative_Z"], [0, 0, 0, 6, 0])
+    assert terminal_block["Ne"] == 4 and terminal_block["n_transmitted"] == 1
+
+
+@pytest.mark.parametrize(
+    "incomplete",
+    [
+        dict(event_kind=None),
+        dict(n_missed=1),
+        dict(n_step_limited=1),
+        dict(n_backscattered=0),
+        dict(n_stopped=2),
+        dict(electron_id=np.array([1, 1, 0, 2, 2, 3])),
+        dict(electron_id=np.array([0, 0, 1, 1, 1, 3])),
+        dict(event_kind=np.array([0, 4, 7, 9, 6, 3]), n_transmitted=0),
+        dict(vacuum_elec_id=np.array([2])),
+        dict(extra_array=np.arange(4)),
+        dict(transport_diagnostics={}),
+        dict(initial_E_keV=np.ones(6)),
+    ],
+)
+def test_uncertain_prefix_uses_replay(terminal_block, incomplete):
+    assert block_transport._primary_prefix(terminal_block | incomplete, 2) is None
+
+
+def test_prefix_allocation_failure_restores_replay_only_for_device_oom(monkeypatch, terminal_block):
+    backend = SimpleNamespace(name="cuda", is_array=lambda value: True)
+    monkeypatch.setattr(block_transport, "BACKEND", backend)
+    monkeypatch.setattr(runner, "_is_gpu_oom", lambda exc: isinstance(exc, MemoryError))
+    error = MemoryError
+
+    def fail(*args):
+        raise error("prefix copy")
+
+    monkeypatch.setattr(block_transport, "_primary_prefix", fail)
+    prefix = block_transport._retained_device_prefix
+    assert prefix(terminal_block, 2, True, None) is None
+    error = ValueError
+    assert prefix(terminal_block, 2, False, None) is None
+    assert prefix(terminal_block, 2, True, object()) is None
+    with pytest.raises(ValueError, match="prefix copy"):
+        prefix(terminal_block, 2, True, None)
+
+
 @pytest.mark.parametrize(
     ("elastic_model", "beam", "bunch"),
     [
@@ -256,9 +361,11 @@ def test_block_transport_equals_one_fixed_n_call(elastic_model, beam, bunch):
         _assert_identical(got, ref)
 
 
-def test_runner_blocks_equal_fixed_n_spectra():
+def test_runner_blocks_equal_fixed_n_spectra(monkeypatch):
     """End to end: default shell + coupled radiative modes, spot, spread, bunch,
     brem as a prefix population of the one transport."""
+    from pyrite.montecarlo.transport import hard_radiative
+
     sweep = Sweep(
         material="hopg",
         thickness_ang=1e4,
@@ -270,10 +377,35 @@ def test_runner_blocks_equal_fixed_n_spectra():
     case = build_cases(sweep)[0]
     ref_tp = runner._transport_case(case, transport_core="per-electron")
     ref = runner._spectrum_case(case, ref_tp)
+    complete = hard_radiative.complete_hard_radiative_events
+    calls = []
+
+    def observe(rows, *args, **kwargs):
+        calls.append(rows["hard_radiative_k_eV"].size)
+        return complete(rows, *args, **kwargs)
+
+    monkeypatch.setattr(hard_radiative, "complete_hard_radiative_events", observe)
     for block in (5, 12):
+        calls.clear()
         tp = runner._transport_case(case, transport_core="per-electron", block_electrons=block)
+        assert calls == [ref_tp["segs"]["hard_radiative_k_eV"].size]
         _assert_identical(tp["segs"], ref_tp["segs"])
         _assert_identical(runner._spectrum_case(case, tp), ref)
+
+
+def test_block_completion_preserves_monitors_cascades_and_split_events():
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner.block_transport import _defer_block_photons
+
+    monitor = SimpleNamespace(defer_photon_completion=True)
+    assert _defer_block_photons({}, monitor, None)
+    assert not _defer_block_photons({}, object(), None)
+    assert not _defer_block_photons({"cone_split": {}}, monitor, None)
+    assert not _defer_block_photons({"secondary_threshold_eV": 50.0}, monitor, None)
+    for consumer in (None, object()):
+        assert not _defer_block_photons({"pair_production_model": "nuclear"}, monitor, consumer)
+        assert not _defer_block_photons({"positron_transport": True}, monitor, consumer)
 
 
 def test_lockstep_limit_cannot_split_a_canonical_block():

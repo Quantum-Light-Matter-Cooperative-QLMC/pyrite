@@ -14,7 +14,8 @@ from ...._util.env import env_value
 
 #: Float64 working-set cap of one tabulation batch.
 TABLE_BATCH_BYTES = 256 << 20
-# Four float64 tables plus emission_coupling_tables' two negated copies.
+# Keep the same conservative batch bound for packed tables and the
+# temporary products of the two complex dispersion terms.
 _BATCH_TABLES = 6
 
 
@@ -22,35 +23,47 @@ def _batch_rows(n_hkl, n_tab):
     return min(int(n_hkl), max(1, TABLE_BATCH_BYTES // (_BATCH_TABLES * 8 * max(1, n_tab))))
 
 
+def _compact_potential(n_tab):
+    strided = xp is np or getattr(xp, "__name__", "") == "cupy"
+    return strided and n_tab > 1 and env_value("PYRITE_FERRITE_CXR") != "1"
+
+
 def fill_tables_in_batches(build, hkl_list, n_tab):
-    """Fill four ``(N_hkl, n_tab)`` REAL tables from ``build(hkl_batch)``.
+    """Fill four ``(N_hkl, n_tab)`` REAL tables from ``build(hkl_batch, compact)``.
 
     ``build`` returns chi and static U, each split into real and imaginary
-    parts. U has one value per reflection. NumPy gathers can read broadcast
-    views, while Ferrite and device kernels consume packed rows.
+    parts. U has one value per reflection. NumPy and CuPy elementwise
+    gathers index broadcast views with their strides. The coherent device
+    prologue reads one column directly. Ferrite needs packed rows.
 
     Validation: line-reflection-coupling-tables
     """
     n_hkl = len(hkl_list)
-    compact = xp is np and n_tab > 1 and env_value("PYRITE_FERRITE_CXR") != "1"
+    compact = _compact_potential(n_tab)
     widths = (n_tab, n_tab, 1, 1) if compact else (n_tab,) * 4
     out = tuple(xp.empty((n_hkl, width), dtype=REAL) for width in widths)
     step = max(1, _batch_rows(n_hkl, n_tab))
     for i0 in range(0, n_hkl, step):
         i1 = min(i0 + step, n_hkl)
-        for dst, table in zip(out, build(hkl_list[i0:i1]), strict=True):
-            dst[i0:i1] = table if dst.shape[1] == n_tab else table[:, :1]
+        for dst, table in zip(out, build(hkl_list[i0:i1], compact), strict=True):
+            dst[i0:i1] = table
     if compact:
         re, im, u_re, u_im = out
-        return re, im, np.broadcast_to(u_re, re.shape), np.broadcast_to(u_im, im.shape)
+        return re, im, xp.broadcast_to(u_re, re.shape), xp.broadcast_to(u_im, im.shape)
     return out
 
 
+def line_table_values(n_hkl, n_tab):
+    """Stored values for either accumulation route."""
+    width = 1 if _compact_potential(n_tab) else n_tab
+    return 2 * int(n_hkl) * (int(n_tab) + int(width))
+
+
 def line_table_bytes(n_hkl, n_tab, itemsize):
-    """Peak device bytes of the tables: four outputs plus one float64 batch."""
+    """Device budget for retained output plus one float64 construction batch."""
     n_tab = max(1, int(n_tab))
     return (
-        4 * int(n_hkl) * n_tab * int(itemsize)
+        line_table_values(n_hkl, n_tab) * int(itemsize)
         + _BATCH_TABLES * 8 * _batch_rows(n_hkl, n_tab) * n_tab
     )
 
@@ -72,7 +85,9 @@ SELECTION_CALL_REFLECTIONS = (64, 8192)
 def selection_reflections_per_call(n_tab, itemsize=None):
     """Reflections per measured-selection line call for ``n_tab`` tabulation points.
 
-    The largest count whose four table rows of ``itemsize`` bytes (``REAL``
+    Keep the original four-row charge even with compact U: changing the
+    call boundaries would regroup selection sums. The largest count whose
+    four table rows of ``itemsize`` bytes (``REAL``
     by default) fit :data:`SELECTION_CALL_TABLE_BYTES`, clamped to
     :data:`SELECTION_CALL_REFLECTIONS`. It depends on the case, the axis and
     the backend precision, never on the device memory; admission against the

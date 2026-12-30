@@ -62,10 +62,13 @@ extern "C" __global__ void photon_intervals(
 extern "C" __global__ void photon_sample(
     const double *starts, const double *ends, const double *mu,
     const double *rates, const int *materials, const int *offsets,
+    const long long *rate_rows, long long n_rates,
     const double *tau, const double *draws, long long n, int r, int g, int cols,
     double *distance, long long *layer, long long *channel, long long *element) {
     const long long ray = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (ray >= n) return;
+    // Repeated energies share only cross sections, never paths or draws.
+    const long long row = n_rates == n ? ray : rate_rows[ray];
     distance[ray] = PHOTON_INF;
     layer[ray] = channel[ray] = element[ray] = -1;
     double previous_start = -PHOTON_INF, cumulative = 0.0;
@@ -75,13 +78,13 @@ extern "C" __global__ void photon_sample(
         int region = -1;
         for (int j = 0; j < r; ++j) {
             const double lo = starts[ray*r+j], hi = ends[ray*r+j];
-            if (!(hi > lo && mu[ray*g+materials[j]] > 0.0)) continue;
+            if (!(hi > lo && mu[row*g+materials[j]] > 0.0)) continue;
             if (lo < previous_start || (lo == previous_start && j <= previous_region)) continue;
             if (lo < first_start) { first_start = lo; region = j; }
         }
         if (region < 0) return;
         const int material = materials[region];
-        const double rate = mu[ray*g+material];
+        const double rate = mu[row*g+material];
         const double before = cumulative;
         cumulative += rate * (ends[ray*r+region] - first_start);
         if (cumulative > tau[ray]) {
@@ -89,11 +92,11 @@ extern "C" __global__ void photon_sample(
             distance[ray] = first_start + (tau[ray] - before) / rate;
             const int begin = offsets[material], end = offsets[material+1];
             double total = 0.0;
-            for (int j = begin; j < end; ++j) total += rates[ray*cols+j];
+            for (int j = begin; j < end; ++j) total += rates[row*cols+j];
             const double threshold = fmin(draws[ray] * total, nextafter(total, 0.0));
             double cdf = 0.0;
             for (int j = begin; j < end; ++j) {
-                cdf += rates[ray*cols+j];
+                cdf += rates[row*cols+j];
                 if (cdf > threshold) {
                     element[ray] = (j-begin) / 5;
                     channel[ray] = (j-begin) % 5;
@@ -118,11 +121,14 @@ def _kernels(cp):
 
 
 def _material_rates(compositions, energies):
-    from .photon_navigation import _distinct_material_rates
+    """Pack exact line rates once, keeping the dense path for continuous energies."""
+    from .photon_navigation import _distinct_material_rates, _rate_energies
 
-    rates, mu, indices = _distinct_material_rates(compositions, energies)
+    grid, inverse = _rate_energies(energies)
+    rates, mu, indices = _distinct_material_rates(compositions, grid)
     offsets = np.cumsum([0, *[rate.shape[1] for rate in rates]], dtype=np.int32)
-    return np.concatenate(rates, axis=1), mu, np.asarray(indices, dtype=np.int32), offsets
+    rows = np.empty(0, np.int64) if inverse is None else np.ascontiguousarray(inverse, np.int64)
+    return np.concatenate(rates, axis=1), mu, np.asarray(indices, dtype=np.int32), offsets, rows
 
 
 def fused_first_interactions(
@@ -138,7 +144,7 @@ def fused_first_interactions(
             result[key].fill(-1)
         return result
     compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
-    rates, mu, materials, offsets = _material_rates(compositions, energies)
+    rates, mu, materials, offsets, rows = _material_rates(compositions, energies)
     bounds = np.asarray([(top, bottom) for top, bottom, _ in layers], dtype=float)
     box_data = np.asarray(
         [[*box.center_ang, *np.asarray(box.axes).ravel(), *box.half_extent_ang] for box in boxes],
@@ -173,6 +179,8 @@ def fused_first_interactions(
             cp.asarray(rates),
             cp.asarray(materials),
             cp.asarray(offsets),
+            cp.asarray(rows),
+            np.int64(mu.shape[0]),
             cp.asarray(-np.log1p(-uniforms[:, 0])),
             cp.asarray(np.ascontiguousarray(uniforms[:, 1])),
             np.int64(n),

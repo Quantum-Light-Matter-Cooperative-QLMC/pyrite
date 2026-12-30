@@ -39,6 +39,7 @@ def test_standard_benchmark_only_disables_work_limits_in_baseline():
 def test_fast_benchmark_only_disables_final_approximations_in_baseline(mode):
     policy = scoring.FastMath()
     cpu_fast = mode == "fast" and xp is np and REAL == np.float64
+    device_lines = mode == "fast" and getattr(xp, "__name__", "") == "cupy"
     original = _fast_scoring.enabled
     with math_mode_scope(mode):
         with policy.scope("base"), pruning.final_lines():
@@ -47,7 +48,7 @@ def test_fast_benchmark_only_disables_final_approximations_in_baseline(mode):
             assert _fast_scoring.enabled is original
             assert not original("lines")
             with pruning.final_lines():
-                assert original("lines") == cpu_fast
+                assert original("lines") == (cpu_fast or device_lines)
                 assert not original("continuum")
             with pruning.final_continuum_pruning({}, None):
                 assert original("continuum") == cpu_fast

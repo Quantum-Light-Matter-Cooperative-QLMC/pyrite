@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PyRITE · GPU performance audit</title>
+<style>
+:root{--ink:#142e39;--muted:#466372;--stripe:#e9eff0;--rule:#d3dfe1;--pos:#006c62;--neg:#a44325;--ref:#628090;--trial:#007e71;--mint:#e0f3ee;--paper:#fff;--bg:#f4f7f7}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.5 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+body>header,main,footer{max-width:1340px;padding:0 3.5vw;margin:auto}
+body>header{padding-top:2rem}
+header>div{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+h1,h2,h3,p,fieldset{margin:0}
+h1,h2,h3{line-height:1.18;letter-spacing:-.028em}
+h1{font-size:clamp(1.7rem,3.5vw,2.55rem);font-weight:720}
+h2{font-size:1.45rem}
+h3{font-size:1.03rem}
+p,small,footer{color:var(--muted)}
+p{margin-top:.5rem}
+small{font-size:.8rem}
+.eyebrow{font-size:.7rem;letter-spacing:.115em;text-transform:uppercase;font-weight:750;color:var(--pos);margin:0 0 .4rem}
+form{display:flex;gap:.75rem;flex-wrap:wrap}
+fieldset{border:0;padding:0;min-width:0}
+legend{padding:0 .15rem;margin-bottom:.25rem;font-size:.79rem;color:var(--muted);font-weight:600}
+.picker{display:flex;background:var(--stripe);padding:3px;border:1px solid var(--rule);border-radius:.55rem}
+.picker label{position:relative;cursor:pointer}
+input{position:absolute;opacity:0}
+label span{display:block;border-radius:.36rem;padding:.33rem .75rem;font-weight:600;font-size:.88rem}
+input:checked+span{color:#fff;background:#143f49}
+button:focus-visible,summary:focus-visible,input:focus-visible+span{outline:3px solid #d78a26;outline-offset:-2px}
+main{display:grid;grid-template-columns:minmax(315px, .95fr) minmax(520px,1.7fr);gap:1.3rem;align-items:start;margin-top:1.35rem}
+section,.menu{background:var(--paper);border:1px solid var(--rule);border-radius:.8rem;min-width:0}
+.menu{overflow:hidden}
+#list{max-height:min(70vh,815px);overflow:auto;scrollbar-width:thin}
+button{font:inherit;cursor:pointer;color:inherit;border:0;background:transparent;text-align:left;margin:0;width:100%}
+.head,.choice{display:grid;grid-template-columns:minmax(0,1fr) 5rem 5.1rem;align-items:center;gap:.2rem;padding:.65rem .9rem}
+.head{background:var(--stripe);color:var(--muted);font-size:.73rem;font-weight:700}
+.head span+span,.ratio{text-align:right}
+.choice{border-top:1px solid #e3ebec;min-height:3rem;font-size:.86rem;line-height:1.32}
+.choice:hover{background:#f0f7f6}
+.choice[aria-pressed=true]{background:var(--mint);box-shadow:inset 4px 0 var(--pos);font-weight:700}
+.ratio{font-weight:680;color:var(--pos)}
+.down{color:var(--neg)}
+.near{color:var(--muted)}
+#detail{padding:1.3rem 1.5rem}
+#description{font-size:.89rem}
+.hardware{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1.25rem 0 .75rem}
+article{border:1px solid var(--rule);border-radius:.55rem;min-width:0;padding:1rem}
+article .ratio{display:block;text-align:left;font-size:2.05rem;line-height:1.16;letter-spacing:-.045em;margin-top:.35rem}
+.barhead{display:flex;justify-content:space-between;align-items:baseline;font-size:.84rem;margin:.65rem 0 .2rem;gap:.3rem}
+.bar{height:.55rem;background:var(--stripe);border-radius:3px;overflow:hidden}
+.bar div{background:var(--ref);height:100%}
+.bar .trial{background:var(--trial)}
+.dotline{font-size:.79rem;margin-top:.5rem;color:var(--muted)}
+.group{margin:1.25rem 0 .4rem}
+table{border-collapse:collapse;width:100%;font-size:.84rem}
+th,td{padding:.49rem .25rem;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
+th{font-weight:590;color:var(--muted)}
+th:first-child,td:first-child{text-align:left}
+thead th{font-size:.78rem}
+.notice{font-size:.82rem;padding:.75rem 1rem;border-radius:.5rem;background:#edf5f5;margin:.8rem 0 0}
+details{margin-top:.9rem;font-size:.87rem}
+summary{cursor:pointer;color:#115264;font-weight:620}
+pre{margin:.5rem 0;padding:.9rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto;background:var(--bg);font-size:.77rem}
+footer{padding-top:1.1rem;padding-bottom:2rem;font-size:.82rem}
+footer p{max-width:95ch}
+.wrap{overflow-x:auto}
+#mobile{display:none}
+@media(max-width:980px){
+ main{display:flex;flex-direction:column;gap:.85rem;align-items:stretch}
+ #mobile{display:block;font-weight:600}
+ select{display:block;width:100%;padding:.55rem;color:inherit;background:white;border:1px solid #8da1a8;border-radius:.5rem;font:inherit}
+ .menu{order:3}#list{max-height:none}
+ .head,.choice{grid-template-columns:minmax(0,1fr) 6rem 6rem}
+}
+@media(max-width:580px){
+ body>header{padding-top:1.25rem}
+ #detail{padding:.95rem}h2{font-size:1.28rem}
+ .hardware{grid-template-columns:1fr;gap:.65rem}
+ article{padding:.85rem}
+ form{gap:.5rem}
+ label span{padding:.37rem .55rem;font-size:.8rem}
+ .head,.choice{grid-template-columns:minmax(0,1fr) 4.5rem 4.6rem;padding:.58rem .64rem}
+ table{font-size:.77rem}
+}
+@media print{body{background:white}main{display:block}.menu,form,#mobile,details{display:none}article{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div>
+      <p class="eyebrow">PyRITE &nbsp; / &nbsp; GPU measurements</p>
+      <h1>Where the time goes</h1>
+    </div>
+    <form id="controls">
+      <fieldset>
+        <legend>Comparison</legend>
+        <div class="picker">
+          <label><input type="radio" name="track" value="standard" checked><span>Standard</span></label>
+          <label><input type="radio" name="track" value="fast"><span>Fast math</span></label>
+          <label><input type="radio" name="track" value="combined"><span>Combined</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Precision</legend>
+        <div class="picker">
+          <label><input type="radio" name="real" value="float32" checked><span>Mixed</span></label>
+          <label><input type="radio" name="real" value="float64"><span>FP64</span></label>
+        </div>
+      </fieldset>
+    </form>
+  </div>
+  <p id="intro"></p>
+</header>
+<main>
+  <nav class="menu" aria-label="Workloads and median speedups">
+    <div class="head"><span>Workload</span><span>RTX 5080</span><span>8060S</span></div>
+    <div id="list"></div>
+  </nav>
+  <label id="mobile">Workload<select id="choice"></select></label>
+  <section id="detail" aria-live="polite"></section>
+</main>
+<footer>
+  <p>Each arm warms up twice. The charts use 24 timed pairs, or eight for the full FP64 quickstart.
+  The order alternates and reverses every four pairs to balance periodic memory releases.
+  Times include device synchronization. Earlier timings appear below the charts.
+  Ratios above 1× favor the trial. Values from 0.97× to 1.03× use neutral ink as a visual guide.
+  Each bar chart uses its own time scale. A separate run measures the CuPy memory pool.</p>
+  <p id="scatter"></p>
+  <p id="revision"></p>
+</footer>
+<script id="results" type="application/json">{{DATA}}</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("results").textContent);
+const byId = id => document.getElementById(id);
+const devices = {cuda:"RTX 5080", rocm:"Radeon 8060S"};
+const vendors = Object.keys(devices);
+const key = r => r.phase+"/"+r.case;
+const fixtures = {
+  "case/quickstart":["HOPG quickstart","Adaptive line and continuum populations with the full resolved photon grid."],
+  "case/preview":["HOPG preview","The quickstart uses a fixed 400-node line grid to expose the transport and monitor cost."],
+  "case/dense":["Dense HOPG","512 histories on a policy-resolved axis. All requested photon energies remain in the output."],
+  "case/wide-hopg":["Wide graphite continuum","4,096 graphite histories on a continuum grid of 3,857 energies."],
+  "case/wide-silicon":["Wide silicon continuum","4,096 silicon histories on a continuum grid of 3,857 energies."],
+  "case/wide-mos2":["Wide MoS₂ continuum","4,096 MoS₂ histories on a continuum grid of 3,857 energies."],
+  "case/smooth-silicon":["Fine silicon continuum","1,024 silicon histories at 300 keV. The continuum has 16,385 evenly spaced photon energies."],
+  "case/smooth-mos2":["Fine MoS₂ continuum","1,024 MoS₂ histories at 100 keV. The continuum has 16,385 evenly spaced photon energies."],
+  "case/band":["Narrow band","Silicon continuum from 6,000.25 to 6,900.5 eV. Zero-weight edges need no arithmetic."],
+  "case/early":["Early freeze","An independent continuum estimate can finish early while the line population continues."],
+  "case/late":["Line-only stop","A control with no continuum stopping criterion."],
+  "case/tight":["Tight precision","A small requested relative error favors a full launch."],
+  "case/hopg":["Graphite","1,000 histories at 30 keV on a coarse grid."],
+  "case/silicon":["Silicon","512 histories at 300 keV on a coarse grid."],
+  "case/mos2":["MoS₂","512 histories at 100 keV on a coarse grid."],
+  "case/selection":["Reflection selection","A scoring pass also chooses reflections. Fast approximation stays off."],
+  "case/boundary":["Selection boundary","A selection tolerance near a decision boundary keeps the original arithmetic."],
+  "case/explicit":["Explicit support","The fast line scorer does not override a user-specified support cutoff."],
+  "case/fine":["Million-node grid","12 graphite histories on 1,048,576 requested photon energies."],
+  "case/lines":["Photon lines","65,536 rays, four photon energies and twelve layers. Each ray keeps its original draws."],
+  "case/continuous":["Continuous photons","The same ray count and layer geometry with a continuous energy distribution."],
+  "case/tables":["Crystal tables","512 GaAs reflections and 32,768 energy points. Two static columns can be broadcast."],
+  "case/axial":["Axial channeling","128 electron histories in silicon on a 12 × 12 grid, recorded every 10 Å."],
+  "case/axial-mixture":["Axial mixture","Two incident states, 128 histories and eleven recording depths in silicon."],
+  "case/axial-deep":["Deep axial run","A 48 × 48 grid and 1,000 Å of propagation make stepping the dominant cost."],
+  "transport/quickstart":["Quickstart transport","All transport columns and adaptive statistics are compared before final scoring."],
+  "transport/early":["Early transport","The same early-freeze fixture with every transported segment included in the comparison."],
+  "transport/compound":["Compound transport","MoS₂ with 9,072 histories available. Keeping the original launch size preserves the characteristic statistics."],
+  "streamed/hopg":["Streamed graphite","The same graphite fixture scored in streamed blocks of 250 electrons."]
+};
+const node = (tag, text, cls) => {
+  const element = document.createElement(tag);
+  if (cls) element.className = cls;
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
+function ratioClass(x) {
+  const visible=Number(x.toFixed(2));
+  return "ratio " + (visible < .97 ? "down" : visible > 1.03 ? "" : "near");
+}
+const ratio = x => x.toFixed(2)+"×";
+const fmt = x => x.toLocaleString("en-US",{maximumFractionDigits:2,minimumFractionDigits:2});
+const time = x => fmt(x)+" ms";
+const count = n => n.toLocaleString("en-US");
+const pair = (a,b,f) => f(a)+" → "+f(b);
+const exp = n => n === 0 ? "0" : n.toExponential(2).replace("e-","e−");
+const mib = n => fmt(n/1048576);
+function median(xs) {
+  const sorted=xs.slice().sort((a,b)=>a-b), mid=Math.floor(sorted.length/2);
+  return sorted.length%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+const sum = xs => xs.reduce((a,b)=>a+b,0);
+const meanBlock = rows => sum(rows.map(r=>sum(r.times_ms)))/rows.length/1000;
+const seconds = n => fmt(n)+" s";
+const labels = {
+  histories:"Histories incl. replays", rows:"Transported rows", blocks:"Transport blocks",
+  reused_histories:"Histories reused", reused_rows:"Rows reused",
+  monitor_cxr:"Line monitor histories", monitor_brem:"Continuum monitor histories",
+  completion_rows:"Photon completion rows", completions:"Completion passes",
+  edge_rows:"Rows for edge totals", band_span:"Band nodes visited",
+  continuum_searches:"BremsLib bracket searches",
+  continuum_nodes:"Direct continuum nodes", continuum_cells:"Continuum row–node pairs",
+  rate_rows:"Rate table rows", rate_bytes:"Rate payload (MiB)",
+  table_bytes:"Crystal tables (MiB)", output_buffer_bytes:"Output buffers (MiB)",
+  tail_host_bytes:"Host tail arrays (MiB)", tail_device_bytes:"Device tail arrays (MiB)",
+  draw_launches:"Draw kernel launches", categorical_launches:"Category kernel launches"
+};
+let selected = "case/quickstart";
+const form = byId("controls");
+function table(titles, body) {
+  const wrap=node("div",undefined,"wrap"), t=node("table"), head=node("thead"), rows=node("tbody");
+  const top=node("tr");
+  titles.forEach(title=>top.append(node("th",title)));
+  head.append(top);
+  for(const [name,...values] of body) {
+    const row=node("tr");
+    row.append(node("th",name));
+    values.forEach(value=>row.append(node("td",value)));
+    rows.append(row);
+  }
+  t.append(head,rows);
+  wrap.append(t);
+  return wrap;
+}
+function timing(result, fast) {
+  const panel=node("article"), s=result.speedup, meds=result.median_ms, ts=result.times_ms;
+  const wins=ts.trial.filter((n,i)=>n<ts.base[i]).length;
+  panel.append(node("h3",devices[result.backend]),node("span",ratio(s),ratioClass(s)));
+  const delta=(1-1/s)*100;
+  panel.append(node("small",Math.abs(delta).toFixed(1)+"% "+(delta>=0?"less":"more")+" time · "+wins+" of "+ts.base.length+" pairs faster"));
+  for(const side of ["base","trial"]) {
+    const label=side==="base"?(result.track==="fast"?"Reproducible":"Earlier work"):(fast?"Fast math":"Standard");
+    const head=node("div",undefined,"barhead");
+    head.append(node("span",label),node("strong",time(meds[side])));
+    const track=node("div",undefined,"bar"), bar=node("div",undefined,side);
+    bar.style.width=(meds[side]/Math.max(meds.trial,meds.base)*100)+"%";
+    track.append(bar);
+    const span=fmt(Math.min(...ts[side]))+"–"+time(Math.max(...ts[side]));
+    panel.append(head,track,node("div",span,"dotline"));
+  }
+  return panel;
+}
+function details(title, content) {
+  const d=node("details");
+  d.append(node("summary",title),content);
+  return d;
+}
+function matching(a,b) {
+  return a.backend===b.backend && a.real===b.real && key(a)===key(b);
+}
+function workSummary(r) {
+  const {base:a,trial:b}=r.work;
+  const m=new Map();
+  if (b.fast_batches) m.set("Line samples",pair(b.fast_full_cells,b.fast_cells,count));
+  for(const [field,title] of Object.entries(labels)) {
+    const x=a[field]??0,y=b[field]??0;
+    if(x!==y) m.set(title,pair(x,y,field.endsWith("_bytes") ? mib : count));
+  }
+  m.set("Peak CuPy use (MiB)",pair(a.device_peak_in_use_bytes,b.device_peak_in_use_bytes,mib));
+  return m;
+}
+function weakBins(dest, row) {
+  const samples=data.wings.filter(r=>r.real===row.real && r.case===row.case);
+  if(!samples.length || !row.work.trial.fast_batches) return;
+  const panel=node("div"), counts=new Set(samples.map(r=>r.seed));
+  const original=["dense","quickstart"].includes(row.case);
+  const grid=original?"the same grid":"a separate 32,769-node grid with every odd energy shifted by one fifth of a spacing";
+  const intro="Worst relative line error over "+counts.size+" seed"+(counts.size===1?"":"s")+
+    " per GPU, on "+grid+". Each row includes all bins above the displayed fraction of peak.";
+  panel.append(node("p",intro));
+  const floors=[1e-3,1e-6,1e-9,1e-12,0];
+  const rows=floors.map(floor=>[
+    floor===0?"All positive bins":exp(floor),
+    ...vendors.map(device=>{
+      const group=samples.filter(r=>r.backend===device && Number(r.floor)===floor);
+      if(!group.length) return "–";
+      const worst=group.reduce((a,b)=>Number(a.max_relative)>Number(b.max_relative)?a:b);
+      return exp(Number(worst.max_relative))+" at "+fmt(Number(worst.energy_eV))+" eV";
+    })
+  ]);
+  panel.append(table(["Above fraction of peak",...vendors.map(v=>devices[v])],rows));
+  panel.append(node("p","The checks keep every wing. Near zero, a small absolute error can still dominate the local signal. Use reproducible math for weak features."));
+  panel.append(node("pre",JSON.stringify(samples,null,2)));
+  dest.append(details("How does error change in weak bins?",panel));
+}
+function smallCard(dest, row) {
+  const match=r=>r.real===row.real && key(r)===key(row) && r.track===row.track;
+  const test=data.t400.find(match);
+  const admission=row.real==="float32" && row.phase==="case"?
+    data.admission.filter(r=>r.case===row.case):[];
+  const axis=row.phase==="case"?data["axis-admission"].filter(r=>r.real===row.real && r.case===row.case):[];
+  if(!test && !admission.length && !axis.length) return;
+  const panel=node("div");
+  if(axis.length) {
+    const main=admission.find(r=>r.refusal), compact=admission.find(r=>r.streamed);
+    const prior=axis.find(r=>r.status==="refused"), current=axis.find(r=>r.status==="ok");
+    const stages=main?[
+      ["Original",count(main.reflections),mib(main.bytes_for_call),"Refused"],
+      ["Compact tables",count(compact.reflections),mib(compact.bytes_for_call),"Fits"]
+    ]:[["Compact tables",count(prior.hkl),mib(prior.table_bytes),"Refused"]];
+    stages.push(["Axis bound",count(current.hkl),mib(current.table_bytes),"Fits"]);
+    panel.append(node("p","The table budget is "+mib(current.device_budget_bytes)+
+      " MiB. The axis bound counts only reachable reflection orders. Streaming finished with "+
+      count(current.segments)+" segments. A refused run has no timing."));
+    panel.append(table(["Admission","Reflections","Estimate (MiB)","Outcome"],stages));
+  }
+  if(test) {
+    const med=test.median_ms;
+    panel.append(node("p",(test.track==="fast"?"Reproducible → Fast":"Earlier work → Standard")+
+      " · "+pair(med.base,med.trial,time)+" · "+ratio(test.speedup)));
+  }
+  panel.append(node("pre",JSON.stringify({admission,axis,paired:test},null,2)));
+  dest.append(details("NVIDIA T400 · 2 GiB, balanced resource policy",panel));
+}
+function repeatTable(repeats) {
+  return table(["Device","Pairs","Reference","Trial","Speedup","Pairs faster"],repeats.map(r=>[
+    devices[r.backend],r.times_ms.base.length,time(r.median_ms.base),time(r.median_ms.trial),ratio(r.speedup),
+    r.times_ms.trial.filter((x,i)=>x<r.times_ms.base[i]).length
+  ]));
+}
+function sweep(dest,row) {
+  if(key(row)!=="case/quickstart" || row.real!=="float32")return;
+  const panel=node("div");
+  panel.append(node("p","Each process ran 64 cases cycling through eight seeds. The original code and both current modes ran separately, twice each. Times include allocator releases and refills. Speedups use the mean block time against the original code. Peak reservation was measured at case boundaries and includes cached blocks."));
+  const summary=vendors.flatMap(v=>{
+    const all=data.series.filter(r=>r.backend===v);
+    const base=meanBlock(all.filter(r=>r.mode==="original"));
+    const labels={original:"Main",reproducible:"Standard",fast:"Fast math"};
+    return Object.entries(labels).map(([mode,label])=>{
+      const runs=all.filter(r=>r.mode===mode);
+      return [devices[v]+" · "+label,...runs.map(r=>seconds(sum(r.times_ms)/1000)),ratio(base/meanBlock(runs)),
+        mib(Math.max(...runs.map(r=>r.peak)))];
+    });
+  });
+  panel.append(table(["GPU and mode","First block","Second block","Speedup","Peak reserved (MiB)"],summary));
+  panel.append(node("pre",JSON.stringify(data.series,null,2)));
+  dest.append(details("64-case sweeps on separate code revisions",panel));
+}
+function serialControls(dest,row,track) {
+  if(row.real!=="float64" || row.phase!=="case")return;
+  const runs=data["case-batches"].filter(r=>r.track===track && r.case===row.case);
+  if(!runs.length)return;
+  const a=meanBlock(runs.filter(r=>r.arm==="base")), b=meanBlock(runs.filter(r=>r.arm==="trial"));
+  const label=track==="continuum"?"Continuum only · ":"";
+  const panel=node("div");
+  panel.append(node("p","Two blocks per arm, 64 complete calls per block, with the CuPy pool cleared before each block. Each number is the mean of both block totals."));
+  panel.append(table(["GPU","Reference","Trial","Speedup"],[["RTX 5080",seconds(a),seconds(b),ratio(a/b)]]));
+  panel.append(node("pre",JSON.stringify(runs,null,2)));
+  dest.append(details(label+"Consecutive calls on the RTX 5080",panel));
+}
+function poolPolicy(dest,row) {
+  const schedule=key(row)==="case/quickstart" && row.real==="float32" ? "quickstart" :
+    key(row)==="case/wide-hopg" && row.real==="float64" ? "wide" : null;
+  if(!schedule)return;
+  const runs=data["pool-cadence"].filter(r=>r.revision===row.revision && r.schedule===schedule);
+  const earlier=runs.filter(r=>r.every===8), current=runs.filter(r=>r.every===64);
+  const panel=node("div");
+  panel.append(node("p","Both arms run the same fast scorer on the RTX 5080. Each block contains 64 calls. Only the inter-case pool release policy changes."));
+  const peak=g=>mib(Math.max(...g.map(r=>r.peak)));
+  panel.append(table(["Release policy","Mean block time","Max reserved (MiB)"],[
+    ["Every 8 cases",seconds(meanBlock(earlier)),peak(earlier)],
+    ["Automatic",seconds(meanBlock(current)),peak(current)]
+  ]));
+  panel.append(node("pre",JSON.stringify(runs,null,2)));
+  dest.append(details("Effect of reusing small CUDA allocations",panel));
+}
+function initialRuns(dest,row) {
+  const originals=[...data.paired,...data.replication,...data["timing-noise"]].filter(r=>
+    r.real===row.real && key(r)===key(row) && row.track===r.track);
+  const panel=node("div");
+  panel.append(node("p","These runs used the same seed and output checks. They predate the CUDA pool change. The fixed alternating order can charge the cost of replacing released memory to the same arm repeatedly."));
+  panel.append(repeatTable(originals));
+  panel.append(node("pre",JSON.stringify(originals,null,2)));
+  dest.append(details("Earlier timings with fixed alternation",panel));
+}
+function gridScan(dest, row) {
+  const scans=data["grid-scan"].filter(r=>key(r)===key(row) && r.track===row.track && r.real===row.real);
+  if(!scans.length) return;
+  const panel=node("div");
+  panel.append(node("p","Each call rebuilds the automatic energy grid from the simulated lines. The code and other caches stay warm. These five pairs used fixed alternation before the CUDA pool change."));
+  const rows=vendors.flatMap(v=>scans.filter(r=>v===r.backend)).map(r=>[
+    devices[r.backend],time(r.median_ms.base),time(r.median_ms.trial),ratio(r.speedup)
+  ]);
+  panel.append(table(["GPU","Reference","Trial","Speedup"],rows));
+  panel.append(node("pre",JSON.stringify(scans,null,2)));
+  dest.append(details("Timings with the grid cache disabled",panel));
+}
+function continuum(dest, row) {
+  if(row.real!=="float64" || row.track==="standard") return;
+  const all=data.continuum.filter(r=>key(r)===key(row));
+  if(!all.length) return;
+  const panel=node("div");
+  panel.append(node("p","These separate pairs keep fast line scoring in both arms. Only the final continuum can change. The reference evaluates the entire grid. Cutoffs covering at least half of the grid keep the direct calculation."));
+  const current=data.rotated.filter(r=>r.track==="continuum" && key(r)===key(row));
+  const base=all.filter(r=>r.seed_offset===0);
+  const stats=current.concat(base.filter(r=>r.device.includes("T400"))).map(r=>{
+    const trials=all.filter(other=>r.device===other.device);
+    return [r.device.includes("T400")?"T400":devices[r.backend],r.times_ms.base.length,pair(r.median_ms.base,r.median_ms.trial,fmt),ratio(r.speedup),
+      pair(r.work.base.continuum_nodes,r.work.trial.continuum_nodes,count),
+      trials.length,exp(Math.max(...trials.map(t=>t.accuracy.continuum?.active??0)))];
+  });
+  panel.append(table(["Device","Pairs","Time (ms)","Speedup","Nodes scored","Seeds","Worst active error"],stats));
+  const repeats=[...base.filter(r=>!r.device.includes("T400")),...data.replication,...data["timing-noise"]].filter(r=>r.track==="continuum" && key(r)===key(row));
+  if(repeats.length) {
+    panel.append(node("p","Earlier measurements kept a fixed alternating order. Some pairs include the cost of replacing released memory."));
+    panel.append(repeatTable(repeats));
+  }
+  const kernels=data["continuum-kernel"].filter(r=>r.case===row.case);
+  panel.append(node("p","The same continuum scorer timed alone over 25 pairs. The sampled time includes planning, any refinement and reconstruction. The last column times the plan alone."));
+  panel.append(table(["Device","Direct","Sampled or direct fallback","Speedup","Plan"],kernels.map(r=>{
+    const a=median(r.times_ms.base), b=median(r.times_ms.trial);
+    return [devices[r.backend],time(a),time(b),ratio(a/b),time(median(r.times_ms.plan))];
+  })));
+  panel.append(node("pre",JSON.stringify({current,comparisons:all,repeats,kernels},null,2)));
+  dest.append(details("Isolate the FP64 continuum",panel));
+  serialControls(dest,row,"continuum");
+}
+function drawDetail(group, fast) {
+  const dest=byId("detail");
+  dest.replaceChildren();
+  const sorted=vendors.map(v=>group.find(r=>r.backend===v)).filter(Boolean);
+  const first=sorted[0];
+  const phases={case:"Complete case",transport:"Transport only",streamed:"Streamed case"};
+  const probe=["lines","continuous","tables","axial","axial-mixture","axial-deep"].includes(first.case);
+  const context=[probe?"Isolated workload":phases[first.phase],first.real==="float32"?"Mixed precision":"FP64"];
+  if(first.seed!==null) context.push("Seed "+first.seed);
+  const description=node("p",fixtures[selected][1]);
+  description.id="description";
+  dest.append(node("p",context.join(" · "),"eyebrow"),node("h2",fixtures[selected][0]),description);
+  const charts=node("div",undefined,"hardware");
+  sorted.forEach(r=>charts.append(timing(r,fast)));
+  dest.append(charts);
+  const devicesHere=sorted.map(r=>devices[r.backend]);
+  const main=sorted.map(r=>data.main.find(other=>matching(r,other) && r.seed===other.seed));
+  const summaries=sorted.map(workSummary);
+  const fields=new Set(summaries.flatMap(m=>[...m.keys()]));
+  const changes=[...fields].map(title=>[title,...summaries.map(m=>m.get(title)??"–")]);
+  dest.append(node("h3","Work and memory","group"),table(["Reference → Trial",...devicesHere],changes));
+  const compare=[["Paired digests",...sorted.map(r=>r.signatures.base===r.signatures.trial?"Identical":"Changed "+r.accuracy.changed.join(", "))]];
+  if(sorted.some(r=>Object.keys(r.decision_signatures).length)) {
+    compare.push(["Per-history stopping inputs",...sorted.map(r=>Object.keys(r.decision_signatures).length?
+      "Identical · "+Object.keys(r.decision_signatures).length+" observables":"–")]);
+  }
+  if(main.some(Boolean)){
+    compare.push(["Reference matches main",...main.map((m,i)=>m?(m.signature===sorted[i].signatures.base?"Yes":"No"):"–")]);
+    compare.push(["Separate main run",...main.map(m=>m?time(median(m.times_ms)):"–")]);
+  }
+  const extra=sorted.map(r=>[...data.sensitivity,...data["quickstart-seeds"]].filter(row=>matching(row,r) && row.track===r.track));
+  if(fast) {
+    const metrics=[["l1","Line relative L1"],["over_peak","Max error / peak"],["active","Max active relative error"],["strong","Max strong relative error"],["integral_bias","Relative line yield change"],["peak_shift_eV","Peak shift (eV)"]];
+    for(const [field,label] of metrics) compare.push([label,...sorted.map(r=>exp(r.accuracy.lines[field]))]);
+    if(sorted.some(r=>r.accuracy.continuum)) {
+      for(const [field,label] of [["l1","Continuum relative L1"],["over_peak","Continuum max error / peak"],["active","Continuum max active relative error"],["integral_bias","Relative continuum yield change"],["peak_shift_eV","Continuum peak shift (eV)"]]) {
+        compare.push([label,...sorted.map(r=>r.accuracy.continuum?exp(r.accuracy.continuum[field]):"Direct")]);
+      }
+    }
+    if(sorted.every(r=>r.accuracy.combined)) compare.push(["Relative total yield change",...sorted.map(r=>exp(r.accuracy.combined.integral_bias))]);
+  }
+  if(extra.some(rows=>rows.length)) {
+    const sets=extra.map((rows,i)=>rows.concat(sorted[i]));
+    compare.push(["Seeds checked",...sets.map(rows=>rows.length)]);
+    if(fast) compare.push(["Worst L1 across seeds",...sets.map(rows=>exp(Math.max(...rows.map(row=>row.accuracy.lines.l1))))]);
+    else compare.push(["Seeds with identical outputs",...sets.map(rows=>rows.filter(row=>row.signatures.base===row.signatures.trial).length)]);
+  }
+  dest.append(node("h3","Output checks","group"),table(["Scientific outputs",...devicesHere],compare));
+  let notes=fast?"Errors use each spectrum before broadening. Active bins exceed one millionth of the reference peak. Strong bins exceed one thousandth.":"Scientific digests omit run timings. A separate main run uses the original code, with three warm observations.";
+  if(fast && sorted.every(r=>!r.work.trial.fast_batches && !r.work.trial.sampled_continua)) notes="Both runs used the original scorer for this workload. "+notes;
+  if(["early","late","tight","compound"].includes(first.case)) notes+=" Some precision probes reach a population limit. These timings do not establish convergence.";
+  dest.append(node("p",notes,"notice"));
+  const sampleTable=table(["Pair",...devicesHere.map(d=>d+" · Ref → Trial")],
+    first.times_ms.base.map((_,i)=>[String(i+1),...sorted.map(r=>pair(r.times_ms.base[i],r.times_ms.trial[i],fmt))]));
+  dest.append(details("Warm timings in milliseconds",sampleTable));
+  sweep(dest, first);
+  serialControls(dest, first, first.track);
+  poolPolicy(dest, first);
+  initialRuns(dest, first);
+  gridScan(dest, first);
+  continuum(dest, first);
+  if(fast) weakBins(dest, first);
+  dest.append(details("Job records, counters and digests",node("pre",JSON.stringify({paired:sorted,main:main.filter(Boolean),sensitivity:extra.flat()},null,2))));
+  smallCard(dest, first);
+}
+function draw() {
+  const controls=new FormData(form);
+  const track=controls.get("track"), precision=controls.get("real"), fast=track!=="standard";
+  const rows=data.rotated.filter(r=>r.track===track && r.real===precision);
+  const workloads=Object.keys(fixtures).filter(k=>rows.some(r=>key(r)===k));
+  if(!workloads.includes(selected)) selected=workloads[0];
+  byId("intro").textContent={
+    standard:"Compare standard production with the earlier workload restored on the same build. Both arms use reproducible math.",
+    fast:"Compare opt-in final spectrum scoring with reproducible mode. Both arms use the standard work savings.",
+    combined:"Compare the earlier workload with all work savings and fast math enabled together. These pairs were timed separately."
+  }[track];
+  const menu=byId("list"), chooser=byId("choice");
+  menu.replaceChildren();
+  chooser.replaceChildren();
+  for(const k of workloads) {
+    const group=rows.filter(r=>key(r)===k);
+    const button=node("button",undefined,"choice");
+    button.type="button";
+    button.setAttribute("aria-pressed",String(k===selected));
+    button.append(node("span",fixtures[k][0]));
+    for(const vendor of vendors) {
+      const r=group.find(row=>row.backend===vendor);
+      const speed=node("span",r?ratio(r.speedup):"–",r?ratioClass(r.speedup):"ratio near");
+      speed.setAttribute("aria-label",devices[vendor]+" "+speed.textContent);
+      button.append(speed);
+    }
+    const option=node("option",fixtures[k][0]);
+    option.value=k;
+    option.selected=k===selected;
+    chooser.append(option);
+    button.addEventListener("click",()=>{
+      selected=k;
+      menu.querySelectorAll("button").forEach(other=>other.setAttribute("aria-pressed",String(other===button)));
+      chooser.value=k;
+      drawDetail(group,fast);
+      if(matchMedia("(max-width:980px)").matches) byId("mobile").scrollIntoView();
+    });
+    menu.append(button);
+    if(k===selected) drawDetail(group,fast);
+  }
+  const current=menu.querySelector('[aria-pressed="true"]');
+  if(current)menu.scrollTop=current.offsetTop-menu.offsetTop;
+}
+form.addEventListener("change",draw);
+byId("choice").addEventListener("change",event=>{selected=event.target.value;draw()});
+const scatter=data.repeatability.flatMap(row=>Object.values(row.samples).flat());
+if(scatter.length) byId("scatter").textContent="Explicit FP32 windows use atomic additions. In a separate repeatability check their largest variation was "+
+  exp(Math.max(...scatter.map(item=>item.lines.over_peak)))+" of peak. Those samples are excluded from timings.";
+byId("revision").textContent="Measured code "+[...new Set(data.rotated.map(r=>r.revision.slice(0,12)))].join(", ")+
+  " · CuPy "+[...new Set(data.rotated.map(r=>r.cupy))].join(", ")+" · CUDA and ROCm";
+draw();
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ used for eligible final spectra. The default is `reproducible`. To opt in, set
 | value | guarantee |
 |---|---|
 | `reproducible` | Today's guarantees, unchanged: no Numba `fastmath`, device kernels compiled with `_backend.exact_rawkernel_options` (`--fmad=false` / `-ffp-contract=off`, #888), host-independent IEEE sines (`vector_sin`, #1459; strict `sinc2_fast` in the CPU node-window reducer, #1446), and bitwise parity wherever it is pinned now. Identity pins, physics baselines and validation evidence use it. |
-| `fast` | Adopted kernels may use approximate transcendentals, fast-math flags and FMA contraction. [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) may use interpolation and cycle-averaged wings. See [the `fast` guarantee](#the-fast-guarantee). |
+| `fast` | Adopted kernels may use approximate transcendentals, fast-math flags and FMA contraction. [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) may use interpolation and cycle-averaged wings. [CuPy scoring](gpu-algorithms.md#fast-line-scoring) may interpolate smooth line or continuum sums or use a reduced sine. See [the `fast` guarantee](#the-fast-guarantee). |
 
 Use `reproducible` for reference spectra, weak-feature comparisons and narrow
 bands sensitive to the sampled phase. The relative change in a weak bin can
@@ -113,6 +113,8 @@ Each adoption adds a test that `reproducible` is bitwise unchanged and that
 | CPU node-window reducer (`cxr/_node_window.py`) | Original support and fused `sinc2_fast` with `fastmath={"contract"}` | Within 5e-13 of peak on the reducer test | #1469, [CPU fast math](cpu-fast-math.md) |
 | Final CPU line sums (`cxr/_fast_lines.py`, `cxr/_fast_dense.py`) | Guarded 100-radian wings on coarse grids, 12-point interpolation on dense grids | Reduced sinc² absolute error <2e-6. Dense mixture within 1e-5 of peak. Positive mixtures within 1e-3 in yield and 1e-2 relative L1 | [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) |
 | Final covered CPU continuum (`_brem_cpu_fast.py`) | Sample smooth intervals, preserve opacity edges, repair electron cutoffs and refine broad peaks | Layered fixture within 1e-3 in yield and 1e-2 relative L1 | [Final CPU spectra](cpu-fast-math.md#final-cpu-spectra) |
+| Final CuPy lines (`cxr/_fast_device.py`) | Interpolate positive sums over short phase spans. Fuse FP64 row sums and fold moderate phases before FP32 sine evaluation. | Direct mixture tests within 2e-6 of peak and 2e-6 relative L1 | [GPU audit](gpu-algorithms.md) |
+| Final covered CuPy continuum (`_brem_fast_grid.py`) | Interpolate energy times the density between cutoffs, then rescore curved regions. | Audit targets of 1e-6 of peak and 1e-6 relative L1 | [GPU continuum](gpu-algorithms.md#fast-continuum-scoring) |
 
 A `fast` variant whose body differs from the reproducible kernel is its own
 function, decorated with `mode_njit` and called through `for_mode("fast")`
@@ -135,8 +137,8 @@ Deferred (owner decision, 2026-11-26). #1469 adopted the CPU node-window
 reducer and passed the validation below, but the whole-case gain over the
 #1459 kernel was 1.07-1.09x
 at 4 threads and 1.23-1.30x at 1 thread: too small to give up bit-for-bit
-results by default. Revisit when more adopted kernels (CPU, or GPU in #1463)
-give a larger gain. The flip as prepared then is commit `13ae802e5`.
+results by default. The later CPU and CuPy scoring changes retain this
+default. The flip as prepared then is commit `13ae802e5`.
 
 Flip to `fast` when the gain justifies it and the #1468 validation (photon-case, layered, channeling and one GPU case on
 qlmc, within Monte Carlo error; evidence in `~/dev/pyrite-benches/`) passes.

@@ -305,8 +305,9 @@ def test_pair_amplitude_matches_separate_polarizations(history, h, monkeypatch):
         _assert_bitwise(value, expected)
 
 
+@pytest.mark.parametrize("compact", [False, True])
 @pytest.mark.parametrize("n_mu", [1, 2, 3])
-def test_interp_gather_matches_chain(n_mu, monkeypatch):
+def test_interp_gather_matches_chain(n_mu, compact, monkeypatch):
     """The fused coupling/mu gather equals the per-table CuPy blends (#1588)."""
     n_tab, n_rows = 400, 4
     grid = _f32(np.linspace(500.0, 2000.0, n_tab))
@@ -314,6 +315,11 @@ def test_interp_gather_matches_chain(n_mu, monkeypatch):
     idx, frac, below, above = _kernels._interp_index(E, grid)
     log_frac = _kernels._log_interp_fraction(E, grid, idx)
     tables = [_f32(_RNG.uniform(-1e-5, 1e-5, (n_rows, n_tab))) for _ in range(4)]
+    if compact:
+        for k in (2, 3):
+            column = cp.ascontiguousarray(tables[k][:, :1])
+            column[0, 0] = -0.0
+            tables[k] = cp.broadcast_to(column, (n_rows, n_tab))
     log_mu = _f32(_RNG.uniform(-12.0, -2.0, (n_mu, n_tab)))
     table_row = cp.asarray(_RNG.integers(0, n_rows, _NG), dtype=cp.int32)
     args = (idx, frac, log_frac, below, above, *tables, log_mu, table_row)
@@ -325,7 +331,10 @@ def test_interp_gather_matches_chain(n_mu, monkeypatch):
         monkeypatch.setitem(_kernels._INTERP_GATHER_CXR_TABLES, np.dtype(np.float64), refuse)
     fused = _kernels._interp_gather_cxr_tables(*args)
     monkeypatch.setattr(_kernels, "_INTERP_GATHER_CXR_TABLES", {})
-    chain = _kernels._interp_gather_cxr_tables(*args)
+    packed = [cp.ascontiguousarray(t) for t in tables]
+    chain = _kernels._interp_gather_cxr_tables(
+        idx, frac, log_frac, below, above, *packed, log_mu, table_row
+    )
     for actual, want in zip(fused[:4], chain[:4], strict=True):
         _assert_bitwise(actual, want)
     without_mu = _line_interp._gather_line_tables(
