@@ -289,7 +289,7 @@ def _(mo):
     first import and use `transport_core="cuda"` consistently. See the
     [sampling reference](https://pyrite.readthedocs.io/en/latest/reference/python-api/config.html),
     [statistical methods](https://pyrite.readthedocs.io/en/latest/computation/statistical-methods.html)
-    and [performance guidance](https://pyrite.readthedocs.io/en/latest/computation/index.html).
+    and [execution settings](https://pyrite.readthedocs.io/en/latest/reference/configuration/index.html#execution-and-reproducibility).
     """)
     return
 

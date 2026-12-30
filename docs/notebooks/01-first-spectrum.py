@@ -3,6 +3,7 @@
 # dependencies = [
 #     "endf-parserpy==0.17.0",
 #     "marimo>=0.26.1",
+#     "pyrite-mc==0.43.0",
 #     "matplotlib>=3.11",
 #     "numpy>=2",
 # ]
@@ -35,21 +36,25 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # Make Some Radiation
+    # Your first X-ray spectrum
 
-    Set up PyRITE, simulate a small crystalline target, and plot its X-ray spectrum.
+    Simulate a **30 keV** electron beam striking **300 nm** of highly oriented
+    pyrolytic graphite (HOPG). First, find the narrow lines above the
+    bremsstrahlung background. Then zoom in and read the photon rate for
+    a specific beam current and detector acceptance.
 
     ## Environment and reference tables
 
-    Locally, install the project environment and open this file with
-    `pixi run marimo edit docs/notebooks/01-first-spectrum.py`.
+    You can read the saved figures here. To change the inputs, open the
+    notebook in Molab or download it and run `marimo edit 01-first-spectrum.py`
+    in a Python environment with `pyrite-mc[apps]` installed.
+    In a PyRITE checkout, use `pixi run --locked marimo edit docs/notebooks/01-first-spectrum.py`.
 
-    The first cell calls `pyrite.fetch_tables()` to install about 100 MB of
-    pinned interaction data once; subsequent runs reuse the installed tables.
-    Start on CPU. For NVIDIA execution, add `pyrite-mc[nvidia]`, select an
-    available GPU in Molab (or use your local CUDA GPU), and set
-    `PYRITE_MC_BACKEND` to `cuda` **before importing PyRITE**. Restart the
-    kernel after changing the backend or installing CuPy.
+    Start on CPU. The setup cell fetches missing reference tables and warms
+    the compilation cache. Allow extra time and network access on the first
+    run. For NVIDIA execution, install the `nvidia` extra, select a GPU and
+    set `PYRITE_MC_BACKEND` to `cuda` before importing PyRITE. Restart the
+    kernel after changing the backend.
     """)
     return
 
@@ -57,70 +62,22 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Crystals and Reciprocal Lattice Vectors
+    ## Make some radiation
 
-    In general, crystals are defined by planes of symmetry known as lattice planes.
-    Lattice planes are generally defined by their [Miller indices](https://en.wikipedia.org/wiki/Miller_index) $(hkl)$,
-    which describe their orientation in the unit cell. Taking the spatial Fourier transform of the lattice leads
-    to the concept of a 'reciprocal lattice vector' $\mathbf{g}_{hkl}$, which is orthogonal in real space to its
-    associated $(hkl)$ lattice plane. Its magnitude is related to the plane spacing by
+    Set the target tilt and observation angle to **60°**. We use a point
+    beam and an ideal scalar detector. The beam delivers **1 pC** per bunch
+    at **5 kHz**. These physical settings determine the current used later.
 
-    $$
-    d = \frac{2 \pi}{|\mathbf{g}_{hkl}|}
-    $$
+    The simulation samples **262,144** histories for the crystal lines and
+    reuses **512** of them for bremsstrahlung. These are Monte Carlo sampling
+    budgets. Changing them changes the noise in the plot, while the beam
+    current stays fixed.
 
-    where $d$ is the spacing between two parallel $(hkl)$ lattice planes.
-
-    Parametric X-ray Radiation (PXR) and Coherent Bremsstrahlung (CBS) are both generated through
-    interactions which are fundamentally mediated by these reciprocal lattice vectors, as the lattice
-    vectors define the momentum exchange which can occur between electrons and atoms in the lattice.
-    For a given reciprocal lattice vector $\mathbf{g}_{hkl}$ and an incident electron with velocity
-    $\mathbf{v}$, at an emission (or "observation") angle $\hat{n}$, under classical approximations
-    both PXR and CBS produce photons with energy
-
-    $$
-    E_p = \hbar \frac{\mathbf{v} \cdot \mathbf{g}_{hkl}}{1 - (\mathbf{v} \cdot \hat{n})/c}
-    $$
-
-    A lattice which can exchange momentum $\mathbf{g}_{hkl}$ is also capable of exchanging $n\mathbf{g}_{hkl}$,
-    meaning that photons can also be emitted at $nE_p$ for integer $n$.
-
-    While an ideal crystal has an infinite number of reciprocal lattice vectors, not all contribute
-    equally to X-ray emission. The strength of each contribution depends in part on the crystal's
-    periodic structure, described by the Fourier coefficients of the X-ray dielectric susceptibility
-    $\chi_{\mathbf{g}}$ for PXR, and the screened electrostatic crystal potential $U_{\mathbf{g}}$ for CBS.
-    These coefficients depend on the arrangement of atoms within the unit cell: some reciprocal lattice vectors
-    produce strong radiation amplitudes, while others are suppressed or even forbidden by destructive interference.
-
-    Layered materials such as graphite, hexagonal boron nitride (hBN), and transition metal dichalcogenides (TMDs)
-    are particularly interesting because of their pronounced structural anisotropy. In highly oriented pyrolytic graphite (HOPG),
-    for example, the crystallites are preferentially aligned along the crystallographic $c$-axis (perpendicular to
-    the basal planes), even though their in-plane orientations may vary. This makes reflections from the basal
-    $\{00l\}$ planes particularly useful for generating well-defined X-ray spectral lines. Moreover, graphite's
-    ABAB stacking produces systematic extinctions: the contributions from successive layers cancel for odd $l$,
-    leaving $(002)$, $(004)$, etc., as the only allowed basal reflections.
-
-    The resulting spectral intensity depends not only on the magnitudes of $\chi_{\mathbf{g}}$ and $U_{\mathbf{g}}$,
-    but also on the emission geometry and interference between PXR and CBS. The linewidth additionally depends on
-    factors such as crystal thickness, mosaic spread, electron-beam properties, and detector acceptance.
-    These properties make suitably oriented layered crystals attractive candidates for tunable, narrow-linewidth soft-X-ray sources.
-
-    We use the experimental `FiberAverage` model for HOPG. It samples one uniform
-    roll angle per incident electron over graphite's 60° symmetry sector. The
-    roll leaves basal reflections unchanged and rotates non-basal reflections
-    about the $c$-axis, spreading their emission over photon energy. The $c$-axes
-    are aligned in this example. We use a reciprocal-vector cutoff of
-    $8\,\mathrm{\AA}^{-1}$ to bound the runtime. Quantitative results
-    require checking convergence with the cutoff and the number of histories.
-
-    This example uses 100 keV electrons incident upon a 300 nm HOPG slab.
-    It's important to note that the sampled electron histories do _not_ represent
-    a physical number of electrons in a bunch -- rather, they are simply the number
-    of Monte Carlo trials that are simulated to produce these plots. The more histories,
-    the less noisy the spectrum, with the statistical noise generally going down as $1/\sqrt{N}$.
-
-    We use Pint quantities from `pyrite.units.ureg` for dimensional inputs,
-    as we just learned in [Units and Quantities](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/00a-units-and-quantities.html).
+    The experimental `FiberAverage` model samples one crystallite roll per
+    electron about the aligned graphite $c$-axis. The reciprocal-vector cutoff
+    of $8\,\mathrm{\AA}^{-1}$ limits the reflections included. Check both the
+    cutoff and the number of histories for convergence before using the result
+    quantitatively.
     """)
     return
 
@@ -229,7 +186,7 @@ def _(brem, characteristic, cxr, plt, result):
         label="Characteristic Radiation",
         color="green",
     )
-    # 1 eV bins on the displayed energy window; never extrapolate.
+    # 0.25 eV bins across the displayed window.
     energy_edges_eV = np.linspace(100.0, 3700.0, 14401)
     total = result.total_spectrum(energy_edges_eV, boundary="clip")
     _axis.stairs(
@@ -259,19 +216,16 @@ def _(mo):
     mo.md(r"""
     ## Interpreting the spectrum
 
-    The blue PXR + CBS curve shows the basal $(002)$ and $(004)$ lines, with
+    The blue curve combines parametric X-ray radiation (PXR) and coherent
+    bremsstrahlung (CBS). Find the basal $(002)$ and $(004)$ lines, with
     the second near twice the photon energy of the first. Non-basal reflections
     also contribute to this curve. Their photon energies vary with the sampled
     crystallite roll, so their contributions are spread across a wider range.
 
-    In green, we see the _extremely_ dominant characteristic radiation line from the carbon atoms in the HOPG, at ~277 eV. Luckily, these
-    characteristic X-rays are absorbed by a slight breeze (literally), so they shouldn't be too hard to filter out, leaving our
-    soft-X-ray lines of interest.
-
-    Lastly, in orange, we see our incoherent bremsstrahlung background, and, interestingly, we notice that it has a sharp drop right at the same energy
-    as the characteristic line. This is because the absorption $K$-edge of carbon (i.e. the photon energy required to strip an inner-shell electron
-    from the atom) is directly tied to the characteristic X-ray emission line, as this line is caused by excited conduction-band electrons decaying down
-    into empty inner-shell states and emitting photons of very similar energy.
+    Find the green characteristic line near **0.277 keV** (277 eV) and
+    the orange bremsstrahlung continuum. The horizontal axis uses keV, but
+    the vertical axis is still a density **per eV**. Use the legend to
+    distinguish individual components from the purple total.
     """)
     return
 
@@ -281,17 +235,16 @@ def _(mo):
     mo.md(r"""
     ### Now, together, and linear
 
-    Plot components on their own native grids; they need no interpolation to
-    share axes. To add them, `total_spectrum()` conservatively rebins all
-    available families onto common 1 eV bins, preserving represented yield.
-    `boundary="clip"` includes only supported emission; incomplete bins do
-    not establish zero emission from missing families. The black curve is
-    explicitly the represented sum, not extrapolation. Convert energy and
-    density together with `to_energy("keV")`.
-    The explicit mean current is bunch charge times repetition rate. Here we
-    also acknowledge uniform directional density over the scalar detector's
-    matching acceptance. The resulting curves are expected accepted photon
-    rates before detector response or exposure.
+    Zoom in on **650–775 eV**. The component curves keep their native
+    energy grids. For the purple sum, `total_spectrum()` rebins the
+    represented yield onto **0.25 eV** bins. With `boundary="clip"`,
+    a bin can have incomplete coverage. Missing contributions cannot
+    be assumed to be zero.
+
+    In the next plot we multiply by the electron rate for **5 nA** and
+    by the detector's solid angle, assuming uniform directional density
+    across that acceptance. Read the vertical axis in **photons/(s·eV)**,
+    before detector response or exposure.
     """)
     return
 
@@ -362,28 +315,38 @@ def _(mo):
     mo.md(r"""
     ## Interpretation
 
-    PXR and CBS are combined here because their amplitudes interfere. The electron bunch duration
-    is, however, generally far longer than the wavelength of interest, meaning the interference
-    is generally between many incoherent emitters which averages to the spectrum above.
-    The last plot shows accepted components on native grids and their
-    conservative common-bin represented sum. For an integrated total,
-    `result.integrated_yield()` integrates each original component according
-    to its node/bin-mean sampling before adding yields.
-    Apply current and matching acceptance to those represented integrals; report
-    uncovered windows rather than assuming missing emission is zero. Never sum
-    alternative coherent and incoherent CXR modes.
+    In the saved figure, the purple curve peaks near **715 eV** at about
+    **1.2 photons/(s·eV)**. To estimate a rate over a finite energy band,
+    integrate the density across that band. The height of a peak alone
+    does not give the number of detected photons.
 
-    Try halving or doubling the history counts; see what happens to the spectrum, especially the CXR spectrum
-    in the log plot. Then, change only the target thickness, or just the observation angle -- watch how the lines change.
+    If you see `CxrGridTruncationWarning`, check the reported upper bound
+    on the fraction of line yield above the
+    [grid ceiling](https://pyrite.readthedocs.io/en/latest/validation/beam-transport/line-grid-emission-ceiling.html).
+    Increasing the number of histories leaves that energy limit in place.
 
-    The fixed seed of 101 makes comparisons repeatable on the same backend.
-    Continue to notebook 02
-    to dive deeper into dissecting simulation results. Notebook 03 discusses how to predict CXR line
-    energies; the [results how-to](https://pyrite.readthedocs.io/en/latest/guides/working-with-results.html)
-    covers saved checkpoints, to keep from rerunning expensive simulations over and over. See
-    [model limitations](https://pyrite.readthedocs.io/en/latest/physics/capabilities.html)
+    For an integrated total, use `result.integrated_yield()`. It integrates
+    each component on its own grid. Keep track of any uncovered windows.
+    The line spectrum here already includes interference between PXR and CBS.
+
+    In the live notebook, halve only `cxr_histories` and compare the noise
+    on the log plot. Restore the count, change only the observation angle
+    and look for a shift in the lines. Keep the seed at 101 to make
+    comparisons repeatable on the same backend.
+
+    ## Crystals and Reciprocal Lattice Vectors
+
+    To understand the two lines, follow the $(002)$ and $(004)$ reflections
+    from the [reciprocal lattice](https://pyrite.readthedocs.io/en/latest/physics/materials/crystal-structure.html#reciprocal-lattice)
+    to the [resonance condition](https://pyrite.readthedocs.io/en/latest/physics/radiation-physics/coherent-radiation.html#resonance-condition).
+    [Fiber texture](https://pyrite.readthedocs.io/en/latest/physics/materials/reflection-selection.html#fiber-texture)
+    explains why rotating crystallites affects the non-basal reflections
+    differently.
+
+    Continue with notebook 02 for yields and rates or notebook 03 to predict
+    line energies. Check [model limitations](https://pyrite.readthedocs.io/en/latest/physics/capabilities.html)
     and [validation status](https://pyrite.readthedocs.io/en/latest/validation/status-summary.html)
-    before interpreting these small-sample results quantitatively.
+    before drawing quantitative conclusions.
     """)
     return
 

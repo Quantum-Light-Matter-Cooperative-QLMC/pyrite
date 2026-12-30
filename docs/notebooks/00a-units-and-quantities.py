@@ -467,11 +467,11 @@ def _(mo):
     synthetic spectrum to MeV. Each change should preserve the same physical
     result when the associated density units are converted correctly.
 
-    Next: [Your first X-ray spectrum](01-first-spectrum.ipynb),
-    [Understanding simulation results](02-understanding-results.ipynb),
-    [Unit API reference](../../reference/python-api/units.md),
-    [physical-unit input policy](../../repo-design/physical-units.md), and
-    [quantity-result contracts](../../repo-design/quantity-output-contract.md).
+    Next: [Your first X-ray spectrum](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/01-first-spectrum.html),
+    [Understanding simulation results](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/02-understanding-results.html),
+    [Unit API reference](https://pyrite.readthedocs.io/en/latest/reference/python-api/units.html),
+    [physical-unit input policy](https://pyrite.readthedocs.io/en/latest/repo-design/physical-units.html), and
+    [quantity-result contracts](https://pyrite.readthedocs.io/en/latest/repo-design/quantity-output-contract.html).
     """)
     return
 

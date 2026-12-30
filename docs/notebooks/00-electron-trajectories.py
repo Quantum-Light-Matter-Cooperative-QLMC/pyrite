@@ -443,11 +443,12 @@ def _(mo):
     incident electron are subsequently scaled using the physical beam
     current.
 
-    Next: [Your first X-ray spectrum](01-first-spectrum.ipynb),
-    [How PyRITE works](../../physics/how-pyrite-works.md),
-    [electron transport physics](../../physics/beam-transport/electron-transport.md),
-    [transport row contract](../../physics/beam-transport/transport-outputs.md), and
-    [transport validation ledger](../../validation/ledger-transport-background.md).
+    Next, try [Units and quantities in PyRITE](https://pyrite.readthedocs.io/en/latest/notebooks/fundamentals/00a-units-and-quantities.html).
+    Explore
+    [How PyRITE works](https://pyrite.readthedocs.io/en/latest/physics/how-pyrite-works.html),
+    [electron transport physics](https://pyrite.readthedocs.io/en/latest/physics/beam-transport/electron-transport.html),
+    [transport row contract](https://pyrite.readthedocs.io/en/latest/physics/beam-transport/transport-outputs.html), and
+    [transport validation ledger](https://pyrite.readthedocs.io/en/latest/validation/ledger-transport-background.html).
     """)
     return
 

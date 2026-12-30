@@ -1,6 +1,7 @@
 """Focused tests for publishing checked native notebooks without RTD execution."""
 
 import importlib.util
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -135,9 +136,10 @@ def test_export_migrates_wrapper_and_retains_hidden_input(tmp_path, monkeypatch)
     assert not page.exists()
     exported = page.with_suffix(".ipynb")
     nb = nbformat.read(exported, as_version=4)
-    assert nb.cells[0]["metadata"]["tags"] == ["remove-input"]
-    assert f"{module.MOLAB}first.py" in nb.cells[1].source
-    assert "Captured results" not in nb.cells[1].source
+    assert nb.cells[0].source.startswith("# First")
+    assert f"{module.MOLAB}first.py" in nb.cells[0].source
+    assert "Captured results" not in nb.cells[0].source
+    assert nb.cells[1]["metadata"]["tags"] == ["remove-input"]
     outputs = nb.cells[2].outputs
     assert len(outputs) == 3
     assert outputs[0].text == (
@@ -254,8 +256,6 @@ def test_regenerate_only_missing_optuna_runs_no_subprocesses(tmp_path, monkeypat
 
 def test_docs_links_target_exported_notebooks_not_deleted_md_wrappers():
     """Keep links valid while both publication formats are supported."""
-    import re
-
     module = _notebook_extension()
     docs = Path(__file__).parents[2] / "docs"
     notebook_names = {source.stem for source in (docs / "notebooks").glob("*.py")}
@@ -277,15 +277,20 @@ def test_docs_links_target_exported_notebooks_not_deleted_md_wrappers():
                 )
 
 
-def test_published_tutorial_outputs_have_no_json_dump_widgets():
+def test_published_tutorial_outputs_have_no_json_dump_widgets_or_raw_markdown_links():
     notebooks = Path(__file__).parents[2] / "docs/notebooks"
     module = _notebook_extension()
     for path in [*notebooks.glob("*/*.ipynb"), *notebooks.glob("*/*.marimo")]:
         captured = module.read_published_page(path)
         for cell in captured.cells:
             for output in cell.get("outputs", []):
-                html = output.get("data", {}).get("text/html", "")
-                assert "marimo-json-output" not in html, path.name
+                # Marimo also stores rendered HTML under text/markdown.
+                # Links inside these outputs bypass the MyST resolver.
+                for mime in ("text/html", "text/markdown"):
+                    markup = output.get("data", {}).get(mime, "")
+                    assert "marimo-json-output" not in markup, path.name
+                    raw_link = re.search(r"""href=["']\.{1,2}/[^"']+\.md(?:#|["'])""", markup)
+                    assert not raw_link, path.name
 
 
 def _notebook_extension():

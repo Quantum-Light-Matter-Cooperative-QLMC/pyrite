@@ -519,10 +519,7 @@ def _(fibre, mo, refusal):
     native transport (adding bremsstrahlung), retained ones exit at the back
     face. Native PXR/CBS lines are not scored inside the zone, so the fibre
     band is never counted twice.
-    Replay, CUDA, block and adaptive transport, coherent emission, finite
-    detectors and remote runs all refuse these cases; see the
-    [admitted axial envelope](../../research/physics/axial-first-envelope-886.md)
-    for the full list and the evidence needed to widen it.
+    See the admission rules below before changing the beam, target or detector.
     """)
     return
 
@@ -568,8 +565,10 @@ def _(mo):
       with independent seeds, and then refine `shape`, `cells`, and `step_ang`
       independently. Do not infer convergence from unitary norm alone.
 
-    Refer to the [quantum API](../../reference/quantum-api.md) and
-    [channeling validation ledger](../../validation/ledger-channeling.md)
+    Check the [admitted axial envelope](https://pyrite.readthedocs.io/en/latest/research/physics/axial-first-envelope-886.html)
+    for supported cases and restrictions on execution and replay.
+    Refer to the [quantum API](https://pyrite.readthedocs.io/en/latest/reference/quantum-api.html) and
+    [channeling validation ledger](https://pyrite.readthedocs.io/en/latest/validation/ledger-channeling.html)
     for the status and limitations of each diagnostic.
     """)
     return

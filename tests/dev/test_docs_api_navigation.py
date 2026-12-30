@@ -140,7 +140,8 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
     source = tmp_path / "docs"
     source.mkdir()
     (source / "conf.py").write_text(
-        "extensions = ['sphinx.ext.autodoc', 'sphinx.ext.autosummary', "
+        f"import sys\nsys.path.insert(0, {str(DOCS)!r})\n"
+        "extensions = ['_source_refs', 'sphinx.ext.autodoc', 'sphinx.ext.autosummary', "
         "'sphinx.ext.napoleon']\n"
         "autosummary_generate = True\n"
         f"templates_path = [{str(DOCS / '_templates')!r}]\n"
@@ -152,6 +153,7 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
             None,
             (
                 "pyrite.Beam",
+                "pyrite.beams.TransverseSpot",
                 "pyrite.simulate",
                 "pyrite.detectors.timepix_response.get_response",
                 "pyrite.detectors.eaglexo_response.get_response",
@@ -163,6 +165,7 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
     blocks = [
         "API navigation\n==============\n",
         "Canonical cross references: :py:class:`pyrite.Beam`, "
+        ":py:class:`pyrite.beams.TransverseSpot`, "
         ":py:func:`pyrite.simulate`, "
         ":py:func:`pyrite.detectors.timepix_response.get_response`, "
         ":py:func:`pyrite.detectors.eaglexo_response.get_response`, "
@@ -199,3 +202,16 @@ def test_generated_api_titles_preserve_canonical_links(tmp_path):
             assert page.find(id=name.lower().replace(".", "-").replace("_", "-"))
             assert page.find(id=name), name
             assert f"Canonical import: {name}." in page.get_text()
+
+    # The same implementation module exports objects in two public namespaces.
+    # The [docs] link must return to the exact class or method, in either order.
+    beam = output / "_modules/pyrite/campaign/beam.html"
+    code = BeautifulSoup(beam.read_text(), "html.parser")
+    for symbol in ("pyrite.Beam", "pyrite.beams.TransverseSpot"):
+        name = symbol.rsplit(".", 1)[1]
+        page = BeautifulSoup((output / f"generated/{symbol}.html").read_text(), "html.parser")
+        for member in ("", ".__init__"):
+            href = code.find(id=name + member).find("a", class_="viewcode-back")["href"]
+            path, anchor = href.split("#")
+            assert (beam.parent / path).resolve() == output / f"generated/{symbol}.html"
+            assert anchor == symbol + member and page.find(id=anchor), href
