@@ -16,6 +16,18 @@ from pyrite.montecarlo.spectrum.cxr import _line_tables
 from pyrite.montecarlo.transport import photon_navigation
 
 
+def test_rotating_pairs_balance_all_offsets_in_the_pool_release_cycle():
+    assert [compare._pair_order(i, False) for i in range(8)] == [
+        ("base", "trial"),
+        ("trial", "base"),
+    ] * 4
+    for i in range(-compare.WARMUPS, 0):
+        assert compare._pair_order(i, True) == compare._pair_order(i, False)
+    calls = [arm for i in range(24) for arm in compare._pair_order(i, True)]
+    for offset in range(8):
+        assert Counter(calls[offset::8]) == {"base": 3, "trial": 3}
+
+
 def test_gpu_controls_restore_previous_work_only_in_baseline(monkeypatch):
     monkeypatch.setattr(workloads, "xp", np)
     monkeypatch.setattr(_line_tables, "xp", np)
@@ -67,7 +79,10 @@ def test_gpu_comparison_checks_every_scientific_field():
     ("track", "old_work", "fast_math"),
     [("standard", True, False), ("fast", False, True), ("combined", True, True)],
 )
-def test_paired_controls_isolate_schedule_and_scoring(monkeypatch, track, old_work, fast_math):
+@pytest.mark.parametrize("rotate", [False, True])
+def test_paired_controls_isolate_schedule_and_scoring(
+    monkeypatch, track, old_work, fast_math, rotate
+):
     calls = []
     earlier = False
 
@@ -97,10 +112,13 @@ def test_paired_controls_isolate_schedule_and_scoring(monkeypatch, track, old_wo
     monkeypatch.setattr(compare, "device_peak_probe", lambda xp: measure)
     monkeypatch.setattr(compare, "timed", lambda call: (1.0, call()))
     monkeypatch.setattr(compare, "metadata", lambda *args: {})
-    row = compare.compare(SimpleNamespace(phase="case", track=track, pairs=2), "hopg")
+    args = SimpleNamespace(phase="case", track=track, pairs=8, rotate=rotate)
+    row = compare.compare(args, "hopg")
     a, b = (old_work, False), (False, fast_math)
-    # Two warmup pairs, two measured pairs, then untimed memory and work probes.
-    assert calls == [a, b, b, a] * 2 + [a, b]
+    # Two warmup pairs, eight measured pairs, then untimed memory and work probes.
+    second = [b, a, a, b] if rotate else [a, b, b, a]
+    assert calls == [a, b, b, a] * 3 + second * 2 + [a, b]
+    assert row["rotate"] == rotate
     assert row["accuracy"]["changed"] == (["spec"] if fast_math else [])
 
 

@@ -16,6 +16,10 @@ from .._resources import admitted_chunk, resolve_resource_policy
 from ..spectrum.brem_blocks import eedl_staged_panel_count
 from ..transport import host_memory
 
+# Releasing a small pool every eight cases stalled subsequent CUDA
+# allocations. Keep a hard sweep bound even when the reservation stays small.
+SMALL_POOL_CASES = 64
+
 
 def _env_chunk(name, default):
     """Chunk-size default, overridable via env for the A1 sweep-acceleration spike
@@ -94,6 +98,8 @@ class _RunnerResourcePolicy:
     #: Pool cap this process last set and its phase ("transport"/"budget").
     pool_limit_bytes: int | None = None
     pool_limit_phase: str | None = None
+    #: Allow a longer interval only for small reservations under automatic policy.
+    reuse_pool_bytes: int = 0
 
 
 def _resolve_runner_resource_policy() -> _RunnerResourcePolicy:
@@ -116,6 +122,22 @@ def _resolve_runner_resource_policy() -> _RunnerResourcePolicy:
         )
     )
     budget_override_mb = _env_chunk("PYRITE_MC_CXR_BUDGET_MB", 0)
+    free_every = _env_chunk("PYRITE_MC_FREE_EVERY", 0)
+    watermark = _env_chunk("PYRITE_MC_FREE_WATERMARK_MB", 0)
+    share = max(1, _env_chunk("PYRITE_MC_GPU_SHARE", 1))
+    transport_ceiling = (
+        resolved.requested == "auto" and env_value("PYRITE_MC_GPU_POOL_FRAC") is None
+    )
+    reuse_pool_bytes = 0
+    if (
+        BACKEND.name == "cuda"
+        and resolved.name == "balanced"
+        and transport_ceiling
+        and share == 1
+        and not free_every
+        and not watermark
+    ):
+        reuse_pool_bytes = min(1 << 30, (resolved.device_budget_bytes or 0) // 8)
     return _RunnerResourcePolicy(
         requested=resolved.requested,
         name=resolved.name,
@@ -135,18 +157,17 @@ def _resolve_runner_resource_policy() -> _RunnerResourcePolicy:
         characteristic_chunk=_env_chunk("PYRITE_MC_CHARACTERISTIC_CHUNK", 0),
         spec_budget_mb=budget_override_mb or min(1920, policy_device_mb),
         cpu_dense_budget_mb=budget_override_mb or 4,
-        free_every=_env_chunk("PYRITE_MC_FREE_EVERY", resolved.release_every),
+        free_every=free_every or resolved.release_every,
         worker_mem_mb=_env_chunk("PYRITE_MC_WORKER_MEM_MB", 6144),
         pipeline_worker_mem_mb=_env_chunk("PYRITE_MC_PIPELINE_WORKER_MEM_MB", 1536),
         pipeline_prefetch_ahead=2,
-        free_watermark_mb=_env_chunk("PYRITE_MC_FREE_WATERMARK_MB", 0),
+        free_watermark_mb=watermark,
         gpu_pool_fraction=gpu_pool_fraction,
-        gpu_pool_share=max(1, _env_chunk("PYRITE_MC_GPU_SHARE", 1)),
+        gpu_pool_share=share,
         gpu_oom_retries=_env_chunk("PYRITE_MC_GPU_OOM_RETRIES", resolved.oom_retries),
         gpu_oom=BACKEND.oom_exceptions,
-        transport_ceiling=(
-            resolved.requested == "auto" and env_value("PYRITE_MC_GPU_POOL_FRAC") is None
-        ),
+        transport_ceiling=transport_ceiling,
+        reuse_pool_bytes=reuse_pool_bytes,
     )
 
 

@@ -53,6 +53,11 @@ def arguments():
     parser.add_argument("--phase", default="case", choices=("case", "transport", "streamed"))
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument(
+        "--rotate",
+        action="store_true",
+        help="Reverse the starting order every four pairs to balance eight-case pool releases",
+    )
+    parser.add_argument(
         "--seed-offsets",
         type=int,
         nargs="+",
@@ -62,6 +67,8 @@ def arguments():
     args = parser.parse_args()
     if args.pairs < 1:
         parser.error("--pairs must be positive")
+    if args.rotate and (args.pairs % 8 or args.track == "repeatability"):
+        parser.error("--rotate needs a timing comparison with a multiple of eight pairs")
     if args.seed_offsets != [0] and (
         set(args.cases) & set(PROBES) or args.track == "repeatability"
     ):
@@ -233,6 +240,14 @@ def repeatability(args, name):
     return dict(**metadata(args, name, seed), samples=samples)
 
 
+def _pair_order(i, rotate):
+    """Give each arm both slots at each phase of the eight-case release cycle."""
+    reverse = i % 2
+    if rotate and i >= 0:
+        reverse ^= (i // 4) % 2
+    return ARMS[::-1] if reverse else ARMS
+
+
 def compare(args, name, offset=0):
     base, seed = workload(
         name, fast=args.track == "continuum", phase=args.phase, seed_offset=offset
@@ -256,7 +271,7 @@ def compare(args, name, offset=0):
         return nullcontext()
 
     for i in range(-WARMUPS, args.pairs):
-        for arm in ARMS if i % 2 == 0 else ARMS[::-1]:
+        for arm in _pair_order(i, args.rotate):
             with scope(arm):
                 ms, out = timed(calls[arm])
             if i == -WARMUPS:
@@ -285,6 +300,7 @@ def compare(args, name, offset=0):
     return dict(
         **metadata(args, name, seed),
         seed_offset=offset,
+        rotate=args.rotate,
         times_ms=times,
         median_ms=median,
         speedup=median["base"] / median["trial"],

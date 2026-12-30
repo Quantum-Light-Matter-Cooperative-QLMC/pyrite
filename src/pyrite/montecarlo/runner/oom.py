@@ -6,7 +6,7 @@ from weakref import WeakValueDictionary
 
 from ..._backend import BACKEND
 from ..._device_access import require_device_access
-from .chunking import _RESOURCE_POLICY
+from .chunking import _RESOURCE_POLICY, SMALL_POOL_CASES
 
 #: Set to ``1`` to keep terminal-OOM traceback frames (and the device memory
 #: their locals pin) for post-mortem debugging. Default off.
@@ -78,27 +78,38 @@ def _drop_traceback_locals(exc):
 
 
 def _should_free(cases_since, every, reserved_bytes, watermark_mb):
-    """A2 free-cadence predicate (pure, no CuPy so it unit-tests without a GPU).
+    """Check whether a pool release is due.
 
-    Free the pool when ``every`` cases have elapsed since the last free, OR when
-    the reserved pool has crossed the watermark (``watermark_mb == 0`` -> the
-    watermark is off). The default (every=1, watermark off) fires every case."""
+    A zero watermark disables the early release on reserved bytes.
+    """
     over_watermark = watermark_mb > 0 and reserved_bytes > watermark_mb * (1 << 20)
     return cases_since >= every or over_watermark
 
 
-def _maybe_free_pool():
-    """Return this case's GPU scratch to the device on the A2 cadence.
+def _keep_small_pool(reserved):
+    """Defer a scheduled release only with a small pool and spare device capacity."""
+    policy = _RESOURCE_POLICY
+    if (
+        not policy.reuse_pool_bytes
+        or reserved > policy.reuse_pool_bytes
+        or policy.cases_since_free >= SMALL_POOL_CASES
+        or policy.device_reserve_bytes is None
+        or not _pool_cap_owned()
+    ):
+        return False
+    # Other users of the device can consume our headroom during a sweep.
+    # Keep cached blocks only while the entire policy budget still fits.
+    outside = BACKEND.device_bytes_outside_pool()
+    return outside is not None and outside <= policy.device_reserve_bytes
 
-    ``free_all_blocks()`` releases the CuPy pool's free blocks back to the card so
-    a long sweep can't let the reserved pool grow/fragment until it fills VRAM --
-    but it forces a device sync + full realloc, so A2 stretches how often it runs
-    (see :func:`_should_free`). The trigger reads ``total_bytes()`` (reserved), NOT
-    ``used_bytes()``: by the time control reaches this inter-case point the case's
-    CuPy temporaries are already dereferenced, so ``used_bytes()`` is ~0 and would
-    never trip -- ``total_bytes()`` is the footprint that actually grows. Default
-    (1 / off) reproduces the original per-case free exactly. Driver-process only,
-    so the module counter needs no lock."""
+
+def _maybe_free_pool():
+    """Bound cached scratch across a sweep without forcing frequent reallocations.
+
+    The reservation includes cached free blocks even when most temporaries
+    have gone out of scope. Recheck it after every deferred release so a
+    growing pool immediately returns to the ordinary cadence. Driver only.
+    """
     require_device_access("maintain the GPU pool")
     stats = BACKEND.allocator_stats()
     reserved = int((stats["reserved_mib"] or 0) * (1 << 20))
@@ -110,7 +121,7 @@ def _maybe_free_pool():
         _RESOURCE_POLICY.free_every,
         reserved,
         _RESOURCE_POLICY.free_watermark_mb,
-    ):
+    ) and not _keep_small_pool(reserved):
         BACKEND.release_memory()
         _RESOURCE_POLICY.cases_since_free = 0
 

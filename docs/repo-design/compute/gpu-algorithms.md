@@ -13,6 +13,21 @@ or resolving a narrow minimum.
 
 ## Work skipped in both modes
 
+### Reusing device memory between cases
+
+Releasing cached CuPy blocks can stall allocations in the next case. On
+CUDA, the automatic balanced policy can keep a small pool for up to 64
+cases. At the usual eight-case release point and after each deferral the
+runner checks the reservation, including cached blocks. It must fit
+within 1 GiB and one eighth of the device budget. Other device allocations
+must leave room for the entire budget. A larger reservation, insufficient
+headroom or a temporary pool cap ends the deferral.
+
+This applies to a single GPU share. Explicit resource policies, pool
+fractions, release intervals and watermarks keep their configured behavior.
+Set `PYRITE_MC_FREE_EVERY=8` to force the earlier balanced schedule.
+Recovery on allocation failure still releases memory immediately.
+
 ### Adaptive transport
 
 A retained adaptive run can reach the continuum stopping criterion partway

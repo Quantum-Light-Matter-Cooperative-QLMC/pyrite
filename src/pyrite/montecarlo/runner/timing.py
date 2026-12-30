@@ -13,7 +13,7 @@ from time import perf_counter
 import numpy as np
 
 from ..transport.continuation import pop_continuation_stats
-from .chunking import _RESOURCE_POLICY
+from .chunking import _RESOURCE_POLICY, SMALL_POOL_CASES
 from .recovery import RECOVERY_KEYS
 from .shard_scoring import SHARD_SCORING_KEY
 
@@ -243,6 +243,9 @@ def _report_timing(agg, mode, nw):
             if _RESOURCE_POLICY.free_every > 1
             else "per case"
         )
+        if _RESOURCE_POLICY.reuse_pool_bytes:
+            limit = _RESOURCE_POLICY.reuse_pool_bytes / (1 << 20)
+            cadence += f", up to {SMALL_POOL_CASES} at or below {limit:g} MiB with headroom"
         wm = (
             f", watermark {_RESOURCE_POLICY.free_watermark_mb} MB"
             if _RESOURCE_POLICY.free_watermark_mb > 0
