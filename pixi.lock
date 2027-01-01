@@ -22179,7 +22179,7 @@ packages:
   license: BSD-3-Clause
   license_family: BSD
   purls:
-  - pkg:pypi/contourpy?source=compressed-mapping
+  - pkg:pypi/contourpy?source=hash-mapping
   run_exports: {}
   size: 250140
   timestamp: 1794831535743
